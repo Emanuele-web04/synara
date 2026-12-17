@@ -17,6 +17,7 @@ const clipboard = vi.hoisted(() => ({ copy: vi.fn() }));
 
 const harness = vi.hoisted(() => ({
   listBranches: vi.fn(),
+  refineBranchMergeStates: vi.fn(),
   listCommitHistory: vi.fn(),
   status: vi.fn(),
   workingTreeDiffStats: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("~/nativeApi", () => {
   const api = {
     git: {
       listBranches: harness.listBranches,
+      refineBranchMergeStates: harness.refineBranchMergeStates,
       listCommitHistory: harness.listCommitHistory,
       status: harness.status,
       workingTreeDiffStats: harness.workingTreeDiffStats,
@@ -145,6 +147,15 @@ function listedBranchNames(): Array<string | null> {
   ).map((item) => item.getAttribute("data-branch-checklist-item"));
 }
 
+/** A promise a test resolves to release a mocked read at a chosen moment. */
+function deferredVoid() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 interface BranchFixture {
   name: string;
   isRemote?: boolean;
@@ -152,8 +163,8 @@ interface BranchFixture {
   current?: boolean;
   isDefault?: boolean;
   lastCommitAt?: string;
+  tipSha?: string;
   mergeState?: "merged" | "rebase-merged" | "squash-merged" | "unmerged" | "unknown";
-  mergeTargetSha?: string;
 }
 
 /** Replaces the branch list the panel reads, before it mounts. */
@@ -167,8 +178,8 @@ function setBranches(branches: BranchFixture[], remoteNames: string[] = ["origin
       isDefault: entry.isDefault === true,
       worktreePath: null,
       ...(entry.lastCommitAt ? { lastCommitAt: entry.lastCommitAt } : {}),
+      ...(entry.tipSha ? { tipSha: entry.tipSha } : {}),
       ...(entry.mergeState ? { mergeState: entry.mergeState } : {}),
-      ...(entry.mergeTargetSha ? { mergeTargetSha: entry.mergeTargetSha } : {}),
     })),
     isRepo: true,
     hasOriginRemote: true,
@@ -204,6 +215,10 @@ beforeEach(async () => {
     remoteNames: ["origin"],
   });
   harness.listCommitHistory.mockResolvedValue({ commits: [commit], hasMore: false });
+  // The refinement is a badge read after the first paint; an empty answer draws nothing and
+  // leaves every row with its ancestry badge.
+  harness.refineBranchMergeStates.mockReset();
+  harness.refineBranchMergeStates.mockResolvedValue({ entries: [] });
   harness.status.mockReset();
   harness.status.mockResolvedValue({
     branch: "main",
@@ -772,9 +787,15 @@ describe("GitHistoryPanel", () => {
     });
     setBranches([
       { name: "main", current: true, isDefault: true, mergeState: "merged" },
-      { name: "feature/x", mergeState: "squash-merged", mergeTargetSha: squashSha },
+      // Phase one knows the row is outside the base at most; the landing commit comes from
+      // the refinement, which is the only read that resolves it.
+      { name: "feature/x", mergeState: "unmerged", tipSha: featureSha },
     ]);
+    harness.refineBranchMergeStates.mockResolvedValue({
+      entries: [{ ref: "feature/x", mergeState: "squash-merged", mergeTargetSha: squashSha }],
+    });
     const screen = await mount();
+    await vi.waitFor(() => expect(harness.refineBranchMergeStates).toHaveBeenCalled());
 
     await vi.waitFor(() => {
       const link = document.querySelector('[data-git-squash-link=""]');
@@ -783,6 +804,138 @@ describe("GitHistoryPanel", () => {
       expect(link?.getAttribute("d")).toContain(`M `);
       expect(document.querySelectorAll('[data-git-squash-link=""]')).toHaveLength(1);
     });
+    await screen.unmount();
+  });
+
+  it("applies a refinement badge from the short ref names it sent", async () => {
+    // The request names each ref the way the branch payload does (`feature/x`), and the
+    // response echoes that name, so the panel can map a proof back to a row without the
+    // server having to guess the full ref. A ref that fell into the tree check and came out
+    // unmerged must leave a squash badge alone, not clear it.
+    const featureSha = "b".repeat(40);
+    const rootSha = "c".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        {
+          ...commit,
+          sha: featureSha,
+          subject: "feature work",
+          parents: [rootSha],
+          refs: [{ name: "feature/x", kind: "branch" }],
+        },
+        { ...commit, sha: rootSha, subject: "root", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    setBranches([
+      { name: "main", current: true, isDefault: true, mergeState: "merged" },
+      { name: "feature/x", mergeState: "unmerged", tipSha: featureSha },
+    ]);
+    harness.refineBranchMergeStates.mockResolvedValue({
+      entries: [{ ref: "feature/x", mergeState: "rebase-merged" }],
+    });
+
+    const screen = await mount();
+    // The refinement lands after the first paint; once it has, the list shows the upgraded
+    // badge for the row the response named.
+    await vi.waitFor(() =>
+      expect(harness.refineBranchMergeStates).toHaveBeenCalledWith(
+        expect.objectContaining({ includeSquashTargets: true }),
+      ),
+    );
+    await openBranchList();
+    const row = await branchRow("feature/x");
+    await vi.waitFor(() => expect(row.textContent).toContain("Rebased"));
+    await screen.unmount();
+  });
+
+  it("keeps the graph and its scroll position when the refinement resolves", async () => {
+    const mainSha = "1".repeat(40);
+    const featureSha = "2".repeat(40);
+    const squashSha = "3".repeat(40);
+    const rootSha = "4".repeat(40);
+    const commits = [
+      {
+        ...commit,
+        sha: featureSha,
+        subject: "feature work",
+        parents: [rootSha],
+        refs: [{ name: "feature/x", kind: "branch" as const, checkedOut: false }],
+      },
+      { ...commit, sha: squashSha, subject: "squash feature/x", parents: [rootSha], refs: [] },
+      {
+        ...commit,
+        sha: mainSha,
+        subject: "main",
+        parents: [rootSha],
+        refs: [{ name: "main", kind: "branch" as const, checkedOut: true }],
+      },
+      ...Array.from({ length: 30 }, (_value, index) => ({
+        ...commit,
+        sha: String(index).padStart(4, "0").repeat(10),
+        subject: `older ${String(index)}`,
+        parents:
+          index === 0
+            ? [rootSha]
+            : [
+                String(index - 1)
+                  .padStart(4, "0")
+                  .repeat(10),
+              ],
+      })),
+      { ...commit, sha: rootSha, subject: "root", parents: [] },
+    ];
+    harness.listCommitHistory.mockResolvedValue({ commits, hasMore: false });
+    // Phase one knows only the ancestry: both topic branches have commits outside the base,
+    // which is what the selection reads.
+    setBranches([
+      // Each row reports its tip, which is what the refinement request names.
+      { name: "main", current: true, isDefault: true, mergeState: "merged", tipSha: mainSha },
+      { name: "feature/x", mergeState: "unmerged", tipSha: featureSha },
+      { name: "feature/y", mergeState: "unmerged", tipSha: "5".repeat(40) },
+    ]);
+    // The refinement resolves only after the graph has painted, proving both branches merged.
+    const refinement = deferredVoid();
+    harness.refineBranchMergeStates.mockImplementation(async () => {
+      await refinement.promise;
+      return {
+        entries: [
+          { ref: "feature/x", mergeState: "squash-merged", mergeTargetSha: squashSha },
+          { ref: "feature/y", mergeState: "rebase-merged" },
+        ],
+      };
+    });
+
+    const screen = await mount();
+    await vi.waitFor(() =>
+      expect(document.querySelector(`[data-git-graph-dot="${mainSha}"]`)).not.toBeNull(),
+    );
+    const dotsBefore = Array.from(document.querySelectorAll("[data-git-graph-dot]")).map((dot) =>
+      dot.getAttribute("data-git-graph-dot"),
+    );
+    const scroller = document.querySelector<HTMLElement>("[data-git-history-scroll]")!;
+    scroller.scrollTop = 120;
+    scroller.dispatchEvent(new Event("scroll"));
+    const scrollBefore = scroller.scrollTop;
+    expect(dotsBefore.length).toBeGreaterThan(2);
+
+    refinement.resolve();
+    // The refinement changes the badges, so wait until one of them has landed.
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-git-squash-link=""]')).not.toBeNull();
+    });
+
+    // Same rows in the same order, and the reader's position is untouched: a refinement that
+    // reordered or reselected rows would re-walk the graph and move both. The virtualizer's
+    // overscan re-measures after the badge re-render and can render a few more rows past the
+    // visible window, so the shared prefix is what proves the order; a row that moved would
+    // break it at the row that moved.
+    const dotsAfter = Array.from(document.querySelectorAll("[data-git-graph-dot]")).map((dot) =>
+      dot.getAttribute("data-git-graph-dot"),
+    );
+    expect(dotsAfter).toHaveLength(Math.max(dotsBefore.length, dotsAfter.length));
+    expect(dotsAfter.slice(0, dotsBefore.length)).toEqual(dotsBefore);
+    expect(scroller.scrollTop).toBe(scrollBefore);
     await screen.unmount();
   });
 

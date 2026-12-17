@@ -750,6 +750,8 @@ export function createWsNativeApi(): NativeApi {
           timeoutMs: null,
         }),
       listBranches: (input) => executionRequest(WS_METHODS.gitListBranches, input),
+      refineBranchMergeStates: (input) =>
+        executionRequest(WS_METHODS.gitRefineBranchMergeStates, input),
       listRecentCommits: (input) => executionRequest(WS_METHODS.gitListRecentCommits, input),
       listCommitHistory: (input) => executionRequest(WS_METHODS.gitListCommitHistory, input),
       readCommitDiff: (input) => executionRequest(WS_METHODS.gitReadCommitDiff, input),

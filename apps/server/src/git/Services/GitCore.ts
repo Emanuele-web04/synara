@@ -38,6 +38,8 @@ import type {
   GitInitInput,
   GitListBranchesInput,
   GitListBranchesResult,
+  GitRefineBranchMergeStatesInput,
+  GitRefineBranchMergeStatesResult,
   GitListCommitHistoryInput,
   GitListCommitHistoryResult,
   GitListRecentCommitsInput,
@@ -374,6 +376,15 @@ export interface GitCoreShape {
   readonly listBranches: (
     input: GitListBranchesInput,
   ) => Effect.Effect<GitListBranchesResult, GitCommandError>;
+
+  /**
+   * Prove the expensive merge states (`rebase-merged`, `squash-merged`) for a bounded set
+   * of refs. `listBranches` answers the ancestry question only, so the graph can paint
+   * before this runs; refinement then changes badges, never selection.
+   */
+  readonly refineBranchMergeStates: (
+    input: GitRefineBranchMergeStatesInput,
+  ) => Effect.Effect<GitRefineBranchMergeStatesResult, GitCommandError>;
 
   readonly listRecentCommits: (
     input: GitListRecentCommitsInput,

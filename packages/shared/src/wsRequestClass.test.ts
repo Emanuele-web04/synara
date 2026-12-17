@@ -20,5 +20,9 @@ describe("wsRequestClass", () => {
     expect(classifyWsRequest(WS_METHODS.gitListCommitHistory)).toBe("standard");
     expect(classifyWsRequest(WS_METHODS.gitReadCommitDiff)).toBe("standard");
     expect(classifyWsRequest(WS_METHODS.gitWorkingTreeDiffStats)).toBe("expensive-read");
+    // Refinement is user-driven, ref-capped, and wall-clock-bounded: it belongs beside the
+    // branch read it refines, not behind the two expensive slots the pane's first paint
+    // already uses.
+    expect(classifyWsRequest(WS_METHODS.gitRefineBranchMergeStates)).toBe("standard");
   });
 });

@@ -95,14 +95,13 @@ export const GitBranch = Schema.Struct({
    * without any commit has none. Display only, for the history pane.
    */
   lastCommitAt: Schema.optional(Schema.String),
+  /**
+   * The commit the ref points at. The pane keys its refinement read by it, so a fetch or a
+   * new commit on the branch asks for a fresh proof instead of reusing the old badge.
+   */
+  tipSha: Schema.optional(TrimmedNonEmptyStringSchema),
   /** Set only when `listBranches` was asked for merge hints. */
   mergeState: Schema.optional(GitBranchMergeState),
-  /**
-   * Squash-merged branches only: the commit on the default branch that first carried the
-   * branch's content. The history graph draws a dashed hint from the branch tip to it,
-   * because a squash merge leaves no ancestry edge of its own.
-   */
-  mergeTargetSha: Schema.optional(Schema.String),
 });
 export type GitBranch = typeof GitBranch.Type;
 
@@ -330,8 +329,12 @@ export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 export const GitListBranchesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   /**
-   * Add local merge hints (`mergeState`). This runs `git cherry` and, for a branch that
-   * still looks unmerged, a local merge check, so only the history pane asks for it.
+   * Add local merge hints (`mergeState`, `tipSha`). This is the cheap ancestry read only:
+   * one `for-each-ref` per base, no per-branch diff. `mergeState` is `merged` when the ref
+   * is in the base, `unmerged` when it is not (a refinement may later prove a rebase or
+   * squash merge), and `unknown` when there is no base or the branch is too far ahead to
+   * prove. `refineBranchMergeStates` upgrades those states afterwards, for the refs the
+   * reader is looking at.
    */
   includeMergeState: Schema.optional(Schema.Boolean),
 });
@@ -390,6 +393,35 @@ export const GitListCommitHistoryResult = Schema.Struct({
   hasMore: Schema.Boolean,
 });
 export type GitListCommitHistoryResult = typeof GitListCommitHistoryResult.Type;
+
+export const GitRefineBranchMergeStatesInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  // The same cap as the history walk: one refinement covers the widest selection the pane
+  // can build, and a client cannot ask for an unbounded set of merge probes.
+  refs: Schema.Array(GitRevisionArgumentSchema).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(MAX_GIT_COMMIT_HISTORY_REFS),
+  ),
+  // Squash-target (dashed hint) lookup is opt-in; true keeps it off the opening path.
+  includeSquashTargets: Schema.optional(Schema.Boolean),
+});
+export type GitRefineBranchMergeStatesInput = typeof GitRefineBranchMergeStatesInput.Type;
+
+export const GitBranchMergeStateEntry = Schema.Struct({
+  /**
+   * Entries come back in request order, so a caller maps them by position (the pane keys its
+   * rows by the same names it sent) rather than by a field it would have to re-derive.
+   */
+  ref: TrimmedNonEmptyStringSchema,
+  mergeState: GitBranchMergeState,
+  mergeTargetSha: Schema.optional(Schema.String),
+});
+export type GitBranchMergeStateEntry = typeof GitBranchMergeStateEntry.Type;
+
+export const GitRefineBranchMergeStatesResult = Schema.Struct({
+  entries: Schema.Array(GitBranchMergeStateEntry),
+});
+export type GitRefineBranchMergeStatesResult = typeof GitRefineBranchMergeStatesResult.Type;
 
 export const GitReadCommitDiffInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,

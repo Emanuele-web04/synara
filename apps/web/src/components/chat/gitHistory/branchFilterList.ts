@@ -8,7 +8,7 @@ import type { TimestampFormat } from "~/appSettings";
 import { formatHistoryTimestamp, formatShortDateTimestamp } from "~/timestampFormat";
 import { getFormatLocale } from "~/i18n";
 import type { GitHistoryBranchEntry } from "./gitHistoryBranchEntries";
-import { entryIsDefault } from "./gitHistoryBranchEntries";
+import { entryIsDefault, isMergedState } from "./gitHistoryBranchEntries";
 
 /**
  * The branch tip's date in the same compact form the commit rows use — a short date for an
@@ -70,16 +70,9 @@ function historyBranchEntryGroup(
   if (entry.current) return HISTORY_BRANCH_GROUP.current;
   if (entryIsDefault(entry, defaultBranch)) return HISTORY_BRANCH_GROUP.default;
   if (!groupByMergeState) return RECENT_ORDER_GROUP;
-  switch (entry.mergeState) {
-    case "unmerged":
-      return HISTORY_BRANCH_GROUP.unmerged;
-    case "merged":
-    case "rebase-merged":
-    case "squash-merged":
-      return HISTORY_BRANCH_GROUP.merged;
-    default:
-      return HISTORY_BRANCH_GROUP.unknown;
-  }
+  if (isMergedState(entry.mergeState)) return HISTORY_BRANCH_GROUP.merged;
+  if (entry.mergeState === "unmerged") return HISTORY_BRANCH_GROUP.unmerged;
+  return HISTORY_BRANCH_GROUP.unknown;
 }
 
 /** Orders the history branch list; merge-state grouping is the default display. */

@@ -1,6 +1,7 @@
 import {
   DEFAULT_GIT_COMMIT_HISTORY_LIMIT,
   DEFAULT_GIT_RECENT_COMMIT_LIMIT,
+  MAX_GIT_COMMIT_HISTORY_REFS,
 } from "@synara/contracts";
 import type {
   GitHandoffThreadInput,
@@ -54,6 +55,16 @@ export const gitQueryKeys = {
     includeMergeState
       ? (["git", "branches", cwd, "merge-state"] as const)
       : (["git", "branches", cwd] as const),
+  /**
+   * Keyed by the ref and its tip, not by the ref alone: a proof only describes the pair it
+   * was computed over, so a new commit on the branch must miss the old entry. `tips` is
+   * sorted by ref so the key does not depend on the order the pane collected them in.
+   */
+  branchMergeStates: (
+    cwd: string | null,
+    tips: ReadonlyArray<readonly [ref: string, tipSha: string]> | null = null,
+    includeSquashTargets = false,
+  ) => ["git", "branch-merge-states", cwd, tips, includeSquashTargets] as const,
   recentCommits: (cwd: string | null, limit: number) =>
     ["git", "recent-commits", cwd, limit] as const,
   commitHistory: (
@@ -294,6 +305,13 @@ async function refreshGitAvailability(
       queryKey: ["git", "commit-history", cwd] as const,
       refetchType: "none",
     }),
+    // A badge is only true for the tips it was computed over. The branch read that follows
+    // carries the new tips, so the refinement's own key changes; this marks the old entries
+    // stale so nothing keeps a proof for a ref that moved or vanished.
+    queryClient.invalidateQueries({
+      queryKey: ["git", "branch-merge-states", cwd] as const,
+      refetchType: "none",
+    }),
   ]);
   await Promise.all([
     includeRemote
@@ -307,6 +325,13 @@ async function refreshGitAvailability(
     ...queryClient
       .getQueryCache()
       .findAll({ queryKey: ["git", "recent-commits", cwd] as const, type: "active" })
+      .map((query) => refetchFreshGitQueries(queryClient, query.queryKey)),
+    // A fetch can move the base without moving any branch tip, and the key only names the
+    // tips, so an open pane re-refines its current set. The server answers a pair it already
+    // proved from its own cache, so only a moved base pays for git.
+    ...queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["git", "branch-merge-states", cwd] as const, type: "active" })
       .map((query) => refetchFreshGitQueries(queryClient, query.queryKey)),
   ]);
 
@@ -521,6 +546,7 @@ function cachedGitCwds(queryClient: QueryClient): string[] {
     "commit-diff",
     "working-tree-diff",
     "pull-request",
+    "branch-merge-states",
   ]);
   const cwds = queryClient
     .getQueryCache()
@@ -735,6 +761,50 @@ export function gitCommitDiffQueryOptions(input: {
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+    ...GIT_EXPENSIVE_READ_RETRY_OPTIONS,
+  });
+}
+
+/**
+ * The expensive half of the branch merge hints: proofs for `rebase-merged` and
+ * `squash-merged` over a bounded set of refs. `listBranches` answers the ancestry question
+ * the graph paints with, so this read fills in badges and the dashed squash hint after the
+ * first paint, without touching the selection.
+ */
+export function gitBranchMergeStatesQueryOptions(input: {
+  cwd: string | null;
+  tips: ReadonlyArray<readonly [ref: string, tipSha: string]>;
+  /** Ask for the base commit each squash landed on; the dashed graph hint needs it. */
+  includeSquashTargets?: boolean;
+  enabled?: boolean;
+}) {
+  // Sorted by ref after dedupe, so the same set read in any order is one cache entry. The
+  // refinement walks at most as many refs as the graph does.
+  const byRef = new Map<string, string>();
+  for (const [ref, tipSha] of input.tips) if (!byRef.has(ref)) byRef.set(ref, tipSha);
+  const tips = [...byRef.entries()]
+    .toSorted(([left], [right]) => left.localeCompare(right))
+    .slice(0, MAX_GIT_COMMIT_HISTORY_REFS)
+    .map(([ref, tipSha]) => [ref, tipSha] as const);
+  const refs = tips.map(([ref]) => ref);
+  // A target-bearing proof is a different answer than the badge-only one, so the two must not
+  // share a cache entry: the pane asks for targets, and a badge query elsewhere must not be
+  // served an answer that costs the extra lookup.
+  const includeSquashTargets = input.includeSquashTargets === true;
+  return queryOptions({
+    queryKey: gitQueryKeys.branchMergeStates(input.cwd, tips, includeSquashTargets),
+    queryFn: async () => {
+      const api = ensureNativeApi();
+      if (!input.cwd) throw new Error("Branch merge states are unavailable.");
+      return api.git.refineBranchMergeStates({
+        cwd: input.cwd,
+        refs,
+        ...(includeSquashTargets ? { includeSquashTargets: true } : {}),
+      });
+    },
+    enabled: (input.enabled ?? true) && input.cwd !== null && refs.length > 0,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     ...GIT_EXPENSIVE_READ_RETRY_OPTIONS,
   });
 }

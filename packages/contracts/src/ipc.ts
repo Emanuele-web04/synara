@@ -254,6 +254,8 @@ import type {
   GitInitInput,
   GitListBranchesInput,
   GitListBranchesResult,
+  GitRefineBranchMergeStatesInput,
+  GitRefineBranchMergeStatesResult,
   GitListCommitHistoryInput,
   GitListCommitHistoryResult,
   GitListRecentCommitsInput,
@@ -1449,6 +1451,9 @@ export interface NativeApi {
     // Existing branch/worktree API
     githubRepository: (input: GitHubRepositoryInput) => Promise<GitHubRepositoryResult>;
     listBranches: (input: GitListBranchesInput) => Promise<GitListBranchesResult>;
+    refineBranchMergeStates: (
+      input: GitRefineBranchMergeStatesInput,
+    ) => Promise<GitRefineBranchMergeStatesResult>;
     listRecentCommits: (input: GitListRecentCommitsInput) => Promise<GitListRecentCommitsResult>;
     listCommitHistory: (input: GitListCommitHistoryInput) => Promise<GitListCommitHistoryResult>;
     readCommitDiff: (input: GitReadCommitDiffInput) => Promise<GitReadCommitDiffResult>;

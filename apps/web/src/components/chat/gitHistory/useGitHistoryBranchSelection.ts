@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import type { GitHistoryBranchEntry } from "./gitHistoryBranchEntries";
+import { isMergedState, type GitHistoryBranchEntry } from "./gitHistoryBranchEntries";
 import {
   GIT_HISTORY_BRANCH_BUDGET,
   GIT_HISTORY_DEFAULT_BRANCH_COUNT,
@@ -33,14 +33,6 @@ const EMPTY_SELECTION_BY_REPO: SelectionByRepo = {};
 
 function sameKeys(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((key, index) => key === right[index]);
-}
-
-function isMergedEntry(entry: GitHistoryBranchEntry): boolean {
-  return (
-    entry.mergeState === "merged" ||
-    entry.mergeState === "rebase-merged" ||
-    entry.mergeState === "squash-merged"
-  );
 }
 
 export interface GitHistoryBranchSelection {
@@ -116,7 +108,8 @@ export function useGitHistoryBranchSelection(input: {
 
   // Relevance order for the budget: the current row and its upstream first, then the
   // default branch, then unmerged, merged, and every remaining row. A full selection drops
-  // from the end.
+  // from the end. It reads `mergeState` only, so the order is settled at first paint and a
+  // refinement badge cannot move a row.
   const relevanceOrder = useMemo(() => {
     const ordered: string[] = [];
     const push = (key: string | null | undefined) => {
@@ -126,7 +119,7 @@ export function useGitHistoryBranchSelection(input: {
     push(upstreamKey);
     for (const key of defaultKeys) push(key);
     for (const entry of entries) if (entry.mergeState === "unmerged") push(entry.key);
-    for (const entry of entries) if (isMergedEntry(entry)) push(entry.key);
+    for (const entry of entries) if (isMergedState(entry.mergeState)) push(entry.key);
     for (const entry of entries) push(entry.key);
     return ordered;
   }, [currentKey, defaultKeys, entries, upstreamKey]);

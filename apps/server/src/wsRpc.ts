@@ -2736,6 +2736,8 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(pullRequestAutoFix.set(input), "Failed to update Auto-fix CI"),
         [WS_METHODS.gitListBranches]: (input) =>
           rpcEffect(git.listBranches(input), "Failed to list branches"),
+        [WS_METHODS.gitRefineBranchMergeStates]: (input) =>
+          rpcEffect(git.refineBranchMergeStates(input), "Failed to refine branch merge state"),
         [WS_METHODS.gitListRecentCommits]: (input) =>
           rpcEffect(git.listRecentCommits(input), "Failed to list recent commits"),
         [WS_METHODS.gitListCommitHistory]: (input) =>

@@ -33,6 +33,7 @@ import * as nodePath from "node:path";
 import {
   DEFAULT_GIT_RECENT_COMMIT_LIMIT,
   GIT_READ_FILE_AT_REV_MAX_BYTES,
+  MAX_GIT_COMMIT_HISTORY_REFS,
   type GitBlameLineResult,
   type GitBranch,
   type GitBranchMergeState,
@@ -398,6 +399,50 @@ function parseAheadCounts(stdout: string): Map<string, number> {
     }
   }
   return aheadByRef;
+}
+
+/**
+ * The merged tree of each record in a `merge-tree --write-tree --no-messages -z --stdin`
+ * run, in input order, or `null` for a record whose framing did not match.
+ *
+ * The manual only describes the shape, so it is pinned here: every input line produces
+ * `<status>\0<tree>\0`, a clean merge ends the record with the tree's own NUL, and a
+ * conflicted merge appends one `<mode> <oid> <stage>\t<path>\0` field per conflicted path
+ * before that terminating NUL. The records are therefore read as a token stream — a status
+ * token opens a record, the next token is its tree, then fields hold until an empty token —
+ * rather than by splitting on blank lines, which a path could fake.
+ */
+function parseMergeTreeBatch(stdout: string): ReadonlyArray<string | null> {
+  const tokens = stdout.split("\0");
+  const trees: Array<string | null> = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const status = tokens[index]?.trim() ?? "";
+    // A record starts with its status and ends with an empty token; a shorter stream than
+    // the batch asked for is reported by the missing records, not by a guessed tree.
+    if (status !== "0" && status !== "1") {
+      if (status.length === 0) continue;
+      return trees;
+    }
+    const tree = tokens[index + 1]?.trim() ?? "";
+    // Status 0 is a merge with conflicts, and git still writes a tree for it: for a binary
+    // file changed on both sides that tree equals the base tree, which would read as a
+    // squash merge. A conflict proves nothing about the branch's content, so the record
+    // reports no tree and the probe stays unsettled.
+    // A tree id is the only 40/64-hex token a record holds; anything else is a mangled
+    // record, and reporting `null` for it lets the caller fall back rather than compare
+    // against a tree git never wrote.
+    if (status === "0" || tree.length === 0 || !/^[0-9a-f]{40,64}$/.test(tree)) {
+      trees.push(null);
+    } else {
+      trees.push(tree);
+    }
+    index += 1;
+    // Conflicted-file fields follow the tree, one token each, until the record's own NUL.
+    while (index + 1 < tokens.length && (tokens[index + 1]?.length ?? 0) > 0) {
+      index += 1;
+    }
+  }
+  return trees;
 }
 
 function parseRecentCommitLines(stdout: string): ReadonlyArray<GitRecentCommit> {
@@ -1815,7 +1860,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const readBranchRecencyAndDates = (
       cwd: string,
     ): Effect.Effect<
-      { recency: Map<string, number>; dates: Map<string, string> },
+      { recency: Map<string, number>; dates: Map<string, string>; tips: Map<string, string> },
       GitCommandError
     > =>
       Effect.gen(function* () {
@@ -1824,7 +1869,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           cwd,
           [
             "for-each-ref",
-            "--format=%(refname:short)%09%(committerdate:unix)%09%(committerdate:iso-strict)",
+            "--format=%(refname:short)%09%(committerdate:unix)%09%(committerdate:iso-strict)%09%(objectname)",
             "refs/heads",
             "refs/remotes",
           ],
@@ -1836,15 +1881,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         const branchLastCommit = new Map<string, number>();
         const branchLastCommitAt = new Map<string, string>();
+        const branchTips = new Map<string, string>();
         if (branchRecency.code !== 0) {
-          return { recency: branchLastCommit, dates: branchLastCommitAt };
+          return { recency: branchLastCommit, dates: branchLastCommitAt, tips: branchTips };
         }
 
         for (const line of branchRecency.stdout.split("\n")) {
           if (line.length === 0) {
             continue;
           }
-          const [name, lastCommitRaw, lastCommitAtRaw] = line.split("\t");
+          const [name, lastCommitRaw, lastCommitAtRaw, tipRaw] = line.split("\t");
           if (!name) {
             continue;
           }
@@ -1855,9 +1901,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           if (lastCommitAt && lastCommitAt.length > 0) {
             branchLastCommitAt.set(name, lastCommitAt);
           }
+          const tip = tipRaw?.trim();
+          if (tip && tip.length > 0) branchTips.set(name, tip);
         }
 
-        return { recency: branchLastCommit, dates: branchLastCommitAt };
+        return { recency: branchLastCommit, dates: branchLastCommitAt, tips: branchTips };
       });
 
     /** Local branch name → the remote its configured upstream tracks, when any. */
@@ -3483,236 +3531,144 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
       );
 
-    // A merge hint runs `git cherry`, which diffs every commit the branch has outside the
-    // default plus the default's own history. Cost therefore grows with `base commits +
-    // ahead commits` per branch, not just with the number of branches. The limits below
-    // bound that work: `%(ahead-behind:...)` reports the counts for every ref in one cheap
-    // call, so current branches are labelled and long-diverged history stays unlabelled
-    // instead of stalling the branch list.
+    // ── branch merge hints ──
     //
-    // The history pane asks for these hints before it walks the graph, so the bound is the
-    // pane's worst-case load time, not just a background cost. A few dozen branches covers
-    // an ordinary checkout; past that the remaining refs stay `unknown` rather than making
-    // every reader wait. Local branches are labelled before remote-only refs so a fork with
-    // hundreds of `origin/*` refs still answers for the branches the reader works on.
-    const BRANCH_MERGE_CHERRY_LIMIT = 60;
+    // Two phases, because the pane needs its rows before it needs its badges.
+    // `listBranches` answers the ancestry question only: one `for-each-ref` per base answers
+    // `merged` (ahead 0) or `unmerged` for every branch at once. The smart selection reads
+    // that state, so the walk, the lane layout and the scroll position are settled before
+    // any proof runs. A refinement only upgrades `unmerged` to `rebase-merged` or
+    // `squash-merged`; it never selects, reorders, or downgrades a row.
+    //
+    // `refineBranchMergeStates` then proves the states that need real work for the refs the
+    // reader is looking at: a rebase left patch-equivalent commits behind, and a squash
+    // merge left no ancestry edge at all. `git cherry` answers the first, and one batched
+    // `merge-tree` process answers the second for the refs cherry could not settle.
     const BRANCH_MERGE_AHEAD_LIMIT = 200;
-    const BRANCH_MERGE_WORK_BUDGET = 120_000;
-    const BRANCH_MERGE_MIN_BRANCHES = 40;
-    // Git before 2.41 has no ahead-behind atom and keeps the previous fixed bound.
-    const BRANCH_MERGE_LEGACY_CHERRY_LIMIT = 40;
-    // One extra merge check per branch is cheap for a shallow repository and slow for one
-    // where every branch conflicts across a deep history. Past this budget the branch keeps
-    // the `unmerged` hint `git cherry` gave it, which is what it had before this check. The
-    // budget is the other half of the pane's worst-case load: keep it well under two seconds
-    // now that it shares the critical path with the branch list.
-    const BRANCH_MERGE_SQUASH_BUDGET_MS = 1_500;
-    // A squash merge leaves no ancestry edge, so the graph can only draw a dashed hint to the
-    // commit that first carried the branch's content. Finding it is a binary search over the
-    // base's first-parent history with one merge probe per halving. Bound the window and the
-    // time: a long-lived branch must not turn a badge read into a full history walk.
+    // Every probe below is a single git process; this is the per-process ceiling.
+    const BRANCH_MERGE_COMMAND_TIMEOUT_MS = 5_000;
+    // Eight `git cherry` processes at once keep the caller's own limit (git spawns no
+    // children here) while halving the wall time of the bounded batch.
+    const BRANCH_MERGE_CHERRY_CONCURRENCY = 8;
+    const BRANCH_MERGE_CHERRY_BUDGET_MS = 1_500;
+    // A squash merge leaves no ancestry edge, so the graph can only draw a dashed hint to
+    // the commit that first carried the branch's content. Finding it is a binary search over
+    // the base's first-parent history with one merge probe per halving. Bound the window and
+    // the time: a long-lived branch must not turn a badge read into a full history walk.
     const BRANCH_MERGE_TARGET_CANDIDATE_LIMIT = 512;
     const BRANCH_MERGE_TARGET_BUDGET_MS = 800;
-    // A later change to the same files makes merging the branch back non-empty, so the tree
-    // check above cannot prove the squash. Fall back to patch ids: a squash commit carries
-    // exactly the branch's cumulative diff, independent of what happened afterwards. One log
-    // scan per base tip is shared by every branch and cached.
-    const BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT = 512;
-    // A window that exceeds the byte cap is retried once at this depth before the hint is
-    // left unproven for that base.
-    const BRANCH_MERGE_PATCH_ID_RETRY_COMMIT_LIMIT = 128;
-    const BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES = 64 * 1024 * 1024;
-    const BRANCH_MERGE_PATCH_ID_MAX_DIFF_BYTES = 16 * 1024 * 1024;
-    const BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT = 24;
-    const BRANCH_MERGE_PATCH_ID_BUDGET_MS = 1_500;
-    /** Base tip sha -> patch id -> the commit that carries it, or null when the scan gave up. */
-    const branchMergePatchIdCache = new Map<string, ReadonlyMap<string, string> | null>();
+    // Proving a state is work over one (base tip, ref tip) pair, and the same pair answers
+    // the same way until one of them moves. The cache belongs to this GitCore instance, which
+    // is a singleton layer in production and one instance per test repository, so an entry
+    // can never leak between repositories. It is deliberately not on the request.
+    const BRANCH_MERGE_REFINEMENT_CACHE_CAPACITY = 256;
+    const branchMergeRefinementCache = new Map<
+      string,
+      { readonly state: GitBranchMergeState; readonly targetSha?: string }
+    >();
+    /** Last base tip seen per `(cwd, baseRef)`, so a fetch that moves it can clear the cache. */
+    const branchMergeBaseTipByCwd = new Map<string, string>();
 
-    const readBranchMergeStates = (
+    /**
+     * A proof is keyed by the pair it was computed over *and* by the opt-in reads it covers:
+     * a squash badge without its landing commit is a different answer than one with it, so
+     * asking for targets later must not be served the cheaper proof.
+     */
+    const branchMergeRefinementCacheKey = (
       cwd: string,
-      branches: ReadonlyArray<{ readonly ref: string; readonly remoteName?: string }>,
+      baseTip: string,
+      refTip: string,
+      options: { readonly targets: boolean },
+    ): string => `${cwd}\u0000${baseTip}\u0000${refTip}\u0000${options.targets ? "t" : ""}`;
+
+    /** Records a proof, keeping the cache bounded by dropping the oldest pair. */
+    const rememberBranchMergeRefinement = (
+      key: string,
+      value: { readonly state: GitBranchMergeState; readonly targetSha?: string },
+    ) => {
+      if (branchMergeRefinementCache.size >= BRANCH_MERGE_REFINEMENT_CACHE_CAPACITY) {
+        const oldest = branchMergeRefinementCache.keys().next().value;
+        if (oldest !== undefined) branchMergeRefinementCache.delete(oldest);
+      }
+      branchMergeRefinementCache.set(key, value);
+    };
+
+    // A proof is only true for the tips it was computed over: a moved ref misses its own
+    // entry, and a fetch that moves the base makes every proof against the old tip stale.
+    const forgetBranchMergeRefinementsForMovedBase = (
+      cwd: string,
+      baseRef: string,
+      baseTip: string,
+    ) => {
+      const trackedKey = `${cwd}\u0000${baseRef}`;
+      const previous = branchMergeBaseTipByCwd.get(trackedKey);
+      if (previous === baseTip) return;
+      branchMergeBaseTipByCwd.set(trackedKey, baseTip);
+      if (previous === undefined) return;
+      const prefix = `${cwd}\u0000`;
+      for (const key of [...branchMergeRefinementCache.keys()]) {
+        if (key.startsWith(prefix)) branchMergeRefinementCache.delete(key);
+      }
+    };
+
+    const runMergeGit = (
+      operation: string,
+      cwd: string,
+      args: ReadonlyArray<string>,
+      options: {
+        readonly timeoutMs?: number;
+        readonly env?: Readonly<Record<string, string>>;
+        readonly stdin?: string;
+      } = {},
+    ): Effect.Effect<ExecuteGitResult | null> =>
+      executeGit(operation, cwd, args, {
+        timeoutMs: options.timeoutMs ?? BRANCH_MERGE_COMMAND_TIMEOUT_MS,
+        allowNonZeroExit: true,
+        ...(options.env ? { env: options.env } : {}),
+        ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+      }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+    /** Which default branch each ref is compared with. */
+    interface BranchMergeBasePlan {
+      readonly existingRefs: ReadonlySet<string>;
+      /** Every existing ref's tip, read in the same call that lists the refs. */
+      readonly tipsByRef: ReadonlyMap<string, string>;
+      readonly resolveBaseRef: (branch: { readonly remoteName?: string }) => string | null;
+      readonly resolveAlternateBaseRef: (branch: { readonly remoteName?: string }) => string | null;
+    }
+
+    /**
+     * A local branch is compared with the local default (or the newer remote default); a
+     * remote branch with its own remote's default. Each falls back to the other when the
+     * preferred one is gone.
+     */
+    const resolveBranchMergeBasePlan = (
+      cwd: string,
       defaultBranch: string | null,
       remoteNames: ReadonlyArray<string>,
-    ): Effect.Effect<{
-      readonly states: ReadonlyMap<string, GitBranchMergeState>;
-      /** Squash-merged refs only: the commit on the base that first carried their content. */
-      readonly targets: ReadonlyMap<string, string>;
-    }> =>
+    ): Effect.Effect<BranchMergeBasePlan | null> =>
       Effect.gen(function* () {
-        const states = new Map<string, GitBranchMergeState>();
-        const targets = new Map<string, string>();
-        if (branches.length === 0) {
-          return { states, targets };
-        }
-
-        // A local branch can be checked against two defaults when they diverged, so one
-        // ref may be written twice. A proven state always wins, and a state `git cherry`
-        // could not settle stays `unmerged` rather than being replaced by `unknown` from
-        // the other base.
-        const mergeStateRank: Readonly<Record<GitBranchMergeState, number>> = {
-          merged: 3,
-          "rebase-merged": 3,
-          "squash-merged": 3,
-          unmerged: 2,
-          unknown: 1,
-        };
-        const setState = (ref: string, state: GitBranchMergeState) => {
-          const current = states.get(ref);
-          if (current !== undefined && mergeStateRank[state] < mergeStateRank[current]) return;
-          states.set(ref, state);
-        };
-
-        const runMergeGit = (
-          operation: string,
-          args: ReadonlyArray<string>,
-          timeoutMs: number,
-          env?: Readonly<Record<string, string>>,
-        ): Effect.Effect<ExecuteGitResult | null> =>
-          executeGit(operation, cwd, args, {
-            timeoutMs,
-            allowNonZeroExit: true,
-            ...(env ? { env } : {}),
-          }).pipe(Effect.catch(() => Effect.succeed(null)));
-
-        const readPatchIdsForBase = (
-          baseRef: string,
-        ): Effect.Effect<ReadonlyMap<string, string> | null> =>
-          Effect.gen(function* () {
-            const tipResult = yield* runMergeGit(
-              "GitCore.listBranches.patchIdBaseTip",
-              ["rev-parse", baseRef],
-              5_000,
-            );
-            const tip = tipResult?.code === 0 ? tipResult.stdout.trim() : "";
-            if (tip.length === 0) return null;
-            const cached = branchMergePatchIdCache.get(tip);
-            if (cached !== undefined) return cached;
-
-            /** One log scan: the patch ids of the first `commitLimit` first-parent commits. */
-            const scanBase = (
-              commitLimit: number,
-            ): Effect.Effect<
-              | { readonly kind: "ok"; readonly byPatchId: Map<string, string> }
-              | { readonly kind: "truncated" | "failed" }
-            > =>
-              Effect.gen(function* () {
-                const log = yield* executeGit(
-                  "GitCore.listBranches.patchIdLog",
-                  cwd,
-                  [
-                    "log",
-                    "-p",
-                    "--first-parent",
-                    "--no-color",
-                    "--format=commit %H",
-                    `--max-count=${commitLimit}`,
-                    baseRef,
-                  ],
-                  {
-                    timeoutMs: 10_000,
-                    allowNonZeroExit: true,
-                    maxOutputBytes: BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES,
-                    outputMode: "truncate",
-                  },
-                ).pipe(Effect.catch(() => Effect.succeed(null)));
-                if (log === null || log.code !== 0) return { kind: "failed" };
-                if (log.stdoutTruncated === true) return { kind: "truncated" };
-                const filtered = yield* executeGit(
-                  "GitCore.listBranches.patchIdFilter",
-                  cwd,
-                  ["patch-id", "--stable"],
-                  {
-                    timeoutMs: 5_000,
-                    allowNonZeroExit: true,
-                    maxOutputBytes: 8 * 1024 * 1024,
-                    stdin: log.stdout,
-                  },
-                ).pipe(Effect.catch(() => Effect.succeed(null)));
-                if (filtered === null || filtered.code !== 0) return { kind: "failed" };
-                const byPatchId = new Map<string, string>();
-                for (const line of filtered.stdout.split("\n")) {
-                  const [patchId, sha] = line.trim().split(/\s+/);
-                  if (!patchId || !sha || /^0+$/.test(sha) || byPatchId.has(patchId)) continue;
-                  byPatchId.set(patchId, sha);
-                }
-                return { kind: "ok", byPatchId };
-              });
-
-            // A window that does not fit the byte cap is retried once with a shorter one
-            // before giving up: the newest commits are what a squash merge lands on, and a
-            // smaller window still proves those.
-            const first = yield* scanBase(BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT);
-            const scanned =
-              first.kind === "truncated"
-                ? yield* scanBase(BRANCH_MERGE_PATCH_ID_RETRY_COMMIT_LIMIT)
-                : first;
-            if (scanned.kind !== "ok") {
-              // Truncation is deterministic for this tip, so cache the miss: re-scanning on
-              // every pane open costs seconds and never finds the commit anyway. A command
-              // failure can be transient and is left uncached.
-              if (scanned.kind === "truncated") branchMergePatchIdCache.set(tip, null);
-              return null;
-            }
-            const byPatchId = scanned.byPatchId;
-            if (branchMergePatchIdCache.size >= 4) {
-              const oldest = branchMergePatchIdCache.keys().next().value;
-              if (oldest !== undefined) branchMergePatchIdCache.delete(oldest);
-            }
-            branchMergePatchIdCache.set(tip, byPatchId);
-            return byPatchId;
-          });
-
-        const readBranchPatchId = (ref: string, baseRef: string): Effect.Effect<string | null> =>
-          Effect.gen(function* () {
-            const mergeBaseResult = yield* runMergeGit(
-              "GitCore.listBranches.patchIdMergeBase",
-              ["merge-base", baseRef, ref],
-              5_000,
-            );
-            const mergeBase = mergeBaseResult?.code === 0 ? mergeBaseResult.stdout.trim() : "";
-            if (mergeBase.length === 0) return null;
-            const diff = yield* executeGit(
-              "GitCore.listBranches.patchIdDiff",
-              cwd,
-              ["diff", "--no-color", "--no-ext-diff", mergeBase, ref],
-              {
-                timeoutMs: 10_000,
-                allowNonZeroExit: true,
-                maxOutputBytes: BRANCH_MERGE_PATCH_ID_MAX_DIFF_BYTES,
-                outputMode: "truncate",
-              },
-            ).pipe(Effect.catch(() => Effect.succeed(null)));
-            if (diff === null || diff.code !== 0 || diff.stdoutTruncated === true) return null;
-            const filtered = yield* executeGit(
-              "GitCore.listBranches.patchIdBranch",
-              cwd,
-              ["patch-id", "--stable"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-                maxOutputBytes: 1024,
-                stdin: diff.stdout,
-              },
-            ).pipe(Effect.catch(() => Effect.succeed(null)));
-            if (filtered === null || filtered.code !== 0) return null;
-            const patchId = filtered.stdout.split("\n")[0]?.trim().split(/\s+/)[0] ?? "";
-            return patchId.length > 0 && !/^0+$/.test(patchId) ? patchId : null;
-          });
-
-        const refsResult = yield* runMergeGit(
-          "GitCore.listBranches.mergeStateRefs",
-          ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
-          5_000,
-        );
+        // One listing answers both questions the refinement needs to start: which refs exist
+        // (a ref that vanished cannot be handed to a batch) and what each tip is (a proof is
+        // only valid for the pair it was computed over). Reading the tip here also means the
+        // refinement does not spawn one `rev-parse` per ref.
+        const refsResult = yield* runMergeGit("GitCore.listBranches.mergeStateRefs", cwd, [
+          "for-each-ref",
+          "--format=%(refname)%09%(objectname)",
+          "refs/heads",
+          "refs/remotes",
+        ]);
         if (refsResult === null || refsResult.code !== 0) {
-          return { states, targets };
+          return null;
         }
-        const existingRefs = new Set(
-          refsResult.stdout
-            .split("\n")
-            .map((line) => line.trim())
-            .filter((line) => line.length > 0),
-        );
+        const existingRefs = new Set<string>();
+        const tipsByRef = new Map<string, string>();
+        for (const line of refsResult.stdout.split("\n")) {
+          const [ref, tip] = line.trim().split("\t");
+          if (!ref || ref.length === 0) continue;
+          existingRefs.add(ref);
+          if (tip && tip.length > 0) tipsByRef.set(ref, tip);
+        }
 
         // A repository whose `origin/HEAD` is unset has no reported default, so the
         // conventional names still give the hint a base when one of them exists locally.
@@ -3721,13 +3677,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           "refs/heads/main",
           "refs/heads/master",
         ];
-        const remoteNameCandidates = [
-          ...new Set([
-            ...remoteNames,
-            ...branches.flatMap((branch) => (branch.remoteName ? [branch.remoteName] : [])),
-          ]),
-        ];
-        const remoteDefaultRefs = remoteNameCandidates.flatMap((remoteName) =>
+        const remoteDefaultRefs = remoteNames.flatMap((remoteName) =>
           [...new Set([...(defaultBranch === null ? [] : [defaultBranch]), "main", "master"])].map(
             (name) => `refs/remotes/${remoteName}/${name}`,
           ),
@@ -3748,11 +3698,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const preferRemoteDefault =
           localDefaultRef !== null &&
           primaryRemoteDefaultRef !== null &&
-          (yield* runMergeGit(
-            "GitCore.listBranches.mergeStateBaseAncestry",
-            ["merge-base", "--is-ancestor", localDefaultRef, primaryRemoteDefaultRef],
-            5_000,
-          ))?.code === 0;
+          (yield* runMergeGit("GitCore.listBranches.mergeStateBaseAncestry", cwd, [
+            "merge-base",
+            "--is-ancestor",
+            localDefaultRef,
+            primaryRemoteDefaultRef,
+          ]))?.code === 0;
         // The two defaults hold different work only when each has a commit the other lacks.
         // When the local tip is behind the remote, or the remote is an ancestor of the local
         // tip, one of them already contains everything and a second pass would repeat work
@@ -3761,15 +3712,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           localDefaultRef !== null &&
           primaryRemoteDefaultRef !== null &&
           !preferRemoteDefault &&
-          (yield* runMergeGit(
-            "GitCore.listBranches.mergeStateBaseDiverged",
-            ["merge-base", "--is-ancestor", primaryRemoteDefaultRef, localDefaultRef],
-            5_000,
-          ))?.code !== 0;
+          (yield* runMergeGit("GitCore.listBranches.mergeStateBaseDiverged", cwd, [
+            "merge-base",
+            "--is-ancestor",
+            primaryRemoteDefaultRef,
+            localDefaultRef,
+          ]))?.code !== 0;
         const resolveBaseRef = (branch: { readonly remoteName?: string }): string | null => {
-          // A remote branch is compared with its own remote's default, a local branch with
-          // the local default (or the newer remote default); each falls back to the other
-          // when the preferred one is gone.
           const candidates = branch.remoteName
             ? [
                 ...remoteDefaultRefs.filter((ref) =>
@@ -3798,18 +3747,59 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ? alternate
             : null;
         };
+        return { existingRefs, tipsByRef, resolveBaseRef, resolveAlternateBaseRef };
+      });
+
+    /**
+     * Phase one: the ancestry answer only. `%(ahead-behind:<base>)` reports `<ahead> <behind>`
+     * per ref, so one call per base answers `merged` (ahead 0) or `unmerged` for every branch
+     * at once. That is the same state the full read used to report before proving a rebase or
+     * a squash, so the pane's selection is final at first paint. Nothing here diffs a
+     * branch's commits.
+     */
+    const readBranchAncestryStates = (
+      cwd: string,
+      branches: ReadonlyArray<{ readonly ref: string; readonly remoteName?: string }>,
+      defaultBranch: string | null,
+      remoteNames: ReadonlyArray<string>,
+    ): Effect.Effect<ReadonlyMap<string, GitBranchMergeState>> =>
+      Effect.gen(function* () {
+        const states = new Map<string, GitBranchMergeState>();
+        if (branches.length === 0) {
+          return states;
+        }
+
+        // A local branch can be checked against two defaults when they diverged, so one ref
+        // may be written twice. The settled state always wins, so whichever base answers
+        // first cannot hide the other's answer.
+        const mergeStateRank: Readonly<Record<GitBranchMergeState, number>> = {
+          merged: 3,
+          "rebase-merged": 3,
+          "squash-merged": 3,
+          unmerged: 2,
+          unknown: 1,
+        };
+        const setState = (ref: string, state: GitBranchMergeState) => {
+          const current = states.get(ref);
+          if (current !== undefined && mergeStateRank[state] < mergeStateRank[current]) return;
+          states.set(ref, state);
+        };
+        const plan = yield* resolveBranchMergeBasePlan(cwd, defaultBranch, remoteNames);
+        if (plan === null) {
+          return states;
+        }
 
         const byBaseRef = new Map<
           string,
           Array<{ readonly ref: string; readonly remoteName?: string }>
         >();
         for (const branch of branches) {
-          const baseRef = resolveBaseRef(branch);
+          const baseRef = plan.resolveBaseRef(branch);
           if (baseRef === null) {
             setState(branch.ref, "unknown");
             continue;
           }
-          for (const candidate of [baseRef, resolveAlternateBaseRef(branch)]) {
+          for (const candidate of [baseRef, plan.resolveAlternateBaseRef(branch)]) {
             if (candidate === null) continue;
             const group = byBaseRef.get(candidate) ?? [];
             if (group.some((entry) => entry.ref === branch.ref)) continue;
@@ -3818,63 +3808,46 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
         }
 
-        const pendingByAhead: Array<{
-          readonly ref: string;
-          readonly baseRef: string;
-          readonly ahead: number;
-          readonly isRemote: boolean;
-        }> = [];
-        const legacyPending: Array<{ readonly ref: string; readonly baseRef: string }> = [];
         for (const [baseRef, group] of byBaseRef) {
-          // One call reports the ancestry (ahead 0) and the commit count a rebase check
-          // would have to diff for every other branch.
-          const aheadResult = yield* runMergeGit(
-            "GitCore.listBranches.mergeStateAhead",
-            [
-              "for-each-ref",
-              `--format=%(refname)%09%(ahead-behind:${baseRef})`,
-              "refs/heads",
-              "refs/remotes",
-            ],
-            5_000,
-          );
+          // One call reports the ancestry of every ref against this base.
+          const aheadResult = yield* runMergeGit("GitCore.listBranches.mergeStateAhead", cwd, [
+            "for-each-ref",
+            `--format=%(refname)%09%(ahead-behind:${baseRef})`,
+            "refs/heads",
+            "refs/remotes",
+          ]);
           if (aheadResult !== null && aheadResult.code === 0) {
             const aheadByRef = parseAheadCounts(aheadResult.stdout);
             for (const branch of group) {
               const ahead = aheadByRef.get(branch.ref);
               if (ahead === undefined) {
                 setState(branch.ref, "unknown");
-              } else if (ahead === 0) {
+                continue;
+              }
+              if (ahead === 0) {
                 setState(branch.ref, "merged");
               } else if (ahead > BRANCH_MERGE_AHEAD_LIMIT) {
-                // Proving a branch with a long unique history is patch-equivalent costs
-                // seconds per branch; no badge is more honest than a wrong one.
+                // Proving a branch with a long unique history costs seconds per branch; no
+                // badge is more honest than a wrong one. `unknown` keeps the row out of the
+                // "already merged" group rather than claiming it is still open.
                 setState(branch.ref, "unknown");
               } else {
-                pendingByAhead.push({
-                  ref: branch.ref,
-                  baseRef,
-                  ahead,
-                  isRemote: branch.remoteName !== undefined,
-                });
+                setState(branch.ref, "unmerged");
               }
             }
             continue;
           }
 
-          // Older Git, or a ref the atom cannot resolve: fall back to the previous
-          // two-step read with its fixed bound.
-          const mergedResult = yield* runMergeGit(
-            "GitCore.listBranches.mergeStateAncestry",
-            [
-              "for-each-ref",
-              `--merged=${baseRef}`,
-              "--format=%(refname)",
-              "refs/heads",
-              "refs/remotes",
-            ],
-            5_000,
-          );
+          // Older Git, or a ref the atom cannot resolve: fall back to the previous ancestry
+          // read. A ref that is not an ancestor stays `unmerged` for the refinement to
+          // disprove; without the atom there is no count and therefore no `unknown`.
+          const mergedResult = yield* runMergeGit("GitCore.listBranches.mergeStateAncestry", cwd, [
+            "for-each-ref",
+            `--merged=${baseRef}`,
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+          ]);
           if (mergedResult === null || mergedResult.code !== 0) {
             for (const branch of group) setState(branch.ref, "unknown");
             continue;
@@ -3886,329 +3859,579 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               .filter((line) => line.length > 0),
           );
           for (const branch of group) {
-            if (mergedRefs.has(branch.ref)) setState(branch.ref, "merged");
-            else legacyPending.push({ ref: branch.ref, baseRef });
+            setState(branch.ref, mergedRefs.has(branch.ref) ? "merged" : "unmerged");
           }
         }
 
-        // `git cherry` is exact for a rebase or cherry-pick: a `-` line is a commit whose
-        // patch already exists on the base. A squash merge leaves the branch's own commits
-        // off the base, so `git cherry` reports them as missing; the merge check below picks
-        // those branches up.
-        //
-        // Branches are checked cheapest first. The budget never drops below the previous
-        // fixed bound, so a deep repository is no worse than before while a shallow one
-        // labels far more branches.
-        const baseCommitsByRef = new Map<string, number>();
-        const readBaseCommits = (baseRef: string): Effect.Effect<number> =>
+        return states;
+      });
+
+    /**
+     * `merge-tree --write-tree --no-messages -z --stdin` prints one record per input line:
+     * `<status>\0<tree>\0` plus, for a conflicted merge, its (mode, oid, stage, path) fields,
+     * and the record's own terminating NUL. Status 1 is a clean merge and 0 is one with
+     * conflicts; a tree is written either way. The framing is only described in the manual,
+     * so it is pinned by the batch test and any surprise falls back to one probe per ref
+     * rather than being read as a state.
+     */
+    interface BranchMergeProbe {
+      readonly ref: string;
+      readonly baseRef: string;
+    }
+
+    /**
+     * One `merge-tree --stdin` process for a whole batch, returning the merged tree per
+     * probe in input order, or `null` when the batch gave no answer that can be matched to
+     * the probes.
+     *
+     * Git reads the whole input before merging: a line naming a ref that disappeared after
+     * the tip read fails the process and the records already written cover only a prefix.
+     * Positionally zipping that prefix would hand every later probe its neighbour's tree, so
+     * any non-zero exit and any record count other than the probe count reject the batch and
+     * the caller probes each ref on its own. Status bytes are part of the record (1 is a
+     * clean merge, 0 a conflicted one), never an exit code.
+     */
+    const readMergedTrees = (
+      cwd: string,
+      probes: ReadonlyArray<BranchMergeProbe>,
+      objectsEnv: Readonly<Record<string, string>>,
+    ): Effect.Effect<ReadonlyArray<string | null> | null> =>
+      Effect.gen(function* () {
+        if (probes.length === 0) return [];
+        // A name holding whitespace, a newline, or a NUL would split or merge input lines
+        // and shift every record after it, so such a batch is refused and each ref is
+        // probed on its own. Branches read from `for-each-ref` never carry one.
+        if (probes.some((probe) => /[\s\0]/.test(probe.baseRef) || /[\s\0]/.test(probe.ref))) {
+          return null;
+        }
+        const lines = probes.map((probe) => `${probe.baseRef} ${probe.ref}`);
+        const result = yield* runMergeGit(
+          "GitCore.refineBranchMergeStates.mergeTreeBatch",
+          cwd,
+          ["merge-tree", "--write-tree", "--no-messages", "-z", "--stdin"],
+          { env: objectsEnv, stdin: `${lines.join("\n")}\n` },
+        );
+        if (result === null || result.code !== 0) return null;
+        const trees = parseMergeTreeBatch(result.stdout);
+        return trees.length === probes.length ? trees : null;
+      });
+
+    /** The pre-batch form: a Git older than 2.38, or a batch one ref spoiled. */
+    const readMergedTreePerRef = (
+      cwd: string,
+      probe: BranchMergeProbe,
+      objectsEnv: Readonly<Record<string, string>>,
+    ): Effect.Effect<string | null> =>
+      Effect.gen(function* () {
+        const result = yield* runMergeGit(
+          "GitCore.refineBranchMergeStates.mergeTree",
+          cwd,
+          ["merge-tree", "--write-tree", "--no-messages", probe.baseRef, probe.ref],
+          { env: objectsEnv },
+        );
+        // 1 is a conflict: the branch and the default disagree, so nothing is proven.
+        if (result === null || result.code !== 0) return null;
+        const tree = result.stdout.split("\n")[0]?.trim() ?? "";
+        return tree.length > 0 ? tree : null;
+      });
+
+    const readBaseTree = (
+      cwd: string,
+      baseRef: string,
+      cache: Map<string, string | null>,
+    ): Effect.Effect<string | null> =>
+      Effect.suspend(() => {
+        const cached = cache.get(baseRef);
+        if (cached !== undefined) return Effect.succeed(cached);
+        return runMergeGit("GitCore.refineBranchMergeStates.baseTree", cwd, [
+          "rev-parse",
+          `${baseRef}^{tree}`,
+        ]).pipe(
+          Effect.map((result) => {
+            const tree = result?.code === 0 ? result.stdout.trim() : "";
+            const value = tree.length > 0 ? tree : null;
+            cache.set(baseRef, value);
+            return value;
+          }),
+        );
+      });
+
+    /**
+     * Resolves every ref to its commit id. The plan's listing already carries the tip of every
+     * existing ref, so the common case spawns nothing; a name it could not answer — a short
+     * branch name, a tag, or a raw revision the caller passed — is peeled with one bounded
+     * `rev-parse` per ref, and a name that does not resolve is simply absent from the map.
+     */
+    const resolveBranchMergeTips = (
+      cwd: string,
+      refs: ReadonlyArray<string>,
+      knownTips: ReadonlyMap<string, string>,
+    ): Effect.Effect<ReadonlyMap<string, string>> =>
+      Effect.gen(function* () {
+        const tips = new Map<string, string>();
+        for (const ref of new Set(refs)) {
+          // A leading `-` never reaches git: the contract rejects it, and the service is
+          // called directly as well.
+          if (ref.startsWith("-")) continue;
+          const known = knownTips.get(ref);
+          if (known !== undefined) {
+            tips.set(ref, known);
+            continue;
+          }
+          const result = yield* runMergeGit("GitCore.refineBranchMergeStates.tip", cwd, [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            `${ref}^{commit}`,
+          ]);
+          const sha = result?.code === 0 ? result.stdout.trim() : "";
+          if (sha.length > 0) tips.set(ref, sha);
+        }
+        return tips;
+      });
+
+    /**
+     * Maps a caller-supplied revision onto the full ref it names, so the refinement compares
+     * the same ref `listBranches` reported a state for.
+     */
+    const resolveBranchMergeRef = (
+      requested: string,
+      plan: BranchMergeBasePlan,
+      remoteNames: ReadonlyArray<string>,
+    ): { readonly ref: string; readonly baseRefs: ReadonlyArray<string> } => {
+      const candidates = [`refs/heads/${requested}`, `refs/remotes/${requested}`, requested];
+      const ref = candidates.find((candidate) => plan.existingRefs.has(candidate)) ?? requested;
+      const remotePrefix = "refs/remotes/";
+      const parsedRemote = ref.startsWith(remotePrefix)
+        ? parseRemoteRefWithRemoteNames(ref.slice(remotePrefix.length), remoteNames)
+        : null;
+      const branch = parsedRemote === null ? {} : { remoteName: parsedRemote.remoteName };
+      // A local branch checked against two diverged defaults is proven against either of
+      // them, exactly as the ancestry read reports it: whichever base proves it wins.
+      return {
+        ref,
+        baseRefs: [plan.resolveBaseRef(branch), plan.resolveAlternateBaseRef(branch)].filter(
+          (baseRef): baseRef is string => baseRef !== null,
+        ),
+      };
+    };
+
+    /**
+     * Runs `use` with the scratch object database. `--write-tree` writes a real tree, so the
+     * object directory points at a temporary directory with the repository's objects as an
+     * alternate: a badge read must not add objects to the user's repository, and a read-only
+     * checkout still answers. When the scratch directory cannot be made (a removed checkout,
+     * an unreadable object path) `use` runs without it, because the probe answers are still
+     * worth having.
+     */
+    const withBranchMergeObjectDirectory = <A>(
+      cwd: string,
+      use: (objectsEnv: Readonly<Record<string, string>>) => Effect.Effect<A>,
+    ): Effect.Effect<A> =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const objectsEnv = yield* Effect.gen(function* () {
+            const objectsResult = yield* runMergeGit(
+              "GitCore.listBranches.mergeStateObjects",
+              cwd,
+              ["rev-parse", "--git-path", "objects"],
+            );
+            if (objectsResult === null || objectsResult.code !== 0) return null;
+            const objectsPath = path.resolve(cwd, objectsResult.stdout.trim());
+            const scratchDir = yield* fileSystem
+              .makeTempDirectoryScoped({ prefix: "synara-git-merge-" })
+              .pipe(Effect.catch(() => Effect.succeed(null)));
+            if (scratchDir === null) return null;
+            return {
+              GIT_OBJECT_DIRECTORY: scratchDir,
+              GIT_ALTERNATE_OBJECT_DIRECTORIES: objectsPath,
+            } satisfies Readonly<Record<string, string>>;
+          });
+          return yield* use(objectsEnv ?? {});
+        }),
+      );
+
+    /**
+     * The base commit that first carried each branch's content, so the graph can draw a
+     * dashed hint to where a squash merge landed. The predicate is monotone over the base's
+     * first-parent chain, so it is a binary search; a later revert makes the newest probe
+     * fail and the hint is simply omitted. One shared deadline bounds the whole lookup, so a
+     * pane with several squash-merged rows pays one budget rather than one per row.
+     */
+    const resolveBranchMergeTargets = (
+      cwd: string,
+      probes: ReadonlyArray<BranchMergeProbe>,
+      objectsEnv: Readonly<Record<string, string>>,
+    ): Effect.Effect<ReadonlyMap<string, string>> =>
+      Effect.gen(function* () {
+        const targets = new Map<string, string>();
+        if (probes.length === 0) return targets;
+        const deadline = Date.now() + BRANCH_MERGE_TARGET_BUDGET_MS;
+        const candidateTrees = new Map<string, string | null>();
+
+        const readCandidateTree = (sha: string): Effect.Effect<string | null> =>
           Effect.suspend(() => {
-            const cached = baseCommitsByRef.get(baseRef);
-            if (cached !== undefined) {
-              return Effect.succeed(cached);
-            }
-            return runMergeGit(
-              "GitCore.listBranches.mergeStateBaseSize",
-              ["rev-list", "--count", baseRef],
-              5_000,
-            ).pipe(
+            const cached = candidateTrees.get(sha);
+            if (cached !== undefined) return Effect.succeed(cached);
+            return runMergeGit("GitCore.refineBranchMergeStates.targetTree", cwd, [
+              "rev-parse",
+              `${sha}^{tree}`,
+            ]).pipe(
               Effect.map((result) => {
-                const parsed =
-                  result === null ? Number.NaN : Number.parseInt(result.stdout.trim(), 10);
-                const count = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
-                baseCommitsByRef.set(baseRef, count);
-                return count;
+                const tree = result?.code === 0 ? result.stdout.trim() : "";
+                const value = tree.length > 0 ? tree : null;
+                candidateTrees.set(sha, value);
+                return value;
               }),
             );
           });
 
-        const checked: Array<{ readonly ref: string; readonly baseRef: string }> =
-          legacyPending.slice(0, BRANCH_MERGE_LEGACY_CHERRY_LIMIT);
-        for (const skipped of legacyPending.slice(BRANCH_MERGE_LEGACY_CHERRY_LIMIT)) {
-          setState(skipped.ref, "unknown");
-        }
-        // Local branches first: they are what the reader works on, and a fork mirrors every
-        // upstream branch under its remote, so pure-ahead order would spend the whole bound
-        // on remote refs.
-        pendingByAhead.sort(
-          (left, right) =>
-            Number(left.isRemote) - Number(right.isRemote) || left.ahead - right.ahead,
-        );
-        let spent = 0;
-        for (const branch of pendingByAhead) {
-          if (checked.length >= BRANCH_MERGE_CHERRY_LIMIT) {
-            setState(branch.ref, "unknown");
-            continue;
-          }
-          const baseCommits = yield* readBaseCommits(branch.baseRef);
-          const budget = Math.max(
-            BRANCH_MERGE_WORK_BUDGET,
-            BRANCH_MERGE_MIN_BRANCHES * baseCommits,
-          );
-          const cost = baseCommits + branch.ahead;
-          if (checked.length > 0 && spent + cost > budget) {
-            setState(branch.ref, "unknown");
-            continue;
-          }
-          spent += cost;
-          checked.push({ ref: branch.ref, baseRef: branch.baseRef });
-        }
-        const cherryStates = yield* Effect.forEach(
-          checked,
-          (branch) =>
-            runMergeGit(
-              "GitCore.listBranches.mergeStateCherry",
-              ["cherry", branch.baseRef, branch.ref],
-              5_000,
-            ).pipe(
-              Effect.map((result): readonly [string, GitBranchMergeState] => {
-                if (result === null || result.code !== 0) {
-                  return [branch.ref, "unknown"];
-                }
-                const lines = result.stdout
-                  .split("\n")
-                  .map((line) => line.trim())
-                  .filter((line) => line.length > 0);
-                if (lines.some((line) => line.startsWith("+"))) {
-                  return [branch.ref, "unmerged"];
-                }
-                return [branch.ref, lines.length > 0 ? "rebase-merged" : "merged"];
-              }),
-            ),
-          // Eight `git cherry` processes at once keep the caller's own limit (git spawns no
-          // children here) while halving the wall time of the bounded batch.
-          { concurrency: 8 },
-        );
-        for (const [ref, state] of cherryStates) {
-          setState(ref, state);
-        }
-
-        // A squash merge leaves the branch's commits off the default branch, so `git cherry`
-        // reports every one of them as missing. Merging the branch into the default and
-        // getting the default's own tree back proves the branch adds no content of its own:
-        // its changes already sit there under a commit that carries no patch-equivalence.
-        //
-        // `--write-tree` writes the merged tree, so the object database is pointed at a
-        // scratch directory with the repository's objects as an alternate. A badge read must
-        // not add objects to the user's repository, and a read-only checkout still answers.
-        // Git before 2.38 has no `--write-tree` form; the branch keeps its `unmerged` hint.
-        // A branch checked against two defaults contributes two entries, so the proof runs
-        // for the pair that is still unproven rather than for the ref alone.
-        const unmergedPairs = checked.filter(
-          (_branch, index) => cherryStates[index]?.[1] === "unmerged",
-        );
-        const squashStates = yield* Effect.scoped(
+        /** `true` when merging the branch onto the candidate adds nothing to it. */
+        const containsBranch = (sha: string, ref: string): Effect.Effect<boolean | null> =>
           Effect.gen(function* () {
-            const result = new Map<string, GitBranchMergeState>();
-            // Nothing to prove when every branch is already merged or rebased.
-            if (unmergedPairs.length === 0) return result;
-            const objectsResult = yield* runMergeGit(
-              "GitCore.listBranches.mergeStateObjects",
-              ["rev-parse", "--git-path", "objects"],
-              5_000,
+            if (Date.now() > deadline) return null;
+            const tree = yield* readCandidateTree(sha);
+            if (tree === null) return null;
+            const mergedTree = yield* readMergedTreePerRef(cwd, { baseRef: sha, ref }, objectsEnv);
+            return mergedTree === null ? null : mergedTree === tree;
+          });
+
+        const findTarget = (probe: BranchMergeProbe): Effect.Effect<string | null> =>
+          Effect.gen(function* () {
+            const candidatesResult = yield* runMergeGit(
+              "GitCore.refineBranchMergeStates.targetCandidates",
+              cwd,
+              [
+                "rev-list",
+                "--first-parent",
+                `--max-count=${BRANCH_MERGE_TARGET_CANDIDATE_LIMIT}`,
+                probe.baseRef,
+                "--not",
+                probe.ref,
+              ],
             );
-            if (objectsResult === null || objectsResult.code !== 0) return result;
-            const objectsPath = path.resolve(cwd, objectsResult.stdout.trim());
-            const scratchDir = yield* fileSystem.makeTempDirectoryScoped({
-              prefix: "synara-git-merge-",
-            });
-            const objectsEnv = {
-              GIT_OBJECT_DIRECTORY: scratchDir,
-              GIT_ALTERNATE_OBJECT_DIRECTORIES: objectsPath,
-            };
+            if (candidatesResult === null || candidatesResult.code !== 0) return null;
+            const candidates = candidatesResult.stdout
+              .split("\n")
+              .map((line) => line.trim())
+              .filter((line) => line.length > 0);
+            const newest = candidates[0];
+            if (newest === undefined) return null;
+            if ((yield* containsBranch(newest, probe.ref)) !== true) return null;
+            // Newest first: find the oldest candidate that still carries the content.
+            let low = 0;
+            let high = candidates.length - 1;
+            let answer = 0;
+            while (low <= high) {
+              const mid = Math.floor((low + high) / 2);
+              const found = yield* containsBranch(candidates[mid]!, probe.ref);
+              if (found === null) return null;
+              if (found) {
+                answer = mid;
+                low = mid + 1;
+              } else {
+                high = mid - 1;
+              }
+            }
+            // A truncated window whose oldest candidate already contains the content cannot
+            // prove where the transition is; an arbitrary old row would misdraw the graph.
+            if (
+              answer === candidates.length - 1 &&
+              candidates.length === BRANCH_MERGE_TARGET_CANDIDATE_LIMIT
+            ) {
+              return null;
+            }
+            return candidates[answer] ?? null;
+          });
 
-            const baseTrees = new Map<string, string>();
-            const deadline = Date.now() + BRANCH_MERGE_SQUASH_BUDGET_MS;
-            const readBaseTree = (baseRef: string): Effect.Effect<string | null> =>
-              Effect.suspend(() => {
-                const cached = baseTrees.get(baseRef);
-                if (cached !== undefined) return Effect.succeed(cached);
-                return runMergeGit(
-                  "GitCore.listBranches.mergeStateBaseTree",
-                  ["rev-parse", `${baseRef}^{tree}`],
-                  5_000,
-                ).pipe(
-                  Effect.map((treeResult) => {
-                    const tree = treeResult?.code === 0 ? treeResult.stdout.trim() : "";
-                    if (tree.length === 0) return null;
-                    baseTrees.set(baseRef, tree);
-                    return tree;
-                  }),
-                );
+        for (const probe of probes) {
+          if (Date.now() > deadline) break;
+          const target = yield* findTarget(probe);
+          if (target !== null) targets.set(probe.ref, target);
+        }
+        return targets;
+      }).pipe(Effect.catch(() => Effect.succeed(new Map<string, string>())));
+
+    /**
+     * Phase two: prove the expensive states for a bounded set of refs.
+     *
+     * Order is cheapest first, and each step only sees the refs the previous one could not
+     * settle:
+     *  1. `git cherry` (8 at a time) tells a rebase from a squash: a `+` line is a commit
+     *     whose patch is missing from the base, so no `+` lines are a rebase or cherry-pick
+     *     and no lines at all means the base already contains the branch;
+     *  2. one `merge-tree --stdin` batch writes the merge tree of every remaining ref, and a
+     *     tree equal to the base's own means the branch merges back adding nothing: a
+     *     squash merge;
+     *  3. opt-in: the base commit each squash landed on, for the dashed graph hint.
+     *
+     * A ref no step proves, or one the budgets cut short, keeps `unmerged`, which is what the
+     * pane showed before the refinement landed. A later change to the same files makes the
+     * tree check non-empty, so such a squash also stays `unmerged` rather than being guessed.
+     */
+    const refineBranchMergeStates: GitCoreShape["refineBranchMergeStates"] = (input) =>
+      Effect.gen(function* () {
+        const requested = [
+          ...new Set(input.refs.map((ref) => ref.trim()).filter((ref) => ref.length > 0)),
+        ];
+        // The service is called directly as well as through the contract, so both limits are
+        // enforced here too.
+        if (requested.length === 0) {
+          return yield* createGitCommandError(
+            "GitCore.refineBranchMergeStates",
+            input.cwd,
+            ["merge-tree"],
+            "Select at least one ref to refine.",
+          );
+        }
+        if (requested.length > MAX_GIT_COMMIT_HISTORY_REFS) {
+          return yield* createGitCommandError(
+            "GitCore.refineBranchMergeStates",
+            input.cwd,
+            ["merge-tree"],
+            `At most ${MAX_GIT_COMMIT_HISTORY_REFS} refs can be refined at once.`,
+          );
+        }
+
+        const [defaultBranch, remoteNames] = yield* Effect.all(
+          [
+            resolvePrimaryRemoteName(input.cwd).pipe(
+              Effect.flatMap((remoteName) => resolveDefaultBranchName(input.cwd, remoteName)),
+              Effect.catch(() => Effect.succeed(null)),
+            ),
+            runGitStdout(
+              "GitCore.refineBranchMergeStates.remoteNames",
+              input.cwd,
+              ["remote"],
+              true,
+            ).pipe(
+              Effect.map((stdout) => parseRemoteNames(stdout)),
+              Effect.catch(() => Effect.succeed([] as ReadonlyArray<string>)),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        const plan = yield* resolveBranchMergeBasePlan(input.cwd, defaultBranch, remoteNames);
+        if (plan === null) return { entries: [] };
+
+        const resolved = requested.map((ref) => ({
+          requested: ref,
+          ...resolveBranchMergeRef(ref, plan, remoteNames),
+        }));
+
+        // Tip maps are read before any cache lookup, because a proof is only valid for the
+        // tips it was computed over: a moved ref misses its own entry, and a fetch that moved
+        // the base clears every proof taken against the old tip.
+        const refTips = yield* resolveBranchMergeTips(
+          input.cwd,
+          resolved.map((entry) => entry.ref),
+          plan.tipsByRef,
+        );
+        const baseRefs = [...new Set(resolved.flatMap((entry) => entry.baseRefs))];
+        const baseTips = yield* resolveBranchMergeTips(input.cwd, baseRefs, plan.tipsByRef);
+        for (const baseRef of baseRefs) {
+          const baseTip = baseTips.get(baseRef);
+          if (baseTip !== undefined) {
+            forgetBranchMergeRefinementsForMovedBase(input.cwd, baseRef, baseTip);
+          }
+        }
+
+        /** One ref proven against one base; a ref with two bases has two of these. */
+        interface RefinementProbe extends BranchMergeProbe {
+          readonly requested: string;
+          readonly refTip: string;
+          readonly baseTip: string;
+        }
+        type Proof = { readonly state: GitBranchMergeState; readonly targetSha?: string };
+        const refinementOptions = { targets: input.includeSquashTargets === true };
+        const entries = new Map<string, Proof>();
+        const mergeStateRank: Readonly<Record<GitBranchMergeState, number>> = {
+          merged: 3,
+          "rebase-merged": 3,
+          "squash-merged": 3,
+          unmerged: 2,
+          unknown: 1,
+        };
+        // A local branch checked against two diverged defaults is proven against either of
+        // them, so one ref may collect two proofs; the proven one wins and a state neither
+        // base could settle stays `unmerged` rather than being replaced by `unknown`.
+        const recordProof = (ref: string, proof: Proof) => {
+          const current = entries.get(ref);
+          if (
+            current !== undefined &&
+            mergeStateRank[proof.state] <= mergeStateRank[current.state]
+          ) {
+            return;
+          }
+          entries.set(ref, proof);
+        };
+
+        const pending: RefinementProbe[] = [];
+        for (const entry of resolved) {
+          const refTip = refTips.get(entry.ref);
+          if (refTip === undefined || entry.baseRefs.length === 0) {
+            recordProof(entry.requested, { state: "unknown" });
+            continue;
+          }
+          for (const baseRef of entry.baseRefs) {
+            const baseTip = baseTips.get(baseRef);
+            if (baseTip === undefined) {
+              recordProof(entry.requested, { state: "unknown" });
+              continue;
+            }
+            const cached = branchMergeRefinementCache.get(
+              branchMergeRefinementCacheKey(input.cwd, baseTip, refTip, refinementOptions),
+            );
+            if (cached !== undefined) {
+              recordProof(entry.requested, cached);
+              continue;
+            }
+            pending.push({ requested: entry.requested, ref: entry.ref, baseRef, refTip, baseTip });
+          }
+        }
+
+        if (pending.length > 0) {
+          const proofs = yield* withBranchMergeObjectDirectory(input.cwd, (objectsEnv) =>
+            Effect.gen(function* () {
+              const proofs = new Map<RefinementProbe, Proof>();
+
+              // Step 1: `git cherry` settles a rebase or a plain merge on its own, so it runs
+              // first and only the refs it cannot settle reach the tree check below.
+              const cherryDeadline = Date.now() + BRANCH_MERGE_CHERRY_BUDGET_MS;
+              const cherryStates = yield* Effect.forEach(
+                pending,
+                (probe) =>
+                  Date.now() > cherryDeadline
+                    ? Effect.succeed("skipped" as const)
+                    : runMergeGit("GitCore.listBranches.mergeStateCherry", input.cwd, [
+                        "cherry",
+                        probe.baseRef,
+                        probe.ref,
+                      ]).pipe(
+                        Effect.map((result) => {
+                          if (result === null || result.code !== 0) {
+                            return "skipped" as const;
+                          }
+                          const lines = result.stdout
+                            .split("\n")
+                            .map((line) => line.trim())
+                            .filter((line) => line.length > 0);
+                          if (lines.some((line) => line.startsWith("+"))) {
+                            return "missing-patches" as const;
+                          }
+                          return lines.length > 0
+                            ? ("signature-equal" as const)
+                            : ("empty" as const);
+                        }),
+                      ),
+                { concurrency: BRANCH_MERGE_CHERRY_CONCURRENCY },
+              );
+
+              const candidates: RefinementProbe[] = [];
+              // A ref whose cherry check ran out of budget may still be a rebase merge, so a
+              // tree mismatch does not settle it; only a tree match proves anything there.
+              const cherrySkipped = new Set<RefinementProbe>();
+              pending.forEach((probe, index) => {
+                const cherry = cherryStates[index] ?? "skipped";
+                if (cherry === "signature-equal") {
+                  proofs.set(probe, { state: "rebase-merged" });
+                  return;
+                }
+                if (cherry === "empty") {
+                  proofs.set(probe, { state: "merged" });
+                  return;
+                }
+                if (cherry === "skipped") cherrySkipped.add(probe);
+                candidates.push(probe);
               });
 
-            let unsupported = false;
-
-            const candidateTrees = new Map<string, string | null>();
-            const targetDeadline = Date.now() + BRANCH_MERGE_TARGET_BUDGET_MS;
-            const readCandidateTree = (sha: string): Effect.Effect<string | null> =>
-              Effect.suspend(() => {
-                const cached = candidateTrees.get(sha);
-                if (cached !== undefined) return Effect.succeed(cached);
-                return runMergeGit(
-                  "GitCore.listBranches.mergeStateTargetTree",
-                  ["rev-parse", `${sha}^{tree}`],
-                  5_000,
-                ).pipe(
-                  Effect.map((treeResult) => {
-                    const tree = treeResult?.code === 0 ? treeResult.stdout.trim() : "";
-                    const value = tree.length === 0 ? null : tree;
-                    candidateTrees.set(sha, value);
-                    return value;
-                  }),
-                );
-              });
-
-            // The base commit that first carried the branch's content, so the graph can draw
-            // a dashed hint to the squash merge's landing point. The predicate is monotone
-            // over the first-parent chain; a later revert makes the newest probe fail and the
-            // hint is simply omitted.
-            const findSquashTarget = (ref: string, baseRef: string): Effect.Effect<string | null> =>
-              Effect.gen(function* () {
-                const candidatesResult = yield* runMergeGit(
-                  "GitCore.listBranches.mergeStateTargetCandidates",
-                  [
-                    "rev-list",
-                    "--first-parent",
-                    `--max-count=${BRANCH_MERGE_TARGET_CANDIDATE_LIMIT}`,
-                    baseRef,
-                    "--not",
-                    ref,
-                  ],
-                  5_000,
-                );
-                if (candidatesResult === null || candidatesResult.code !== 0) return null;
-                const candidates = candidatesResult.stdout
-                  .split("\n")
-                  .map((line) => line.trim())
-                  .filter((line) => line.length > 0);
-                if (candidates.length === 0) return null;
-                const containsBranch = (sha: string): Effect.Effect<boolean | null> =>
-                  Effect.gen(function* () {
-                    if (Date.now() > targetDeadline) return null;
-                    const tree = yield* readCandidateTree(sha);
-                    if (tree === null) return null;
-                    const mergeResult = yield* runMergeGit(
-                      "GitCore.listBranches.mergeStateTarget",
-                      ["merge-tree", "--write-tree", "--no-messages", sha, ref],
-                      5_000,
-                      objectsEnv,
-                    );
-                    if (mergeResult === null || mergeResult.code !== 0) return null;
-                    const mergedTree = mergeResult.stdout.split("\n")[0]?.trim() ?? "";
-                    return mergedTree === tree;
-                  });
-                if ((yield* containsBranch(candidates[0]!)) !== true) return null;
-                // Newest first: find the oldest candidate that still contains the content.
-                let low = 0;
-                let high = candidates.length - 1;
-                let answer = 0;
-                while (low <= high) {
-                  const mid = Math.floor((low + high) / 2);
-                  const found = yield* containsBranch(candidates[mid]!);
-                  if (found === null) return null;
-                  if (found) {
-                    answer = mid;
-                    low = mid + 1;
-                  } else {
-                    high = mid - 1;
+              // Step 2: one batched tree check for the refs whose patches the base is missing.
+              // A ref that merges back to the base's own tree carried no content of its own:
+              // that is a squash merge. When the batch cannot be matched to its probes (a ref
+              // moved mid-read, or a Git without `--stdin`), each candidate is probed on its
+              // own instead, and a ref no probe settles keeps `unmerged`.
+              if (candidates.length > 0) {
+                const batchedTrees = yield* readMergedTrees(input.cwd, candidates, objectsEnv);
+                const mergedTrees =
+                  batchedTrees ??
+                  (yield* Effect.forEach(
+                    candidates,
+                    (probe) => readMergedTreePerRef(input.cwd, probe, objectsEnv),
+                    { concurrency: 8 },
+                  ));
+                const baseTreeCache = new Map<string, string | null>();
+                // Indexed, not keyed by ref: a local branch compared with two diverged
+                // defaults contributes one probe per base, and their trees differ.
+                for (let index = 0; index < candidates.length; index += 1) {
+                  const probe = candidates[index]!;
+                  const mergedTree = mergedTrees[index] ?? null;
+                  const baseTree =
+                    mergedTree === null
+                      ? null
+                      : yield* readBaseTree(input.cwd, probe.baseRef, baseTreeCache);
+                  if (baseTree !== null && mergedTree === baseTree) {
+                    proofs.set(probe, { state: "squash-merged" });
+                  } else if (!cherrySkipped.has(probe)) {
+                    // Both checks answered and neither found the branch's work in the base.
+                    proofs.set(probe, { state: "unmerged" });
                   }
                 }
-                // A truncated window whose oldest candidate already contains the content
-                // cannot prove where the transition is; an arbitrary old row would misdraw
-                // the graph.
-                if (
-                  answer === candidates.length - 1 &&
-                  candidates.length === BRANCH_MERGE_TARGET_CANDIDATE_LIMIT
-                ) {
-                  return null;
-                }
-                return candidates[answer] ?? null;
-              });
+              }
 
-            const matched = yield* Effect.forEach(
-              unmergedPairs,
-              (pair) =>
-                Effect.gen(function* () {
-                  if (unsupported) return null;
-                  if (Date.now() > deadline) return null;
-                  const { ref, baseRef } = pair;
-                  const baseTree = yield* readBaseTree(baseRef);
-                  if (baseTree === null) return null;
-                  const mergeResult = yield* runMergeGit(
-                    "GitCore.listBranches.mergeStateSquash",
-                    ["merge-tree", "--write-tree", "--no-messages", baseRef, ref],
-                    5_000,
+              // Step 3: the opt-in landing commit, for the dashed hint only.
+              if (input.includeSquashTargets === true) {
+                const squashMerged = [...proofs.entries()]
+                  .filter(([, proof]) => proof.state === "squash-merged")
+                  .map(([probe]) => probe);
+                if (squashMerged.length > 0) {
+                  const targets = yield* resolveBranchMergeTargets(
+                    input.cwd,
+                    squashMerged,
                     objectsEnv,
                   );
-                  if (mergeResult === null) return null;
-                  // 1 is a conflict: the branch and the default disagree, so nothing is proven.
-                  // 129 is an older Git without the option; stop asking for the rest.
-                  if (mergeResult.code === 129) {
-                    unsupported = true;
-                    return null;
+                  for (const probe of squashMerged) {
+                    const target = targets.get(probe.ref);
+                    if (target === undefined) continue;
+                    proofs.set(probe, { state: "squash-merged", targetSha: target });
                   }
-                  if (mergeResult.code !== 0) return null;
-                  const mergedTree = mergeResult.stdout.split("\n")[0]?.trim() ?? "";
-                  if (mergedTree !== baseTree) return null;
-                  const target = yield* findSquashTarget(ref, baseRef);
-                  return [ref, "squash-merged", target] as const;
-                }),
-              // A merge writes a tree object in the scratch directory; concurrent writers
-              // use unique temp names, so eight at a time is safe and keeps the extra read
-              // near the cost of the patch check it follows.
-              { concurrency: 8 },
+                }
+              }
+              return proofs;
+            }),
+          );
+          for (const probe of pending) {
+            // Only a settled answer is recorded and cached. A ref no step could settle keeps
+            // the `unmerged` the ancestry read already reported, so the badge never moves
+            // backwards, and the next request tries again instead of serving a stale miss.
+            const proof = proofs.get(probe);
+            if (proof === undefined) continue;
+            recordProof(probe.requested, proof);
+            rememberBranchMergeRefinement(
+              branchMergeRefinementCacheKey(
+                input.cwd,
+                probe.baseTip,
+                probe.refTip,
+                refinementOptions,
+              ),
+              proof,
             );
-            for (const entry of matched) {
-              if (entry === null) continue;
-              result.set(entry[0], entry[1]);
-              if (entry[2] !== null) targets.set(entry[0], entry[2]);
-            }
-            return result;
-          }),
-        ).pipe(
-          // A missing scratch directory or object path only costs the extra hint; the
-          // branches keep the `unmerged` state `git cherry` already reported.
-          Effect.catch(() => Effect.succeed(new Map<string, GitBranchMergeState>())),
-        );
-        for (const [ref, state] of squashStates) {
-          setState(ref, state);
+          }
         }
 
-        // Refs the tree check could not prove: compare the branch's cumulative patch id with
-        // the base's recent first-parent commits. A match is the squash commit even when the
-        // default branch changed the same files afterwards.
-        const patchCandidates = unmergedPairs
-          .filter(({ ref }) => !squashStates.has(ref))
-          .slice(0, BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT);
-        if (patchCandidates.length > 0) {
-          // The shared log scan is the expensive part and is cached by base tip; keep it out
-          // of the per-branch budget so a first scan cannot consume the whole allowance.
-          const mapsByBase = new Map<string, ReadonlyMap<string, string> | null>();
-          for (const { baseRef } of patchCandidates) {
-            if (mapsByBase.has(baseRef)) continue;
-            mapsByBase.set(baseRef, yield* readPatchIdsForBase(baseRef));
-          }
-          const patchDeadline = Date.now() + BRANCH_MERGE_PATCH_ID_BUDGET_MS;
-          for (const { ref, baseRef } of patchCandidates) {
-            // The deadline also bounds the branch in flight: one diff of a huge file runs
-            // for ten seconds on its own, and the pane waits for it. Stop the proof at the
-            // budget instead of only checking before the next branch.
-            const remainingMs = patchDeadline - Date.now();
-            if (remainingMs <= 0) break;
-            const patchIds = mapsByBase.get(baseRef);
-            if (patchIds === null || patchIds === undefined) continue;
-            const patchId = yield* readBranchPatchId(ref, baseRef).pipe(
-              Effect.timeoutOption(remainingMs),
-              Effect.map(Option.getOrNull),
-            );
-            if (patchId === null) continue;
-            const target = patchIds.get(patchId);
-            if (target === undefined) continue;
-            setState(ref, "squash-merged");
-            targets.set(ref, target);
-          }
-        }
-        return { states, targets };
+        return {
+          entries: requested.map((ref) => {
+            const proof = entries.get(ref);
+            return {
+              ref,
+              // A ref the refinement could not settle is exactly what phase one said: not in
+              // the base by ancestry. `unknown` would move a badge backwards for no reason.
+              mergeState: proof?.state ?? ("unmerged" as const),
+              ...(proof?.targetSha ? { mergeTargetSha: proof.targetSha } : {}),
+            };
+          }),
+        };
       });
 
     const listBranches: GitCoreShape["listBranches"] = (input) =>
@@ -4218,6 +4441,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             Effect.succeed({
               recency: new Map<string, number>(),
               dates: new Map<string, string>(),
+              tips: new Map<string, string>(),
             }),
           ),
         );
@@ -4326,6 +4550,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         ] = branchMetadata;
         const branchLastCommit = branchRecency.recency;
         const branchLastCommitAt = branchRecency.dates;
+        const branchTips = branchRecency.tips;
 
         const remoteNames =
           remoteNamesResult.code === 0 ? parseRemoteNames(remoteNamesResult.stdout) : [];
@@ -4366,11 +4591,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
           const upstreamRemote = branchUpstreamRemotes.get(branch.name);
           const lastCommitAt = branchLastCommitAt.get(branch.name);
+          const tipSha = branchTips.get(branch.name);
           unsortedLocalBranches.push({
             name: branch.name,
             current: branch.current,
             isRemote: false,
             ...(upstreamRemote ? { upstreamRemote } : {}),
+            ...(tipSha ? { tipSha } : {}),
             ...(lastCommitAt ? { lastCommitAt } : {}),
             isDefault: branch.name === defaultBranch,
             worktreePath: worktreeMap.get(branch.name) ?? null,
@@ -4403,6 +4630,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                     isDefault: boolean;
                     worktreePath: string | null;
                     lastCommitAt?: string;
+                    tipSha?: string;
                   } = {
                     name: branch.name,
                     current: false,
@@ -4417,6 +4645,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   if (lastCommitAt) {
                     remoteBranch.lastCommitAt = lastCommitAt;
                   }
+                  const tipSha = branchTips.get(branch.name);
+                  if (tipSha) remoteBranch.tipSha = tipSha;
                   return remoteBranch;
                 })
                 .toSorted((a, b) => {
@@ -4427,9 +4657,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 })
             : [];
 
+        // Ancestry only: the first paint needs `mergeState`, not a proof.
+        // `refineBranchMergeStates` adds the expensive states for the refs on screen.
         const mergeStateHints =
           input.includeMergeState === true
-            ? yield* readBranchMergeStates(
+            ? yield* readBranchAncestryStates(
                 input.cwd,
                 [
                   ...localBranches.map((branch) => ({ ref: `refs/heads/${branch.name}` })),
@@ -4446,12 +4678,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const branches = [...localBranches, ...remoteBranches].map((branch) => {
           const ref =
             branch.isRemote === true ? `refs/remotes/${branch.name}` : `refs/heads/${branch.name}`;
-          const mergeState = mergeStateHints?.states.get(ref);
-          const mergeTargetSha = mergeStateHints?.targets.get(ref);
+          const mergeState = mergeStateHints?.get(ref);
           return {
             ...branch,
             ...(mergeState ? { mergeState } : {}),
-            ...(mergeTargetSha ? { mergeTargetSha } : {}),
           };
         });
 
@@ -6210,6 +6440,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       readRangeContext,
       readConfigValue,
       listBranches,
+      refineBranchMergeStates,
       listRecentCommits,
       ...historyOps,
       createWorktree,

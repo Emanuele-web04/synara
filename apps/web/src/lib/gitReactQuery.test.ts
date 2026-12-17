@@ -32,6 +32,7 @@ import {
   refreshLocalGitQueriesForCwdsAfterActivity,
   refreshGitAfterFileWrite,
   gitCommitHistoryQueryOptions,
+  gitBranchMergeStatesQueryOptions,
 } from "./gitReactQuery";
 
 function deferredVoid() {
@@ -103,6 +104,96 @@ describe("commit history paging", () => {
         [0, 10],
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("branch merge state refinement", () => {
+  const tips = [
+    ["feature/b", "b".repeat(40)],
+    ["feature/a", "a".repeat(40)],
+  ] as const;
+
+  it("keys the refinement independently of the ref order", () => {
+    const forward = gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips });
+    const reversed = gitBranchMergeStatesQueryOptions({
+      cwd: "/repo",
+      tips: [...tips].reverse(),
+    });
+
+    expect(forward.queryKey).toEqual(reversed.queryKey);
+    // A different set is a different read, so it must not share the entry either.
+    expect(
+      gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: tips.slice(0, 1) }).queryKey,
+    ).not.toEqual(forward.queryKey);
+    expect(gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: [...tips] }).queryKey).toEqual(
+      forward.queryKey,
+    );
+  });
+
+  it("keeps a badge-only answer apart from a target-bearing one", () => {
+    // The dashed squash hint needs the landing commit, which costs an extra lookup. A badge
+    // read must not be served that answer, and the hint must not be served the cheap one.
+    const badgeOnly = gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips });
+    const withTargets = gitBranchMergeStatesQueryOptions({
+      cwd: "/repo",
+      tips,
+      includeSquashTargets: true,
+    });
+
+    expect(withTargets.queryKey).not.toEqual(badgeOnly.queryKey);
+    expect(withTargets.queryKey.at(-1)).toBe(true);
+    expect(badgeOnly.queryKey.at(-1)).toBe(false);
+  });
+
+  it("asks again when a ref moves even though the ref set is unchanged", () => {
+    // A proof only holds for the tips it was computed over. The ref list is what the request
+    // sends, so the tip has to live in the key: a fetch, a new commit, or a deleted and
+    // recreated branch must land on a different entry instead of reusing the old badge.
+    const firstKey = gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips }).queryKey;
+    const movedKey = gitBranchMergeStatesQueryOptions({
+      cwd: "/repo",
+      tips: [[tips[0][0], "c".repeat(40)] as const, tips[1]],
+    }).queryKey;
+
+    expect(movedKey).not.toEqual(firstKey);
+    expect(movedKey[3]).toEqual([
+      ["feature/a", "a".repeat(40)],
+      ["feature/b", "c".repeat(40)],
+    ]);
+  });
+
+  it("dedupes repeated refs and stays disabled without a cwd or a ref", () => {
+    expect(
+      gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: [...tips, ...tips] }).queryKey,
+    ).toEqual(gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips }).queryKey);
+    expect(gitBranchMergeStatesQueryOptions({ cwd: null, tips }).enabled).toBe(false);
+    expect(gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: [] }).enabled).toBe(false);
+  });
+
+  it("does not invalidate the commit history walk when its result arrives", async () => {
+    const client = new QueryClient();
+    const cwd = "/repo/refine";
+    const historyKey = gitQueryKeys.commitHistory(cwd, null, null, 50, true);
+    const history = vi.fn(async () => historyPage(1, false));
+    const stop = new QueryObserver(client, {
+      queryKey: historyKey,
+      queryFn: history,
+      staleTime: Number.POSITIVE_INFINITY,
+    }).subscribe(() => undefined);
+    client.setQueryData(
+      gitQueryKeys.branchMergeStates(
+        cwd,
+        [...tips].toSorted(([left], [right]) => left.localeCompare(right)),
+      ),
+      { entries: [] },
+    );
+    client.setQueryData(historyKey, historyPage(2, false));
+
+    // A refinement is a badge read: the graph's walk and its cache entry are untouched.
+    expect(client.getQueryState(historyKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryData(historyKey)).toEqual(historyPage(2, false));
+    stop();
+    client.clear();
   });
 });
 

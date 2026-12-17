@@ -12,7 +12,7 @@
 import { MAX_GIT_COMMIT_HISTORY_REFS } from "@synara/contracts";
 
 import type { GitHistoryBranchEntry } from "./gitHistoryBranchEntries";
-import { entryIsDefaultBranch } from "./gitHistoryBranchEntries";
+import { entryIsDefaultBranch, isMergedState } from "./gitHistoryBranchEntries";
 
 /**
  * How many branch rows the graph walks at once. A row may walk more than one ref (a local
@@ -141,14 +141,13 @@ export function computeDefaultBranchSelection(input: {
     if (entryIsDefaultBranch(entry, input.defaultBranch)) add(entry);
   }
 
+  // The default selection reads `mergeState` and nothing else. Phase one already reports
+  // `unmerged` for every ref outside the base, and the refinement only upgrades a row to a
+  // merged variant, so the selection is final before any badge arrives and a later proof
+  // cannot re-select or re-lay out the lanes.
   const extras = [
     ...input.entries.filter((entry) => entry.mergeState === "unmerged"),
-    ...input.entries.filter(
-      (entry) =>
-        entry.mergeState === "merged" ||
-        entry.mergeState === "rebase-merged" ||
-        entry.mergeState === "squash-merged",
-    ),
+    ...input.entries.filter((entry) => isMergedState(entry.mergeState)),
   ];
   for (const entry of extras) {
     if (selected.length >= budget) break;

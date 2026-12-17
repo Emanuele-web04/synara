@@ -104,8 +104,8 @@ describe("computeDefaultBranchSelection", () => {
 
   it("fills the default with unmerged branches before merged ones", () => {
     const branchEntries = entries(
-      branch("main", { current: true, isDefault: true }),
-      remote("origin/main", "origin"),
+      branch("main", { current: true, isDefault: true, mergeState: "merged" }),
+      remote("origin/main", "origin", { mergeState: "merged" }),
       branch("feature/a", { mergeState: "unmerged" }),
       branch("feature/b", { mergeState: "unmerged" }),
       branch("feature/done", { mergeState: "merged" }),
@@ -119,6 +119,41 @@ describe("computeDefaultBranchSelection", () => {
         defaultBranch: "main",
       }),
     ).toEqual(["local:main", "local:feature/a", "local:feature/b", "local:feature/done"]);
+  });
+
+  it("selects the same rows before and after a refinement proves them", () => {
+    // Phase one answers `merged` or `unmerged` from ancestry alone; the refinement later
+    // upgrades some of those rows to `rebase-merged` or `squash-merged`. The selection must
+    // not depend on which side of that upgrade a row is on, or the graph would re-walk and
+    // re-lay out its lanes under the reader when the refinement landed.
+    const input = { currentBranch: "main", upstreamBranch: "origin/main", defaultBranch: "main" };
+    const phaseOne = entries(
+      branch("main", { current: true, isDefault: true, mergeState: "merged" }),
+      remote("origin/main", "origin", { mergeState: "merged" }),
+      branch("feature/a", { mergeState: "unmerged" }),
+      branch("feature/b", { mergeState: "unmerged" }),
+      branch("feature/done", { mergeState: "merged" }),
+    );
+    const afterRefinement = entries(
+      branch("main", { current: true, isDefault: true, mergeState: "merged" }),
+      remote("origin/main", "origin", { mergeState: "merged" }),
+      branch("feature/a", { mergeState: "rebase-merged" }),
+      branch("feature/b", { mergeState: "squash-merged" }),
+      branch("feature/done", { mergeState: "merged" }),
+    );
+
+    const selection = computeDefaultBranchSelection({ ...input, entries: phaseOne });
+    // Every row fits the default budget, and the state decides the order: the rows still
+    // outside the base come before the ones it already contains.
+    expect(selection).toEqual([
+      "local:main",
+      "local:feature/a",
+      "local:feature/b",
+      "local:feature/done",
+    ]);
+    expect(computeDefaultBranchSelection({ ...input, entries: afterRefinement })).toEqual(
+      selection,
+    );
   });
 
   it("stops the default set at the default count", () => {

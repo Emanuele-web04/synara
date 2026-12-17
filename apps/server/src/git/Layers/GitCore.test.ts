@@ -27,6 +27,8 @@ import {
 import { afterAll, describe, expect, vi } from "vitest";
 import { TestClock } from "effect/testing";
 
+import { MAX_GIT_COMMIT_HISTORY_REFS } from "@synara/contracts";
+
 import { collectGitOutput, GitCoreLive, makeGitCore } from "./GitCore.ts";
 import { gitSubcommand } from "./GitCommandAdmission.ts";
 import { GitCore, type GitCoreShape } from "../Services/GitCore.ts";
@@ -64,6 +66,17 @@ function writeTextFile(
   });
 }
 
+/** Writes raw bytes; a binary file is what makes git write a conflicted merge tree. */
+function writeBinaryFile(
+  filePath: string,
+  contents: Uint8Array,
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem> {
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    yield* fileSystem.writeFile(filePath, contents);
+  });
+}
+
 function readTextFile(
   filePath: string,
 ): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem> {
@@ -96,6 +109,54 @@ const makeIsolatedGitCore = (executeOverride: GitCoreShape["execute"]) =>
   makeGitCore({ executeOverride }).pipe(
     Effect.provide(Layer.provideMerge(ServerConfigLayer, NodeServices.layer)),
   );
+
+/**
+ * Puts a `git` wrapper first on PATH that records each subcommand in `<shimDir>/calls` and
+ * then runs the real Git. It is how a test observes which git commands a read spawned
+ * without an `executeOverride`: an override that forwards to the real core deadlocks, because
+ * the shared git admission permits are already held by the call under test.
+ */
+let recordedGitShim: { readonly dir: string; readonly originalPath: string | undefined } | null =
+  null;
+
+function recordGitSubcommands(
+  _cwd: string,
+): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Scope.Scope> {
+  return Effect.gen(function* () {
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const shimDir = yield* makeTmpDir("git-shim-");
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        path.join(shimDir, "git"),
+        [
+          "#!/bin/sh",
+          `for arg in "$@"; do`,
+          `  case "$arg" in`,
+          `    -*) ;;`,
+          `    *) echo "$arg" >> "${shimDir}/calls"; break ;;`,
+          "  esac",
+          "done",
+          `exec "${realGit}" "$@"`,
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      ),
+    );
+    recordedGitShim = { dir: shimDir, originalPath: process.env.PATH };
+    process.env.PATH = [shimDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
+    return shimDir;
+  });
+}
+
+/** Restores PATH after `recordGitSubcommands`, as a finalizer so a failure cannot leak it. */
+function withRecordedGitRestored(): Effect.Effect<void> {
+  return Effect.sync(() => {
+    if (recordedGitShim === null) return;
+    if (recordedGitShim.originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = recordedGitShim.originalPath;
+    recordedGitShim = null;
+  });
+}
 
 let committedRepoTemplate: { readonly dir: string; readonly initialBranch: string } | undefined;
 afterAll(() => {
@@ -1368,7 +1429,7 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
-    it.effect("adds merge hints only when includeMergeState is set", () =>
+    it.effect("returns ancestry states and ahead counts without proving anything", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
         yield* initRepoWithCommit(tmp);
@@ -1397,8 +1458,8 @@ it.layer(TestLayer)("git integration", (it) => {
         );
         const rebasedSha = yield* git(tmp, ["rev-parse", "HEAD"]);
         yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
-        // A cherry-pick proves the branch's patch is already on the default branch without
-        // making the branch tip an ancestor, which is the rebase-merged shape.
+        // A cherry-pick puts the branch's patch on the default branch without making the
+        // branch tip an ancestor, which is the rebase-merged shape.
         yield* git(tmp, ["cherry-pick", rebasedSha]);
 
         yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/unmerged" });
@@ -1413,18 +1474,427 @@ it.layer(TestLayer)("git integration", (it) => {
 
         const withoutHints = yield* (yield* GitCore).listBranches({ cwd: tmp });
         expect(withoutHints.branches.every((branch) => branch.mergeState === undefined)).toBe(true);
+        // The tip is what the pane keys its refinement read by, so it is always reported.
+        expect(
+          withoutHints.branches.every((branch) => /^[0-9a-f]{40,64}$/.test(branch.tipSha ?? "")),
+        ).toBe(true);
 
-        const result = yield* (yield* GitCore).listBranches({
+        // The opening read must not prove anything: no `git cherry` and no `merge-tree` may
+        // run, because the pane's first paint waits on this answer. A PATH shim records
+        // every subcommand git is asked for; an `executeOverride` would deadlock here,
+        // because the shared admission permits are already held by the request under test.
+        const shimDir = yield* recordGitSubcommands(tmp);
+        const result = yield* (yield* GitCore)
+          .listBranches({ cwd: tmp, includeMergeState: true })
+          .pipe(Effect.ensuring(withRecordedGitRestored()));
+        const branchOf = (name: string) => result.branches.find((branch) => branch.name === name);
+        const calls = yield* Effect.promise(() =>
+          fs.readFile(path.join(shimDir, "calls"), "utf8").catch(() => ""),
+        );
+
+        expect(result.branches.every((branch) => branch.mergeState !== undefined)).toBe(true);
+        expect(calls.split("\n")).toContain("for-each-ref");
+        expect(calls.split("\n")).not.toContain("cherry");
+        expect(calls.split("\n")).not.toContain("merge-tree");
+
+        expect(branchOf(defaultBranch)?.mergeState).toBe("merged");
+        expect(branchOf("feature/merged")?.mergeState).toBe("merged");
+        // Ancestry alone cannot see a cherry-pick or a squash, so both stay `unmerged`;
+        // refinement proves them afterwards.
+        expect(branchOf("feature/rebased")?.mergeState).toBe("unmerged");
+        expect(branchOf("feature/unmerged")?.mergeState).toBe("unmerged");
+        // The tips differ per branch, so the refinement query keys on the row's own commit.
+        expect(branchOf("feature/rebased")?.tipSha).toBe(rebasedSha);
+      }),
+    );
+
+    it.effect("refines a rebase and a squash merge with one merge-tree batch", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* commitWithDate(
+          tmp,
+          "rebased.txt",
+          "rebased change\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "rebased work",
+        );
+        const rebasedSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["cherry-pick", rebasedSha]);
+
+        // Two commits, so no single commit's patch matches the squash commit.
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
+        yield* commitWithDate(
+          tmp,
+          "squashed-a.txt",
+          "a\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "squash a",
+        );
+        yield* commitWithDate(
+          tmp,
+          "squashed-b.txt",
+          "b\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "squash b",
+        );
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
+        yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+        const squashSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/still-open" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/still-open" });
+        yield* commitWithDate(
+          tmp,
+          "still-open.txt",
+          "still open\n",
+          "Sat, 1 Jan 2037 00:00:00 +0000",
+          "still open work",
+        );
+
+        const readLooseObjects = () =>
+          git(tmp, ["count-objects", "-v"]).pipe(
+            Effect.map(
+              (stdout) =>
+                stdout.split("\n").find((line) => line.startsWith("count: ")) ?? "count: unknown",
+            ),
+          );
+        const before = yield* readLooseObjects();
+
+        const realCore = yield* GitCore;
+        const mergeTreeRuns: string[] = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if ((input.args[0] ?? "") === "merge-tree") mergeTreeRuns.push(input.args.join(" "));
+          return realCore.execute(input);
+        });
+        const result = yield* core.refineBranchMergeStates({
           cwd: tmp,
-          includeMergeState: true,
+          refs: ["feature/rebased", "feature/squashed", "feature/still-open", defaultBranch],
         });
         const stateOf = (name: string) =>
-          result.branches.find((branch) => branch.name === name)?.mergeState;
+          result.entries.find((entry) => entry.ref === name)?.mergeState;
 
-        expect(stateOf(defaultBranch)).toBe("merged");
-        expect(stateOf("feature/merged")).toBe("merged");
         expect(stateOf("feature/rebased")).toBe("rebase-merged");
-        expect(stateOf("feature/unmerged")).toBe("unmerged");
+        expect(stateOf("feature/squashed")).toBe("squash-merged");
+        expect(stateOf("feature/still-open")).toBe("unmerged");
+        expect(stateOf(defaultBranch)).toBe("merged");
+        // One batched process for the whole list, not one per ref; the squash target lookup
+        // is opt-in and stays off this path.
+        expect(mergeTreeRuns).toHaveLength(1);
+        expect(mergeTreeRuns[0]).toContain("--stdin");
+        expect(result.entries.every((entry) => entry.mergeTargetSha === undefined)).toBe(true);
+        // The merge check writes into a scratch object directory, so a badge read adds
+        // nothing to the repository's object database.
+        expect(yield* readLooseObjects()).toBe(before);
+        // The squash target is a second read, only when the caller asks for it.
+        const withTargets = yield* core.refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/squashed"],
+          includeSquashTargets: true,
+        });
+        expect(withTargets.entries[0]?.mergeState).toBe("squash-merged");
+        expect(withTargets.entries[0]?.mergeTargetSha).toBe(squashSha);
+      }),
+    );
+
+    it.effect.skipIf(process.platform === "win32")(
+      "falls back to one merge probe per ref when --stdin is unavailable",
+      () =>
+        Effect.gen(function* () {
+          const tmp = yield* makeTmpDir();
+          yield* initRepoWithCommit(tmp);
+          const defaultBranch = yield* currentBranchName(tmp);
+
+          yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
+          yield* commitWithDate(
+            tmp,
+            "squashed-a.txt",
+            "a\n",
+            "Thu, 1 Jan 2037 00:00:00 +0000",
+            "squash a",
+          );
+          yield* commitWithDate(
+            tmp,
+            "squashed-b.txt",
+            "b\n",
+            "Fri, 1 Jan 2037 00:00:00 +0000",
+            "squash b",
+          );
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+          yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
+          yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+
+          const realCore = yield* GitCore;
+          const perRefRuns: string[] = [];
+          const core = yield* makeIsolatedGitCore((input) => {
+            if ((input.args[0] ?? "") !== "merge-tree") return realCore.execute(input);
+            // Git 2.38 is where `--write-tree --stdin` arrived; older Git answers 129.
+            if (input.args.includes("--stdin")) {
+              return Effect.succeed({ code: 129, stdout: "", stderr: "fatal: unknown option" });
+            }
+            perRefRuns.push(input.args.join(" "));
+            return realCore.execute(input);
+          });
+
+          const result = yield* core.refineBranchMergeStates({
+            cwd: tmp,
+            refs: ["feature/squashed"],
+          });
+
+          expect(result.entries[0]?.mergeState).toBe("squash-merged");
+          // The fallback ran the pre-batch form, one process for the one ref.
+          expect(perRefRuns).toHaveLength(1);
+          expect(perRefRuns[0]).not.toContain("--stdin");
+        }),
+    );
+
+    it.effect("rejects more refs than the contract caps", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+
+        const refs = Array.from(
+          { length: MAX_GIT_COMMIT_HISTORY_REFS + 1 },
+          (_value, index) => `feature/ref-${String(index)}`,
+        );
+        // The service is reachable directly as well as through the contract, so the cap is
+        // enforced here too rather than only by the schema.
+        const error = yield* (yield* GitCore)
+          .refineBranchMergeStates({ cwd: tmp, refs })
+          .pipe(Effect.flip);
+        expect(error).toBeInstanceOf(GitCommandError);
+        expect(error.message).toContain(String(MAX_GIT_COMMIT_HISTORY_REFS));
+      }),
+    );
+
+    it.effect("proves a cherry-pick with `git cherry` only and never merges a tree", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* commitWithDate(
+          tmp,
+          "rebased.txt",
+          "rebased change\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "rebased work",
+        );
+        const rebasedSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["cherry-pick", rebasedSha]);
+
+        const realCore = yield* GitCore;
+        const mergeTreeArgs: Array<ReadonlyArray<string>> = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] === "merge-tree") mergeTreeArgs.push(input.args);
+          return realCore.execute(input);
+        });
+
+        const result = yield* core.refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/rebased"],
+        });
+
+        expect(result.entries[0]?.mergeState).toBe("rebase-merged");
+        // The cheap check settles it, so the batched tree probe is never spawned: the squash
+        // check only sees refs whose patches the base is missing.
+        expect(mergeTreeArgs).toEqual([]);
+      }),
+    );
+
+    it.effect("falls back to one probe per ref when the batch drops a ref", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        // One squash-merged branch and one that is still open: both stay candidates after
+        // `git cherry`, so both reach the batch.
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
+        yield* commitWithDate(
+          tmp,
+          "squashed-a.txt",
+          "a\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "squash a",
+        );
+        yield* commitWithDate(
+          tmp,
+          "squashed-b.txt",
+          "b\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "squash b",
+        );
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/still-open" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/still-open" });
+        yield* commitWithDate(
+          tmp,
+          "still-open.txt",
+          "still open\n",
+          "Sat, 1 Jan 2037 00:00:00 +0000",
+          "still open work",
+        );
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
+        yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+
+        const realCore = yield* GitCore;
+        const perRefRuns: string[] = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] !== "merge-tree") return realCore.execute(input);
+          if (input.args.includes("--stdin")) {
+            // What a ref that vanished mid-batch looks like: the process fails after writing
+            // only the first record. Positionally zipping that prefix would give the second
+            // ref the first ref's tree.
+            return Effect.succeed({ code: 1, stdout: "1\0abc\0", stderr: "" });
+          }
+          perRefRuns.push(input.args.join(" "));
+          return realCore.execute(input);
+        });
+
+        const result = yield* core.refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/squashed", "feature/still-open"],
+        });
+        const stateOf = (name: string) =>
+          result.entries.find((entry) => entry.ref === name)?.mergeState;
+
+        expect(stateOf("feature/squashed")).toBe("squash-merged");
+        expect(stateOf("feature/still-open")).toBe("unmerged");
+        // One probe per candidate, never a partial batch zipped into the wrong refs.
+        expect(perRefRuns).toHaveLength(2);
+      }),
+    );
+
+    it.effect("never proves a squash from a conflicted merge", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        // A binary file changed on both sides cannot take conflict markers, so git writes a
+        // conflict record whose tree equals the base tree. The reader must treat status 0 as
+        // "nothing proven", because comparing that tree would call the branch a squash merge.
+        yield* writeBinaryFile(path.join(tmp, "blob.bin"), Buffer.from([0, 1, 2, 3]));
+        yield* git(tmp, ["add", "blob.bin"]);
+        yield* git(tmp, ["commit", "-m", "add binary"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/binary" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/binary" });
+        yield* writeBinaryFile(path.join(tmp, "blob.bin"), Buffer.from([9, 9, 9, 9]));
+        yield* git(tmp, ["commit", "-am", "feature binary"]);
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* writeBinaryFile(path.join(tmp, "blob.bin"), Buffer.from([5, 5, 5, 5]));
+        yield* git(tmp, ["commit", "-am", "main binary"]);
+
+        const realCore = yield* GitCore;
+        const batched = { ran: false };
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] === "merge-tree" && input.args.includes("--stdin")) {
+            batched.ran = true;
+          }
+          return realCore.execute(input);
+        });
+
+        const result = yield* core.refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/binary"],
+        });
+
+        // The conflict stayed on the batched path, and it settled nothing.
+        expect(batched.ran).toBe(true);
+        expect(result.entries[0]?.mergeState).toBe("unmerged");
+      }),
+    );
+
+    it.effect("keeps a ref unmerged when neither check could settle it", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/open" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/open" });
+        yield* commitWithDate(
+          tmp,
+          "open.txt",
+          "open\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "open work",
+        );
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+
+        // Every check fails, as it would on a checkout that disappeared mid-read. The badge
+        // must keep what ancestry said (`unmerged`), not fall back to `unknown`.
+        const realCore = yield* GitCore;
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] === "cherry" || input.args[0] === "merge-tree") {
+            return Effect.succeed({ code: 128, stdout: "", stderr: "fatal" });
+          }
+          return realCore.execute(input);
+        });
+
+        const result = yield* core.refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/open"],
+        });
+
+        expect(result.entries[0]?.mergeState).toBe("unmerged");
+      }),
+    );
+
+    it.effect("answers a repeated refinement from its cache without spawning git", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* commitWithDate(
+          tmp,
+          "rebased.txt",
+          "rebased change\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "rebased work",
+        );
+        const rebasedSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["cherry-pick", rebasedSha]);
+
+        const realCore = yield* GitCore;
+        const runs = { mergeTree: 0, cherry: 0 };
+        const core = yield* makeIsolatedGitCore((input) => {
+          const subcommand = input.args[0] ?? "";
+          if (subcommand === "merge-tree") runs.mergeTree += 1;
+          if (subcommand === "cherry") runs.cherry += 1;
+          return realCore.execute(input);
+        });
+        const input = { cwd: tmp, refs: ["feature/rebased"] };
+
+        const first = yield* core.refineBranchMergeStates(input);
+        const afterFirst = { ...runs };
+        const second = yield* core.refineBranchMergeStates(input);
+
+        expect(first).toEqual(second);
+        expect(first.entries[0]?.mergeState).toBe("rebase-merged");
+        // A cherry-pick is settled by `git cherry` alone, so the tree probe never runs.
+        expect(afterFirst.cherry).toBeGreaterThan(0);
+        expect(afterFirst.mergeTree).toBe(0);
+        // Nothing ran for the second call: the (base tip, ref tip) pair is unchanged.
+        expect(runs).toEqual(afterFirst);
       }),
     );
 
@@ -1517,7 +1987,8 @@ it.layer(TestLayer)("git integration", (it) => {
 
     // README supports Git 2.29, which has neither the ahead-behind atom nor
     // `merge-tree --write-tree`, so a shim that rejects both runs one repository through the
-    // older ancestry plus `git cherry` read and leaves the squash hint out.
+    // older ancestry read. A cherry-pick still lands in the right state because `git cherry`
+    // is enough for it; a squash the tree check cannot prove keeps its `unmerged` badge.
     it.effect.skipIf(process.platform === "win32")(
       "falls back when the Git in use lacks ahead-behind and merge-tree",
       () =>
@@ -1538,27 +2009,18 @@ it.layer(TestLayer)("git integration", (it) => {
           yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
           yield* git(tmp, ["merge", "--no-ff", "-m", "merge feature", "feature/merged-in"]);
 
-          // Two commits, so the squash commit's patch matches neither one and `git cherry`
-          // reports them as missing rather than patch-equivalent.
-          yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
-          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
+          yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/rebased" });
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/rebased" });
           yield* commitWithDate(
             tmp,
-            "squashed-a.txt",
-            "a\n",
+            "rebased.txt",
+            "rebased\n",
             "Fri, 1 Jan 2037 00:00:00 +0000",
-            "squashed a",
+            "rebased work",
           );
-          yield* commitWithDate(
-            tmp,
-            "squashed-b.txt",
-            "b\n",
-            "Fri, 1 Jan 2037 01:00:00 +0000",
-            "squashed b",
-          );
+          const rebasedSha = yield* git(tmp, ["rev-parse", "HEAD"]);
           yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
-          yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
-          yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+          yield* git(tmp, ["cherry-pick", rebasedSha]);
 
           yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/still-open" });
           yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/still-open" });
@@ -1594,7 +2056,7 @@ it.layer(TestLayer)("git integration", (it) => {
           const originalPath = process.env.PATH;
           process.env.PATH = [shimDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
 
-          const result = yield* (yield* GitCore)
+          const listed = yield* (yield* GitCore)
             .listBranches({ cwd: tmp, includeMergeState: true })
             .pipe(
               Effect.ensuring(
@@ -1604,95 +2066,30 @@ it.layer(TestLayer)("git integration", (it) => {
                 }),
               ),
             );
-          const stateOf = (name: string) =>
-            result.branches.find((branch) => branch.name === name)?.mergeState;
-
-          expect(stateOf(defaultBranch)).toBe("merged");
-          expect(stateOf("feature/merged-in")).toBe("merged");
-          expect(stateOf("feature/still-open")).toBe("unmerged");
-          // `ahead-behind` and `merge-tree` are unavailable, but patch ids still prove the
-          // squash; older Git keeps the same answer without either read.
-          expect(stateOf("feature/squashed")).toBe("squash-merged");
-          // Proves both reads went through the shim.
+          const listedStateOf = (name: string) =>
+            listed.branches.find((branch) => branch.name === name)?.mergeState;
+          expect(listedStateOf(defaultBranch)).toBe("merged");
+          expect(listedStateOf("feature/merged-in")).toBe("merged");
+          // No ahead-behind atom means no ahead count, and the ancestry read alone cannot
+          // see the cherry-pick.
+          expect(listedStateOf("feature/rebased")).toBe("unmerged");
+          expect(listedStateOf("feature/still-open")).toBe("unmerged");
+          // Proves the shim really answered: the ahead-behind atom was asked for and refused.
           expect(existsSync(path.join(shimDir, "ahead-behind"))).toBe(true);
-          expect(existsSync(path.join(shimDir, "merge-tree"))).toBe(true);
+
+          // Refinement runs with the real Git again, the same way a caller on a newer Git
+          // would; only its `merge-tree` step is what the shim could not provide. The shim's
+          // exit 129 is exercised by its own test above.
+          const refined = yield* (yield* GitCore).refineBranchMergeStates({
+            cwd: tmp,
+            refs: ["feature/rebased", "feature/still-open", "feature/merged-in"],
+          });
+          const refinedStateOf = (ref: string) =>
+            refined.entries.find((entry) => entry.ref === ref)?.mergeState;
+          expect(refinedStateOf("feature/rebased")).toBe("rebase-merged");
+          expect(refinedStateOf("feature/still-open")).toBe("unmerged");
+          expect(refinedStateOf("feature/merged-in")).toBe("merged");
         }),
-    );
-
-    it.effect("labels a squash merge after the default branch changed the same files", () =>
-      Effect.gen(function* () {
-        const tmp = yield* makeTmpDir();
-        yield* initRepoWithCommit(tmp);
-        const defaultBranch = yield* currentBranchName(tmp);
-
-        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
-        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
-        yield* commitWithDate(
-          tmp,
-          "squashed-a.txt",
-          "a\n",
-          "Thu, 1 Jan 2037 00:00:00 +0000",
-          "squash a",
-        );
-        yield* commitWithDate(
-          tmp,
-          "squashed-b.txt",
-          "b\n",
-          "Fri, 1 Jan 2037 00:00:00 +0000",
-          "squash b",
-        );
-
-        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
-        yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
-        yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
-        const squashSha = yield* git(tmp, ["rev-parse", "HEAD"]);
-        // A later edit to a file the branch touched makes merging the branch back
-        // non-empty, so the tree check cannot prove the squash; the patch-id fallback must.
-        yield* commitWithDate(
-          tmp,
-          "squashed-a.txt",
-          "a changed\n",
-          "Sat, 1 Jan 2037 00:00:00 +0000",
-          "later edit to the same file",
-        );
-        // The default's tree no longer matches the branch tip, so only a real merge check
-        // can tell that the branch's work is already here.
-        yield* commitWithDate(
-          tmp,
-          "later.txt",
-          "later\n",
-          "Sat, 1 Jan 2037 00:00:00 +0000",
-          "later work",
-        );
-        const movedOnSha = yield* git(tmp, ["rev-parse", "HEAD"]);
-
-        const readLooseObjects = () =>
-          git(tmp, ["count-objects", "-v"]).pipe(
-            Effect.map(
-              (stdout) =>
-                stdout.split("\n").find((line) => line.startsWith("count: ")) ?? "count: unknown",
-            ),
-          );
-        const before = yield* readLooseObjects();
-        const result = yield* (yield* GitCore).listBranches({
-          cwd: tmp,
-          includeMergeState: true,
-        });
-        const after = yield* readLooseObjects();
-        const stateOf = (name: string) =>
-          result.branches.find((branch) => branch.name === name)?.mergeState;
-
-        expect(stateOf("feature/squashed")).toBe("squash-merged");
-        expect(stateOf(defaultBranch)).toBe("merged");
-        // The dashed hint in the graph points at the squash commit, not at the newer tip
-        // the base has moved on to.
-        const squashed = result.branches.find((branch) => branch.name === "feature/squashed");
-        expect(squashed?.mergeTargetSha).toBe(squashSha);
-        expect(squashed?.mergeTargetSha).not.toBe(movedOnSha);
-        // The merge check writes into a scratch object directory, so a badge read adds
-        // nothing to the repository's object database.
-        expect(after).toBe(before);
-      }),
     );
 
     it.effect("compares a local branch with the remote default when the local one is behind", () =>
@@ -1734,16 +2131,22 @@ it.layer(TestLayer)("git integration", (it) => {
         ]);
         yield* git(tmp, ["reset", "--hard", lastLocalCommit]);
 
-        const result = yield* (yield* GitCore).listBranches({
+        const listed = yield* (yield* GitCore).listBranches({
           cwd: tmp,
           includeMergeState: true,
         });
-        const branch = result.branches.find((candidate) => candidate.name === "feature/upstream");
-        expect(branch?.mergeState).toBe("squash-merged");
-        expect(branch?.mergeTargetSha).toBe(squashSha);
-        // The local default lost the squash, so proving it required the remote default.
-        const localDefault = result.branches.find((candidate) => candidate.name === defaultBranch);
+        // The local default lost the squash, so the ancestry read compares the branch with
+        // the remote default and reports it as not merged.
+        const localDefault = listed.branches.find((candidate) => candidate.name === defaultBranch);
         expect(localDefault?.mergeState).toBe("merged");
+
+        const result = yield* (yield* GitCore).refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/upstream"],
+          includeSquashTargets: true,
+        });
+        expect(result.entries[0]?.mergeState).toBe("squash-merged");
+        expect(result.entries[0]?.mergeTargetSha).toBe(squashSha);
       }),
     );
 
@@ -1793,18 +2196,21 @@ it.layer(TestLayer)("git integration", (it) => {
           "unpushed local work",
         );
 
-        const result = yield* (yield* GitCore).listBranches({
+        const listed = yield* (yield* GitCore).listBranches({
           cwd: tmp,
           includeMergeState: true,
         });
-        const stateOf = (name: string) =>
-          result.branches.find((branch) => branch.name === name)?.mergeState;
-        const branch = result.branches.find((candidate) => candidate.name === "feature/diverged");
+        const localDefault = listed.branches.find((candidate) => candidate.name === defaultBranch);
+        expect(localDefault?.mergeState).toBe("merged");
 
         // The local default has no trace of the squash, so only the remote default proves it.
-        expect(branch?.mergeState).toBe("squash-merged");
-        expect(branch?.mergeTargetSha).toBe(squashSha);
-        expect(stateOf(defaultBranch)).toBe("merged");
+        const result = yield* (yield* GitCore).refineBranchMergeStates({
+          cwd: tmp,
+          refs: ["feature/diverged"],
+          includeSquashTargets: true,
+        });
+        expect(result.entries[0]?.mergeState).toBe("squash-merged");
+        expect(result.entries[0]?.mergeTargetSha).toBe(squashSha);
       }),
     );
 
@@ -1824,7 +2230,7 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* git(tmp, ["update-ref", "refs/heads/feature/diverged", parent]);
 
         // Proving a long unique history patch-equivalent costs seconds per branch, so the
-        // hint stops at the ahead limit instead of running `git cherry` for it.
+        // ancestry read stops at the ahead limit instead of proving it.
         const result = yield* (yield* GitCore).listBranches({
           cwd: tmp,
           includeMergeState: true,
@@ -1834,6 +2240,9 @@ it.layer(TestLayer)("git integration", (it) => {
 
         expect(stateOf(defaultBranch)).toBe("merged");
         expect(stateOf("feature/diverged")).toBe("unknown");
+        expect(result.branches.find((branch) => branch.name === "feature/diverged")?.tipSha).toBe(
+          parent,
+        );
       }),
     );
   });

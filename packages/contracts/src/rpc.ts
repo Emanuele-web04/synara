@@ -354,6 +354,8 @@ import {
   GitInitInput,
   GitListBranchesInput,
   GitListRecentCommitsInput,
+  GitRefineBranchMergeStatesInput,
+  GitRefineBranchMergeStatesResult,
   GitListBranchesResult,
   GitListRecentCommitsResult,
   GitPreparePullRequestThreadInput,
@@ -1452,6 +1454,12 @@ export const WsPullRequestsSetAutoFixRpc = Rpc.make(WS_METHODS.pullRequestsSetAu
 export const WsGitListBranchesRpc = Rpc.make(WS_METHODS.gitListBranches, {
   payload: GitListBranchesInput,
   success: GitListBranchesResult,
+  error: WsRpcError,
+});
+
+export const WsGitRefineBranchMergeStatesRpc = Rpc.make(WS_METHODS.gitRefineBranchMergeStates, {
+  payload: GitRefineBranchMergeStatesInput,
+  success: GitRefineBranchMergeStatesResult,
   error: WsRpcError,
 });
 
@@ -2850,6 +2858,7 @@ export type WsFeatureRpc =
   | typeof WsPullRequestsGetAutoFixRpc
   | typeof WsPullRequestsSetAutoFixRpc
   | typeof WsGitListBranchesRpc
+  | typeof WsGitRefineBranchMergeStatesRpc
   | typeof WsGitListRecentCommitsRpc
   | typeof WsGitListCommitHistoryRpc
   | typeof WsGitReadCommitDiffRpc
@@ -3109,6 +3118,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsPullRequestsGetAutoFixRpc,
   WsPullRequestsSetAutoFixRpc,
   WsGitListBranchesRpc,
+  WsGitRefineBranchMergeStatesRpc,
   WsGitListRecentCommitsRpc,
   WsGitListCommitHistoryRpc,
   WsGitReadCommitDiffRpc,

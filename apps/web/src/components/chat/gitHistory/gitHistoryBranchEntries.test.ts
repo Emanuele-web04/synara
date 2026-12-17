@@ -5,6 +5,7 @@ import {
   buildBranchEntries,
   entryIsDefault,
   entryIsDefaultBranch,
+  isMergedState,
   entryMatchesFilter,
 } from "./gitHistoryBranchEntries";
 
@@ -39,23 +40,6 @@ describe("buildBranchEntries", () => {
       current: true,
       isDefault: true,
     });
-  });
-
-  it("carries the landing commit a squash-merged local branch points at", () => {
-    const entries = buildBranchEntries([
-      branch("main", { current: true, isDefault: true, mergeState: "merged" }),
-      branch("feature/x", { mergeState: "squash-merged", mergeTargetSha: "a".repeat(40) }),
-      remote("origin/feature/x", "origin", {
-        mergeState: "squash-merged",
-        mergeTargetSha: "b".repeat(40),
-      }),
-    ]);
-
-    const feature = entries.find((entry) => entry.label === "feature/x");
-    expect(feature?.mergeState).toBe("squash-merged");
-    // The row walks the local branch and its remote; the local landing commit is the target
-    // the graph links to, because the remote tip can be ahead of it.
-    expect(feature?.mergeTargetSha).toBe("a".repeat(40));
   });
 
   it("keeps a remote ref without a local branch in its own row with its full name", () => {
@@ -101,6 +85,29 @@ describe("buildBranchEntries", () => {
     ]);
 
     expect(entries[0]?.mergeState).toBe("squash-merged");
+  });
+
+  it("keeps an unmerged remote ref open even when the local branch is merged", () => {
+    // Rebuilding a row from refined branches must fold its refs the same way as the plain
+    // build: a remote the base does not contain means the row still has commits outside it.
+    const entries = buildBranchEntries([
+      branch("feature/x", { mergeState: "merged" }),
+      remote("origin/feature/x", "origin", { mergeState: "unmerged" }),
+    ]);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.mergeState).toBe("unmerged");
+  });
+});
+
+describe("isMergedState", () => {
+  it("treats every state that puts the branch's work in the base as merged", () => {
+    expect(isMergedState("merged")).toBe(true);
+    expect(isMergedState("rebase-merged")).toBe(true);
+    expect(isMergedState("squash-merged")).toBe(true);
+    expect(isMergedState("unmerged")).toBe(false);
+    expect(isMergedState("unknown")).toBe(false);
+    expect(isMergedState(undefined)).toBe(false);
   });
 });
 

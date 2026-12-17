@@ -4,7 +4,7 @@
 //          local branch that is behind its remote still shows the remote-only commits.
 // Layer: Git history UI helper
 // Exports: GitHistoryBranchEntry, branchShortName, buildBranchEntries, entryIsDefault,
-//          entryIsDefaultBranch, entryMatchesFilter
+//          entryIsDefaultBranch, entryMatchesFilter, isMergedState
 
 import type { GitBranch, GitBranchMergeState } from "@synara/contracts";
 
@@ -31,8 +31,6 @@ export interface GitHistoryBranchEntry {
   readonly current: boolean;
   readonly isDefault: boolean;
   readonly mergeState?: GitBranchMergeState;
-  /** Squash-merged row only: the base commit that first carried its content. */
-  readonly mergeTargetSha?: string;
   readonly lastCommitAt?: string;
 }
 
@@ -93,9 +91,6 @@ function makeEntry(input: {
     : [input.branch, ...input.remoteBranches];
   const mergeState = entryMergeState(branches);
   const lastCommitAt = entryLastCommitAt(branches);
-  const mergeTargetSha = branches.find(
-    (branch) => branch.isRemote !== true && branch.mergeTargetSha !== undefined,
-  )?.mergeTargetSha;
   return {
     key: input.key,
     label: input.label,
@@ -106,7 +101,6 @@ function makeEntry(input: {
     current: input.localBranch?.current === true,
     isDefault: input.localBranch?.isDefault === true,
     ...(mergeState ? { mergeState } : {}),
-    ...(mergeTargetSha ? { mergeTargetSha } : {}),
     ...(lastCommitAt ? { lastCommitAt } : {}),
   };
 }
@@ -184,6 +178,15 @@ export function entryIsDefaultBranch(
   defaultBranch: string | null,
 ): boolean {
   return entryIsDefault(entry, defaultBranch) || DEFAULT_BRANCH_NAMES.has(entry.shortName);
+}
+
+/**
+ * True when the state means "already in the default branch". A plain merge, a rebase, and a
+ * squash all leave the branch's work in the base; they differ only in how it got there. Every
+ * grouping and ordering rule reads this one predicate.
+ */
+export function isMergedState(state: GitBranchMergeState | undefined): boolean {
+  return state === "merged" || state === "rebase-merged" || state === "squash-merged";
 }
 
 /** True when the query is blank or appears in the row's label or any of its refs. */

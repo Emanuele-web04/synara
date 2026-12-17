@@ -18,6 +18,7 @@ import type {
 import { useAppSettings } from "~/appSettings";
 import {
   gitBranchesQueryOptions,
+  gitBranchMergeStatesQueryOptions,
   gitCommitHistoryQueryOptions,
   gitFetchMutationOptions,
   gitStashApplyMutationOptions,
@@ -294,18 +295,6 @@ export function GitHistoryPanel(props: {
   // same-named remotes are one row and walk together, so `main` is listed once while the
   // graph still shows the remote-only commits.
   const branchEntries = useMemo(() => buildBranchEntries(candidateBranches), [candidateBranches]);
-  // A squash merge leaves no ancestry edge, so the graph has to say where the branch landed.
-  // The server resolves the base commit that first carried its content; the panel only needs
-  // the ref-to-commit mapping.
-  const squashTargetByRef = useMemo(() => {
-    const targets = new Map<string, string>();
-    for (const entry of branchEntries) {
-      if (entry.mergeState !== "squash-merged" || entry.mergeTargetSha === undefined) continue;
-      if (entry.localBranch === null) continue;
-      targets.set(entry.localBranch.name, entry.mergeTargetSha);
-    }
-    return targets;
-  }, [branchEntries]);
   // The selected refs are what the graph walks; `git log <refs...>` keeps every lane a
   // chosen row draws. The status read supplies the current branch's upstream, which the
   // default selection follows. The pane persists the selection per repository.
@@ -319,6 +308,71 @@ export function GitHistoryPanel(props: {
     defaultBranch,
   });
   const selectedRefs = branchSelection.selectedRefs;
+  // The refinement proves `rebase-merged` and `squash-merged` for the rows the graph walks.
+  // It runs after the branch read, so the graph has already painted with the final
+  // selection, and it feeds badges only: the rows, their order and the walk never change.
+  // Each request names a ref tip, so a branch that moved asks again instead of reusing its
+  // old proof. Only the walked refs are asked for: a row the graph does not draw costs
+  // nothing, and the set is already inside the ref cap the contract enforces.
+  const refineTips = useMemo(() => {
+    const selected = new Set(selectedRefs);
+    const tips: Array<readonly [ref: string, tipSha: string]> = [];
+    for (const branch of candidateBranches) {
+      if (branch.tipSha === undefined || !selected.has(branch.name)) continue;
+      tips.push([branch.name, branch.tipSha]);
+    }
+    return tips;
+  }, [candidateBranches, selectedRefs]);
+  const branchMergeStatesQuery = useQuery(
+    gitBranchMergeStatesQueryOptions({
+      cwd: viewCwd,
+      tips: refineTips,
+      // The dashed squash hint needs the landing commit, which only the target lookup
+      // supplies. It is bounded (one shared 800 ms budget) and runs after the first paint.
+      includeSquashTargets: true,
+      enabled: !branchesQuery.isLoading,
+    }),
+  );
+  // The badge, the squash hint, and the branch list read one entry list: the ancestry state
+  // from the branch read upgraded in place by whatever the refinement proved. The rows are
+  // rebuilt from the upgraded branches, so a row still folds its refs the same way (an
+  // unmerged remote keeps the row unmerged) instead of picking whichever proof came first.
+  // Selection above keeps the phase-one entries, so this upgrade cannot re-select or
+  // reorder a row.
+  const decoratedEntries = useMemo(() => {
+    const refined = new Map(
+      (branchMergeStatesQuery.data?.entries ?? []).map((entry) => [entry.ref, entry]),
+    );
+    if (refined.size === 0) return branchEntries;
+    let changed = false;
+    const upgraded = candidateBranches.map((branch) => {
+      // The request names each ref the way the branch payload does, and the response echoes
+      // that name, so a proof maps back to the branch by name.
+      const proof = refined.get(branch.name);
+      // The branch payload never carries a landing commit; only the proof can change the badge.
+      if (!proof || proof.mergeState === branch.mergeState) return branch;
+      changed = true;
+      return { ...branch, mergeState: proof.mergeState };
+    });
+    // A proof that changed no badge keeps the previous list identity, so the toolbar and the
+    // graph do not re-render for an answer that looks exactly like what they already show.
+    return changed ? buildBranchEntries(upgraded) : branchEntries;
+  }, [branchEntries, branchMergeStatesQuery.data, candidateBranches]);
+  // A squash merge leaves no ancestry edge, so the graph has to say where the branch landed.
+  // The server resolves the base commit that first carried its content; the panel only needs
+  // the ref-to-commit mapping, and an empty map draws nothing.
+  const squashTargetByRef = useMemo(() => {
+    const refined = new Map(
+      (branchMergeStatesQuery.data?.entries ?? []).map((entry) => [entry.ref, entry]),
+    );
+    const targets = new Map<string, string>();
+    for (const entry of decoratedEntries) {
+      if (entry.mergeState !== "squash-merged" || entry.localBranch === null) continue;
+      const target = refined.get(entry.localBranch.name)?.mergeTargetSha;
+      if (target !== undefined) targets.set(entry.localBranch.name, target);
+    }
+    return targets;
+  }, [decoratedEntries, branchMergeStatesQuery.data]);
 
   const worktreeEntries = useMemo(() => {
     const branchByPath = new Map<string, string>();
@@ -978,7 +1032,7 @@ export function GitHistoryPanel(props: {
         showAllWorktrees={showAllWorktrees}
         onShowAllWorktreesChange={setShowAllWorktrees}
         hiddenWorktreeCount={hiddenWorktreeCount}
-        branchEntries={branchEntries}
+        branchEntries={decoratedEntries}
         defaultBranch={defaultBranch}
         selectedBranchKeys={branchSelection.selectedKeys}
         branchColors={branchColors}
