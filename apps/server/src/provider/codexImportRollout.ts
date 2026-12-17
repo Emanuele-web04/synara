@@ -4,6 +4,9 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { Effect } from "effect";
+
+import { makeKeyedLock } from "./keyedLock.ts";
 
 export interface CodexImportSource {
   readonly home: string;
@@ -211,6 +214,9 @@ async function startsWith(longer: string, shorter: string, length: number): Prom
   }
 }
 
+// Imports of different conversations can share an ancestor rollout.
+const publicationLocks = makeKeyedLock<string>();
+
 async function publishRollout(snapshotPath: string, target: string): Promise<void> {
   await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   const existing = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
@@ -246,9 +252,12 @@ export async function publishCodexImportLineage(
   importHome: string,
 ): Promise<void> {
   for (const rollout of snapshot.lineage) {
-    await publishRollout(
-      rollout.snapshotPath,
-      path.join(importHome, path.relative(snapshot.home, rollout.snapshotPath)),
+    const target = path.resolve(importHome, path.relative(snapshot.home, rollout.snapshotPath));
+    await Effect.runPromise(
+      publicationLocks.withLock(
+        target,
+        Effect.promise(() => publishRollout(rollout.snapshotPath, target)),
+      ),
     );
   }
 }

@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { publishCodexImportLineage, stageCodexImportRollout } from "./codexImportRollout.ts";
 
@@ -144,6 +144,45 @@ describe("publishCodexImportLineage", () => {
     expect(await readdir(path.dirname(published))).toEqual([path.basename(published)]);
   });
 
+  it("serializes publication of a shared ancestor without blocking unrelated files", async () => {
+    const home = await temporaryDirectory("codex-import-source-");
+    const importHome = await temporaryDirectory("codex-import-store-");
+    const parent = await writeRollout(home, ROOT_ID, { history_mode: "paginated" });
+    const child = await writeRollout(home, LEAF_ID, {
+      history_mode: "paginated",
+      forked_from_id: ROOT_ID,
+    });
+    const older = await stage(home, child, LEAF_ID);
+    await writeFile(parent, '{"turn":2}\n', { flag: "a" });
+    const newer = await stage(home, parent, ROOT_ID);
+    const unrelated = await stage(
+      home,
+      await writeRollout(home, MIDDLE_ID, { history_mode: "paginated" }),
+      MIDDLE_ID,
+    );
+    const paused = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const rename = fs.rename;
+    const spy = vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+      paused.resolve();
+      await resume.promise;
+      await rename(from, to);
+    });
+    try {
+      const first = publishCodexImportLineage(older, importHome);
+      await paused.promise;
+      const second = publishCodexImportLineage(newer, importHome);
+      await publishCodexImportLineage(unrelated, importHome);
+      resume.resolve();
+      await Promise.all([first, second]);
+      expect(await readFile(path.join(importHome, path.relative(home, parent)), "utf8")).toBe(
+        await readFile(parent, "utf8"),
+      );
+    } finally {
+      resume.resolve();
+      spy.mockRestore();
+    }
+  });
   it("publishes nothing for a legacy rollout", async () => {
     const home = await temporaryDirectory("codex-import-source-");
     const rolloutPath = await writeRollout(home, LEAF_ID, {});
