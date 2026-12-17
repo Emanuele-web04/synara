@@ -26,7 +26,7 @@ export const DEPENDENCY_CLONE_PATHSPECS: ReadonlyArray<string> = [
 
 const DEPENDENCY_DIRECTORY_NAME = "node_modules";
 // Tool caches inside node_modules may key entries by absolute path and rebuild on demand, so the clone drops them.
-const CLONED_CACHE_DIRECTORIES = [".cache", ".vite"];
+export const CLONED_CACHE_DIRECTORIES = [".cache", ".vite"];
 const MAX_CLONED_DIRECTORIES = 256;
 const MAX_LOCKFILES = 256;
 const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;

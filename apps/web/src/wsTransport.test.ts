@@ -23,6 +23,7 @@ import {
   WS_SHELL_RESUME_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
+  WS_STORAGE_USAGE_CAPABILITY,
   WsCompatibilityError,
   WsOrchestrationDispatchCommandRpc,
   WsRpcError,
@@ -62,6 +63,7 @@ import {
   RemoteConnectionUnavailableError,
   WsTransportRequestInterruptedError,
   matesRefusalForHost,
+  storageRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
 import {
@@ -4724,5 +4726,23 @@ describe("matesRefusalForHost", () => {
     expect(matesRefusalForHost("mates.list", [WS_MATES_CAPABILITY])).toBeNull();
     expect(matesRefusalForHost(WS_METHODS.serverGetConfig, [])).toBeNull();
     expect(matesRefusalForHost("matesLike.list", undefined)).toBeNull();
+  });
+});
+
+describe("storageRefusalForHost", () => {
+  it("refuses storage calls only on a host that does not advertise them", () => {
+    expect(storageRefusalForHost(WS_METHODS.serverGetStorageUsage, [])?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(storageRefusalForHost(WS_METHODS.serverCleanStorage, undefined)?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(storageRefusalForHost(WS_METHODS.serverGetWorktreeFolders, [])?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(
+      storageRefusalForHost(WS_METHODS.serverGetStorageUsage, [WS_STORAGE_USAGE_CAPABILITY]),
+    ).toBeNull();
+    expect(storageRefusalForHost(WS_METHODS.serverListWorktrees, [])).toBeNull();
   });
 });

@@ -35,7 +35,7 @@ export const SETTINGS_ROW_SOURCES: ReadonlyArray<{
   },
   {
     file: "src/components/settings/views/WorktreeDefaultsSection.tsx",
-    owners: { WorktreeDefaultsSection: "worktrees" },
+    owners: { WorktreeDefaultsSection: "storage" },
   },
   {
     file: "src/components/settings/views/UsageLimitSettingsSection.tsx",

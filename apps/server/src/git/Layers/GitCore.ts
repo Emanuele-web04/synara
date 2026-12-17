@@ -4384,7 +4384,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
         args.push(input.path);
         yield* executeGit("GitCore.removeWorktree", input.cwd, args, {
-          timeoutMs: 15_000,
+          timeoutMs: input.timeoutMs ?? 15_000,
           fallbackErrorMessage: "git worktree remove failed",
         }).pipe(
           Effect.mapError((error) =>

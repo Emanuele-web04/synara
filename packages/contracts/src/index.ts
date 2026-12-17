@@ -38,6 +38,7 @@ export * from "./wsCompatibility";
 export * from "./keybindings";
 export * from "./server";
 export * from "./stats";
+export * from "./storage";
 export * from "./settings";
 export * from "./git";
 export * from "./githubProjectProvisioning";

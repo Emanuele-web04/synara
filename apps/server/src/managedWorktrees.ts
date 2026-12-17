@@ -453,6 +453,24 @@ async function listSnapshotDirectories(snapshotsDir: string): Promise<string[]> 
   }
 }
 
+export async function listManagedWorktreeSnapshotPaths(input: {
+  readonly worktreesDir: string;
+  readonly snapshotsDir: string;
+}): Promise<string[]> {
+  const worktreesDir = await canonicalizeRemovedPath(input.worktreesDir);
+  const owned: string[] = [];
+  for (const snapshotPath of await listSnapshotDirectories(input.snapshotsDir)) {
+    const sourceWorktree = (await readSnapshotManifest(snapshotPath))?.sourceWorktree;
+    if (
+      typeof sourceWorktree === "string" &&
+      isManagedWorktreePath({ worktreesDir, worktreePath: sourceWorktree })
+    ) {
+      owned.push(snapshotPath);
+    }
+  }
+  return owned;
+}
+
 async function readSnapshotManifest(
   snapshotPath: string,
 ): Promise<{ readonly sourceWorktree?: unknown; readonly createdAt?: unknown } | null> {

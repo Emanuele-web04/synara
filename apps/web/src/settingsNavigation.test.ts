@@ -33,6 +33,10 @@ describe("settings sections", () => {
     expect(SETTINGS_NAV_ITEMS.find((item) => item.id === "connectors")?.badge).toBeUndefined();
   });
 
+  it("opens Storage from old Worktrees links", () => {
+    expect(normalizeSettingsSection("worktrees")).toBe("storage");
+  });
+
   it("falls back to General for unknown sections", () => {
     expect(normalizeSettingsSection("nope")).toBe("general");
     expect(normalizeSettingsSection(undefined)).toBe("general");
