@@ -110,9 +110,10 @@ stays listed and is marked as imported.
 The footer shows the selection count, the line "Folders stay where they are. Each chat continues
 with the account it was found in.", **Cancel**, and **Import N projects**.
 
-While running, the footer shows **Importing X of Y** and **Stop after current**. The dialog cannot
-be dismissed mid-import. Afterwards, failures are listed and **Retry failed (n)** retries only those.
-The list rescans after each batch.
+While running, the footer shows **Importing X of Y** and **Stop after current**. Up to four
+conversations are copied at a time; stopping starts no new ones and lets those already copying
+finish. The dialog cannot be dismissed mid-import. Afterwards, failures are listed and
+**Retry failed (n)** retries only those. The list rescans after each batch.
 
 ## Import one chat
 

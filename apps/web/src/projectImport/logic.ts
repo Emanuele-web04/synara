@@ -287,6 +287,26 @@ export function projectImportPickItems(
   });
 }
 
+export const PROJECT_IMPORT_CONCURRENCY = 4;
+
+/** Starts items in order with at most `limit` in flight; a stop keeps new items from starting and lets started ones finish. */
+export async function forEachProjectImportItem<T>(
+  items: readonly T[],
+  limit: number,
+  isStopped: () => boolean,
+  run: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length && !isStopped()) {
+      const index = next;
+      next += 1;
+      await run(items[index]!, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
 export function mergeProjectImportThreads(
   ...lists: ReadonlyArray<readonly ProjectImportCatalogThread[]>
 ): ProjectImportCatalogThread[] {

@@ -1623,6 +1623,72 @@ describe("project import routes", () => {
     release();
     await expect(batch).resolves.toMatchObject({ status: "imported" });
   });
+
+  it("copies a second conversation into the same new project while the first is still copying", async () => {
+    const { root } = await workspace();
+    const test = harness({ root });
+    const base = nativeCatalog(root, "codex");
+    test.catalogs.set("codex", {
+      ...base,
+      sessions: [base.sessions[0]!, { ...base.sessions[0]!, id: "codex-second" }],
+    });
+    const project = (await test.preview()).projects[0]!;
+    const [first, second] = project.threads;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const copy = test.importExternalThread.getMockImplementation()!;
+    test.importExternalThread.mockImplementationOnce((nativeInput) =>
+      Effect.promise(() => gate).pipe(Effect.andThen(copy(nativeInput))),
+    );
+    const slow = Effect.runPromise(
+      test.importProject({ projectKey: project.key, threadKey: first!.key }),
+    );
+    await vi.waitFor(() => expect(test.importExternalThread).toHaveBeenCalledTimes(1));
+
+    const fast = await Effect.runPromise(
+      test.importProject({ projectKey: project.key, threadKey: second!.key }),
+    );
+
+    expect(fast.status).toBe("imported");
+    expect(test.complete).toHaveBeenCalledTimes(1);
+    release();
+    const finished = await slow;
+    expect(finished).toMatchObject({ status: "imported", projectId: fast.projectId });
+    expect(finished.threadId).not.toBe(fast.threadId);
+    expect(test.commands.filter((command) => command.type === "project.create")).toHaveLength(1);
+    expect(test.threads).toHaveLength(2);
+    expect([...test.origins.values()].map((origin) => origin.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
+  });
+
+  it("copies a conversation once when it is requested again before the first copy finishes", async () => {
+    const { root } = await workspace();
+    const test = harness({ root });
+    const request = await test.request();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const copy = test.importExternalThread.getMockImplementation()!;
+    test.importExternalThread.mockImplementationOnce((nativeInput) =>
+      Effect.promise(() => gate).pipe(Effect.andThen(copy(nativeInput))),
+    );
+    const first = Effect.runPromise(test.importProject(request));
+    await vi.waitFor(() => expect(test.importExternalThread).toHaveBeenCalledTimes(1));
+    const repeated = Effect.runPromise(test.importProject(request));
+
+    release();
+
+    const done = await first;
+    await expect(repeated).resolves.toEqual({ ...done, status: "already-present" });
+    expect(done.status).toBe("imported");
+    expect(test.importExternalThread).toHaveBeenCalledTimes(1);
+    expect(test.threads).toHaveLength(1);
+  });
 });
 
 describe("continuing an imported conversation with another account", () => {
