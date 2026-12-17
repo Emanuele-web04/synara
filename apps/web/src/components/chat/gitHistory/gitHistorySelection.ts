@@ -1,14 +1,3 @@
-// FILE: gitHistorySelection.ts
-// Purpose: Pure rules for the Git Graph's branch selection: the smart default (current
-//          branch, its upstream, the default branch, then unmerged branches), the row
-//          budget, the ref cap the local-git contract enforces, and the drop that keeps one
-//          more branch from widening the walk past either limit.
-// Layer: Git history UI helper
-// Exports: GIT_HISTORY_BRANCH_BUDGET, GIT_HISTORY_DEFAULT_BRANCH_COUNT,
-//          GIT_HISTORY_MAX_REFS, GIT_HISTORY_SELECTION_STORAGE_KEY,
-//          computeDefaultBranchSelection, expandSelectedRefs, fitBranchSelection,
-//          orderBranchSelection, resolveBranchSelection, toggleBranchEntrySelection
-
 import { MAX_GIT_COMMIT_HISTORY_REFS } from "@synara/contracts";
 
 import type { GitHistoryBranchEntry } from "./gitHistoryBranchEntries";

@@ -1,8 +1,3 @@
-// FILE: GitHistoryToolbar.tsx
-// Purpose: The history pane's one header row: the branch scope (which refs the graph
-//          walks), the worktree selector, and commit search, fetch and refresh.
-// Layer: Git history UI
-
 import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { TimestampFormat } from "~/appSettings";

@@ -1,10 +1,3 @@
-// FILE: GitDeleteRefDialog.tsx
-// Purpose: Confirm dialog for deleting a branch or tag, with an opt-in to also delete
-//          the ref from its remote. A branch with unmerged commits needs a second
-//          confirmation before the force delete runs. The caller mounts this only
-//          while the dialog is open, so every open starts unchecked.
-// Layer: Git history UI
-
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 

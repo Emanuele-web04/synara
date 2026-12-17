@@ -1,11 +1,3 @@
-// FILE: gitBranchColors.ts
-// Purpose: The one lane colour palette, shared by the graph and the branch chips.
-//          A chip's colour is read from the lane its commit actually draws, so a chip and
-//          its line in the graph can never disagree.
-// Layer: Git history UI helper
-// Exports: GIT_GRAPH_LANE_COLOR_COUNT, GIT_GRAPH_LANE_COLORS, gitGraphLaneColor,
-//          branchColorsFromLayout
-
 /**
  * Saturated, mid-lightness hues so lanes stay legible on both the light and dark
  * surfaces. Defined in the `@theme` block of index.css: the generic chart tokens

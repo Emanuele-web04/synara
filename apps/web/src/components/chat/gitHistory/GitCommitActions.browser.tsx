@@ -1,7 +1,3 @@
-// FILE: GitCommitActions.browser.tsx
-// Purpose: Exercises the commit action surface shared by the history row and detail menus.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import type { GitHistoryCommit } from "@synara/contracts";

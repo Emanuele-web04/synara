@@ -1,10 +1,3 @@
-// FILE: GitHistoryFormDialog.tsx
-// Purpose: Shared shell for the Git Graph dialogs that collect a few fields: title,
-//          description, field body, an error line, and a cancel/confirm footer. A long
-//          error keeps its first paragraph in place and hides the rest behind "Show
-//          details", so a command dump never fills the dialog.
-// Layer: Git history UI
-
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import { useTranslation } from "~/i18n";

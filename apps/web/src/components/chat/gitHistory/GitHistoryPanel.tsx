@@ -1,8 +1,3 @@
-// FILE: GitHistoryPanel.tsx
-// Purpose: Commit history for the Git pane: branch-filtered, paged commit list with a
-//          lane graph on the left and the selected commit's patch underneath.
-// Layer: Git history UI
-
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";

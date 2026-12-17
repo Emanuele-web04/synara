@@ -1,8 +1,3 @@
-// FILE: gitHistoryReads.ts
-// Purpose: Paged `git log` reads, one commit's metadata and patch, and the checkout,
-//          cherry-pick and revert actions that move HEAD to a chosen commit.
-// Layer: Server Git layer
-//
 // Built once by makeGitHistoryOps; every helper it needs is injected through
 // GitHistoryOpsDeps, so this module has no runtime dependency on GitCore.ts.
 

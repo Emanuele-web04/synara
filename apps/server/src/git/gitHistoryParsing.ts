@@ -1,8 +1,3 @@
-// FILE: gitHistoryParsing.ts
-// Purpose: Pure parsers for the commit-history view: `git log` records and `%D`
-//          ref decorations, kept out of GitCore so they are testable without a repo.
-// Layer: Server Git parsing helpers
-
 import type { GitCommitRef, GitHistoryCommit } from "@synara/contracts";
 
 /**

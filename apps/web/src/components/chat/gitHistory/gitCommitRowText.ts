@@ -1,9 +1,3 @@
-// FILE: gitCommitRowText.ts
-// Purpose: Pure text helpers for the history rows: the conventional-commit prefix and the
-//          trailing pull-request number a subject is split into, and an author's initials.
-// Layer: Git history UI helper
-// Exports: splitCommitSubject, authorInitials, authorColorIndex
-
 /** `type:` or `type(scope):`, optionally with a `!` breaking-change marker. */
 const CONVENTIONAL_PREFIX = /^([a-z][\w-]*(?:\([^()\n]*\))?!?:)\s+(?=\S)/i;
 /** GitHub's squash-merge suffix: ` (#1234)` at the very end of the subject. */

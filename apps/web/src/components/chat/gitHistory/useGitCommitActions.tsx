@@ -1,8 +1,3 @@
-// FILE: useGitCommitActions.ts
-// Purpose: One source of truth for the actions a commit offers, shared by the detail
-//          pane's overflow menu and the commit row's right-click menu.
-// Layer: Git history UI
-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 

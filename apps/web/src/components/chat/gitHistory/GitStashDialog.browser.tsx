@@ -1,8 +1,3 @@
-// FILE: GitStashDialog.browser.tsx
-// Purpose: Confirms the stash dialog asks for a title, offers the opposite-scope
-//          include checkbox, and sends the exact scope and flags it shows.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

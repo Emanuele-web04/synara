@@ -2219,8 +2219,6 @@ it.layer(TestLayer)("git integration", (it) => {
     );
   });
 
-  // ── commit history ──
-
   describe("commit history", () => {
     const readHistory = (
       cwd: string,
@@ -3155,8 +3153,6 @@ it.layer(TestLayer)("git integration", (it) => {
     );
   });
 
-  // ── branch remote and history actions ──
-
   describe("branch remote and history actions", () => {
     /** A repo with `origin` added and the default branch pushed. */
     const initRepoWithRemote = () =>
@@ -3540,8 +3536,6 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
   });
-
-  // ── stashCreate ──
 
   describe("stash actions", () => {
     it.effect("stashes only the unstaged changes and keeps the index intact", () =>

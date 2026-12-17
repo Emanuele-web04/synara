@@ -1,8 +1,3 @@
-// FILE: GitGraphRow.tsx
-// Purpose: One commit row in the history view: the lane/dot SVG drawn from the
-//          layout plus the shared subject/author/sha summary.
-// Layer: Git history UI
-
 import type { GitHistoryCommit, GitStashEntry } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { memo } from "react";

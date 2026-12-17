@@ -1,8 +1,3 @@
-// FILE: GitDiffFileList.tsx
-// Purpose: The file list of a commit or working-tree diff: one folded card per file,
-//          a one-letter status per file, and Expand all / Fold all controls.
-// Layer: Git history UI
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 

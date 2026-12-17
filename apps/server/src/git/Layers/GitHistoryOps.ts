@@ -1,9 +1,3 @@
-// FILE: GitHistoryOps.ts
-// Purpose: Composition root for the commit-history, ref, merge and stash actions. Each
-//          group lives in its own module and receives the same injected helpers; the core
-//          layer spreads the four groups into its own shape.
-// Layer: Server Git layer
-//
 // Every helper they need (command execution, revision resolution, the shared failure
 // builders) is injected through GitHistoryOpsDeps, so these modules have no runtime
 // dependency on GitCore.ts.

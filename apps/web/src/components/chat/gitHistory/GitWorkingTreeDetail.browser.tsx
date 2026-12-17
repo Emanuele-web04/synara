@@ -1,7 +1,3 @@
-// FILE: GitWorkingTreeDetail.browser.tsx
-// Purpose: Exercises the working-tree detail's per-file context menu, including discard.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

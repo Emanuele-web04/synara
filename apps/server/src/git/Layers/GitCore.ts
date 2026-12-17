@@ -3561,7 +3561,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
       );
 
-    // ── branch merge hints ──
     //
     // Two phases, because the pane needs its rows before it needs its badges.
     // `listBranches` answers the ancestry question only: one `for-each-ref` per base answers

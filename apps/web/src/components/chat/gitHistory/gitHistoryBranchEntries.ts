@@ -1,11 +1,3 @@
-// FILE: gitHistoryBranchEntries.ts
-// Purpose: Collapse a local branch and its same-named remote refs into one row for the
-//          Git Graph's branch list and selection. One row walks every ref it names, so a
-//          local branch that is behind its remote still shows the remote-only commits.
-// Layer: Git history UI helper
-// Exports: GitHistoryBranchEntry, branchShortName, buildBranchEntries, entryIsDefault,
-//          entryIsDefaultBranch, entryMatchesFilter, isMergedState
-
 import type { GitBranch, GitBranchMergeState } from "@synara/contracts";
 
 /** Conventional names of a repository's default branch. */

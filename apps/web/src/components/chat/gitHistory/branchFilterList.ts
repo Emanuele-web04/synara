@@ -1,9 +1,3 @@
-// FILE: branchFilterList.ts
-// Purpose: Pure rules for the branch checklist's rows: the compact date shown next to each
-//          branch and the order rows appear in.
-// Layer: Git history UI helper
-// Exports: formatBranchDate, formatBranchDateFull, sortBranchEntriesForHistory
-
 import type { TimestampFormat } from "~/appSettings";
 import { formatHistoryTimestamp, formatShortDateTimestamp } from "~/timestampFormat";
 import { getFormatLocale } from "~/i18n";

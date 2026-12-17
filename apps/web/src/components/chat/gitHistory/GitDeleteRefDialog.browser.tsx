@@ -1,8 +1,3 @@
-// FILE: GitDeleteRefDialog.browser.tsx
-// Purpose: Confirms the delete-ref dialog sends the remote opt-in and asks a second
-//          time before force-deleting a branch with unmerged commits.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

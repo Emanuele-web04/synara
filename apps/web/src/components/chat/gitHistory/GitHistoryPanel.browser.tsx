@@ -1,9 +1,3 @@
-// FILE: GitHistoryPanel.browser.tsx
-// Purpose: Exercises the Git Graph panel's interactive paths: the branch list behind the
-//          header's scope button, day labels, the working-tree row, commit search, the
-//          remote-branch checkout confirmation, the detail maximize toggle, and the menus.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import { DEFAULT_SERVER_SETTINGS_VIEW, type GitHistoryCommit } from "@synara/contracts";

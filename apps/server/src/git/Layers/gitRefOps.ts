@@ -1,8 +1,3 @@
-// FILE: gitRefOps.ts
-// Purpose: Branch and tag actions: create a tag, delete a local ref and its remote copy,
-//          push a branch, and the refusal messages that name what blocks a delete.
-// Layer: Server Git layer
-//
 // Built once by makeGitHistoryOps; every helper it needs is injected through
 // GitHistoryOpsDeps, so this module has no runtime dependency on GitCore.ts.
 

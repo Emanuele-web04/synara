@@ -1,10 +1,3 @@
-// FILE: gitRefChipLabel.ts
-// Purpose: The labels a ref chip row shows. A mirrored remote (a fork that repeats the
-//          upstream branches) is dropped so the same branch is not listed twice, and a
-//          remote chip drops its `origin/` prefix so the remote name is not repeated.
-// Layer: Git history UI helper
-// Exports: resolveRefChipLabel, dedupeRemoteRefs
-
 import type { GitHistoryCommit } from "@synara/contracts";
 
 type GitCommitRef = GitHistoryCommit["refs"][number];

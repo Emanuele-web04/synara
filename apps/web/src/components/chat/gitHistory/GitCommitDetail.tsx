@@ -1,8 +1,3 @@
-// FILE: GitCommitDetail.tsx
-// Purpose: Commit metadata plus its patch in the history view, with the commit
-//          actions Git Graph users expect (checkout, branch, tag, cherry-pick, revert).
-// Layer: Git history UI
-
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, type MouseEvent as ReactMouseEvent } from "react";
 

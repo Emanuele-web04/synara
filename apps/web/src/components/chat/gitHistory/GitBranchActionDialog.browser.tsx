@@ -1,9 +1,3 @@
-// FILE: GitBranchActionDialog.browser.tsx
-// Purpose: Confirms each branch action dialog shows the exact git command its
-//          checkboxes produce, and that the merge squash option disables the two
-//          flags git refuses to combine with it.
-// Layer: Browser UI test
-
 import "../../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

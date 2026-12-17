@@ -1,20 +1,3 @@
-// FILE: gitGraphLayout.ts
-// Purpose: Pure lane layout for the commit-history graph, using VS Code's carried
-//          swimlane model (microsoft/vscode `scmHistory.ts`). One array of lanes is
-//          carried down the walk: each row clones the previous row's output as its
-//          input, reuses the commit's own lane in place for its first parent, copies
-//          every other lane through, and inserts a new lane beside the dot for each
-//          further parent, pushing the lanes to its right outward. A parent that already
-//          has an adjacent waiting lane reuses it instead of opening a duplicate, so two
-//          branches meeting at one commit stay on neighbouring lanes and never have to
-//          converge across unrelated lanes later.
-//          A commit that matches no lane keeps every input lane and appends its
-//          parents at the end. A root frees only its own lane; the lanes still
-//          waiting for other branches keep running. Lanes are never reassigned to
-//          another branch and there is no deduplication of branches, only of parent
-//          lanes.
-// Layer: Git history UI helpers
-//
 // Documented deviation from the model: a parent that already appeared higher in the walk
 // (a rebase or clock skew orders commits that way) gets no lane, because a lane can only
 // run downward and nothing can draw a line up to a row that has already passed. VS Code

@@ -1,11 +1,3 @@
-// FILE: GitBranchActionDialog.tsx
-// Purpose: Confirmation dialogs for the branch menu's remote and history actions
-//          (push, pull, merge, rebase). Each shows the exact git command it will run,
-//          and only the checkboxes whose flags git accepts together are enabled. The
-//          caller mounts this only while a dialog is open, so every open starts from
-//          the documented defaults.
-// Layer: Git history UI
-
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 

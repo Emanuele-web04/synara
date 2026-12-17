@@ -1,8 +1,3 @@
-// FILE: GitDeleteStashDialog.tsx
-// Purpose: Confirms dropping one stash entry, since dropping is the part of the stash
-//          menu that cannot be undone. The caller mounts this only while it is open.
-// Layer: Git history UI
-
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 

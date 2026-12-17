@@ -1,10 +1,3 @@
-// FILE: useGitHistoryBranchSelection.ts
-// Purpose: React state for the Git Graph branch list: the persisted per-repository row
-//          selection, the deterministic default (current branch, upstream, default branch,
-//          then unmerged branches), and the budgeted toggle that reports which row it
-//          dropped. One row may walk a local branch and its same-named remotes together.
-// Layer: Git history UI hook
-
 import * as Schema from "effect/Schema";
 import { useCallback, useEffect, useMemo, useState } from "react";
 

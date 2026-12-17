@@ -1,8 +1,3 @@
-// FILE: GitAuthorAvatar.tsx
-// Purpose: An author's initials on a tinted disc, used by the history rows (in place of the
-//          repeated author name) and by the commit detail header.
-// Layer: Git history UI
-
 import { cn } from "~/lib/utils";
 import { gitGraphLaneColor } from "./gitBranchColors";
 import { authorColorIndex, authorInitials } from "./gitCommitRowText";

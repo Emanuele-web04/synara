@@ -1,9 +1,3 @@
-// FILE: GitStashDetail.tsx
-// Purpose: Detail pane for a stash entry: its message, ref, date, and the patch it
-//          contains, folded per file. Read-only; apply/pop/delete live on the row's
-//          context menu. The caller mounts this only while a stash is selected.
-// Layer: Git history UI
-
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, type MouseEvent as ReactMouseEvent } from "react";
 

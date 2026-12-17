@@ -1,11 +1,3 @@
-// FILE: GitStashDialog.tsx
-// Purpose: Names and confirms a stash from the Git Graph working-tree rows. Each scope
-//          can also pull the other one in: a staged stash can include the unstaged
-//          changes, and an unstaged stash can include the staged changes. The caller
-//          mounts this only while the dialog is open, so every open starts from an
-//          empty title and the unchecked defaults.
-// Layer: Git history UI
-
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 

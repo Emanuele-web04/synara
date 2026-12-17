@@ -1,10 +1,3 @@
-// FILE: GitCommitRefDialog.tsx
-// Purpose: Create a branch or tag at a selected commit. Branch creation can also
-//          check the new branch out; tags accept an optional annotation message.
-//          The caller mounts this only while the dialog is open, so every open
-//          starts from an empty form.
-// Layer: Git history UI
-
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 

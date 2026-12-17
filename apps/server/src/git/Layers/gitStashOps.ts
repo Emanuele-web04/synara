@@ -1,8 +1,3 @@
-// FILE: gitStashOps.ts
-// Purpose: Stash creation, listing and apply/pop, with the conflict and rollback cases
-//          the stash rows need.
-// Layer: Server Git layer
-//
 // Built once by makeGitHistoryOps; every helper it needs is injected through
 // GitHistoryOpsDeps, so this module has no runtime dependency on GitCore.ts.
 

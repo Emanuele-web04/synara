@@ -1,8 +1,3 @@
-// FILE: GitWorkingTreeDetail.tsx
-// Purpose: Detail pane for the working-tree row in the history list: the staged or
-//          unstaged patch (switched in the header), folded per file, with stage/unstage.
-// Layer: Git history UI
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";

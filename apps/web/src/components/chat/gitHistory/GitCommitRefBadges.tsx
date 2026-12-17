@@ -1,10 +1,3 @@
-// FILE: GitCommitRefBadges.tsx
-// Purpose: The ref chips shown on a commit row and in the commit detail header:
-//          HEAD, checked-out branch, other local branches, remote branches, and tags.
-//          Remote chips drop the `origin/` prefix when the repository has one remote, and
-//          the chip widens with the pane so a branch name is not cut off in a wide dock.
-// Layer: Git history UI
-
 import type { GitHistoryCommit } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
 

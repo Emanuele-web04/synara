@@ -1,8 +1,3 @@
-// FILE: gitOpsDeps.ts
-// Purpose: What a Git history/ref action may use from the core layer: command execution,
-//          revision resolution and the shared failure builders.
-// Layer: Server Git layer
-//
 // Injected once by GitCore.ts so the action modules stay free of a runtime dependency on
 // GitCore.ts and can be tested with a scripted executor.
 

@@ -1,8 +1,3 @@
-// FILE: gitMergeOps.ts
-// Purpose: Pull, merge and rebase on the checked-out branch, including the dirty-tree
-//          guard and the abort that leaves the repository clean after a failure.
-// Layer: Server Git layer
-//
 // Built once by makeGitHistoryOps; every helper it needs is injected through
 // GitHistoryOpsDeps, so this module has no runtime dependency on GitCore.ts.
 
