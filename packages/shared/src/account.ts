@@ -86,7 +86,7 @@ import { Option, Schema } from "effect";
 
 export const ACCOUNT_URL_ENV_NAME = "SYNARA_ACCOUNT_URL";
 
-export const DEFAULT_ACCOUNT_URL = "https://api.synara.vrbty.dev";
+export const DEFAULT_ACCOUNT_URL = "https://synara-account-api-trial.synara-orgs.workers.dev";
 
 export interface AccountUrlResolutionInput {
   readonly flag?: string | undefined;
