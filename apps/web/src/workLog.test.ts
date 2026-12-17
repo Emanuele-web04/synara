@@ -1567,6 +1567,59 @@ describe("deriveWorkLogEntries", () => {
       ]);
     });
 
+    it.each([
+      ["after its turn ended", true],
+      ["while its turn still works", false],
+    ])("reads a subagent report %s by the turn, not by its launch call settling", (_, ended) => {
+      const agentCall = (id: string, kind: string, at: string) =>
+        makeActivity({
+          id,
+          createdAt: at,
+          kind,
+          turnId: "turn-bg",
+          payload: {
+            itemType: "collab_agent_tool_call",
+            status: "completed",
+            data: { toolCallId: "toolu_agent", toolName: "Agent", nickname: "Research" },
+          },
+        });
+      const entries = deriveWorkLogEntries(
+        [
+          agentCall("launch-agent", "tool.started", "2026-10-10T00:15:20.000Z"),
+          makeActivity({
+            id: "moved-agent",
+            createdAt: "2026-10-10T00:15:20.100Z",
+            kind: "runtime.warning",
+            summary: "Moved to background",
+            tone: "info",
+            turnId: "turn-bg",
+            payload: {
+              message: "Research",
+              nativeEventType: "background_tasks_changed",
+              data: {
+                tasks: [{ task_id: "agent-1", task_type: "local_agent", description: "Research" }],
+              },
+            },
+          }),
+          makeActivity({
+            id: "agent-started",
+            createdAt: "2026-10-10T00:15:20.101Z",
+            kind: "task.started",
+            turnId: "turn-bg",
+            payload: { taskId: "agent-1", taskType: "local_agent", toolUseId: "toolu_agent" },
+          }),
+          ...(ended ? [turnCompleted("2026-10-10T00:15:30.000Z")] : []),
+          agentCall("launch-agent-settled", "tool.updated", "2026-10-10T00:17:00.000Z"),
+          taskCompleted("agent-1", "completed", "Report", "2026-10-10T00:17:00.001Z"),
+        ],
+        undefined,
+        options,
+      );
+      expect(
+        entries.filter((entry) => entry.backgroundTaskCompletion).map((entry) => entry.label),
+      ).toEqual(ended ? ["Subagent finished: Research"] : []);
+    });
+
     it("anchors the row at the notice when the launching call is not visible", () => {
       const entries = deriveWorkLogEntries(
         [
