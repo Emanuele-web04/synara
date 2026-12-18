@@ -14013,7 +14013,6 @@ describe("ChatView transcript geometry (full app)", () => {
       const deleting = new Promise<void>((resolve) => {
         finishDelete = resolve;
       });
-      const deleted = Promise.withResolvers<void>();
       let serverDeleted = false;
       let acceptedTurns = 0;
       const restoreNativeApi = installDeterministicSendNativeApi({
@@ -14021,7 +14020,6 @@ describe("ChatView transcript geometry (full app)", () => {
         beforeThreadDelete: async () => {
           await deleting;
           serverDeleted = true;
-          deleted.resolve();
         },
         beforeTurnStart: async (command) => {
           finishDelete();
@@ -14072,7 +14070,7 @@ describe("ChatView transcript geometry (full app)", () => {
         const send = await waitForSendButton();
         await vi.waitFor(() => expect(send.disabled).toBe(false));
         send.click();
-        await deleted.promise;
+        await deleting;
         await vi.waitFor(() => {
           expect(serverDeleted).toBe(true);
           const fresh = ThreadId.makeUnsafe(mounted.router.state.location.pathname.slice(1));
