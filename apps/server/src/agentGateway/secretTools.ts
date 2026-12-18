@@ -1,16 +1,30 @@
 import {
+  SECRET_REQUEST_LABEL_MAX_LENGTH,
+  SECRET_REQUEST_REASON_MAX_LENGTH,
   SECRET_REQUEST_TOOL_NAME,
   SECRET_REQUESTED_ACTIVITY_KIND,
   SECRET_RESOLVED_ACTIVITY_KIND,
   type SecretRequestedActivityPayload,
+  type SecretRequestStatus,
   type SecretResolvedActivityPayload,
 } from "@synara/contracts";
 import { decodeOutboundJson, outboundHttp } from "@synara/shared/outboundHttp";
 import { Effect } from "effect";
 
-import type { SecretRequestGate } from "../secrets/SecretRequestGate.ts";
+import { SecretRequestError, type SecretRequestGate } from "../secrets/SecretRequestGate.ts";
+import {
+  readCheckTarget,
+  SecretChecks,
+  secretDeliveryGuidance,
+  secretDeliveryProperties,
+} from "./secretChecks.ts";
 import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
-import { ToolInputError, errorText, readNumberArg, readStringArg } from "./toolInput.ts";
+import {
+  ToolInputError,
+  readNumberArg,
+  readStringArg,
+  readVerbatimStringArg,
+} from "./toolInput.ts";
 import type { ToolEntry } from "./toolRuntime.ts";
 
 export const SECRET_REQUEST_DEFAULT_TIMEOUT_MS = 10 * 60_000;
@@ -19,8 +33,9 @@ const SECRET_REQUEST_MAX_TIMEOUT_MS = 60 * 60_000;
 const GITHUB_API_ORIGIN = "https://api.github.com";
 
 const DESCRIPTION =
-  "Read a GitHub issue with a one-time token entered by the user in a private card. " +
-  "The host calls only the GitHub API and returns issue metadata. Never ask for a token in chat.";
+  "Request a secret in a private card. Use timeoutMs to limit how long the card waits for an answer. " +
+  "For a private GitHub issue, pass owner, repo and issueNumber. The host uses the token only to read that issue via the GitHub API and returns issue metadata. " +
+  secretDeliveryGuidance;
 
 const STATUS_NOTES = {
   declined:
@@ -29,7 +44,50 @@ const STATUS_NOTES = {
   timed_out: "No answer in time. Don't ask in chat; ask again only if it is still needed.",
 } as const;
 
+function readCardText(args: Record<string, unknown>, name: string, max: number) {
+  const value = readVerbatimStringArg(args, name);
+  if (value === undefined || value.length > max || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) {
+    throw new ToolInputError(
+      `Expected "${name}" to be plain text of 1 to ${max} characters on one line.`,
+    );
+  }
+  return value.trim();
+}
+
 function readSecretRequestArgs(args: Record<string, unknown>) {
+  const isCard = Object.hasOwn(args, "label") || Object.hasOwn(args, "reason");
+  const allowed = isCard
+    ? ["label", "reason", "timeoutMs", "delivery", "target"]
+    : ["owner", "repo", "issueNumber", "timeoutMs"];
+  if (Object.keys(args).some((key) => !allowed.includes(key))) {
+    throw new ToolInputError(
+      "Provide only label and reason or owner, repo and issueNumber, with optional timeoutMs.",
+    );
+  }
+  const requestedTimeout = readNumberArg(args, "timeoutMs");
+  if (isCard && Object.hasOwn(args, "timeoutMs") && !Number.isSafeInteger(requestedTimeout)) {
+    throw new ToolInputError('Argument "timeoutMs" must be an integer.');
+  }
+  const timeoutMs = Math.min(
+    SECRET_REQUEST_MAX_TIMEOUT_MS,
+    Math.max(
+      SECRET_REQUEST_MIN_TIMEOUT_MS,
+      Math.round(requestedTimeout ?? SECRET_REQUEST_DEFAULT_TIMEOUT_MS),
+    ),
+  );
+  if (isCard) {
+    const target = readCheckTarget(args);
+    return {
+      timeoutMs,
+      card: {
+        label: readCardText(args, "label", SECRET_REQUEST_LABEL_MAX_LENGTH),
+        reason: readCardText(args, "reason", SECRET_REQUEST_REASON_MAX_LENGTH),
+        ...(target
+          ? { target, delivery: "secretRef" as const }
+          : { delivery: "temporary_file" as const }),
+      },
+    };
+  }
   const owner = readStringArg(args, "owner", { required: true })!;
   const repo = readStringArg(args, "repo", { required: true })!;
   const issueNumber = readNumberArg(args, "issueNumber");
@@ -42,15 +100,16 @@ function readSecretRequestArgs(args: Record<string, unknown>) {
   if (issueNumber === undefined || !Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
     throw new ToolInputError("Expected a positive GitHub issue number.");
   }
-  const requestedTimeout = readNumberArg(args, "timeoutMs");
-  const timeoutMs = Math.min(
-    SECRET_REQUEST_MAX_TIMEOUT_MS,
-    Math.max(
-      SECRET_REQUEST_MIN_TIMEOUT_MS,
-      Math.round(requestedTimeout ?? SECRET_REQUEST_DEFAULT_TIMEOUT_MS),
-    ),
-  );
-  return { owner, repo, issueNumber, timeoutMs };
+  return {
+    timeoutMs,
+    location: { owner, repo, issueNumber },
+    card: {
+      label: `GitHub token for ${owner}/${repo} #${issueNumber}`,
+      reason: `Allow one read of ${owner}/${repo} issue #${issueNumber} on api.github.com.`,
+      url: `https://github.com/${owner}/${repo}/issues/${issueNumber}`,
+      placeholder: "GitHub personal access token",
+    },
+  };
 }
 
 async function readGitHubIssue(
@@ -106,7 +165,8 @@ async function readGitHubIssue(
 }
 
 export interface AgentGatewaySecretToolsInput {
-  readonly gate: Pick<SecretRequestGate, "request">;
+  readonly gate: Pick<SecretRequestGate, "request" | "requestFile" | "requestReference">;
+  readonly checks?: SecretChecks;
   readonly appendActivity: (input: {
     readonly threadId: string;
     readonly turnId: string;
@@ -120,6 +180,7 @@ export interface AgentGatewaySecretToolsInput {
 export function makeAgentGatewaySecretTools(
   input: AgentGatewaySecretToolsInput,
 ): ReadonlyArray<ToolEntry> {
+  const checks = input.checks ?? new SecretChecks();
   const requestSecret: ToolEntry = {
     requiredCapability: "thread:write",
     requiresActiveTurn: true,
@@ -129,6 +190,19 @@ export function makeAgentGatewaySecretTools(
       inputSchema: {
         type: "object",
         properties: {
+          ...secretDeliveryProperties,
+          label: {
+            type: "string",
+            minLength: 1,
+            maxLength: SECRET_REQUEST_LABEL_MAX_LENGTH,
+            description: "Name of the requested secret, such as Stripe API key.",
+          },
+          reason: {
+            type: "string",
+            minLength: 1,
+            maxLength: SECRET_REQUEST_REASON_MAX_LENGTH,
+            description: "Explain why the secret is needed and where it will be used.",
+          },
           owner: { type: "string", description: "GitHub repository owner." },
           repo: { type: "string", description: "GitHub repository name." },
           issueNumber: { type: "integer", minimum: 1, description: "GitHub issue number." },
@@ -139,11 +213,10 @@ export function makeAgentGatewaySecretTools(
             description: `How long to wait for an answer. Defaults to ${SECRET_REQUEST_DEFAULT_TIMEOUT_MS / 60_000} minutes.`,
           },
         },
-        required: ["owner", "repo", "issueNumber"],
         additionalProperties: false,
       },
       annotations: {
-        title: "Read a GitHub issue with a one-time token",
+        title: "Request a secret",
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: false,
@@ -154,7 +227,8 @@ export function makeAgentGatewaySecretTools(
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const { owner, repo, issueNumber, timeoutMs } = yield* Effect.try({
+        if (Object.hasOwn(args, "secretRef")) return yield* checks.run(args, context);
+        const { card, location, timeoutMs } = yield* Effect.try({
           try: () => readSecretRequestArgs(args),
           catch: (cause) => cause,
         });
@@ -165,35 +239,26 @@ export function makeAgentGatewaySecretTools(
           );
         }
         const threadId = context.callerThreadId;
-        const label = `GitHub token for ${owner}/${repo} #${issueNumber}`;
-        const url = `https://github.com/${owner}/${repo}/issues/${issueNumber}`;
-        const reason = `Allow one read of ${owner}/${repo} issue #${issueNumber} on api.github.com.`;
         const outcome = yield* Effect.tryPromise({
-          try: (signal) =>
-            input.gate.request({
+          try: async (signal) => {
+            const common = {
               threadId,
-              useSecret: (token, operationSignal) =>
-                readGitHubIssue({ owner, repo, issueNumber }, token, operationSignal),
+              turnId,
+              assertActive: () => Effect.runPromise(context.assertCallerTurnActive()),
               timeoutMs,
               signal,
-              publish: (requestId) =>
+              publish: (requestId: string) =>
                 Effect.runPromise(
                   input.appendActivity({
                     threadId,
                     turnId,
                     requestId,
                     kind: SECRET_REQUESTED_ACTIVITY_KIND,
-                    summary: `Asking for a secret: ${label}`,
-                    payload: {
-                      requestId,
-                      label,
-                      reason,
-                      url,
-                      placeholder: "GitHub personal access token",
-                    },
+                    summary: `Asking for a secret: ${card.label}`,
+                    payload: { requestId, ...card },
                   }),
                 ),
-              onSettled: (requestId, status) =>
+              onSettled: (requestId: string, status: SecretRequestStatus) =>
                 Effect.runPromise(
                   input.appendActivity({
                     threadId,
@@ -204,14 +269,44 @@ export function makeAgentGatewaySecretTools(
                     payload: { requestId, status },
                   }),
                 ),
-            }),
-          catch: (cause) => new ToolInputError(errorText(cause)),
+            };
+            if (location) {
+              return input.gate.request({
+                ...common,
+                useSecret: (token, operationSignal) =>
+                  readGitHubIssue(location, token, operationSignal),
+              });
+            }
+            if ("target" in card && card.target) {
+              const target = card.target;
+              return input.gate.requestReference({
+                ...common,
+                authorize: (value) => checks.authorize(context, target, value),
+                discard: (id) => checks.discard(id),
+              });
+            }
+            return input.gate.requestFile(common);
+          },
+          catch: (cause) => cause,
         });
         if (outcome.status === "saved") {
-          return mcpToolResultJson({ status: "saved", issue: outcome.issue });
+          if ("secretRef" in outcome) return mcpToolResultJson(outcome);
+          return mcpToolResultJson(
+            "path" in outcome
+              ? { status: "fulfilled", path: outcome.path }
+              : { status: "saved", issue: outcome.issue },
+          );
         }
         return mcpToolResultJson({ status: outcome.status, note: STATUS_NOTES[outcome.status] });
-      }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
+      }).pipe(
+        Effect.catch((error) => {
+          const message =
+            error instanceof ToolInputError || error instanceof SecretRequestError
+              ? error.message
+              : "Unable to request a secret.";
+          return Effect.succeed(mcpToolResultError(message));
+        }),
+      ),
   };
 
   return [requestSecret];

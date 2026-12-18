@@ -1,4 +1,4 @@
-import type { RemoteAgentCall } from "@synara/contracts";
+import type { RemoteAgentCall, SecretRequestAnswerInput } from "@synara/contracts";
 import type { McpToolCallResult } from "../protocol";
 import { ServiceMap } from "effect";
 import type { Effect } from "effect";
@@ -9,6 +9,10 @@ export interface AgentGatewayHttpResult {
 }
 
 export interface AgentGatewayShape {
+  readonly answerSecretRequest?: (
+    input: SecretRequestAnswerInput,
+    signal: AbortSignal,
+  ) => Promise<void>;
   readonly handleRemoteTool?: (
     call: RemoteAgentCall,
     peerOwnerId: string,

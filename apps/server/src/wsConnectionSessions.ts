@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AuthAccessOrigin } from "./auth/Services/SessionCredentialService";
 import { CurrentArtifactDevice } from "./artifactSessions";
 import { CurrentDesktopUpdateAuthority } from "./desktopUpdateRpc";
 
@@ -19,6 +20,7 @@ export const CurrentWsSessionRole = ServiceMap.Reference<WsSessionRole>(
 
 export interface WsConnectionSession {
   readonly role: WsSessionRole;
+  readonly accessOrigin?: AuthAccessOrigin | null;
   readonly attachmentPrincipal: ManagedAttachmentPrincipal;
   readonly artifactDevice?: (() => boolean) | undefined;
   readonly desktopUpdateAuthority?: string | undefined;

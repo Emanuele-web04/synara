@@ -111,6 +111,7 @@ import {
   AGENT_GATEWAY_CREDENTIAL_ROTATION_REQUIRED,
   AGENT_GATEWAY_TURN_AUTHORITY_RETIRED,
 } from "../../agentGateway/sessionLease.ts";
+import type { SecretValueRegistryShape } from "../../secrets/secretValueRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ServerSecretStore } from "../../auth/Services/ServerSecretStore.ts";
 import {
@@ -137,6 +138,7 @@ export interface ProviderServiceLiveOptions {
   readonly codexImportHome?: string;
   readonly isMateCoordinator?: (threadId: ThreadId) => Effect.Effect<boolean, unknown>;
   readonly canonicalEventLogPath?: string;
+  readonly secretValues?: SecretValueRegistryShape;
   readonly canonicalEventLogger?: EventNdjsonLogger;
   readonly runtimeIdleStopMs?: number;
   readonly maxIdleRuntimes?: number;
@@ -2769,6 +2771,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       runProviderRuntimeEventPump({
         provider: adapter.provider,
         stream: adapter.streamEvents,
+        ...(options?.secretValues ? { secretValues: options.secretValues } : {}),
         batchAssistantText:
           options?.persistRuntimeEvent !== undefined &&
           adapter.runtimeEventDelivery === "fresh-ids-once",

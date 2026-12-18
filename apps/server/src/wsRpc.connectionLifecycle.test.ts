@@ -11,6 +11,7 @@ import {
   WS_BOOTSTRAP_METHOD,
   WS_METHODS,
   WsGitRunStackedActionRpc,
+  WsSecretRequestAnswerRpc,
   WsServerDesktopUpdateStatusRpc,
   WS_BOOTSTRAP_PATH,
   WS_COMPATIBILITY_QUERY,
@@ -113,6 +114,7 @@ const PingRpcGroup = RpcGroup.make(
   SlowRpc,
   WsGitRunStackedActionRpc,
   BudgetStreamRpc,
+  WsSecretRequestAnswerRpc,
   WsServerDesktopUpdateStatusRpc,
   ConnectionIdentityRpc,
   NativeStateRpc,
@@ -365,6 +367,7 @@ async function startTestServer(
         ),
       );
       return {
+        [WS_METHODS.secretRequestAnswer]: () => Effect.void,
         [WS_METHODS.serverDesktopUpdateStatus]: () =>
           makeDesktopUpdateRpcHandlers(Effect.succeed(false)).status,
         "test.connection-identity": (_, context) =>
@@ -1401,6 +1404,45 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
     }
   });
 
+  it("admits secret answers only from local owners", async () => {
+    const server = await startTestServer();
+    const answer = async (socket: WebSocket) => {
+      const id = "701";
+      const response = waitForRpcExit(socket, id);
+      socket.send(
+        JSON.stringify({
+          _tag: "Request",
+          id,
+          tag: WS_METHODS.secretRequestAnswer,
+          payload: { threadId: "thread", requestId: "request", answer: { type: "decline" } },
+          headers: [],
+        }),
+      );
+      return (await response).exit;
+    };
+    try {
+      const params = makeCurrentWsFeatureCompatibilitySearchParams("test-client");
+      params.set("token", "force-session-auth");
+      const loopback = await connect(`${server.origin}/ws?${params}`);
+      expect(await answer(loopback)).toMatchObject({ _tag: "Success" });
+      for (const [role, accessOrigin, expected] of [
+        ["owner", "local", "Success"],
+        ["owner", "remote", "Failure"],
+        ["owner", null, "Failure"],
+        ["client", "local", "Failure"],
+        ["client", "remote", "Failure"],
+      ] as const) {
+        const session = await Effect.runPromise(server.sessions.issue({ role, accessOrigin }));
+        const { socket } = await connectExistingSession(server, session.sessionId);
+        expect(await answer(socket)).toMatchObject({ _tag: expected });
+        socket.close();
+        await waitForClose(socket);
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
   it("keeps remote identity and native-method restrictions bound to the upgraded socket", async () => {
     const server = await startTestServer();
     const remote = await Effect.runPromise(server.sessions.issue({ role: "client" }));
@@ -1478,6 +1520,7 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
       const sessionKey = server.observedConnectionSessionKeys[0]!;
       expect(server.connectionSessions.lookup(sessionKey)).toEqual({
         role: "owner",
+        accessOrigin: null,
         attachmentPrincipal: { ownerKind: "session", ownerId: issued.sessionId },
         desktopUpdateAuthority: `owner:${issued.sessionId}`,
       });

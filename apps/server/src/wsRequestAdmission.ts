@@ -1,6 +1,6 @@
 import * as Crypto from "node:crypto";
 
-import { WsRpcError } from "@synara/contracts";
+import { WS_METHODS, WsRpcError } from "@synara/contracts";
 import {
   classifyWsRequest,
   makeWsRequestCapacityError,
@@ -188,6 +188,13 @@ export const wsRequestAdmissionMiddlewareLayer = Layer.effect(
       // Unknown transport context must never inherit local-loopback identity.
       if (!session) {
         return Effect.fail(new WsRpcError({ message: "Unauthorized request." }));
+      }
+      // Pairing can grant owner privileges to a remote session.
+      if (
+        options.rpc._tag === WS_METHODS.secretRequestAnswer &&
+        (session.role !== "owner" || session.accessOrigin !== "local")
+      ) {
+        return Effect.fail(new WsRpcError({ message: "A local owner session is required." }));
       }
       if (
         session.attachmentPrincipal.ownerId.startsWith("remote-device:") &&

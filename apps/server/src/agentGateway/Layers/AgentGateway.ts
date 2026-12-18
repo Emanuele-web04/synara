@@ -131,7 +131,10 @@ import { makeVisualInputs } from "../visualInputs.ts";
 import { makeArtifactTools } from "../artifactTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
-import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
+import { SecretChecks } from "../secretChecks.ts";
+import { SecretValueRegistry } from "../../secrets/secretValueRegistry.ts";
+import { SecretRequestGate, settleSecretRequests } from "../../secrets/SecretRequestGate.ts";
+import { createTemporarySecretFiles } from "../../secrets/TemporarySecretFiles.ts";
 import { makeAgentGatewayTurnPlanTools } from "../turnPlanTools.ts";
 import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
@@ -271,15 +274,35 @@ export const makeAgentGateway = Effect.gen(function* () {
   const completionWake = yield* Queue.sliding<void>(1);
   const hubWake = yield* Queue.sliding<void>(1);
   const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
+  const secretValues = Option.getOrUndefined(yield* Effect.serviceOption(SecretValueRegistry));
+  const secretChecks = new SecretChecks();
+  yield* Effect.addFinalizer(() => Effect.sync(() => secretChecks.cancel()));
+  const secretFiles = domainEventSubscription
+    ? yield* Effect.tryPromise(() =>
+        createTemporarySecretFiles(serverConfig.stateDir, secretValues?.register),
+      ).pipe(
+        Effect.catch(() =>
+          Effect.logWarning("Temporary secrets unavailable.").pipe(Effect.as(undefined)),
+        ),
+      )
+    : undefined;
+  const secretRequestGate = new SecretRequestGate(secretFiles, secretValues?.register);
+  if (secretFiles) {
+    yield* Effect.addFinalizer(() =>
+      Effect.tryPromise(() => secretFiles.close()).pipe(
+        Effect.catch(() => Effect.logWarning("Temporary secret cleanup failed.")),
+      ),
+    );
+  }
   if (domainEventSubscription) {
     const gatewayDomainEvents = yield* domainEventSubscription;
     yield* Effect.forkScoped(
-      Stream.runForEach(gatewayDomainEvents, () =>
-        Effect.sync(() => {
-          Queue.offerUnsafe(completionWake, undefined);
-          Queue.offerUnsafe(hubWake, undefined);
-        }),
-      ).pipe(
+      Stream.runForEach(gatewayDomainEvents, (event) => {
+        Queue.offerUnsafe(completionWake, undefined);
+        Queue.offerUnsafe(hubWake, undefined);
+        settleSecretRequests(event, secretRequestGate, secretChecks);
+        return Effect.void;
+      }).pipe(
         Effect.catch((error) => Effect.logWarning("gateway domain wake stream failed", { error })),
       ),
     );
@@ -1771,6 +1794,7 @@ export const makeAgentGateway = Effect.gen(function* () {
 
   const secretTools = makeAgentGatewaySecretTools({
     gate: secretRequestGate,
+    checks: secretChecks,
     appendActivity: ({ threadId, turnId, requestId, kind, summary, payload }) => {
       const createdAt = isoNow();
       const eventKey = `${requestId}:${kind}`;
@@ -1938,6 +1962,7 @@ export const makeAgentGateway = Effect.gen(function* () {
             }),
         }
       : {}),
+    answerSecretRequest: (input, signal) => secretRequestGate.answer(input, signal),
     handleMcpPost: (request) => getGatewayRuntime().handleMcpPost(request),
   } satisfies AgentGatewayShape;
 });

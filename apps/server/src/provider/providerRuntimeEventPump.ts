@@ -1,6 +1,8 @@
 import type { ProviderKind, ProviderRuntimeEvent, ThreadId } from "@synara/contracts";
 import { Cause, Effect, Stream } from "effect";
 import * as Semaphore from "effect/Semaphore";
+import type { SecretValueRegistryShape } from "../secrets/secretValueRegistry.ts";
+import { makeRuntimeEventRedactor } from "./providerRuntimeEventSecrets.ts";
 import { reportReliabilityIssue } from "../reliability";
 
 import { normalizeOptionalRuntimeDetail } from "./providerRuntimeEventDetail.ts";
@@ -34,6 +36,7 @@ export interface ProviderRuntimeEventPumpOptions<R> {
   readonly retryMaxDelayMs?: number;
   readonly shutdownRetryDeadline?: () => number | undefined;
   readonly degradedHealAfterSuccesses?: number;
+  readonly secretValues?: SecretValueRegistryShape;
   readonly batchAssistantText?: boolean;
   readonly onTextBatchFlusher?: (
     flush: ((threadId?: ThreadId) => Effect.Effect<void, never, R>) | undefined,
@@ -132,6 +135,11 @@ export function runProviderRuntimeEventPump<R>(
   let lastQuarantinedEventId: string | undefined;
   let lastQuarantinedAt: string | undefined;
 
+  const failureDetail = (cause: Cause.Cause<unknown>) => {
+    const text = Cause.pretty(cause);
+    return options.secretValues?.scrub(text) ?? text;
+  };
+
   const noteSuccessAndMaybeHeal = (): boolean => {
     if (quarantinedEvents === 0) return false;
     successesSinceQuarantine += 1;
@@ -189,7 +197,7 @@ export function runProviderRuntimeEventPump<R>(
             return Effect.interrupt;
           }
           const delayMs = retryDelayMs(attempt, retryBaseDelayMs, retryMaxDelayMs);
-          const quarantineDetail = Cause.pretty(cause);
+          const quarantineDetail = failureDetail(cause);
           return setHealth("recovering", attempt, quarantineDetail).pipe(
             Effect.andThen(
               Effect.logWarning("provider.runtime_event_pump.retrying_quarantine", {
@@ -234,7 +242,7 @@ export function runProviderRuntimeEventPump<R>(
             return Effect.interrupt;
           }
 
-          const detail = Cause.pretty(cause);
+          const detail = failureDetail(cause);
           if (options.isPermanentFailure?.(cause) === true) {
             return persistQuarantineReliably(event, detail).pipe(
               Effect.andThen(
@@ -284,7 +292,7 @@ export function runProviderRuntimeEventPump<R>(
     });
 
   const runStreamOnce = () => {
-    if (options.batchAssistantText !== true) {
+    if (options.batchAssistantText !== true && !options.secretValues) {
       return Stream.runForEach(options.stream, processEventReliably);
     }
     return Effect.scoped(
@@ -297,10 +305,17 @@ export function runProviderRuntimeEventPump<R>(
         let pendingCount = 0;
         let timerGeneration = 0;
 
+        const redactor = options.secretValues && makeRuntimeEventRedactor(options.secretValues);
+        const processAll = (events: ProviderRuntimeEvent[]) =>
+          Effect.forEach(events, (event) => processEventReliably(event), { discard: true });
+        const process = (event: ProviderRuntimeEvent) =>
+          !redactor || redactor.isIdle()
+            ? processEventReliably(event)
+            : processAll(redactor.accept(event));
         const flush = Effect.suspend(() => {
           const current = pending;
           if (current === undefined) return Effect.void;
-          return processEventReliably(current).pipe(
+          return process(current).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
                 previous = { ...current, payload: { ...current.payload, delta: "" } };
@@ -312,13 +327,14 @@ export function runProviderRuntimeEventPump<R>(
             ),
           );
         });
-        options.onTextBatchFlusher?.((threadId) =>
+        const flushThread = (threadId?: ThreadId) =>
           lock.withPermits(1)(
-            Effect.suspend(() =>
-              threadId === undefined || pending?.threadId === threadId ? flush : Effect.void,
-            ),
-          ),
-        );
+            Effect.gen(function* () {
+              if (threadId === undefined || pending?.threadId === threadId) yield* flush;
+              if (redactor) yield* processAll(redactor.flush(threadId));
+            }),
+          );
+        options.onTextBatchFlusher?.(flushThread);
         const accept = (event: ProviderRuntimeEvent, endOfChunk: boolean) =>
           Effect.uninterruptible(
             lock.withPermits(1)(
@@ -347,7 +363,7 @@ export function runProviderRuntimeEventPump<R>(
                     bytes >= PROVIDER_RUNTIME_TEXT_BATCH_MAX_BYTES
                   ) {
                     previous = undefined;
-                    yield* processEventReliably(event);
+                    yield* process(event);
                     return;
                   }
                   pending = event;
@@ -377,12 +393,19 @@ export function runProviderRuntimeEventPump<R>(
               }),
             ),
           );
-        yield* Stream.runForEachArray(options.stream, (chunk) =>
-          Effect.forEach(chunk, (event, index) => accept(event, index === chunk.length - 1), {
-            discard: true,
-          }),
-        ).pipe(
-          Effect.ensuring(lock.withPermits(1)(flush)),
+        const consume = options.batchAssistantText
+          ? Stream.runForEachArray(options.stream, (chunk) =>
+              Effect.forEach(chunk, (event, index) => accept(event, index === chunk.length - 1), {
+                discard: true,
+              }),
+            )
+          : Stream.runForEach(options.stream, (event) =>
+              redactor?.isIdle()
+                ? processEventReliably(event)
+                : lock.withPermits(1)(Effect.suspend(() => process(event))),
+            );
+        yield* consume.pipe(
+          Effect.ensuring(flushThread()),
           Effect.ensuring(Effect.sync(() => options.onTextBatchFlusher?.(undefined))),
         );
       }),
@@ -399,7 +422,7 @@ export function runProviderRuntimeEventPump<R>(
           }
           const attempt = restartAttempt + 1;
           const delayMs = retryDelayMs(attempt, retryBaseDelayMs, retryMaxDelayMs);
-          const detail = Cause.pretty(cause);
+          const detail = failureDetail(cause);
           return setHealth("recovering", attempt, detail).pipe(
             Effect.andThen(
               Effect.logError("provider.runtime_event_pump.stream_failed", {
