@@ -54,8 +54,8 @@ The Mates page takes HoloBot's layout inside Synara's window:
   per mate with its last message and time, amber while it waits on you, blue while it works.
   Right-click a mate for **Open**, **Edit**, **Pin**/**Unpin**, **Stop** (while it works or waits)
   and **Remove** (asks first; owner sessions only, since it deletes the mate's Hub); the desktop
-  app shows its native menu. **New mate** and **Stop
-  all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the mate name.
+  app shows its native menu. Use **+** beside Mates to create a mate on the selected computer,
+  including a connected SSH host. On a narrow screen, open the sidebar from the button beside the mate name.
   With another computer connected, a filter above the list (**This computer**, then each
   computer, with an amber dot where a mate waits) picks whose mates are listed: one computer at a
   time, so a mate never shows twice. A SynMate with no mate yet shows a **New mate** tile beside
