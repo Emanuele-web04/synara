@@ -54,8 +54,10 @@ were mocked with HTTP 204.
   ordered model still drives shortcuts, selection and drop destinations. Import identities,
   stored expansion choices, history and project paths are unchanged.
 - Replay and reconnect buffers apply in sequence before publishing their result. Existing
-  background thread updates share a microtask. Subscribed sessions, new threads and drafts
-  retain synchronous handling. Snapshots, removals and teardown flush pending updates.
+  background updates can now share a 16 ms timer across browser tasks, even when
+  animation frames stall. The measurements above predate this follow-up. Subscribed
+  sessions, new threads, drafts and attention changes retain synchronous handling.
+  Snapshots, subscription changes, removals and teardown flush pending updates.
 
 ## Regression checks
 
