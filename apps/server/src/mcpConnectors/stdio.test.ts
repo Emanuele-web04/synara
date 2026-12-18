@@ -8,7 +8,7 @@ const fakes = vi.hoisted(() => {
     releaseTransportClose: undefined as (() => void) | undefined,
   };
   class FakeTransport {
-    close() {
+    terminate() {
       state.transportCloses += 1;
       return new Promise<void>((resolve) => {
         state.releaseTransportClose = resolve;

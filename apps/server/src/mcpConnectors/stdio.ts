@@ -55,7 +55,7 @@ async function open(
     await client.connect(transport, { timeout: 5_000 });
     return connection;
   } catch {
-    await transport.close();
+    await transport.terminate();
     owned.delete(connection);
     throw new StdioUnavailable("The local MCP server is not running or did not initialize.");
   }
@@ -100,7 +100,7 @@ export class StdioConnectorSessions {
       if (error instanceof StdioUnavailable) return false;
       throw error;
     }
-    await connection.transport.close();
+    await connection.transport.terminate();
     await connection.client.close();
     this.owned.delete(connection);
     return true;
@@ -228,7 +228,7 @@ export class StdioConnectorSessions {
       this.retired.has(connectorId) ||
       this.disposed
     ) {
-      await connection.transport.close();
+      await connection.transport.terminate();
       await connection.client.close();
       this.owned.delete(connection);
       return jsonRpcErrorResult(body, "MCP request cancelled.");
@@ -279,7 +279,7 @@ export class StdioConnectorSessions {
   private async closeSession(id: string, session: StdioSession): Promise<void> {
     session.stopping = true;
     for (const controller of session.requests.values()) controller.abort();
-    await session.transport.close();
+    await session.transport.terminate();
     await session.client.close();
     for (const connection of this.owned)
       if (connection.client === session.client) this.owned.delete(connection);
@@ -298,7 +298,7 @@ export class StdioConnectorSessions {
       [...this.owned]
         .filter((connection) => connection.connectorId === connectorId)
         .map(async (connection) => {
-          await connection.transport.close();
+          await connection.transport.terminate();
           await connection.client.close();
           this.owned.delete(connection);
         }),
@@ -323,7 +323,7 @@ export class StdioConnectorSessions {
     await Promise.allSettled([...this.probes]);
     await Promise.all(
       [...this.owned].map(async (connection) => {
-        await connection.transport.close();
+        await connection.transport.terminate();
         await connection.client.close();
         this.owned.delete(connection);
       }),
