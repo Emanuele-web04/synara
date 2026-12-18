@@ -42,6 +42,13 @@ export function collectThreadFamilyDescendants<T extends HierarchyThread>(
   rootThreadId: T["id"],
   followAgentCreatedChild: (child: T, creator: T) => boolean,
 ): T[] {
+  return createThreadFamilyCollector(threads, followAgentCreatedChild)(rootThreadId);
+}
+
+export function createThreadFamilyCollector<T extends HierarchyThread>(
+  threads: readonly T[],
+  followAgentCreatedChild: (child: T, creator: T) => boolean,
+): (rootThreadId: T["id"]) => T[] {
   const threadById = new Map<string, T>();
   const subagentsByParentId = new Map<string, T[]>();
   const agentCreatedByCreatorId = new Map<string, T[]>();
@@ -55,36 +62,38 @@ export function collectThreadFamilyDescendants<T extends HierarchyThread>(
     }
   }
 
-  const descendants: T[] = [];
-  const visitedThreadIds = new Set<string>([rootThreadId]);
-  const queue: string[] = [rootThreadId];
-  const visit = (child: T) => {
-    if (visitedThreadIds.has(child.id)) {
-      return;
-    }
-    visitedThreadIds.add(child.id);
-    descendants.push(child);
-    queue.push(child.id);
-  };
-  for (let index = 0; index < queue.length; index += 1) {
-    const parentThreadId = queue[index];
-    if (parentThreadId === undefined) {
-      break;
-    }
-    for (const child of subagentsByParentId.get(parentThreadId) ?? []) {
-      visit(child);
-    }
-    const creator = threadById.get(parentThreadId);
-    if (creator === undefined) {
-      continue;
-    }
-    for (const child of agentCreatedByCreatorId.get(parentThreadId) ?? []) {
-      if (!visitedThreadIds.has(child.id) && followAgentCreatedChild(child, creator)) {
+  return (rootThreadId) => {
+    const descendants: T[] = [];
+    const visitedThreadIds = new Set<string>([rootThreadId]);
+    const queue: string[] = [rootThreadId];
+    const visit = (child: T) => {
+      if (visitedThreadIds.has(child.id)) {
+        return;
+      }
+      visitedThreadIds.add(child.id);
+      descendants.push(child);
+      queue.push(child.id);
+    };
+    for (let index = 0; index < queue.length; index += 1) {
+      const parentThreadId = queue[index];
+      if (parentThreadId === undefined) {
+        break;
+      }
+      for (const child of subagentsByParentId.get(parentThreadId) ?? []) {
         visit(child);
       }
+      const creator = threadById.get(parentThreadId);
+      if (creator === undefined) {
+        continue;
+      }
+      for (const child of agentCreatedByCreatorId.get(parentThreadId) ?? []) {
+        if (!visitedThreadIds.has(child.id) && followAgentCreatedChild(child, creator)) {
+          visit(child);
+        }
+      }
     }
-  }
-  return descendants;
+    return descendants;
+  };
 }
 
 export interface ArchiveCascadeThread extends HierarchyThread {

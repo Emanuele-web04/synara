@@ -1,7 +1,7 @@
 import type { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import {
-  collectThreadFamilyDescendants,
+  createThreadFamilyCollector,
   isAgentCreatedChildThread,
   wasArchivedWithCreator,
 } from "@synara/shared/threadHierarchy";
@@ -21,7 +21,11 @@ import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME } from "~/settingsPanelStyles";
 import { useStore } from "~/store";
 import { createThreadShellsSelector } from "~/storeSelectors";
-import { formatWorktreePathForDisplay, isThreadAssociatedWithWorktree } from "~/worktreeCleanup";
+import {
+  formatWorktreePathForDisplay,
+  indexThreadsByWorktree,
+  isThreadAssociatedWithWorktree,
+} from "~/worktreeCleanup";
 import { toastManager } from "../ui/toast";
 import { SettingsEmptyState, SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
@@ -48,16 +52,23 @@ function WorktreesStatus(props: { children: string; error?: boolean }) {
   );
 }
 
+const INACTIVE_ROWS: readonly never[] = [];
+
+function usePanelThreadShells(active: boolean) {
+  const select = useMemo(() => createThreadShellsSelector(), []);
+  return useStore((state) => (active ? select(state) : INACTIVE_ROWS));
+}
+
 export function WorktreesSettingsPanel({ active }: { readonly active: boolean }) {
   const { t } = useTranslation();
 
   const queryClient = useQueryClient();
-  const worktreesQuery = useQuery(serverWorktreesQueryOptions());
+  const worktreesQuery = useQuery({ ...serverWorktreesQueryOptions(), enabled: active });
   const removeWorktreeMutation = useMutation(gitRemoveWorktreeMutationOptions({ queryClient }));
   const removeDeletedThreadFromClientState = useStore(
     (store) => store.removeDeletedThreadFromClientState,
   );
-  const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
+  const threadShells = usePanelThreadShells(active);
 
   const worktreesByWorkspaceRoot = useMemo(() => {
     type WorktreeGroup = {
@@ -68,13 +79,13 @@ export function WorktreesSettingsPanel({ active }: { readonly active: boolean })
       }>;
     };
     const groups: WorktreeGroup[] = [];
+    if (!active || !worktreesQuery.data?.worktrees.length) return groups;
+    const byPath = indexThreadsByWorktree(threadShells);
     const groupByRoot = new Map<string, WorktreeGroup>();
-    for (const worktree of worktreesQuery.data?.worktrees ?? []) {
+    for (const worktree of worktreesQuery.data.worktrees) {
       const nextWorktree = {
         path: worktree.path,
-        linkedThreads: threadShells.filter((thread) =>
-          isThreadAssociatedWithWorktree(thread, worktree.path),
-        ),
+        linkedThreads: byPath.get(worktree.path) ?? [],
       };
       const existingGroup = groupByRoot.get(worktree.workspaceRoot);
       if (existingGroup) {
@@ -89,7 +100,7 @@ export function WorktreesSettingsPanel({ active }: { readonly active: boolean })
       groupByRoot.set(worktree.workspaceRoot, group);
     }
     return groups;
-  }, [threadShells, worktreesQuery.data?.worktrees]);
+  }, [active, threadShells, worktreesQuery.data?.worktrees]);
 
   const deleteManagedWorktree = useCallback(
     async (input: { workspaceRoot: string; worktreePath: string }) => {
@@ -268,12 +279,11 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   const removeDeletedThreadFromClientState = useStore(
     (store) => store.removeDeletedThreadFromClientState,
   );
-  const threadShells = useStore(useMemo(() => createThreadShellsSelector(), []));
-  const projects = useStore((store) => store.projects);
+  const threadShells = usePanelThreadShells(active);
+  const projects = useStore((store) => (active ? store.projects : INACTIVE_ROWS));
   // Each row stands for its restore family; deleting it removes children first so a mid-flight failure cannot strand them.
-  const collectRowFamily = useCallback(
-    (threadId: ThreadId) =>
-      collectThreadFamilyDescendants(threadShells, threadId, wasArchivedWithCreator),
+  const collectRowFamily = useMemo(
+    () => createThreadFamilyCollector(threadShells, wasArchivedWithCreator),
     [threadShells],
   );
   const archivedGroups = useMemo(() => {
@@ -291,23 +301,25 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
       const creator = creatorId ? archivedThreadById.get(creatorId) : undefined;
       return creator === undefined || !wasArchivedWithCreator(thread, creator);
     });
-    const knownProjectIds = new Set(projects.map((project) => project.id));
+    const byProject = new Map(
+      projects.map((project) => [project.id, [] as typeof archivedThreads]),
+    );
+    const orphanedThreads: typeof archivedThreads = [];
+    for (const thread of archivedThreads) {
+      (byProject.get(thread.projectId) ?? orphanedThreads).push(thread);
+    }
     const groups: Array<{
       project: (typeof projects)[number] | null;
       threads: typeof archivedThreads;
-    }> = projects.map((project) => ({
-      project,
-      threads: archivedThreads
-        .filter((thread) => thread.projectId === project.id)
-        .toSorted(compareArchivedThreads),
-    }));
-    const orphanedThreads = archivedThreads
-      .filter((thread) => !knownProjectIds.has(thread.projectId))
-      .toSorted(compareArchivedThreads);
-    if (orphanedThreads.length > 0) {
-      groups.push({ project: null, threads: orphanedThreads });
+    }> = [];
+    for (const project of projects) {
+      const threads = byProject.get(project.id);
+      if (threads?.length) groups.push({ project, threads: threads.sort(compareArchivedThreads) });
     }
-    return groups.filter((group) => group.threads.length > 0);
+    if (orphanedThreads.length > 0) {
+      groups.push({ project: null, threads: orphanedThreads.sort(compareArchivedThreads) });
+    }
+    return groups;
   }, [projects, threadShells]);
   const childThreadsByRowId = useMemo(
     () =>

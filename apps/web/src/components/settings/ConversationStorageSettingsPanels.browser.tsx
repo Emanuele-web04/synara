@@ -11,6 +11,8 @@ const harness = vi.hoisted(() => ({
       path: "/repo/.worktrees/feature",
     },
   ],
+  selectThreads: vi.fn(),
+  checkQuery: vi.fn(),
   threadShells: [] as Array<Record<string, unknown>>,
   projects: [{ id: "project-1", name: "Project One" }],
   removeDeletedThreadFromClientState: vi.fn(),
@@ -21,7 +23,10 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: { worktrees: harness.worktrees }, isLoading: false, isError: false }),
+  useQuery: (options: { enabled?: boolean }) => {
+    harness.checkQuery(options.enabled);
+    return { data: { worktrees: harness.worktrees }, isLoading: false, isError: false };
+  },
   useMutation: () => ({ isPending: false, mutateAsync: harness.mutateAsync }),
   useQueryClient: () => ({ invalidateQueries: harness.invalidateQueries }),
 }));
@@ -36,7 +41,10 @@ vi.mock("~/lib/gitReactQuery", () => ({
 }));
 
 vi.mock("~/storeSelectors", () => ({
-  createThreadShellsSelector: () => () => harness.threadShells,
+  createThreadShellsSelector: () => () => {
+    harness.selectThreads();
+    return harness.threadShells;
+  },
 }));
 
 vi.mock("~/store", () => ({
@@ -81,8 +89,35 @@ describe("ConversationStorageSettingsPanels", () => {
     document.body.innerHTML = "";
     harness.threadShells = [];
     harness.projects = [{ id: "project-1", name: "Project One" }];
+    harness.selectThreads.mockClear();
+    harness.checkQuery.mockClear();
     harness.confirm.mockClear();
     harness.deleteArchivedThreadsFromClient.mockClear();
+  });
+
+  it("skips hidden selectors and worktree reads, then resumes with current data and search", async () => {
+    const panels = (active: boolean) => (
+      <>
+        <ArchivedSettingsPanel active={active} />
+        <WorktreesSettingsPanel active={active} />
+      </>
+    );
+    const screen = await render(panels(false));
+    expect(harness.checkQuery).toHaveBeenLastCalledWith(false);
+    expect(harness.selectThreads).not.toHaveBeenCalled();
+    harness.threadShells = [
+      thread({ title: "New archive", archivedAt: "2026-01-02T00:00:00.000Z" }),
+    ];
+    await screen.rerender(panels(true));
+    expect(harness.checkQuery).toHaveBeenLastCalledWith(true);
+    await screen.getByRole("searchbox").fill("archive");
+    await screen.rerender(panels(false));
+    harness.threadShells = [
+      thread({ title: "Updated archive", archivedAt: "2026-01-02T00:00:00.000Z" }),
+    ];
+    await screen.rerender(panels(true));
+    await expect.element(screen.getByRole("searchbox")).toHaveValue("archive");
+    await expect.element(screen.getByText("Updated archive")).toBeVisible();
   });
 
   it("uses one association rule for direct and associated worktree paths", async () => {
