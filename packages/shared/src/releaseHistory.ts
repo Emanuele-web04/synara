@@ -16,6 +16,119 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.4.2": {
+    date: "Dec 18",
+    features: [
+      {
+        id: "see-where-your-disk-space-goes",
+        title: "See where your disk space goes",
+        description:
+          "Open Settings → Storage, formerly Worktrees. Pick a project to see its checkouts, then open a worktree to find its largest folders and linked chats. Select Other files for databases, backups, agent accounts, attachments and logs. Sizes are estimates.",
+      },
+      {
+        id: "clean-up-one-project-at-a-time",
+        title: "Clean up one project at a time",
+        description:
+          "Zoom into a project before choosing Free up to limit cleanup to that view. Synara checks Git and chat ownership again before removing a checkout. Branches and conversations stay available. Copy any ignored files you need, such as a local .env, before confirming.",
+      },
+      {
+        id: "switch-between-the-graph-and-a-list",
+        title: "Switch between the graph and a list",
+        description:
+          "Select a status in the legend to highlight matching worktrees. Press Escape to step back out of a group, or choose List to scan rows instead. Narrow windows switch to the list automatically. Existing Worktrees links open Storage.",
+      },
+      {
+        id: "bring-over-longer-codex-conversations",
+        title: "Bring over longer Codex conversations",
+        description:
+          "Synara can now import chats that Codex stores in pages. It follows the conversation back through earlier forks and stages the history in a private import store so you can continue the conversation in Synara.",
+      },
+      {
+        id: "import-up-to-four-chats-at-once",
+        title: "Import up to four chats at once",
+        description:
+          "Large Codex and Claude Code imports can copy four conversations in parallel. Stop after current lets copies already in progress finish and leaves the rest in the queue unstarted. Use Retry failed to revisit only the items that need attention.",
+      },
+      {
+        id: "keep-the-sidebar-responsive-during-busy-runs",
+        title: "Keep the sidebar responsive during busy runs",
+        description:
+          "In large workspaces, Synara loads controls and Git status near the visible projects. It groups bursts of background updates while keeping the open chat and requests for your input on the immediate path.",
+      },
+      {
+        id: "browse-large-activity-and-kanban-views",
+        title: "Browse large Activity and Kanban views",
+        description:
+          "Synara spends less time rendering distant rows and columns and checking Git for offscreen projects. Keyboard navigation still follows the complete Activity list, and a card stays mounted while you drag it.",
+      },
+      {
+        id: "spend-less-time-rebuilding-the-archive",
+        title: "Spend less time rebuilding the archive",
+        description:
+          "Settings skips work for hidden panels. The archive now builds a shared index of related chats once per update, so changing one title no longer rebuilds that index for every archived conversation.",
+      },
+      {
+        id: "look-up-run-scripts-when-you-need-them",
+        title: "Look up run scripts when you need them",
+        description:
+          "Open a project’s Run menu or dialog to discover scripts for that checkout. Saved commands keep priority. If a nested package appears while you type, your command keeps its original working directory.",
+      },
+      {
+        id: "ask-an-agent-to-explain-a-flow",
+        title: "Ask an agent to explain a flow",
+        description:
+          "Synara now tells agents that chat and Markdown previews can display Mermaid diagrams. Try asking for a sequence diagram of a sign-in flow. If a diagram is invalid or too large, you can still read its source.",
+      },
+      {
+        id: "keep-alto-access-tied-to-the-right-account",
+        title: "Keep Alto access tied to the right account",
+        description:
+          "Switching plans in an open checkout requires the matching verified account. Complimentary Alto access expires separately for each eligible account and stays separate from paid subscription billing.",
+      },
+      {
+        id: "create-a-mate-on-the-selected-computer",
+        title: "Create a Mate on the selected computer",
+        description:
+          "The + button beside Mates now names the selected SSH computer on hover and opens the editor there, even for its first Mate. Choose This computer to create locally again. Mates are in Beta and require Synara Alto.",
+      },
+      {
+        id: "get-a-reply-when-a-subagent-finishes-late",
+        title: "Get a reply when a subagent finishes late",
+        description:
+          "If a subagent reports after the parent turn ends, the report can now start a follow-up response. Results that arrive while the agent is still working stay in the current turn.",
+      },
+      {
+        id: "recover-fork-history-across-letter-case-differences",
+        title: "Recover fork history across letter-case differences",
+        description:
+          "Codex imports can find an earlier conversation even when the identifier in its filename uses uppercase letters and the fork refers to it in lowercase.",
+      },
+      {
+        id: "keep-the-last-successful-git-refresh",
+        title: "Keep the last successful Git refresh",
+        description:
+          "When two status checks overlap and the newer one fails, Synara can still display the successful result. A late response cannot overwrite a newer successful check.",
+      },
+      {
+        id: "open-workspace-paths-copied-from-windows",
+        title: "Open workspace paths copied from Windows",
+        description:
+          "Synara handles backslashes as separators before resolving a relative workspace path. The same project boundary checks apply on macOS and Linux.",
+      },
+      {
+        id: "reconnect-to-the-account-service",
+        title: "Reconnect to the account service",
+        description:
+          "Installations using the built-in account address now contact the live service. An explicitly configured account address still takes precedence.",
+      },
+      {
+        id: "clarify-auto-mode-requirements-and-release-checks",
+        title: "Clarify Auto mode requirements and release checks",
+        description:
+          "The runtime guide now lists the existing Auto minimums of Codex 0.124.0 and Claude Code 2.1.111. Contributor docs explain the parallel CI checks, and browser tests wait for draft recovery before retrying a send during deletion.",
+      },
+    ],
+  },
   "2.4.1": {
     date: "Dec 16",
     features: [

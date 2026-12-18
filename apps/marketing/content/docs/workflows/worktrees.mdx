@@ -140,6 +140,14 @@ Confirm that:
 - Tests were run from this worktree
 - The commits are understandable and independently reviewable
 
+## Review disk usage in Storage
+
+Open **Settings → Storage** and select a project. Pick a worktree to inspect its largest folders and linked chats, or switch to **List**. Disk estimates exclude most of `node_modules` because cloned dependencies can share space. **Other files** breaks down the rest of Synara’s data.
+
+**Free up** only considers worktrees in the current view. A checkout must have no active chat or project using it, no uncommitted changes and no commits outside branches or tags. It must also be over 24 hours old or have been used by an archived chat. Synara checks again before removal.
+
+Copy any ignored files you need, including local `.env` files, outside the checkout before confirming. Cleanup removes those files with the checkout and keeps branches and chats.
+
 ## Safe cleanup
 
 Before archiving or removing a worktree-backed task:
