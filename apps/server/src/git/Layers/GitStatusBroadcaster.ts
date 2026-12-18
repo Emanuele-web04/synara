@@ -9,6 +9,7 @@ import type {
 } from "@synara/contracts";
 import { mergeGitStatusParts } from "@synara/shared/git";
 
+import { makeKeyedLock } from "../../provider/keyedLock";
 import { GitCore } from "../Services/GitCore";
 import { GitManager } from "../Services/GitManager";
 import {
@@ -51,6 +52,7 @@ export const GitStatusBroadcasterLive = Layer.effect(
     );
     const cacheRef = yield* Ref.make(new Map<string, CachedGitStatus>());
     let nextGeneration = 0;
+    const commitLocks = makeKeyedLock<string>();
     const bumpBoundedCounter = (counters: Map<string, number>, cwd: string) => {
       const next = ++nextGeneration;
       counters.delete(cwd);
@@ -62,12 +64,31 @@ export const GitStatusBroadcasterLive = Layer.effect(
       }
       return next;
     };
-    const refreshGenerationByCwd = new Map<string, number>();
+    const activeRefreshesByCwd = new Map<string, number>();
+    const isRefreshActive = (cwd: string) => (activeRefreshesByCwd.get(cwd) ?? 0) > 0;
+    const committedRefreshGenerationByCwd = new Map<string, number>();
+    const pruneCommittedRefreshGenerations = () => {
+      while (committedRefreshGenerationByCwd.size > 256) {
+        let oldest: string | undefined;
+        for (const key of committedRefreshGenerationByCwd.keys()) {
+          if (!isRefreshActive(key)) {
+            oldest = key;
+            break;
+          }
+        }
+        if (oldest === undefined) break;
+        committedRefreshGenerationByCwd.delete(oldest);
+      }
+    };
+    const setCommittedRefreshGeneration = (cwd: string, value: number) => {
+      committedRefreshGenerationByCwd.delete(cwd);
+      committedRefreshGenerationByCwd.set(cwd, value);
+      pruneCommittedRefreshGenerations();
+    };
     const readEpochByCwd = new Map<string, number>();
-    const currentRefreshGeneration = (cwd: string) => refreshGenerationByCwd.get(cwd) ?? 0;
+    const currentCommittedRefreshGeneration = (cwd: string) =>
+      committedRefreshGenerationByCwd.get(cwd) ?? 0;
     const currentReadEpoch = (cwd: string) => readEpochByCwd.get(cwd) ?? 0;
-    const advanceRefreshGeneration = (cwd: string) =>
-      bumpBoundedCounter(refreshGenerationByCwd, cwd);
     const advanceReadEpoch = (cwd: string) => bumpBoundedCounter(readEpochByCwd, cwd);
     type StatusFlightOutcome =
       | { readonly _tag: "settled"; readonly status: GitStatusResult }
@@ -120,7 +141,7 @@ export const GitStatusBroadcasterLive = Layer.effect(
     ) => {
       if (
         options?.refreshGeneration !== undefined &&
-        currentRefreshGeneration(cwd) !== options.refreshGeneration
+        options.refreshGeneration <= currentCommittedRefreshGeneration(cwd)
       ) {
         return false;
       }
@@ -200,16 +221,23 @@ export const GitStatusBroadcasterLive = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const status = yield* gitManager.status({ cwd });
-        const local = yield* updateCachedLocalStatus(cwd, splitLocalStatus(status), options);
-        const remote = yield* updateCachedRemoteStatus(cwd, splitRemoteStatus(status), options);
-        // Advance read epoch on authoritative refresh commit so warm reads started mid-refresh cannot be joined afterwards.
-        if (
-          options?.refreshGeneration !== undefined &&
-          currentRefreshGeneration(cwd) === options.refreshGeneration
-        ) {
-          advanceReadEpoch(cwd);
+        const commit = Effect.gen(function* () {
+          const local = yield* updateCachedLocalStatus(cwd, splitLocalStatus(status), options);
+          const remote = yield* updateCachedRemoteStatus(cwd, splitRemoteStatus(status), options);
+          // Advance read epoch on authoritative refresh commit so warm reads started mid-refresh cannot be joined afterwards.
+          if (
+            options?.refreshGeneration !== undefined &&
+            options.refreshGeneration > currentCommittedRefreshGeneration(cwd)
+          ) {
+            setCommittedRefreshGeneration(cwd, options.refreshGeneration);
+            advanceReadEpoch(cwd);
+          }
+          return mergeGitStatusParts(local, remote) as GitStatusResult;
+        });
+        if (options?.refreshGeneration !== undefined) {
+          return yield* commitLocks.withLock(cwd, Effect.uninterruptible(commit));
         }
-        return mergeGitStatusParts(local, remote) as GitStatusResult;
+        return yield* commit;
       });
 
     const getStatus: GitStatusBroadcasterShape["getStatus"] = (input) =>
@@ -238,12 +266,30 @@ export const GitStatusBroadcasterLive = Layer.effect(
       });
 
     const refreshStatus: GitStatusBroadcasterShape["refreshStatus"] = (cwd) =>
-      Effect.suspend(() => {
-        const normalizedCwd = normalizeCwd(cwd);
-        const refreshGeneration = advanceRefreshGeneration(normalizedCwd);
-        advanceReadEpoch(normalizedCwd);
-        return loadStatus(normalizedCwd, { publish: true, refreshGeneration });
-      });
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const normalizedCwd = normalizeCwd(cwd);
+          activeRefreshesByCwd.set(
+            normalizedCwd,
+            (activeRefreshesByCwd.get(normalizedCwd) ?? 0) + 1,
+          );
+          const refreshGeneration = ++nextGeneration;
+          advanceReadEpoch(normalizedCwd);
+          return { normalizedCwd, refreshGeneration };
+        }),
+        ({ normalizedCwd, refreshGeneration }) =>
+          loadStatus(normalizedCwd, { publish: true, refreshGeneration }),
+        ({ normalizedCwd }) =>
+          Effect.sync(() => {
+            const remaining = (activeRefreshesByCwd.get(normalizedCwd) ?? 0) - 1;
+            if (remaining > 0) {
+              activeRefreshesByCwd.set(normalizedCwd, remaining);
+            } else {
+              activeRefreshesByCwd.delete(normalizedCwd);
+            }
+            pruneCommittedRefreshGenerations();
+          }),
+      );
 
     const refreshLocalStatus: GitStatusBroadcasterShape["refreshLocalStatus"] = (cwd) =>
       refreshStatus(cwd).pipe(Effect.map(splitLocalStatus));

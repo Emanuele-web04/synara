@@ -22,16 +22,26 @@ import { makeMate } from "~/mates/matesTestFixtures";
 import { useMateEditor } from "../editor/mateEditorStore";
 import { MatesSidebar } from "./MatesSidebar";
 
-const mocks = vi.hoisted(() => ({ sessions: [] as readonly unknown[] }));
+const mocks = vi.hoisted(() => ({
+  sessions: [] as readonly unknown[],
+  openPath: vi.fn(),
+  navigate: vi.fn(),
+  location: { pathname: "/mates", searchStr: "" },
+}));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useLocation: (options?: { select?: (location: unknown) => unknown }) => {
-    const location = { pathname: "/mates", searchStr: "" };
+    const location = mocks.location;
     return options?.select ? options.select(location) : location;
   },
   useSearch: () => ({}),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => mocks.navigate,
+}));
+
+vi.mock("~/lib/hosts/workspaceCommands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/hosts/workspaceCommands")>()),
+  openWorkspacePath: mocks.openPath,
 }));
 
 vi.mock("~/lib/hosts/workspaceSessions", async (importOriginal) => ({
@@ -95,6 +105,9 @@ describe("MatesSidebar across computers", () => {
 
   beforeEach(() => {
     mocks.sessions = [];
+    mocks.location = { pathname: "/mates", searchStr: "" };
+    mocks.openPath.mockReset();
+    mocks.navigate.mockReset();
   });
 
   afterEach(async () => {
@@ -134,6 +147,32 @@ describe("MatesSidebar across computers", () => {
       open: true,
       target: { mode: "create", template: null },
     });
+  });
+
+  it("offers creation before the SSH host has any mates", async () => {
+    const host = computer("ssh:empty", "Build host", []);
+    const screen = track(await renderSidebar([synMate], [host]));
+    await screen.getByRole("button", { name: "Build host" }).click();
+    await screen
+      .getByRole("group", { name: "Pinned mates" })
+      .getByRole("button", { name: "New mate" })
+      .click();
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(host, "/mates?new=mate");
+    expect(useMateEditor.getState().open).toBe(false);
+  });
+
+  it("opens creation in the selected SSH workspace and can return to local creation", async () => {
+    const host = computer("ssh:mini", "Mac mini", [summary({ kind: "main", name: "SynMate" })]);
+    mocks.location = { pathname: "/remote", searchStr: "?environment=env-ssh:mini&path=/mates" };
+    const screen = track(await renderSidebar([synMate], [host]));
+    const filter = screen.getByRole("group", { name: "Computers" });
+    await filter.getByRole("button", { name: "Mac mini" }).click();
+    await screen.getByRole("button", { name: "New mate on Mac mini" }).click();
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(host, "/mates?new=mate");
+    expect(useMateEditor.getState().open).toBe(false);
+    await filter.getByRole("button", { name: "This computer" }).click();
+    await screen.getByRole("button", { name: "New mate", exact: true }).first().click();
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: "/mates", search: { new: "mate" } });
   });
 
   it("lists one computer at a time, behind a filter", async () => {
