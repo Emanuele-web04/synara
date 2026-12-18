@@ -27,6 +27,7 @@ import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
+import { gitQueryKeys } from "../lib/gitReactQuery";
 
 const threadSnapshotFailureListeners = vi.hoisted(
   () =>
@@ -624,11 +625,13 @@ function sendPendingThreadDetailSnapshotResponse() {
   sendEffectRpcExit(pending.client, pending.requestId, pending.result);
 }
 
-function sendShellEventPush(event: OrchestrationShellStreamItem) {
+function sendShellEventPush(
+  ...items: [OrchestrationShellStreamItem, ...OrchestrationShellStreamItem[]]
+) {
   if (!shellStreamRequestId || !shellStreamClient) {
     throw new Error("Shell stream is not connected");
   }
-  sendEffectRpcChunk(shellStreamClient, shellStreamRequestId, event);
+  sendEffectRpcChunk(shellStreamClient, shellStreamRequestId, ...items);
 }
 
 function sendServerWelcomePush() {
@@ -721,6 +724,147 @@ describe("EventRouter scoped orchestration sync", () => {
   afterEach(() => {
     vi.useRealTimers();
     document.body.innerHTML = "";
+  });
+
+  it("keeps a large imported project list scrollable without mounting or polling every checkout", async () => {
+    const viewportSize = [window.innerWidth, window.innerHeight] as const;
+    await page.viewport(1280, 820);
+    const projects = Array.from({ length: 936 }, (_, index) =>
+      index === 0
+        ? fixture.snapshot.projects[0]!
+        : {
+            ...fixture.snapshot.projects[0]!,
+            id: ProjectId.makeUnsafe(`imported-${index}`),
+            workspaceRoot: `/fixture/${index}`,
+            title: `Workspace ${index}`,
+          },
+    );
+    const threads = projects.flatMap((project, index) =>
+      Array.from({ length: index % 3 === 2 ? 2 : 1 }, (_, row) =>
+        index === 0
+          ? fixture.snapshot.threads[0]!
+          : {
+              ...fixture.snapshot.threads[0]!,
+              id: ThreadId.makeUnsafe(`imported-${index}-${row}`),
+              projectId: project.id,
+              title: `Thread ${index}-${row}`,
+              messages: [],
+              session: null,
+              envMode: "worktree" as const,
+              worktreePath: `/checkout/${index}`,
+            },
+      ),
+    );
+    fixture.snapshot = { ...fixture.snapshot, projects, threads };
+    const mounted = await mountApp();
+    try {
+      const list = await vi.waitFor(() => {
+        const element = document.querySelector<HTMLElement>(
+          '[data-testid="workspace-project-list"]',
+        );
+        if (!element?.querySelector("[data-project-hover-anchor]"))
+          throw new Error("Waiting for project list");
+        return element;
+      });
+      const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      const cache = mounted.router.options.context.queryClient.getQueryCache();
+      const polling = (index: number) =>
+        cache.find({ queryKey: gitQueryKeys.status(`/checkout/${index}`) })?.isActive() ?? false;
+      const header = (index: number) =>
+        list.querySelector<HTMLButtonElement>(
+          `[data-project-hover-anchor="imported-${index}"] [data-sidebar="menu-button"]`,
+        );
+      await vi.waitFor(() => expect(polling(1)).toBe(true));
+      expect(polling(935)).toBe(false);
+      expect(useStore.getState().projects.filter((project) => project.expanded)).toHaveLength(936);
+      expect(list.querySelectorAll("[data-project-hover-anchor]").length).toBeLessThan(40);
+      expect(list.querySelectorAll("[data-thread-hover-anchor]").length).toBeLessThan(60);
+      expect(header(935)).toBeNull();
+      const listHeight = list.offsetHeight;
+      const focused = header(2)!;
+      focused.focus();
+      viewport.scrollTop = viewport.scrollHeight;
+      await vi.waitFor(() => {
+        expect(header(935)).toBeTruthy();
+        expect(polling(935)).toBe(true);
+        expect(polling(1)).toBe(false);
+      });
+      expect(list.offsetHeight).toBe(listHeight);
+      expect(document.activeElement).toBe(focused);
+      expect(header(1)).toBeNull();
+      focused.blur();
+      await vi.waitFor(() => expect(header(2)).toBeNull());
+      const source = header(934)!;
+      const from = source.getBoundingClientRect();
+      const to = header(933)!.getBoundingClientRect();
+      const pointer = (type: string, clientY: number) =>
+        source.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            isPrimary: true,
+            pointerType: "mouse",
+            button: 0,
+            buttons: type === "pointerup" ? 0 : 1,
+            clientX: from.left + 30,
+            clientY,
+          }),
+        );
+      pointer("pointerdown", from.top + 12);
+      pointer("pointermove", from.top + 2);
+      await vi.waitFor(() => expect(source.getAttribute("aria-pressed")).toBe("true"));
+      pointer("pointermove", to.top + 12);
+      await vi.waitFor(() =>
+        expect(header(933)!.closest("[data-project-key]")?.querySelector(".ring-1")).toBeTruthy(),
+      );
+      pointer("pointerup", to.top + 12);
+      await vi.waitFor(() => expect(useStore.getState().projects[933]?.id).toBe(projects[934]!.id));
+    } finally {
+      await mounted.cleanup();
+      useStore.setState(useStore.getInitialState(), true);
+      await page.viewport(...viewportSize);
+    }
+  });
+
+  it("publishes a shell replay once and respects sequence fences across live updates and removal", async () => {
+    const second = {
+      ...fixture.snapshot.threads[0]!,
+      id: OTHER_THREAD_ID,
+      session: null,
+      messages: [],
+    };
+    fixture.snapshot = { ...fixture.snapshot, threads: [...fixture.snapshot.threads, second] };
+    const mounted = await mountApp();
+    const shell = createShellSnapshotFromReadModel(fixture.snapshot).threads[1]!;
+    const update = (sequence: number) => ({
+      kind: "thread-upserted" as const,
+      sequence,
+      thread: { ...shell, title: `Title ${sequence}` },
+    });
+    const changes: (string | undefined)[] = [];
+    const unsubscribe = useStore.subscribe((state, previous) => {
+      const next = state.sidebarThreadSummaryById[OTHER_THREAD_ID];
+      if (next !== previous.sidebarThreadSummaryById[OTHER_THREAD_ID]) changes.push(next?.title);
+    });
+    try {
+      sendShellEventPush({
+        kind: "replay",
+        events: [update(2), update(4), update(3)],
+        highWaterSequence: 5,
+      });
+      await vi.waitFor(() => expect(changes).toEqual(["Title 4"]));
+      sendShellEventPush(update(5), update(6), update(7), {
+        kind: "thread-removed",
+        sequence: 8,
+        threadId: OTHER_THREAD_ID,
+      });
+      await vi.waitFor(() => expect(changes.at(-1)).toBeUndefined());
+      expect(changes).toEqual(["Title 4", "Title 7", undefined]);
+      expect(useStore.getState().threadIds).not.toContain(OTHER_THREAD_ID);
+    } finally {
+      unsubscribe();
+      await mounted.cleanup();
+      useStore.setState(useStore.getInitialState(), true);
+    }
   });
 
   it("shows a warning toast when keybinding config has issues", async () => {

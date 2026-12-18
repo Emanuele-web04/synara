@@ -1,4 +1,10 @@
-import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { CentralIcon } from "~/lib/central-icons";
 import {
@@ -14,24 +20,31 @@ import { DisclosureChevron } from "./ui/DisclosureChevron";
 
 const faviconLoads = new Map<string, boolean>();
 const faviconProbes = new Set<string>();
-const faviconListeners = new Set<() => void>();
+const faviconListeners = new Map<string, Set<() => void>>();
 
-function subscribeToFaviconLoads(listener: () => void) {
-  faviconListeners.add(listener);
+function subscribeToFaviconLoads(src: string, listener: () => void) {
+  const listeners = faviconListeners.get(src) ?? new Set<() => void>();
+  listeners.add(listener);
+  faviconListeners.set(src, listeners);
   return () => {
-    faviconListeners.delete(listener);
+    listeners.delete(listener);
+    if (!listeners.size) faviconListeners.delete(src);
   };
 }
 
 function recordFaviconLoad(src: string, loads: boolean) {
   if (faviconLoads.get(src) === loads) return;
   faviconLoads.set(src, loads);
-  for (const listener of faviconListeners) listener();
+  faviconListeners.get(src)?.forEach((listener) => listener());
 }
 
 function useProjectFavicon(cwd: string): string | null {
   const src = resolveExecutionResource({ kind: "project-favicon", cwd });
-  const loads = useSyncExternalStore(subscribeToFaviconLoads, () => faviconLoads.get(src) === true);
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToFaviconLoads(src, listener),
+    [src],
+  );
+  const loads = useSyncExternalStore(subscribe, () => faviconLoads.get(src) === true);
 
   // Probe with Image() so Electron/file-origin behaves like the visible <img>; re-probing per mount is cheap (server caches the answer an hour).
   useEffect(() => {
@@ -76,8 +89,9 @@ export function ProjectSidebarIcon({
   cwd,
   expanded,
   appearance,
-  glyphClassName = "size-4",
+  glyphClassName: glyphClassNameProp,
 }: ProjectGlyphProps & { glyphClassName?: string }) {
+  const glyphClassName = glyphClassNameProp ?? "size-4";
   if (appearance?.kind === "emoji") {
     return <ProjectEmojiGlyph emoji={appearance.emoji} className={glyphClassName} />;
   }
