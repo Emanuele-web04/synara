@@ -1689,6 +1689,53 @@ describe("SidebarActivityView", () => {
     },
   );
 
+  it("keeps the logical jump order, preview heights and focus while paging through recent rows", async () => {
+    const threads = Array.from({ length: 100 }, (_, index) =>
+      makeThread(index, {
+        latestReplyPreview: index % 2 === 0 ? "a long reply ".repeat(10) : "short",
+      }),
+    );
+    const pr: OrchestrationThreadPullRequest = {
+      number: 42,
+      title: "Live PR",
+      url: "https://github.com/acme/synara/pull/42",
+      baseBranch: "main",
+      headBranch: "feature/activity",
+      state: "open",
+    };
+    const prByThreadId = new Map(threads.map((thread) => [thread.id, pr]));
+    const onVisibleThreadIdsChange = vi.fn();
+    const layout = (activeThreadId: ThreadId | null) => (
+      <div data-slot="scroll-area-viewport" className="h-64 w-80 overflow-y-auto">
+        {renderActivity({ threads, prByThreadId, activeThreadId, onVisibleThreadIdsChange })}
+      </div>
+    );
+    const mounted = await render(layout(null));
+    try {
+      const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      const ids = onVisibleThreadIdsChange.mock.lastCall?.[0] as ThreadId[];
+      expect(ids).toHaveLength(100);
+      const button = (id: ThreadId) =>
+        viewport.querySelector<HTMLButtonElement>(`[data-testid="activity-thread-${id}"]`);
+      const first = button(ids[0]!)!;
+      first.focus();
+      const height = viewport.scrollHeight;
+      const last = ids.at(-1)!;
+      expect(button(last)).toBeNull();
+      viewport.scrollTop = height;
+      await vi.waitFor(() => expect(button(last)).toBeTruthy());
+      expect(document.activeElement).toBe(first);
+      expect(viewport.scrollHeight).toBe(height);
+      first.blur();
+      await vi.waitFor(() => expect(button(ids[0]!)).toBeNull());
+      expect(onVisibleThreadIdsChange.mock.lastCall?.[0]).toEqual(ids);
+      await mounted.rerender(layout(ids[0]!));
+      await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(100));
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it("reveals a selected Activity row without moving focus or following background updates", async () => {
     const leading = Array.from({ length: 8 }, (_, index) => makeThread(700 + index));
     const old = makeThread(720, {

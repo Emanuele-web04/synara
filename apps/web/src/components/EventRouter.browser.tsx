@@ -28,6 +28,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
 import { gitQueryKeys } from "../lib/gitReactQuery";
+import * as sidebarUiState from "./Sidebar.uiState";
 
 const threadSnapshotFailureListeners = vi.hoisted(
   () =>
@@ -645,6 +646,37 @@ function sendServerWelcomePush() {
   });
 }
 
+function seedImportedProjects(count: number) {
+  const projects = Array.from({ length: count }, (_, index) =>
+    index === 0
+      ? fixture.snapshot.projects[0]!
+      : {
+          ...fixture.snapshot.projects[0]!,
+          id: ProjectId.makeUnsafe(`imported-${index}`),
+          workspaceRoot: `/fixture/${index}`,
+          title: `Workspace ${index}`,
+        },
+  );
+  const threads = projects.flatMap((project, index) =>
+    Array.from({ length: index % 3 === 2 ? 2 : 1 }, (_, row) =>
+      index === 0
+        ? fixture.snapshot.threads[0]!
+        : {
+            ...fixture.snapshot.threads[0]!,
+            id: ThreadId.makeUnsafe(`imported-${index}-${row}`),
+            projectId: project.id,
+            title: `Thread ${index}-${row}`,
+            messages: [],
+            session: null,
+            envMode: "worktree" as const,
+            worktreePath: `/checkout/${index}`,
+          },
+    ),
+  );
+  fixture.snapshot = { ...fixture.snapshot, projects, threads };
+  return projects;
+}
+
 describe("EventRouter scoped orchestration sync", () => {
   beforeAll(async () => {
     fixture = buildFixture();
@@ -730,33 +762,7 @@ describe("EventRouter scoped orchestration sync", () => {
   it("keeps a large imported project list scrollable without mounting or polling every checkout", async () => {
     const viewportSize = [window.innerWidth, window.innerHeight] as const;
     await page.viewport(1280, 820);
-    const projects = Array.from({ length: 936 }, (_, index) =>
-      index === 0
-        ? fixture.snapshot.projects[0]!
-        : {
-            ...fixture.snapshot.projects[0]!,
-            id: ProjectId.makeUnsafe(`imported-${index}`),
-            workspaceRoot: `/fixture/${index}`,
-            title: `Workspace ${index}`,
-          },
-    );
-    const threads = projects.flatMap((project, index) =>
-      Array.from({ length: index % 3 === 2 ? 2 : 1 }, (_, row) =>
-        index === 0
-          ? fixture.snapshot.threads[0]!
-          : {
-              ...fixture.snapshot.threads[0]!,
-              id: ThreadId.makeUnsafe(`imported-${index}-${row}`),
-              projectId: project.id,
-              title: `Thread ${index}-${row}`,
-              messages: [],
-              session: null,
-              envMode: "worktree" as const,
-              worktreePath: `/checkout/${index}`,
-            },
-      ),
-    );
-    fixture.snapshot = { ...fixture.snapshot, projects, threads };
+    const projects = seedImportedProjects(936);
     const mounted = await mountApp();
     try {
       const list = await vi.waitFor(() => {
@@ -840,6 +846,116 @@ describe("EventRouter scoped orchestration sync", () => {
       await page.viewport(...viewportSize);
     }
   });
+
+  it.each(["project", "kanban"] as const)(
+    "limits %s rendering and Git polling across a large scroll jump",
+    async (mode) => {
+      const viewportSize = [window.innerWidth, window.innerHeight] as const;
+      await page.viewport(1280, 820);
+      const activity = mode === "project";
+      sidebarUiState.persistSidebarUiState({
+        ...sidebarUiState.readSidebarUiState(),
+        activityViewEnabled: activity,
+        activityGroupMode: "project",
+      });
+      const projects = seedImportedProjects(160);
+      const project = projects[80]!;
+      const seed = fixture.snapshot.threads.find((thread) => thread.projectId === project.id)!;
+      const extraCards = activity
+        ? []
+        : Array.from({ length: 24 }, (_, index) => ({
+            ...seed,
+            id: ThreadId.makeUnsafe("card-" + index),
+          }));
+      fixture.snapshot = {
+        ...fixture.snapshot,
+        threads: [...fixture.snapshot.threads, ...extraCards].map((thread) => ({
+          ...thread,
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("turn-" + thread.id),
+            state: "completed",
+            requestedAt: NOW_ISO,
+            startedAt: NOW_ISO,
+            completedAt: NOW_ISO,
+            assistantMessageId: null,
+          },
+        })),
+      };
+      const mounted = await mountApp(
+        activity ? {} : { initialPath: "/kanban", waitForThreadId: null },
+      );
+      try {
+        const cache = mounted.router.options.context.queryClient.getQueryCache();
+        const slots = () =>
+          Array.from(
+            document.querySelectorAll<HTMLElement>(
+              activity
+                ? 'div[data-window-key^="imported-"]'
+                : 'section[data-window-key^="imported-"]',
+            ),
+          );
+        const row = activity ? '[data-testid^="activity-thread-"]' : "h2";
+        await vi.waitFor(() => expect(slots().length).toBeGreaterThan(150));
+        const target = slots().find(
+          (slot) => slot.dataset.windowKey === (activity ? seed.id : project.id),
+        )!;
+        const polling = () =>
+          cache.find({ queryKey: gitQueryKeys.status(seed.worktreePath!) })?.isActive() ?? false;
+        const viewport = activity
+          ? target.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+          : target.parentElement!;
+        const span = () => (activity ? viewport.scrollHeight : viewport.scrollWidth);
+        if (activity) {
+          // The initial selection reveal scrolls the viewport on the next animation frame.
+          await vi.waitFor(() => {
+            const selected = viewport.querySelector(
+              `[data-testid="activity-thread-${THREAD_ID}"]`,
+            )!;
+            const bounds = selected.getBoundingClientRect();
+            const frame = viewport.getBoundingClientRect();
+            expect(bounds.top).toBeGreaterThanOrEqual(frame.top - 1);
+            expect(bounds.bottom).toBeLessThanOrEqual(frame.bottom + 1);
+          });
+        }
+        const total = span();
+        expect(target.querySelector(row)).toBeNull();
+        expect(polling()).toBe(false);
+        const bounds = target.getBoundingClientRect();
+        const frame = viewport.getBoundingClientRect();
+        if (activity) viewport.scrollTop += bounds.top - frame.top;
+        else viewport.scrollLeft += bounds.left - frame.left;
+        await vi.waitFor(() => {
+          expect(target.querySelector(row)).toBeTruthy();
+          expect(polling()).toBe(true);
+        });
+        expect(slots().filter((slot) => slot.querySelector(row)).length).toBeLessThan(
+          activity ? 40 : 12,
+        );
+        expect(cache.findAll({ queryKey: ["git", "status"], type: "active" }).length).toBeLessThan(
+          55,
+        );
+        expect(span()).toBe(total);
+        if (!activity) {
+          const cards = target.querySelector("ul")!;
+          cards.scrollTop = 60;
+          expect(cards.scrollTop).toBe(60);
+        }
+        viewport.scrollTo(0, 0);
+        await vi.waitFor(() => {
+          expect(target.querySelector(row)).toBeNull();
+          expect(polling()).toBe(false);
+        });
+        if (!activity) {
+          viewport.scrollLeft += target.getBoundingClientRect().left - frame.left;
+          await vi.waitFor(() => expect(target.querySelector("ul")?.scrollTop).toBe(60));
+        }
+      } finally {
+        await mounted.cleanup();
+        useStore.setState(useStore.getInitialState(), true);
+        await page.viewport(...viewportSize);
+      }
+    },
+  );
 
   it("publishes a shell replay once and respects sequence fences across live updates and removal", async () => {
     const second = {
