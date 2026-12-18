@@ -840,6 +840,12 @@ function ActivityFilterMenu({
   );
 }
 
+function ActivityFooterPlaceholder({ hasPr }: { hasPr: boolean }) {
+  // Offscreen rows lose their live Git query after the placeholder mounts.
+  const [hadChip] = useState(hasPr);
+  return <span className={cn("min-h-3 text-ui-xs", hadChip && "min-h-5")}>&nbsp;</span>;
+}
+
 export function SidebarActivityView({
   threads,
   projectById,
@@ -1385,6 +1391,16 @@ export function SidebarActivityView({
     );
   };
 
+  const resolveRowPr = (thread: SidebarThreadSummary) =>
+    prByThreadId.has(thread.id)
+      ? (prByThreadId.get(thread.id) ?? null)
+      : resolveThreadPullRequestFallback({
+          branch: thread.branch,
+          hasDedicatedWorktree: thread.worktreePath !== null,
+          lastKnownPr: thread.lastKnownPr ?? null,
+          pullRequests: thread.pullRequests,
+        });
+
   const renderRow = (
     thread: SidebarThreadSummary,
     isSettled: boolean,
@@ -1407,19 +1423,7 @@ export function SidebarActivityView({
         isPinned={pinnedThreadIdSet.has(thread.id)}
         hasPendingDraft={!external && draftThreadIdSet.has(thread.id)}
         threadJumpLabel={threadJumpLabelByThreadId.get(thread.id) ?? null}
-        pr={
-          external
-            ? null
-            : // An explicit null from the resolver means the PR was ruled out (checkout moved on); raw lastKnownPr would resurrect a stale badge.
-              prByThreadId.has(thread.id)
-              ? (prByThreadId.get(thread.id) ?? null)
-              : resolveThreadPullRequestFallback({
-                  branch: thread.branch,
-                  hasDedicatedWorktree: thread.worktreePath !== null,
-                  lastKnownPr: thread.lastKnownPr ?? null,
-                  pullRequests: thread.pullRequests,
-                })
-        }
+        pr={external ? null : resolveRowPr(thread)}
         status={external ? external.status : resolveThreadStatus(thread)}
         onOpen={external?.onOpen ?? (() => onOpenThread(thread.id))}
         onOpenPullRequest={(event, pr) => onOpenThreadPullRequest(event, thread, pr)}
@@ -1464,14 +1468,7 @@ export function SidebarActivityView({
             {thread.latestReplyPreview ? (
               <p className={ACTIVITY_REPLY}>{thread.latestReplyPreview}</p>
             ) : null}
-            <span
-              className={cn(
-                "min-h-3 text-ui-xs",
-                (thread.lastKnownPr || thread.pullRequests?.length) && "min-h-5",
-              )}
-            >
-              &nbsp;
-            </span>
+            <ActivityFooterPlaceholder hasPr={resolveRowPr(thread) !== null} />
           </div>
         ) : (
           renderActiveRow(thread)

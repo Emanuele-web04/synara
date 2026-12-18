@@ -1695,10 +1695,19 @@ describe("SidebarActivityView", () => {
         latestReplyPreview: index % 2 === 0 ? "a long reply ".repeat(10) : "short",
       }),
     );
+    const pr: OrchestrationThreadPullRequest = {
+      number: 42,
+      title: "Live PR",
+      url: "https://github.com/acme/synara/pull/42",
+      baseBranch: "main",
+      headBranch: "feature/activity",
+      state: "open",
+    };
+    const prByThreadId = new Map(threads.map((thread) => [thread.id, pr]));
     const onVisibleThreadIdsChange = vi.fn();
     const layout = (activeThreadId: ThreadId | null) => (
       <div data-slot="scroll-area-viewport" className="h-64 w-80 overflow-y-auto">
-        {renderActivity({ threads, activeThreadId, onVisibleThreadIdsChange })}
+        {renderActivity({ threads, prByThreadId, activeThreadId, onVisibleThreadIdsChange })}
       </div>
     );
     const mounted = await render(layout(null));
