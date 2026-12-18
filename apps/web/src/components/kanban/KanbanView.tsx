@@ -6,6 +6,7 @@ import { Button } from "~/components/ui/button";
 import { FilterPillGroup } from "~/components/FilterPillGroup";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { useNowMs } from "~/hooks/useNowMs";
+import { useWindowedList } from "~/hooks/useWindowedList";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { ArrowLeftIcon } from "~/lib/icons";
 import { isNewTaskShortcut } from "~/lib/newTaskShortcut";
@@ -54,6 +55,14 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
     () => new Map(allProjects.map((project) => [project.id, project.cwd] as const)),
     [allProjects],
   );
+  const overviewProjects = useMemo(
+    () => (projectBoard ? [] : board.projects.filter((project) => project.totalCount > 0)),
+    [board.projects, projectBoard],
+  );
+  const columns = useWindowedList(
+    overviewProjects.map((project) => project.projectId),
+    "horizontal",
+  );
   const renderedCardThreads = useMemo(() => {
     const isV2 = kanbanViewMode === "v2";
     const cards = projectBoard
@@ -63,11 +72,13 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
           ...projectBoard.draft,
           ...projectBoard.done,
         ]
-      : board.projects.flatMap(
-          (candidate) => overviewVisibleKanbanCards(candidate, isV2).visibleCards,
+      : overviewProjects.flatMap((candidate) =>
+          columns.mounted && !columns.mounted.has(candidate.projectId)
+            ? []
+            : overviewVisibleKanbanCards(candidate, isV2).visibleCards,
         );
     return cards.flatMap((card) => (card.thread ? [card.thread] : []));
-  }, [board.projects, kanbanViewMode, projectBoard]);
+  }, [overviewProjects, columns.mounted, kanbanViewMode, projectBoard]);
   const prByThreadId = useThreadPullRequests({
     threads: renderedCardThreads,
     projectCwdById,
@@ -193,7 +204,8 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
             />
           ) : (
             <KanbanOverview
-              board={board}
+              visibleProjects={overviewProjects}
+              columns={columns}
               onOpenProject={handleOpenProject}
               onOpenCard={handleOpenCard}
               onCardContextMenu={onCardContextMenu}

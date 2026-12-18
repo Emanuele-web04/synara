@@ -1810,6 +1810,9 @@ export default function Sidebar() {
   const [activityGroupMode, setActivityGroupMode] = useState<ActivityGroupMode>(
     () => readSidebarUiState().activityGroupMode,
   );
+  const [activityOffscreenIds, setActivityOffscreenIds] = useState<ReadonlySet<ThreadId>>(
+    new Set(),
+  );
   const [activityVisibleThreadIds, setActivityVisibleThreadIds] = useState<readonly ThreadId[]>([]);
   const [classicSnoozedVisibleThreadIds, setClassicSnoozedVisibleThreadIds] = useState<
     readonly ThreadId[]
@@ -5892,9 +5895,19 @@ export default function Sidebar() {
   const visibleSidebarThreads = useMemo(
     () =>
       [...visibleWorkspaceThreads.values()].flatMap((entry) =>
-        entry.session || entry.projectRow ? [] : (sidebarThreadSummaryById[entry.threadId] ?? []),
+        entry.session ||
+        entry.projectRow ||
+        (activityViewEnabled && !isOnGroups && activityOffscreenIds.has(entry.threadId))
+          ? []
+          : (sidebarThreadSummaryById[entry.threadId] ?? []),
       ),
-    [sidebarThreadSummaryById, visibleWorkspaceThreads],
+    [
+      sidebarThreadSummaryById,
+      visibleWorkspaceThreads,
+      activityViewEnabled,
+      isOnGroups,
+      activityOffscreenIds,
+    ],
   );
   const prByThreadId = useThreadPullRequests({
     threads: visibleSidebarThreads,
@@ -8440,6 +8453,7 @@ export default function Sidebar() {
                         prByThreadId={prByThreadId}
                         threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
                         onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
+                        onOffscreenThreadIdsChange={setActivityOffscreenIds}
                         renderThreadHoverCard={(thread, anchorId) =>
                           renderThreadHoverCardPopup(
                             thread,

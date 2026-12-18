@@ -2,18 +2,16 @@ import { autoAnimate } from "@formkit/auto-animate";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { ProjectId, ThreadId } from "@synara/contracts";
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type Ref, type ReactNode } from "react";
 
-import { setsEqual, useStableValue } from "~/hooks/useStableValue";
+import { useWindowedList } from "~/hooks/useWindowedList";
+import { useStableValue } from "~/hooks/useStableValue";
 import { useThreadPullRequests, type ThreadPullRequest } from "~/hooks/useThreadPullRequests";
 import type { WorkspaceProjectEntry } from "~/lib/hosts/workspaceSidebar";
 import { arraysShallowEqual } from "~/storeNormalization";
 import type { Project } from "~/types";
 import type { SidebarDerivedProjectData } from "./Sidebar.logic";
 import { SidebarMenu, SidebarMenuItem } from "./ui/sidebar";
-
-const WINDOW_THRESHOLD = 48;
-const INITIAL_PROJECTS = 16;
 
 export type SortableProjectHandleProps = Pick<
   ReturnType<typeof useSortable>,
@@ -58,15 +56,19 @@ function projectPlaceholderHeight(expanded: boolean, data: SidebarDerivedProject
 
 const ProjectSlot = memo(function ProjectSlot({
   projectKey,
+  slotRef,
   height,
   children,
 }: {
   projectKey: string;
+  slotRef: Ref<HTMLLIElement> | undefined;
   height: string | undefined;
   children: ReactNode;
 }) {
   return (
     <SidebarMenuItem
+      ref={slotRef}
+      data-window-key={projectKey}
       data-project-key={projectKey}
       className="rounded-md"
       aria-hidden={height ? true : undefined}
@@ -76,12 +78,6 @@ const ProjectSlot = memo(function ProjectSlot({
     </SidebarMenuItem>
   );
 });
-
-function projectKeyForTarget(target: EventTarget) {
-  return target instanceof Element
-    ? (target.closest<HTMLElement>("[data-project-key]")?.dataset.projectKey ?? null)
-    : null;
-}
 
 export function SidebarProjectList({
   projects,
@@ -105,16 +101,7 @@ export function SidebarProjectList({
   ) => ReactNode;
 }) {
   const menu = useRef<HTMLUListElement>(null);
-  const keys = useStableValue(
-    projects.map((entry) => entry.key),
-    arraysShallowEqual,
-  );
-  const windowed =
-    projects.length > WINDOW_THRESHOLD && typeof IntersectionObserver !== "undefined";
-  const [nearby, setNearby] = useState<ReadonlySet<string> | null>(null);
-  const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  const [nativeDragKey, setNativeDragKey] = useState<string | null>(null);
-
+  const windows = useWindowedList(projects.map((entry) => entry.key));
   useLayoutEffect(() => {
     const list = menu.current;
     if (!list || manual) return;
@@ -122,36 +109,12 @@ export function SidebarProjectList({
     return () => controller.destroy?.();
   }, [manual]);
 
-  useLayoutEffect(() => {
-    const list = menu.current;
-    if (!list || !windowed) return;
-    const root = list.closest('[data-slot="scroll-area-viewport"]');
-    const visible = new Set<string>();
-    const observer = new IntersectionObserver(
-      (changes) => {
-        for (const change of changes) {
-          const key = (change.target as HTMLElement).dataset.projectKey;
-          if (!key) continue;
-          if (change.isIntersecting) visible.add(key);
-          else visible.delete(key);
-        }
-        const next = new Set(visible);
-        setNearby((previous) => (previous && setsEqual(previous, next) ? previous : next));
-      },
-      { root, rootMargin: "400px 0px" },
-    );
-    for (const child of list.children) observer.observe(child);
-    return () => observer.disconnect();
-  }, [windowed, keys]);
-
   const mounted = projects.filter(
-    (entry, index) =>
-      !windowed ||
+    (entry) =>
+      !windows.mounted ||
       entry.session ||
-      (nearby?.has(entry.key) ?? index < INITIAL_PROJECTS) ||
-      entry.key === draggingKey ||
-      entry.key === focusedKey ||
-      entry.key === nativeDragKey,
+      windows.mounted.has(entry.key) ||
+      entry.key === draggingKey,
   );
   const sortableKeys = useStableValue(
     mounted.map((entry) => entry.key),
@@ -174,6 +137,7 @@ export function SidebarProjectList({
       <ProjectSlot
         key={key}
         projectKey={key}
+        slotRef={windows.slotRef}
         height={
           show
             ? undefined
@@ -198,14 +162,7 @@ export function SidebarProjectList({
       ref={menu}
       data-testid="workspace-project-list"
       className="gap-3"
-      onFocusCapture={
-        windowed ? (event) => setFocusedKey(projectKeyForTarget(event.target)) : undefined
-      }
-      onBlurCapture={windowed ? () => setFocusedKey(null) : undefined}
-      onDragStartCapture={
-        windowed ? (event) => setNativeDragKey(projectKeyForTarget(event.target)) : undefined
-      }
-      onDragEndCapture={windowed ? () => setNativeDragKey(null) : undefined}
+      {...windows.handlers}
     >
       {manual ? (
         <SortableContext items={sortableKeys} strategy={verticalListSortingStrategy}>
