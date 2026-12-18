@@ -889,6 +889,18 @@ describe("EventRouter scoped orchestration sync", () => {
           ? target.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
           : target.parentElement!;
         const span = () => (activity ? viewport.scrollHeight : viewport.scrollWidth);
+        if (activity) {
+          // The initial selection reveal scrolls the viewport on the next animation frame.
+          await vi.waitFor(() => {
+            const selected = viewport.querySelector(
+              `[data-testid="activity-thread-${THREAD_ID}"]`,
+            )!;
+            const bounds = selected.getBoundingClientRect();
+            const frame = viewport.getBoundingClientRect();
+            expect(bounds.top).toBeGreaterThanOrEqual(frame.top - 1);
+            expect(bounds.bottom).toBeLessThanOrEqual(frame.bottom + 1);
+          });
+        }
         const total = span();
         expect(target.querySelector(row)).toBeNull();
         expect(polling()).toBe(false);
