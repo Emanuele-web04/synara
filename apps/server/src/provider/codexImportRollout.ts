@@ -134,11 +134,15 @@ async function findRollout(
   roots: ReadonlyArray<string>,
   threadId: string,
 ): Promise<string | undefined> {
-  const suffix = `-${threadId}.jsonl`.toLowerCase();
+  const normalizedThreadId = threadId.toLowerCase();
+  const suffix = `-${normalizedThreadId}.jsonl`;
   for (const root of roots) {
     for (const entry of await fs.readdir(root, { recursive: true })) {
       const name = path.basename(entry);
-      if (name.toLowerCase().endsWith(suffix) && ROLLOUT_NAME.exec(name)?.[4] === threadId) {
+      if (
+        name.toLowerCase().endsWith(suffix) &&
+        ROLLOUT_NAME.exec(name)?.[4]?.toLowerCase() === normalizedThreadId
+      ) {
         return path.join(root, entry);
       }
     }

@@ -15,6 +15,7 @@ import { useTranslation } from "~/i18n";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { CheckIcon, ChevronDownIcon, MonitorIcon } from "~/lib/icons";
 import { readNativeApi } from "~/nativeApi";
+import { NEW_MATE_PATH } from "~/mates/remoteMates.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
 import { describeMatesError } from "../matesErrors";
@@ -46,8 +47,6 @@ import { useMateDefaultEngine } from "./useMateDefaultEngine";
 import { useMateProjects } from "./useMateProjects";
 import "./mates.css";
 import "./newMate.css";
-
-const NEW_MATE_PATH = "/mates?new=mate";
 
 type CreateTarget = Extract<MateEditorTarget, { readonly mode: "create" }>;
 

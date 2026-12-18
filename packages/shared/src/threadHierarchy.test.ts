@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canArchiveWithCreator,
+  createThreadFamilyCollector,
   collectArchivedWithThread,
   collectRestoredWithThread,
   collectSubagentDescendants,
@@ -68,6 +69,17 @@ describe("collectThreadFamilyDescendants", () => {
     { ...thread("subagent", "created-a"), project: "p1" },
     created("created-nested", "created-a"),
   ];
+
+  it("reuses the index with independent visits for nested roots, cycles and missing parents", () => {
+    const collect = createThreadFamilyCollector(
+      [thread("a", "b"), thread("b", "a"), created("c", "b"), thread("d", "missing")],
+      () => true,
+    );
+    expect(collect("a").map((t) => t.id)).toEqual(["b", "c"]);
+    expect(collect("b").map((t) => t.id)).toEqual(["a", "c"]);
+    expect(collect("missing").map((t) => t.id)).toEqual(["d"]);
+    expect(collect("a").map((t) => t.id)).toEqual(["b", "c"]);
+  });
 
   it("follows subagent links always and agent-created links the predicate accepts", () => {
     expect(

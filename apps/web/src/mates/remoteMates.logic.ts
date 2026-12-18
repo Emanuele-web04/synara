@@ -18,6 +18,8 @@ import type { WorkspaceSession } from "~/lib/hosts/workspaceSessions";
 import { matesPageSearch } from "./matesNotifications.logic";
 import { mateNeedsYou, orderedMates } from "./matesState.logic";
 
+export const NEW_MATE_PATH = "/mates?new=mate";
+
 export function remoteSelection(
   pathname: string,
   searchStr: string,
@@ -109,8 +111,8 @@ export function sidebarMateLayout(
   view: { readonly scope: MatesComputerScope } = { scope: "here" },
 ): SidebarMateLayout {
   const remotes = sessions
-    .map((session) => ({ session, entries: remoteEntries(session) }))
-    .filter((remote) => remote.entries.length > 0);
+    .filter((session) => session.summary?.mates !== undefined)
+    .map((session) => ({ session, entries: remoteEntries(session) }));
   const computers = remotes.map(
     ({ session, entries }): SidebarMateComputer => ({
       scope: computerScope(session.host.hostId),
