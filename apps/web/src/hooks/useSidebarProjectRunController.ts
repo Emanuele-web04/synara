@@ -1,10 +1,6 @@
-import {
-  type ProjectDiscoveredScriptTarget,
-  type ProjectId,
-  type ServerLocalServerProcess,
-} from "@synara/contracts";
+import { type ProjectId, type ServerLocalServerProcess } from "@synara/contracts";
 import { localServerAddressLabel, localServerMatchesRun } from "@synara/shared/localServers";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { findDeepestWorkspaceRootMatch } from "../components/Sidebar.logic";
@@ -44,6 +40,7 @@ export function useSidebarProjectRunController(input: {
   readonly homeDir: string | null;
   readonly chatWorkspaceRoot: string | null;
   readonly deferDiscovery?: boolean;
+  readonly menuProjectId?: ProjectId | null;
 }) {
   const { t } = useTranslation();
 
@@ -52,7 +49,7 @@ export function useSidebarProjectRunController(input: {
   const storeUpsertProjectRun = useProjectRunStore((state) => state.upsertRun);
   const storeRemoveProjectRun = useProjectRunStore((state) => state.removeRun);
   const [dialogProjectId, setDialogProjectId] = useState<ProjectId | null>(null);
-  const [dialogCommandDraft, setDialogCommandDraft] = useState("");
+  const [edit, setEdit] = useState<{ command: string; cwd: string } | null>(null);
 
   const runnableProjects = useMemo(
     () =>
@@ -67,40 +64,31 @@ export function useSidebarProjectRunController(input: {
     [input.chatWorkspaceRoot, input.homeDir, input.projects],
   );
   const discoveryEnabled = input.deferDiscovery !== true;
-  const discoveryQueries = useQueries({
-    queries: runnableProjects.map((project) =>
-      projectDiscoverScriptsQueryOptions({
-        cwd: project.cwd,
-        enabled: discoveryEnabled && !project.scripts.some((script) => !script.runOnWorktreeCreate),
-      }),
-    ),
-  });
-  const discoveredTargetsByProjectId = useMemo(() => {
-    const targetsByProjectId = new Map<ProjectId, readonly ProjectDiscoveredScriptTarget[]>();
-    for (let index = 0; index < runnableProjects.length; index += 1) {
-      const project = runnableProjects[index];
-      if (!project) continue;
-      targetsByProjectId.set(project.id, discoveryQueries[index]?.data?.targets ?? []);
-    }
-    return targetsByProjectId;
-  }, [discoveryQueries, runnableProjects]);
-  const commandByProjectId = useMemo(() => {
-    const commands = new Map<ProjectId, ReturnType<typeof selectPrimaryProjectRunCommand>>();
-    for (const project of runnableProjects) {
-      commands.set(
-        project.id,
-        selectPrimaryProjectRunCommand({
-          project,
-          discoveredTargets: discoveredTargetsByProjectId.get(project.id) ?? [],
-        }),
-      );
-    }
-    return commands;
-  }, [discoveredTargetsByProjectId, runnableProjects]);
-  const commandByProjectIdRef = useRef(commandByProjectId);
-  useEffect(() => {
-    commandByProjectIdRef.current = commandByProjectId;
-  }, [commandByProjectId]);
+  const targetProjectId = dialogProjectId ?? input.menuProjectId;
+  const targetProject = targetProjectId ? input.projectById.get(targetProjectId) : undefined;
+  const discovery = useQuery(
+    projectDiscoverScriptsQueryOptions({
+      cwd: targetProject?.cwd ?? null,
+      enabled:
+        targetProject !== undefined &&
+        runnableProjects.some((project) => project.id === targetProject.id) &&
+        !targetProject.scripts.some((script) => !script.runOnWorktreeCreate),
+    }),
+  );
+  const runCommand = targetProject
+    ? selectPrimaryProjectRunCommand({
+        project: targetProject,
+        discoveredTargets: discovery.isPlaceholderData ? [] : (discovery.data?.targets ?? []),
+      })
+    : null;
+  const dialogCommandDraft = edit?.command ?? runCommand?.command ?? "";
+  const commandCwd = edit?.cwd ?? runCommand?.cwd ?? targetProject?.cwd;
+  const setDialogCommandDraft = useCallback(
+    (command: string) => {
+      if (commandCwd) setEdit({ command, cwd: commandCwd });
+    },
+    [commandCwd],
+  );
 
   const hasActiveProjectRun = useMemo(
     () => Object.keys(projectRunsByProjectId).length > 0,
@@ -141,14 +129,12 @@ export function useSidebarProjectRunController(input: {
   }, [serverByProjectId]);
 
   const startProjectRun = useCallback(
-    async (projectId: ProjectId, commandOverride?: string) => {
+    async (projectId: ProjectId, command: string, cwd: string) => {
       const api = readNativeApi();
       const project = input.projectById.get(projectId);
-      const runCommand = commandByProjectIdRef.current.get(projectId);
-      if (!api || !project || !runCommand || projectRunsByProjectId[projectId]) {
+      if (!api || !project || projectRunsByProjectId[projectId]) {
         return;
       }
-      const command = commandOverride?.trim() || runCommand.command;
       const env = projectScriptRuntimeEnv({
         project: { cwd: project.cwd },
         worktreePath: null,
@@ -157,7 +143,7 @@ export function useSidebarProjectRunController(input: {
       storeUpsertProjectRun({
         projectId,
         command,
-        cwd: runCommand.cwd,
+        cwd,
         pid: null,
         startedAt: new Date().toISOString(),
         status: "starting",
@@ -166,7 +152,7 @@ export function useSidebarProjectRunController(input: {
         const { server } = await api.projects.runDevServer({
           projectId,
           command,
-          cwd: runCommand.cwd,
+          cwd,
           env,
         });
         storeUpsertProjectRun(server);
@@ -266,27 +252,20 @@ export function useSidebarProjectRunController(input: {
   );
 
   const openProjectRunDialog = useCallback((projectId: ProjectId) => {
+    setEdit(null);
     setDialogProjectId(projectId);
   }, []);
   const closeProjectRunDialog = useCallback(() => {
     setDialogProjectId(null);
   }, []);
-  useEffect(() => {
-    if (dialogProjectId === null) return;
-    const defaultCommand = commandByProjectIdRef.current.get(dialogProjectId)?.command ?? "";
-    const settle = window.setTimeout(() => {
-      setDialogCommandDraft(defaultCommand);
-    }, 0);
-    return () => window.clearTimeout(settle);
-  }, [dialogProjectId]);
   const confirmProjectRun = useCallback(() => {
-    if (!dialogProjectId) return;
+    if (!dialogProjectId || !commandCwd) return;
     const command = dialogCommandDraft.trim();
     if (!command) return;
     setDialogProjectId(null);
     void persistProjectRunCommand(dialogProjectId, command);
-    void startProjectRun(dialogProjectId, command);
-  }, [dialogCommandDraft, dialogProjectId, persistProjectRunCommand, startProjectRun]);
+    void startProjectRun(dialogProjectId, command, commandCwd);
+  }, [dialogCommandDraft, dialogProjectId, persistProjectRunCommand, commandCwd, startProjectRun]);
 
   return {
     projectRunsByProjectId,
