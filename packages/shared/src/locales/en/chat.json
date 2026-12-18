@@ -219,6 +219,7 @@
   "symbol": "/{{value0}}",
   "symbol2": "@{{value0}}",
   "addToChat": "Add to Chat",
+  "replyWithQuote": "Reply",
   "addToSide": "Add to Side",
   "approvalActions_cancelTurn": "Cancel turn",
   "changeTime": "Change time",

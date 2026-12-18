@@ -40,6 +40,8 @@ interface UseTranscriptAssistantSelectionActionOptions {
     selection: ComposerAssistantSelectionAttachment,
   ) => boolean;
   canReferenceAssistantSelection?: (selection: TranscriptAssistantSelection) => boolean;
+  // Writes the selection into the prompt as a `>` quote; returns false when nothing was inserted.
+  insertQuoteIntoComposer: (text: string) => boolean;
   scheduleComposerFocus: () => void;
   onMessagesClickCaptureBase: MouseEventHandler<HTMLDivElement>;
   onMessagesPointerDownBase: PointerEventHandler<HTMLDivElement>;
@@ -63,6 +65,7 @@ export function useTranscriptAssistantSelectionAction(
     composerAssistantSelectionsRef,
     addComposerAssistantSelectionToDraft,
     canReferenceAssistantSelection,
+    insertQuoteIntoComposer,
     scheduleComposerFocus,
     onMessagesClickCaptureBase,
     onMessagesPointerDownBase,
@@ -220,6 +223,20 @@ export function useTranscriptAssistantSelectionAction(
     }
   };
 
+  // Unlike "Add to Chat", the quote lands in the prompt text itself, so it carries no
+  // attachment and does not count toward the per-message reference limit.
+  const replyWithTranscriptSelection = () => {
+    const pendingSelection = pendingTranscriptSelectionAction;
+    setPendingTranscriptSelectionAction(null);
+    if (!pendingSelection) {
+      return;
+    }
+    if (insertQuoteIntoComposer(pendingSelection.selection.text)) {
+      window.getSelection()?.removeAllRanges();
+      scheduleComposerFocus();
+    }
+  };
+
   useEffect(() => {
     if (!pendingTranscriptSelectionAction) {
       return;
@@ -263,6 +280,7 @@ export function useTranscriptAssistantSelectionAction(
   return {
     pendingTranscriptSelectionAction,
     commitTranscriptAssistantSelection,
+    replyWithTranscriptSelection,
     dismissTranscriptSelectionAction,
     onMessagesClickCapture,
     onMessagesMouseUp,
