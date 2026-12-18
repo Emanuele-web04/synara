@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyShellEvent,
+  applyShellEvents,
   applyThreadUpdate,
   clearThreadDetailSyncFailureInClientState,
   evictThreadDetailFromClientState,
@@ -232,6 +233,30 @@ describe("store projection", () => {
     const evicted = evictThreadDetailFromClientState(backgrounded, ThreadId.makeUnsafe("thread-1"));
 
     expect(evicted.sidebarThreadSummaryById["thread-1"]?.pendingBackgroundWorkCount).toBe(0);
+  });
+
+  it("matches ordered shell updates, removals and re-adds without changing published records", () => {
+    const first = makeUpsertedShellThread();
+    const second = makeUpsertedShellThread({ id: ThreadId.makeUnsafe("thread-2") });
+    const initial = syncServerShellSnapshot(makeState(makeThread()), {
+      ...makeShellSnapshot(first),
+      threads: [first, second],
+    });
+    const snapshot = structuredClone(initial);
+    const events: OrchestrationShellStreamEvent[] = [
+      { kind: "thread-upserted", sequence: 3, thread: { ...first, title: "Updated" } },
+      { kind: "thread-upserted", sequence: 4, thread: { ...second, archivedAt: at(1) } },
+      { kind: "thread-upserted", sequence: 5, thread: { ...first, title: "Final" } },
+      { kind: "thread-removed", sequence: 6, threadId: second.id },
+      { kind: "thread-upserted", sequence: 7, thread: { ...second, title: "Restored" } },
+    ];
+    const expected = events.reduce(applyShellEvent, initial);
+    const result = applyShellEvents(initial, events);
+    expect(result).toEqual(expected);
+    expect(initial).toEqual(snapshot);
+    expect(result.sidebarThreadSummaryById[first.id]?.title).toBe("Final");
+    expect(result.sidebarThreadSummaryById[second.id]?.title).toBe("Restored");
+    expect(applyShellEvents(result, [])).toBe(result);
   });
 
   it("projects recovery admission and cancellation into sidebar summaries", () => {
