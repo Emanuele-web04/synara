@@ -354,6 +354,7 @@ function resolveWsRpc(tag: string, body?: unknown): unknown {
       pr: null,
     };
   }
+  if (tag === WS_METHODS.projectsDiscoverScripts) return { targets: [] };
   if (tag === WS_METHODS.projectsSearchEntries) {
     return { entries: [], truncated: false };
   }
@@ -818,6 +819,21 @@ describe("EventRouter scoped orchestration sync", () => {
       );
       pointer("pointerup", to.top + 12);
       await vi.waitFor(() => expect(useStore.getState().projects[933]?.id).toBe(projects[934]!.id));
+      const activeScripts = () =>
+        cache
+          .findAll({ queryKey: ["projects", "discover-scripts"], type: "active" })
+          .map((query) => query.queryKey[2]);
+      expect(activeScripts()).toEqual([]);
+      header(935)!.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 50,
+          clientY: 300,
+          button: 2,
+        }),
+      );
+      await vi.waitFor(() => expect(activeScripts()).toEqual(["/fixture/935"]));
     } finally {
       await mounted.cleanup();
       useStore.setState(useStore.getInitialState(), true);

@@ -1,5 +1,5 @@
 import { ProjectId } from "@synara/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("~/i18n", async (importOriginal) => {
   const runtime = await importOriginal<typeof import("~/i18n")>();
@@ -96,7 +96,9 @@ const harness = vi.hoisted(() => ({
   dispatchCommand: vi.fn(),
   toast: vi.fn(),
   localServers: [] as unknown[],
-  discoveredTargetsByQuery: [[]] as unknown[][],
+  scriptsByCwd: new Map<string, unknown[]>(),
+  scriptQueries: vi.fn(),
+  placeholder: false,
 }));
 
 vi.mock("react", () => ({
@@ -108,11 +110,14 @@ vi.mock("react", () => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQueries: (input: { queries: readonly unknown[] }) =>
-    input.queries.map((_, index) => ({
-      data: { targets: harness.discoveredTargetsByQuery[index] ?? [] },
-    })),
-  useQuery: () => ({ data: { servers: harness.localServers } }),
+  useQuery: (input: { cwd?: string | null; enabled?: boolean }) => {
+    if (!("cwd" in input)) return { data: { servers: harness.localServers } };
+    if (input.enabled) harness.scriptQueries(input.cwd);
+    return {
+      data: { targets: harness.scriptsByCwd.get(input.cwd ?? "") ?? [] },
+      isPlaceholderData: harness.placeholder,
+    };
+  },
   useQueryClient: () => ({ invalidateQueries: harness.invalidateQueries }),
 }));
 
@@ -203,7 +208,9 @@ beforeEach(() => {
   reactHarness.reset();
   harness.runsByProjectId = {};
   harness.localServers = [];
-  harness.discoveredTargetsByQuery = [[]];
+  harness.scriptsByCwd.clear();
+  harness.scriptQueries.mockReset();
+  harness.placeholder = false;
   for (const mock of [
     harness.upsertRun,
     harness.removeRun,
@@ -238,6 +245,11 @@ beforeEach(() => {
     },
     clearTimeout: vi.fn(),
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("useSidebarProjectRunController", () => {
@@ -419,67 +431,68 @@ describe("useSidebarProjectRunController", () => {
     );
   });
 
-  it("keeps discovered commands aligned with their project query", () => {
-    const secondId = ProjectId.makeUnsafe("project-run-second");
-    const secondProject: Project = {
+  it("scopes script discovery to the menu or dialog, even for a large workspace", () => {
+    const projects = Array.from({ length: 936 }, (_, index) => ({
       ...PROJECT,
-      id: secondId,
-      name: "Second Project",
-      cwd: "/repo-second",
+      id: ProjectId.makeUnsafe("project-" + index),
+      cwd: "/repo-" + index,
       scripts: [],
+    }));
+    const last = projects.at(-1)!;
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    const view = (menuProjectId: ProjectId | null) => {
+      reactHarness.beginRender();
+      return useSidebarProjectRunController({
+        projects,
+        projectById: byId,
+        homeDir: null,
+        chatWorkspaceRoot: null,
+        menuProjectId,
+      });
     };
-    const firstProject = { ...PROJECT, scripts: [] };
-    harness.discoveredTargetsByQuery = [
-      [
-        {
-          cwd: "/repo",
-          relativePath: "",
-          packageJsonPath: "/repo/package.json",
-          scripts: [{ name: "dev", command: "bun first" }],
-        },
-      ],
-      [
-        {
-          cwd: "/repo-second",
-          relativePath: "",
-          packageJsonPath: "/repo-second/package.json",
-          scripts: [{ name: "dev", command: "bun second" }],
-        },
-      ],
-    ];
+    view(null);
+    expect(harness.scriptQueries).not.toHaveBeenCalled();
+    harness.scriptsByCwd.set(last.cwd, [
+      { cwd: last.cwd, relativePath: "", scripts: [{ name: "dev", command: "bun last" }] },
+    ]);
+    const menu = view(last.id);
+    expect(harness.scriptQueries).toHaveBeenCalledExactlyOnceWith(last.cwd);
+    menu.openProjectRunDialog(last.id);
+    expect(view(null).projectRunDialogCommandDraft).toBe("bun last");
+    view(null).closeProjectRunDialog();
+    const first = projects[0]!;
+    harness.placeholder = true;
+    harness.scriptsByCwd.set(first.cwd, harness.scriptsByCwd.get(last.cwd)!);
+    view(first.id).openProjectRunDialog(first.id);
+    expect(view(null).projectRunDialogCommandDraft).toBe("");
+  });
 
-    reactHarness.beginRender();
-    let controller = useSidebarProjectRunController({
-      projects: [firstProject, secondProject],
-      projectById: new Map([
-        [PROJECT_ID, firstProject],
-        [secondId, secondProject],
-      ]),
-      homeDir: "/Users/test",
-      chatWorkspaceRoot: "/Users/test/.synara/chats",
-    });
-    controller.openProjectRunDialog(secondId);
-    reactHarness.beginRender();
-    useSidebarProjectRunController({
-      projects: [firstProject, secondProject],
-      projectById: new Map([
-        [PROJECT_ID, firstProject],
-        [secondId, secondProject],
-      ]),
-      homeDir: "/Users/test",
-      chatWorkspaceRoot: "/Users/test/.synara/chats",
-    });
-    reactHarness.beginRender();
-    controller = useSidebarProjectRunController({
-      projects: [firstProject, secondProject],
-      projectById: new Map([
-        [PROJECT_ID, firstProject],
-        [secondId, secondProject],
-      ]),
-      homeDir: "/Users/test",
-      chatWorkspaceRoot: "/Users/test/.synara/chats",
-    });
-
-    expect(controller.projectRunDialogCommandDraft).toBe("bun second");
+  it("keeps a typed command and its cwd when nested discovery finishes late", async () => {
+    const project = { ...PROJECT, scripts: [] };
+    const byId = new Map([[project.id, project]]);
+    const view = () => {
+      reactHarness.beginRender();
+      return useSidebarProjectRunController({
+        projects: [project],
+        projectById: byId,
+        homeDir: null,
+        chatWorkspaceRoot: null,
+      });
+    };
+    view().openProjectRunDialog(project.id);
+    view().setProjectRunDialogCommandDraft("bun custom");
+    harness.scriptsByCwd.set(project.cwd, [
+      { cwd: "/repo/sub", relativePath: "sub", scripts: [{ name: "dev", command: "bun nested" }] },
+    ]);
+    const controller = view();
+    expect(controller.projectRunDialogCommandDraft).toBe("bun custom");
+    controller.handleConfirmProjectRun();
+    await vi.waitFor(() =>
+      expect(harness.runDevServer).toHaveBeenCalledWith(
+        expect.objectContaining({ command: "bun custom", cwd: project.cwd }),
+      ),
+    );
+    view().openProjectRunDialog(project.id);
+    expect(view().projectRunDialogCommandDraft).toBe("bun nested");
   });
 });

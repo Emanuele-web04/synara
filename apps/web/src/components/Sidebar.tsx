@@ -2241,6 +2241,7 @@ export default function Sidebar() {
     homeDir,
     chatWorkspaceRoot,
     deferDiscovery: !projectRunDiscoveryReady,
+    menuProjectId: projectContextMenuState?.projectId ?? null,
   });
   // Fresh draft threads have no summary yet; without the fallback a new group chat drops out of Groups and snaps the picker to Projects.
   const activeRouteProjectId = routeThreadId
