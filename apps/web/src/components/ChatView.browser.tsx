@@ -14013,6 +14013,7 @@ describe("ChatView transcript geometry (full app)", () => {
       const deleting = new Promise<void>((resolve) => {
         finishDelete = resolve;
       });
+      const deleted = Promise.withResolvers<void>();
       let serverDeleted = false;
       let acceptedTurns = 0;
       const restoreNativeApi = installDeterministicSendNativeApi({
@@ -14020,6 +14021,7 @@ describe("ChatView transcript geometry (full app)", () => {
         beforeThreadDelete: async () => {
           await deleting;
           serverDeleted = true;
+          deleted.resolve();
         },
         beforeTurnStart: async (command) => {
           finishDelete();
@@ -14064,9 +14066,13 @@ describe("ChatView transcript geometry (full app)", () => {
           ),
         );
         await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
+        await expect
+          .element(page.getByTestId("composer-editor"))
+          .toHaveTextContent("Keep my retry");
         const send = await waitForSendButton();
         await vi.waitFor(() => expect(send.disabled).toBe(false));
         send.click();
+        await deleted.promise;
         await vi.waitFor(() => {
           expect(serverDeleted).toBe(true);
           const fresh = ThreadId.makeUnsafe(mounted.router.state.location.pathname.slice(1));
