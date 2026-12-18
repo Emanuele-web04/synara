@@ -81,6 +81,19 @@ describe("stageCodexImportRollout", () => {
     }
   });
 
+  it("finds a fork source whose rollout file name has an uppercase UUID", async () => {
+    const home = await temporaryDirectory("codex-import-source-");
+    await writeRollout(home, ROOT_ID.toUpperCase(), { history_mode: "paginated" });
+    const rolloutPath = await writeRollout(home, LEAF_ID, {
+      history_mode: "paginated",
+      forked_from_id: ROOT_ID,
+    });
+
+    const snapshot = await stage(home, rolloutPath, LEAF_ID);
+
+    expect(snapshot.lineage.map((rollout) => rollout.threadId)).toEqual([ROOT_ID, LEAF_ID]);
+  });
+
   it("does not follow the fork source of a legacy ancestor, which holds its history in full", async () => {
     const home = await temporaryDirectory("codex-import-source-");
     await writeRollout(home, MIDDLE_ID, { forked_from_id: ROOT_ID });
