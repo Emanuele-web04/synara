@@ -29,6 +29,7 @@
 // Exports: MatesSidebar
 
 import type { Mate, ContextMenuItem } from "@synara/contracts";
+import { openWorkspacePath } from "~/lib/hosts/workspaceCommands";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   memo,
@@ -70,6 +71,7 @@ import {
   type MatesComputerScope,
   type SidebarMateEntry,
   type SidebarMateLayout,
+  NEW_MATE_PATH,
   openRemoteMate,
   remoteSelection,
   sidebarMateLayout,
@@ -856,6 +858,17 @@ export function MatesSidebar() {
   );
   const severalComputers = layout.computers.length > 0;
   const listedComputer = layout.computers.find((computer) => computer.scope === layout.scope);
+  const navigate = useNavigate();
+  const createOnListedComputer = () => {
+    if (listedComputer) {
+      const session = sessions.find((item) => item.host.hostId === listedComputer.hostId);
+      if (session) openWorkspacePath(session, NEW_MATE_PATH);
+    } else if (remote) {
+      void navigate({ to: "/mates", search: { new: "mate" } });
+    } else {
+      openCreate();
+    }
+  };
   const rowCount = layout.needsYou.length + layout.rest.length;
   const clockMs = useNowMs(rowCount > 0, ROW_CLOCK_MS);
   const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
@@ -879,7 +892,7 @@ export function MatesSidebar() {
     );
   // The listed computer's SynMate and pinned mates, always on top.
   const renderTiles = (entries: readonly SidebarMateEntry[], last?: ReactNode) =>
-    entries.length > 0 ? (
+    entries.length > 0 || last ? (
       <div className="tiles" role="group" aria-label={t("mates:pinned")}>
         {entries.map((entry) =>
           entry.where === "here" ? (
@@ -924,8 +937,8 @@ export function MatesSidebar() {
     const tiles = renderTiles(
       layout.tiles,
       // Where this computer's first mate will sit.
-      layout.alone && !listedComputer && status === "ready" ? (
-        <AddMateTile onCreate={() => openCreate()} />
+      (layout.alone || (listedComputer && layout.order.length === 0)) && status === "ready" ? (
+        <AddMateTile onCreate={createOnListedComputer} />
       ) : null,
     );
     // Derived from the mates' status: a row leaves when its wait ends.
@@ -961,7 +974,7 @@ export function MatesSidebar() {
           </CapsuleButton>
         </div>
       )
-    ) : layout.order.length === 0 ? (
+    ) : !listedComputer && layout.order.length === 0 ? (
       <div className="conversations__none">
         <span>{t("mates:noMatesYet")}</span>
         <CapsuleButton kind="normal" small onClick={() => openCreate({ template: "crew" })}>
@@ -994,8 +1007,9 @@ export function MatesSidebar() {
     );
   }
 
-  // With other computers listed, "+" says where the new mate goes: it is always this computer.
-  const newMateLabel = severalComputers ? t("mates:newMateHere") : t("mates:newMate");
+  const newMateLabel = listedComputer
+    ? t("mates:newMateOn", { host: listedComputer.host })
+    : t("mates:newMate");
   return (
     <div ref={root} className="hb mates-sidebar">
       <SidebarPanelTitle title={t("mates:pageTitle")}>
@@ -1008,7 +1022,7 @@ export function MatesSidebar() {
             label={newMateLabel}
             tooltip={newMateLabel}
             tooltipSide="bottom"
-            onClick={() => openCreate()}
+            onClick={createOnListedComputer}
           />
         ) : null}
       </SidebarPanelTitle>

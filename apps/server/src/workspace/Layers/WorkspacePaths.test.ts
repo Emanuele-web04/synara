@@ -108,5 +108,40 @@ it.layer(TestLayer)("WorkspacePathsLive", (it) => {
         );
       }),
     );
+
+    it.effect("resolves backslash-separated relative paths inside the workspace root", () =>
+      Effect.gen(function* () {
+        const workspacePaths = yield* WorkspacePaths;
+        const cwd = yield* makeTempDir();
+        const path = yield* Path.Path;
+
+        const resolved = yield* workspacePaths.resolveRelativePathWithinRoot({
+          workspaceRoot: cwd,
+          relativePath: "plans\\effect-rpc.md",
+        });
+
+        expect(resolved).toEqual({
+          absolutePath: path.join(cwd, "plans", "effect-rpc.md"),
+          relativePath: "plans/effect-rpc.md",
+        });
+      }),
+    );
+
+    it.effect("rejects backslash-separated paths that escape the workspace root", () =>
+      Effect.gen(function* () {
+        const workspacePaths = yield* WorkspacePaths;
+        const cwd = yield* makeTempDir();
+
+        for (const relativePath of ["docs\\..\\..\\escape.md", "docs\\..\\", "\\escape.md"]) {
+          const error = yield* workspacePaths
+            .resolveRelativePathWithinRoot({ workspaceRoot: cwd, relativePath })
+            .pipe(Effect.flip);
+
+          expect(error.message).toContain(
+            `Workspace file path must be relative to the project root: ${relativePath}`,
+          );
+        }
+      }),
+    );
   });
 });

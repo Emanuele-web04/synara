@@ -5,6 +5,7 @@ import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
+  selectThreads: vi.fn(),
   threadShells: [] as Array<Record<string, unknown>>,
   projects: [{ id: "project-1", name: "Project One" }],
   removeDeletedThreadFromClientState: vi.fn(),
@@ -13,7 +14,10 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("~/storeSelectors", () => ({
-  createThreadShellsSelector: () => () => harness.threadShells,
+  createThreadShellsSelector: () => () => {
+    harness.selectThreads();
+    return harness.threadShells;
+  },
 }));
 
 vi.mock("~/store", () => ({
@@ -58,8 +62,27 @@ describe("ConversationStorageSettingsPanels", () => {
     document.body.innerHTML = "";
     harness.threadShells = [];
     harness.projects = [{ id: "project-1", name: "Project One" }];
+    harness.selectThreads.mockClear();
     harness.confirm.mockClear();
     harness.deleteArchivedThreadsFromClient.mockClear();
+  });
+
+  it("skips hidden archive selectors, then resumes with current data and search", async () => {
+    const panels = (active: boolean) => <ArchivedSettingsPanel active={active} />;
+    const screen = await render(panels(false));
+    expect(harness.selectThreads).not.toHaveBeenCalled();
+    harness.threadShells = [
+      thread({ title: "New archive", archivedAt: "2026-01-02T00:00:00.000Z" }),
+    ];
+    await screen.rerender(panels(true));
+    await screen.getByRole("searchbox").fill("archive");
+    await screen.rerender(panels(false));
+    harness.threadShells = [
+      thread({ title: "Updated archive", archivedAt: "2026-01-02T00:00:00.000Z" }),
+    ];
+    await screen.rerender(panels(true));
+    await expect.element(screen.getByRole("searchbox")).toHaveValue("archive");
+    await expect.element(screen.getByText("Updated archive")).toBeVisible();
   });
 
   it("sorts archived threads once and keeps orphaned projects visible", async () => {

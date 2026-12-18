@@ -190,7 +190,7 @@ import {
   ThreadSubscriptionRegistry,
   type ThreadCatchupBackoff,
 } from "./-threadSubscriptionRegistry";
-import { getThreadFromState, getThreadsFromState } from "../threadDerivation";
+import { getThreadFromState } from "../threadDerivation";
 import {
   coalesceOrchestrationUiEvents,
   isDeferrableBackgroundDomainEvent,
@@ -1310,6 +1310,7 @@ function EventRouter() {
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
   const syncServerThreadDetailHotPath = useStore((store) => store.syncServerThreadDetailHotPath);
   const applyShellEvent = useStore((store) => store.applyShellEvent);
+  const applyShellEvents = useStore((store) => store.applyShellEvents);
   const applyOrchestrationEventsHotPath = useStore(
     (store) => store.applyOrchestrationEventsHotPath,
   );
@@ -1699,10 +1700,10 @@ function EventRouter() {
         .filter((event) => event.sequence > snapshotSequence)
         .toSorted((left, right) => left.sequence - right.sequence);
       pendingShellEvents = [];
-      for (const event of nextPending) {
-        shellSnapshotSequence = Math.max(shellSnapshotSequence, event.sequence);
-        applyShellEvent(event);
-      }
+      const last = nextPending.at(-1);
+      if (!last) return;
+      shellSnapshotSequence = Math.max(shellSnapshotSequence, last.sequence);
+      applyShellEvents(nextPending);
     };
 
     const reconcileThreadSubscriptions = async (threadIds: readonly ThreadId[]) => {
@@ -1864,8 +1865,22 @@ function EventRouter() {
       }
     }
 
+    let backgroundShellUpdates: Extract<
+      OrchestrationShellStreamEvent,
+      { kind: "thread-upserted" }
+    >[] = [];
+    const flushBackgroundShellUpdates = () => {
+      if (backgroundShellUpdates.length === 0) return;
+      const batch = backgroundShellUpdates;
+      backgroundShellUpdates = [];
+      applyShellEvents(batch);
+      if (batch.some(({ thread }) => thread.archivedAt != null))
+        removeOrphanedTerminalsForCurrentState();
+    };
+
     const applyAuthoritativeShellSnapshot = (snapshot: OrchestrationShellSnapshot) => {
       if (disposed) return false;
+      flushBackgroundShellUpdates();
       // A query can resolve after the live shell stream has already moved
       // forward. Never roll the store back behind the EventRouter fence.
       if (shellSnapshotSequence >= 0 && snapshot.snapshotSequence < shellSnapshotSequence) {
@@ -1930,6 +1945,7 @@ function EventRouter() {
 
     const unregisterShellSnapshotRefresh = registerShellSnapshotRefresh(async (minSequence) => {
       if (disposed) return false;
+      flushBackgroundShellUpdates();
       if (shellSnapshotSequence >= minSequence) return true;
       const snapshot = await api.orchestration.getShellSnapshot();
       applyAuthoritativeShellSnapshot(snapshot);
@@ -1979,6 +1995,7 @@ function EventRouter() {
       scheduleShellSnapshotFallback(generation);
       const refresh = settleAfter(
         async () => {
+          flushBackgroundShellUpdates();
           // Keep the applied shellSnapshotSequence so a same-server `replay` applies without the 1.5s snapshot fallback.
           awaitingShellFence = true;
           pendingShellEvents = [];
@@ -2014,12 +2031,12 @@ function EventRouter() {
       const draftThreadIds = Object.keys(
         useComposerDraftStore.getState().draftThreadsByThreadId,
       ) as ThreadId[];
+      const { threadIds, threadShellById } = useStore.getState();
       const activeThreadIds = collectActiveTerminalThreadIds({
-        snapshotThreads: getThreadsFromState(useStore.getState()).map((thread) => ({
-          id: thread.id,
-          deletedAt: null,
-          archivedAt: thread.archivedAt ?? null,
-        })),
+        snapshotThreads: (threadIds ?? EMPTY_THREAD_IDS).flatMap((id) => {
+          const shell = threadShellById?.[id];
+          return shell ? [{ id, deletedAt: null, archivedAt: shell.archivedAt ?? null }] : [];
+        }),
         draftThreadIds,
       });
       // Snapshot first: the set is mutated while iterating.
@@ -2587,6 +2604,7 @@ function EventRouter() {
     );
 
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
+      if (item.kind === "snapshot" || item.kind === "replay") flushBackgroundShellUpdates();
       if (item.kind === "snapshot") {
         toastManager.close("stream-overflow:shell");
         awaitingShellFence = false;
@@ -2666,13 +2684,15 @@ function EventRouter() {
         }
         awaitingShellFence = false;
         shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
+        const replay: OrchestrationShellStreamEvent[] = [];
         for (const event of item.events) {
           if (event.sequence <= shellSnapshotSequence) {
             continue;
           }
           shellSnapshotSequence = event.sequence;
-          applyShellEvent(event);
+          replay.push(event);
         }
+        applyShellEvents(replay);
         if (item.highWaterSequence > shellSnapshotSequence) {
           shellSnapshotSequence = item.highWaterSequence;
         }
@@ -2690,6 +2710,18 @@ function EventRouter() {
       }
       shellSnapshotSequence = item.sequence;
       toastManager.close("stream-overflow:shell");
+      // A subscribed thread needs each session transition for its terminal fence. Draft promotion is also synchronous.
+      if (
+        item.kind === "thread-upserted" &&
+        !threadStates.isSubscribed(item.thread.id) &&
+        !useComposerDraftStore.getState().draftThreadsByThreadId[item.thread.id] &&
+        useStore.getState().threadShellById?.[item.thread.id]
+      ) {
+        backgroundShellUpdates.push(item);
+        if (backgroundShellUpdates.length === 1) queueMicrotask(flushBackgroundShellUpdates);
+        return;
+      }
+      flushBackgroundShellUpdates();
       const previousSessionStatus =
         item.kind === "thread-upserted"
           ? (useStore.getState().threadSessionById?.[item.thread.id]?.status ?? null)
@@ -2881,6 +2913,7 @@ function EventRouter() {
           onClick: () => {
             toastManager.close(toastId);
             if (disposed) return;
+            flushBackgroundShellUpdates();
             shellSnapshotSequence = -1;
             pendingShellEvents = [];
             const generation = shellSubscriptionGeneration;
@@ -3412,6 +3445,7 @@ function EventRouter() {
     scheduleThreadDetailCatchupTick();
 
     return () => {
+      flushBackgroundShellUpdates();
       flushPendingDomainEvents({ includeBackground: true });
       disposed = true;
       clearBackgroundDomainEventFlushTimer();
@@ -3479,6 +3513,7 @@ function EventRouter() {
   }, [
     applyOrchestrationEventsHotPath,
     applyShellEvent,
+    applyShellEvents,
     navigate,
     queryClient,
     removeOrphanedTerminalStates,

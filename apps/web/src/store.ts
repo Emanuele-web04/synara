@@ -20,6 +20,7 @@ import { resolveCreateBranchFlowCompletedMerge } from "./storeNormalization";
 import {
   applySpaceOrder,
   applyShellEvent,
+  applyShellEvents,
   applyThreadUpdate,
   clearThreadDetailSyncFailureInClientState,
   evictThreadDetailFromClientState,
@@ -44,6 +45,7 @@ export { EMPTY_THREAD_IDS } from "./storeState";
 export {
   applySpaceOrder,
   applyShellEvent,
+  applyShellEvents,
   clearThreadDetailSyncFailureInClientState,
   evictThreadDetailFromClientState,
   markThreadDetailSyncFailedInClientState,
@@ -293,6 +295,7 @@ interface AppStore extends AppState {
   ) => void;
   syncServerReadModel: (readModel: OrchestrationReadModel) => void;
   applyShellEvent: (event: OrchestrationShellStreamEvent) => void;
+  applyShellEvents: (events: readonly OrchestrationShellStreamEvent[]) => void;
   applyOrchestrationEvents: (events: ReadonlyArray<OrchestrationEvent>) => void;
   applyOrchestrationEventsHotPath: (events: ReadonlyArray<OrchestrationEvent>) => void;
   evictThreadDetail: (threadId: ThreadId) => void;
@@ -328,6 +331,7 @@ export const useStore = create<AppStore>((set) => ({
     ),
   syncServerReadModel: (readModel) => set((state) => syncServerReadModel(state, readModel)),
   applyShellEvent: (event) => set((state) => applyShellEvent(state, event)),
+  applyShellEvents: (events) => set((state) => applyShellEvents(state, events)),
   applyOrchestrationEvents: (events) => set((state) => applyOrchestrationEvents(state, events)),
   applyOrchestrationEventsHotPath: (events) =>
     set((state) =>

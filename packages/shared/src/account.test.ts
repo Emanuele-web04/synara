@@ -7,6 +7,7 @@ import {
   AccountApiError,
   createAccountClient,
   OrganizationRequiredError,
+  resolveAccountUrl,
   resolveAccountUrlAlias,
   resolveConfiguredAccountUrl,
 } from "./account";
@@ -744,5 +745,16 @@ describe("account address alias", () => {
     expect(
       resolveAccountUrlAlias({ ...aliased, SYNARA_ACCOUNT_ISSUER: `${IDENTITY}/api/v1/` }),
     ).toEqual({ identityUrl: IDENTITY, transportUrl: ADDRESS });
+  });
+});
+
+describe("built-in account origin", () => {
+  it("uses the Stable transport while keeping the signing identity", () => {
+    const identity = resolveAccountUrl({ env: {} });
+    expect(identity).toBe("https://synara-account-api-trial.synara-orgs.workers.dev");
+    expect(accountTransportUrl(identity, {})).toBe("https://api.trysynara.com");
+    expect(resolveAccountUrl({ env: {}, flag: "https://api.trysynara.com" })).toBe(identity);
+    expect(resolveConfiguredAccountUrl({ env: {} })).toBeUndefined();
+    expect(accountTransportUrl(identity, { SYNARA_ACCOUNT_URL: identity })).toBe(identity);
   });
 });
