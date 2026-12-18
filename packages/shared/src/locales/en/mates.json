@@ -12,7 +12,7 @@
   "noMatesYet": "No mates yet. Create one, or start with a ready-made team of mates.",
   "synMateAlone": "SynMate works alone for now. Add mates it can hand work to, or start with a ready-made team.",
   "onlySynMateOn": "Only SynMate lives on {{host}}.",
-  "newMateHere": "New mate on this computer",
+  "newMateOn": "New mate on {{host}}",
   "computerFilter": "Computers",
   "thisComputer": "This computer",
   "createCrew": "Create a team of mates",

@@ -756,4 +756,139 @@ describe("GitStatusBroadcasterLive", () => {
       }),
     );
   });
+
+  it("commits an overlapping refresh when a newer refresh fails, and skips it when the newer refresh succeeds", async () => {
+    for (const newerSucceeds of [false, true]) {
+      const firstStarted = Effect.runSync(Deferred.make<void>());
+      const firstGate = Effect.runSync(Deferred.make<void>());
+      const firstStatus: GitStatusResult = { ...baseStatus, branch: "old", aheadCount: 0 };
+      const secondStatus: GitStatusResult = { ...baseStatus, branch: "new", aheadCount: 3 };
+      let statusCall = 0;
+      const state = {
+        currentDetails: newerSucceeds
+          ? { ...baseDetails, branch: "new", aheadCount: 3 }
+          : { ...baseDetails, branch: "old", aheadCount: 0 },
+        currentStatus: baseStatus,
+        detailsCalls: 0,
+        statusCalls: 0,
+        statusImpl: () => {
+          statusCall += 1;
+          if (statusCall === 1) return Effect.succeed(baseStatus);
+          if (statusCall === 2) {
+            return Deferred.succeed(firstStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(firstGate)),
+              Effect.as(firstStatus),
+            );
+          }
+          return newerSucceeds
+            ? Effect.succeed(secondStatus)
+            : Effect.fail(
+                new GitCommandError({
+                  operation: "GitManager.status",
+                  command: "git status",
+                  cwd: "/repo",
+                  detail: "transient failure",
+                }),
+              );
+        },
+      };
+
+      await runBroadcasterTest(
+        state,
+        Effect.gen(function* () {
+          const broadcaster = yield* GitStatusBroadcaster;
+          const subscribed = yield* Deferred.make<void>();
+          const updated = yield* Deferred.make<GitStatusStreamEvent>();
+          yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) => {
+            if (event._tag === "snapshot") {
+              return Deferred.succeed(subscribed, undefined).pipe(Effect.ignore);
+            }
+            if (event._tag === "localUpdated") {
+              return Deferred.succeed(updated, event).pipe(Effect.ignore);
+            }
+            return Effect.void;
+          }).pipe(Effect.forkScoped);
+          yield* Deferred.await(subscribed);
+
+          const olderRefresh = yield* broadcaster.refreshStatus("/repo").pipe(Effect.forkScoped);
+          yield* Deferred.await(firstStarted);
+          const newerRefresh = yield* Effect.result(broadcaster.refreshStatus("/repo"));
+          expect(newerRefresh._tag).toBe(newerSucceeds ? "Success" : "Failure");
+
+          yield* Deferred.succeed(firstGate, undefined);
+          expect((yield* Fiber.join(olderRefresh)).branch).toBe("old");
+
+          const event = yield* Deferred.await(updated).pipe(Effect.timeoutOption("1 second"));
+          expect(
+            event._tag === "Some" &&
+              event.value._tag === "localUpdated" &&
+              event.value.local.branch,
+          ).toBe(newerSucceeds ? "new" : "old");
+          const after = yield* broadcaster.getStatus({ cwd: "/repo" });
+          expect(after.branch).toBe(newerSucceeds ? "new" : "old");
+          expect(after.aheadCount).toBe(newerSucceeds ? 3 : 0);
+        }),
+      );
+    }
+  });
+
+  it("commits an in-flight refresh after 256 other repositories refresh", async () => {
+    const started = Effect.runSync(Deferred.make<void>());
+    const gate = Effect.runSync(Deferred.make<void>());
+    const refreshedStatus: GitStatusResult = { ...baseStatus, branch: "refreshed", aheadCount: 2 };
+    let statusCall = 0;
+    const state = {
+      currentDetails: { ...baseDetails, branch: "refreshed", aheadCount: 2 },
+      currentStatus: baseStatus,
+      detailsCalls: 0,
+      statusCalls: 0,
+      statusImpl: () => {
+        statusCall += 1;
+        if (statusCall === 1) return Effect.succeed(baseStatus);
+        if (statusCall === 2) {
+          return Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.as(refreshedStatus),
+          );
+        }
+        return Effect.succeed(baseStatus);
+      },
+    };
+
+    await runBroadcasterTest(
+      state,
+      Effect.gen(function* () {
+        const broadcaster = yield* GitStatusBroadcaster;
+        const subscribed = yield* Deferred.make<void>();
+        const updated = yield* Deferred.make<GitStatusStreamEvent>();
+        yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) => {
+          if (event._tag === "snapshot") {
+            return Deferred.succeed(subscribed, undefined).pipe(Effect.ignore);
+          }
+          if (event._tag === "localUpdated") {
+            return Deferred.succeed(updated, event).pipe(Effect.ignore);
+          }
+          return Effect.void;
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(subscribed);
+
+        const refresh = yield* broadcaster.refreshStatus("/repo").pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+        for (let index = 0; index < 256; index += 1) {
+          yield* broadcaster.refreshStatus(`/other-${index}`);
+        }
+
+        yield* Deferred.succeed(gate, undefined);
+        expect((yield* Fiber.join(refresh)).branch).toBe("refreshed");
+
+        const event = yield* Deferred.await(updated).pipe(Effect.timeoutOption("1 second"));
+        expect(
+          event._tag === "Some" && event.value._tag === "localUpdated" && event.value.local.branch,
+        ).toBe("refreshed");
+        const after = yield* broadcaster.getStatus({ cwd: "/repo" });
+        expect(after.branch).toBe("refreshed");
+        expect(after.aheadCount).toBe(2);
+      }),
+    );
+  });
 });

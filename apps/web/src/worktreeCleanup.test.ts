@@ -6,6 +6,7 @@ import {
   formatWorktreePathForDisplay,
   getOrphanedWorktreePathForThread,
   isThreadAssociatedWithWorktree,
+  indexThreadsByWorktree,
 } from "./worktreeCleanup";
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
@@ -105,6 +106,16 @@ describe("formatWorktreePathForDisplay", () => {
 });
 
 describe("isThreadAssociatedWithWorktree", () => {
+  it("indexes each normalized path once per thread in input order", () => {
+    const both = { worktreePath: " /a ", associatedWorktreePath: "/a" };
+    const linked = { worktreePath: "/b", associatedWorktreePath: " /a" };
+    const index = indexThreadsByWorktree([both, linked, { worktreePath: "  " }]);
+    expect([...index]).toEqual([
+      ["/a", [both, linked]],
+      ["/b", [linked]],
+    ]);
+  });
+
   const worktreePath = "/tmp/repo/worktrees/feature-a";
 
   it("matches the current worktree path", () => {
