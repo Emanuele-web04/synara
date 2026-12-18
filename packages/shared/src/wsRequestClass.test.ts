@@ -14,5 +14,14 @@ describe("wsRequestClass", () => {
     expect(classifyWsRequest(ORCHESTRATION_WS_METHODS.replayEvents)).toBe("expensive-read");
     expect(classifyWsRequest(WS_METHODS.statsGetUsageAnalytics)).toBe("expensive-read");
     expect(classifyWsRequest(WS_METHODS.gitListBranches)).toBe("standard");
+    // History and commit-diff reads share the standard budget: the pane fires
+    // them alongside the two expensive stats reads, which already use it up.
+    expect(classifyWsRequest(WS_METHODS.gitListCommitHistory)).toBe("standard");
+    expect(classifyWsRequest(WS_METHODS.gitReadCommitDiff)).toBe("standard");
+    expect(classifyWsRequest(WS_METHODS.gitWorkingTreeDiffStats)).toBe("expensive-read");
+    // Refinement is user-driven, ref-capped, and wall-clock-bounded: it belongs beside the
+    // branch read it refines, not behind the two expensive slots the pane's first paint
+    // already uses.
+    expect(classifyWsRequest(WS_METHODS.gitRefineBranchMergeStates)).toBe("standard");
   });
 });

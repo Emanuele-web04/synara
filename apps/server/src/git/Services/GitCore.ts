@@ -5,8 +5,23 @@ import type {
   GitReadFileAtRevInput,
   GitReadFileAtRevResult,
   GitBlameLineResult,
+  GitCheckoutCommitInput,
   GitCheckoutInput,
+  GitCheckoutRemoteBranchInput,
+  GitCheckoutRemoteBranchResult,
+  GitCherryPickCommitInput,
+  GitCommitActionResult,
   GitCreateBranchInput,
+  GitCreateTagInput,
+  GitCreateTagResult,
+  GitDeleteBranchRefInput,
+  GitDeleteRefResult,
+  GitDeleteTagRefInput,
+  GitBranchActionResult,
+  GitMergeBranchInput,
+  GitPullBranchInput,
+  GitPushBranchInput,
+  GitRebaseBranchInput,
   GitCreateDetachedWorktreeInput,
   GitWorktreeSetupPhase,
   GitCreateDetachedWorktreeResult,
@@ -15,15 +30,28 @@ import type {
   GitInitInput,
   GitListBranchesInput,
   GitListBranchesResult,
+  GitRefineBranchMergeStatesInput,
+  GitRefineBranchMergeStatesResult,
+  GitListCommitHistoryInput,
+  GitListCommitHistoryResult,
   GitListRecentCommitsInput,
   GitListRecentCommitsResult,
+  GitReadCommitDiffInput,
+  GitReadCommitDiffResult,
+  GitRevertCommitInput,
   GitPullResult,
   GitRemoveIndexLockInput,
   GitRemoveWorktreeInput,
   GitStashAndCheckoutInput,
+  GitStashApplyInput,
+  GitStashApplyResult,
+  GitStashCreateInput,
+  GitStashCreateResult,
   GitStashDropInput,
   GitStashInfoInput,
   GitStashInfoResult,
+  GitStashListInput,
+  GitStashListResult,
   GitStatusInput,
   GitStatusResult,
   GitWorkingTreeDiffStatsResult,
@@ -44,7 +72,7 @@ export interface ExecuteGitInput {
   readonly timeoutMs?: number | null;
   readonly maxOutputBytes?: number;
   readonly outputMode?: "error" | "truncate";
-  readonly stdin?: Uint8Array | { readonly file: string };
+  readonly stdin?: string | Uint8Array | { readonly file: string };
   readonly stdoutFile?: { readonly path: string; readonly maxBytes: number };
   readonly progress?: ExecuteGitProgress;
 }
@@ -280,9 +308,68 @@ export interface GitCoreShape {
     input: GitListBranchesInput,
   ) => Effect.Effect<GitListBranchesResult, GitCommandError>;
 
+  // listBranches answers ancestry only; refinement re-proves the expensive states and changes badges, never selection.
+  readonly refineBranchMergeStates: (
+    input: GitRefineBranchMergeStatesInput,
+  ) => Effect.Effect<GitRefineBranchMergeStatesResult, GitCommandError>;
+
   readonly listRecentCommits: (
     input: GitListRecentCommitsInput,
   ) => Effect.Effect<GitListRecentCommitsResult, GitCommandError>;
+
+  readonly listCommitHistory: (
+    input: GitListCommitHistoryInput,
+  ) => Effect.Effect<GitListCommitHistoryResult, GitCommandError>;
+
+  readonly readCommitDiff: (
+    input: GitReadCommitDiffInput,
+  ) => Effect.Effect<GitReadCommitDiffResult, GitCommandError>;
+
+  readonly checkoutRemoteBranch: (
+    input: GitCheckoutRemoteBranchInput,
+  ) => Effect.Effect<
+    GitCheckoutRemoteBranchResult,
+    GitCommandError | GitCheckoutDirtyWorktreeError,
+    Scope.Scope
+  >;
+
+  readonly checkoutCommit: (
+    input: GitCheckoutCommitInput,
+  ) => Effect.Effect<void, GitCommandError | GitCheckoutDirtyWorktreeError>;
+
+  readonly cherryPickCommit: (
+    input: GitCherryPickCommitInput,
+  ) => Effect.Effect<GitCommitActionResult, GitCommandError>;
+
+  readonly revertCommit: (
+    input: GitRevertCommitInput,
+  ) => Effect.Effect<GitCommitActionResult, GitCommandError>;
+
+  readonly createTag: (
+    input: GitCreateTagInput,
+  ) => Effect.Effect<GitCreateTagResult, GitCommandError>;
+
+  readonly deleteBranchRef: (
+    input: GitDeleteBranchRefInput,
+  ) => Effect.Effect<GitDeleteRefResult, GitCommandError>;
+
+  readonly deleteTagRef: (
+    input: GitDeleteTagRefInput,
+  ) => Effect.Effect<GitDeleteRefResult, GitCommandError>;
+
+  readonly pushBranch: (
+    input: GitPushBranchInput,
+  ) => Effect.Effect<GitBranchActionResult, GitCommandError>;
+
+  readonly pullBranch: (input: GitPullBranchInput) => Effect.Effect<GitPullResult, GitCommandError>;
+
+  readonly mergeBranch: (
+    input: GitMergeBranchInput,
+  ) => Effect.Effect<GitBranchActionResult, GitCommandError>;
+
+  readonly rebaseBranch: (
+    input: GitRebaseBranchInput,
+  ) => Effect.Effect<GitBranchActionResult, GitCommandError>;
 
   readonly pullCurrentBranch: (cwd: string) => Effect.Effect<GitPullResult, GitCommandError>;
 
@@ -346,6 +433,8 @@ export interface GitCoreShape {
     input: GitFetchRemoteBranchInput,
   ) => Effect.Effect<void, GitCommandError>;
 
+  readonly fetchPrimaryRemote: (cwd: string) => Effect.Effect<{ remote: string }, GitCommandError>;
+
   readonly setBranchUpstream: (
     input: GitSetBranchUpstreamInput,
   ) => Effect.Effect<void, GitCommandError>;
@@ -382,6 +471,18 @@ export interface GitCoreShape {
     input: GitStashInfoInput,
   ) => Effect.Effect<GitStashInfoResult, GitCommandError>;
 
+  readonly stashCreate: (
+    input: GitStashCreateInput,
+  ) => Effect.Effect<GitStashCreateResult, GitCommandError>;
+
+  readonly stashList: (
+    input: GitStashListInput,
+  ) => Effect.Effect<GitStashListResult, GitCommandError>;
+
+  readonly stashApply: (
+    input: GitStashApplyInput,
+  ) => Effect.Effect<GitStashApplyResult, GitCommandError>;
+
   readonly removeIndexLock: (
     input: GitRemoveIndexLockInput,
   ) => Effect.Effect<void, GitCommandError>;
@@ -396,6 +497,11 @@ export interface GitCoreShape {
   ) => Effect.Effect<void, GitCommandError>;
 
   readonly unstageFiles: (
+    cwd: string,
+    paths: readonly string[],
+  ) => Effect.Effect<void, GitCommandError>;
+
+  readonly discardFiles: (
     cwd: string,
     paths: readonly string[],
   ) => Effect.Effect<void, GitCommandError>;

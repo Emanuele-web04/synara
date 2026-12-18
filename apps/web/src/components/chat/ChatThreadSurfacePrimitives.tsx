@@ -137,6 +137,7 @@ export function DeferredChatView(props: {
   onToggleRightDock?: () => void;
   onToggleDockTerminal?: () => void;
   onToggleBrowser: () => void;
+  onOpenGitHistory?: () => void;
   onToggleDevice?: () => void;
   onOpenBrowserUrl: (url: string) => void;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
@@ -194,6 +195,7 @@ export function DeferredChatView(props: {
       {...(props.onToggleRightDock ? { onToggleRightDock: props.onToggleRightDock } : {})}
       {...(props.onToggleDockTerminal ? { onToggleDockTerminal: props.onToggleDockTerminal } : {})}
       onToggleBrowserPanel={props.onToggleBrowser}
+      {...(props.onOpenGitHistory ? { onOpenGitHistoryPanel: props.onOpenGitHistory } : {})}
       {...(props.onToggleDevice ? { onToggleDevicePanel: props.onToggleDevice } : {})}
       onOpenBrowserUrl={props.onOpenBrowserUrl}
       onOpenTurnDiffPanel={props.onOpenTurnDiff}

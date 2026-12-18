@@ -1,6 +1,8 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_GIT_COMMIT_HISTORY_LIMIT } from "@synara/contracts";
+
 const { readWorkingTreeDiff, createDetachedWorktree } = vi.hoisted(() => ({
   readWorkingTreeDiff: vi.fn(async (input: { filePath?: string }) => ({
     patch: input.filePath ?? "all",
@@ -29,6 +31,8 @@ import {
   refreshGitWorkingTreeDiffsForCwd,
   refreshLocalGitQueriesForCwdsAfterActivity,
   refreshGitAfterFileWrite,
+  gitCommitHistoryQueryOptions,
+  gitBranchMergeStatesQueryOptions,
 } from "./gitReactQuery";
 
 function deferredVoid() {
@@ -58,6 +62,138 @@ describe("file-scoped working tree diffs", () => {
       scope: "workingTree",
       filePath: "src/a.ts",
     });
+  });
+});
+
+const historyPage = (commitCount: number, hasMore: boolean) => ({
+  commits: Array.from({ length: commitCount }, (_, index) => ({
+    sha: String(index),
+    shortSha: String(index),
+    parents: [],
+    subject: "subject",
+    authorName: "Ada",
+    authorEmail: "ada@example.com",
+    committedAt: "2025-01-02T03:04:05+02:00",
+    refs: [],
+  })),
+  hasMore,
+});
+
+describe("commit history paging", () => {
+  it("derives the next offset from the commits actually received", () => {
+    const options = gitCommitHistoryQueryOptions({ cwd: "/repo", ref: null, limit: 100 });
+    const getNextPageParam = options.getNextPageParam!;
+
+    // A truncated server page returns fewer records than the limit while still
+    // reporting hasMore, so the next skip must count what was received.
+    expect(getNextPageParam(historyPage(10, true), [historyPage(10, true)], 0, [0])).toBe(10);
+    expect(getNextPageParam(historyPage(100, true), [historyPage(100, true)], 0, [0])).toBe(100);
+    expect(
+      getNextPageParam(
+        historyPage(7, true),
+        [historyPage(10, true), historyPage(7, true)],
+        10,
+        [0, 10],
+      ),
+    ).toBe(17);
+    expect(
+      getNextPageParam(
+        historyPage(5, false),
+        [historyPage(10, true), historyPage(5, false)],
+        10,
+        [0, 10],
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("branch merge state refinement", () => {
+  const tips = [
+    ["feature/b", "b".repeat(40)],
+    ["feature/a", "a".repeat(40)],
+  ] as const;
+
+  it("keys the refinement independently of the ref order", () => {
+    const forward = gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips });
+    const reversed = gitBranchMergeStatesQueryOptions({
+      cwd: "/repo",
+      tips: [...tips].reverse(),
+    });
+
+    expect(forward.queryKey).toEqual(reversed.queryKey);
+    // A different set is a different read, so it must not share the entry either.
+    expect(
+      gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: tips.slice(0, 1) }).queryKey,
+    ).not.toEqual(forward.queryKey);
+    expect(gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: [...tips] }).queryKey).toEqual(
+      forward.queryKey,
+    );
+  });
+
+  it("keeps a badge-only answer apart from a target-bearing one", () => {
+    // The dashed squash hint needs the landing commit, which costs an extra lookup. A badge
+    // read must not be served that answer, and the hint must not be served the cheap one.
+    const badgeOnly = gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips });
+    const withTargets = gitBranchMergeStatesQueryOptions({
+      cwd: "/repo",
+      tips,
+      includeSquashTargets: true,
+    });
+
+    expect(withTargets.queryKey).not.toEqual(badgeOnly.queryKey);
+    expect(withTargets.queryKey.at(-1)).toBe(true);
+    expect(badgeOnly.queryKey.at(-1)).toBe(false);
+  });
+
+  it("asks again when a ref moves even though the ref set is unchanged", () => {
+    // A proof only holds for the tips it was computed over. The ref list is what the request
+    // sends, so the tip has to live in the key: a fetch, a new commit, or a deleted and
+    // recreated branch must land on a different entry instead of reusing the old badge.
+    const firstKey = gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips }).queryKey;
+    const movedKey = gitBranchMergeStatesQueryOptions({
+      cwd: "/repo",
+      tips: [[tips[0][0], "c".repeat(40)] as const, tips[1]],
+    }).queryKey;
+
+    expect(movedKey).not.toEqual(firstKey);
+    expect(movedKey[3]).toEqual([
+      ["feature/a", "a".repeat(40)],
+      ["feature/b", "c".repeat(40)],
+    ]);
+  });
+
+  it("dedupes repeated refs and stays disabled without a cwd or a ref", () => {
+    expect(
+      gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: [...tips, ...tips] }).queryKey,
+    ).toEqual(gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips }).queryKey);
+    expect(gitBranchMergeStatesQueryOptions({ cwd: null, tips }).enabled).toBe(false);
+    expect(gitBranchMergeStatesQueryOptions({ cwd: "/repo", tips: [] }).enabled).toBe(false);
+  });
+
+  it("does not invalidate the commit history walk when its result arrives", async () => {
+    const client = new QueryClient();
+    const cwd = "/repo/refine";
+    const historyKey = gitQueryKeys.commitHistory(cwd, null, null, 50, true);
+    const history = vi.fn(async () => historyPage(1, false));
+    const stop = new QueryObserver(client, {
+      queryKey: historyKey,
+      queryFn: history,
+      staleTime: Number.POSITIVE_INFINITY,
+    }).subscribe(() => undefined);
+    client.setQueryData(
+      gitQueryKeys.branchMergeStates(
+        cwd,
+        [...tips].toSorted(([left], [right]) => left.localeCompare(right)),
+      ),
+      { entries: [] },
+    );
+    client.setQueryData(historyKey, historyPage(2, false));
+
+    // A refinement is a badge read: the graph's walk and its cache entry are untouched.
+    expect(client.getQueryState(historyKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryData(historyKey)).toEqual(historyPage(2, false));
+    stop();
+    client.clear();
   });
 });
 
@@ -136,6 +272,85 @@ describe("git mutation options", () => {
     statusGate.resolve();
     await vi.waitFor(() => expect(queryClient.getQueryState(statusKey)?.fetchStatus).toBe("idle"));
     unsubscribe();
+  });
+});
+
+const historyStatusSnapshot = (overrides: Partial<Record<string, unknown>> = {}) => ({
+  branch: "main",
+  hasUpstream: true,
+  upstreamBranch: "origin/main",
+  aheadCount: 0,
+  behindCount: 0,
+  ...overrides,
+});
+
+describe("commit history refresh gating", () => {
+  const historyKey = (cwd: string) =>
+    gitQueryKeys.commitHistory(cwd, null, null, DEFAULT_GIT_COMMIT_HISTORY_LIMIT);
+  // An active history query whose reads are counted; staleTime keeps every read
+  // explicit so a count of 1 means nothing re-read it.
+  const observeHistory = (queryClient: QueryClient, cwd: string) => {
+    let calls = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey: historyKey(cwd),
+      queryFn: async () => {
+        calls += 1;
+        return { commits: [], hasMore: false };
+      },
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    return { calls: () => calls, unsubscribe };
+  };
+
+  it("skips re-reading history while agent activity leaves the branch alone", async () => {
+    const queryClient = new QueryClient();
+    const cwd = "/repo/quiet";
+    queryClient.setQueryData(gitQueryKeys.status(cwd), historyStatusSnapshot());
+    const history = observeHistory(queryClient, cwd);
+    await vi.waitFor(() => expect(history.calls()).toBe(1));
+
+    // The first refresh has no earlier snapshot to compare against, so it reads once
+    // and records the state; the next refresh has nothing new to find.
+    await refreshGitQueriesForCwd(queryClient, cwd, "active-details", "local");
+    const afterSnapshot = history.calls();
+    await refreshGitQueriesForCwd(queryClient, cwd, "active-details", "local");
+
+    expect(history.calls()).toBe(afterSnapshot);
+    // Stale either way, so the next focus or remount still re-reads it.
+    expect(queryClient.getQueryState(historyKey(cwd))?.isInvalidated).toBe(true);
+    history.unsubscribe();
+  });
+
+  it("re-reads history once the branch moves", async () => {
+    const queryClient = new QueryClient();
+    const cwd = "/repo/committed";
+    queryClient.setQueryData(gitQueryKeys.status(cwd), historyStatusSnapshot());
+    const history = observeHistory(queryClient, cwd);
+    await vi.waitFor(() => expect(history.calls()).toBe(1));
+    await refreshGitQueriesForCwd(queryClient, cwd, "active-details", "local");
+    const afterSnapshot = history.calls();
+
+    queryClient.setQueryData(gitQueryKeys.status(cwd), historyStatusSnapshot({ aheadCount: 1 }));
+    await refreshGitQueriesForCwd(queryClient, cwd, "active-details", "local");
+
+    expect(history.calls()).toBe(afterSnapshot + 1);
+    history.unsubscribe();
+  });
+
+  it("re-reads history for a mutation-driven refresh even when nothing moved", async () => {
+    const queryClient = new QueryClient();
+    const cwd = "/repo/mutated";
+    queryClient.setQueryData(gitQueryKeys.status(cwd), historyStatusSnapshot());
+    const history = observeHistory(queryClient, cwd);
+    await vi.waitFor(() => expect(history.calls()).toBe(1));
+    await refreshGitQueriesForCwd(queryClient, cwd, "active-details", "local");
+    const afterSnapshot = history.calls();
+
+    await invalidateGitQueriesForCwds(queryClient, [cwd]);
+
+    expect(history.calls()).toBe(afterSnapshot + 1);
+    history.unsubscribe();
   });
 });
 

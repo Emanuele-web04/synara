@@ -317,6 +317,26 @@ import {
 } from "./githubProjectProvisioning";
 import { StudioListThreadOutputsInput, StudioListThreadOutputsResult } from "./studio";
 import {
+  GitCheckoutCommitInput,
+  GitCheckoutRemoteBranchInput,
+  GitCheckoutRemoteBranchResult,
+  GitCherryPickCommitInput,
+  GitCommitActionResult,
+  GitCreateTagInput,
+  GitCreateTagResult,
+  GitDeleteBranchRefInput,
+  GitDeleteRefResult,
+  GitDeleteTagRefInput,
+  GitBranchActionResult,
+  GitMergeBranchInput,
+  GitPullBranchInput,
+  GitPushBranchInput,
+  GitRebaseBranchInput,
+  GitListCommitHistoryInput,
+  GitListCommitHistoryResult,
+  GitReadCommitDiffInput,
+  GitReadCommitDiffResult,
+  GitRevertCommitInput,
   GitCheckoutInput,
   GitActionProgressEvent,
   GitBlameLineInput,
@@ -334,11 +354,15 @@ import {
   GitInitInput,
   GitListBranchesInput,
   GitListRecentCommitsInput,
+  GitRefineBranchMergeStatesInput,
+  GitRefineBranchMergeStatesResult,
   GitListBranchesResult,
   GitListRecentCommitsResult,
   GitPreparePullRequestThreadInput,
   GitPreparePullRequestThreadResult,
   GitPullInput,
+  GitFetchInput,
+  GitFetchResult,
   GitPullRequestRefInput,
   GitPullRequestSnapshotInput,
   GitPullRequestSnapshotResult,
@@ -352,12 +376,20 @@ import {
   GitRunWorktreeSetupResult,
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
+  GitDiscardFilesInput,
+  GitDiscardFilesResult,
   GitStageFilesInput,
   GitStageFilesResult,
   GitStashAndCheckoutInput,
+  GitStashApplyInput,
+  GitStashApplyResult,
+  GitStashCreateInput,
+  GitStashCreateResult,
   GitStashDropInput,
   GitStashInfoInput,
   GitStashInfoResult,
+  GitStashListInput,
+  GitStashListResult,
   GitStatusInput,
   GitStatusResult,
   GitSummarizeDiffInput,
@@ -1428,9 +1460,75 @@ export const WsGitListBranchesRpc = Rpc.make(WS_METHODS.gitListBranches, {
   error: WsRpcError,
 });
 
+export const WsGitRefineBranchMergeStatesRpc = Rpc.make(WS_METHODS.gitRefineBranchMergeStates, {
+  payload: GitRefineBranchMergeStatesInput,
+  success: GitRefineBranchMergeStatesResult,
+  error: WsRpcError,
+});
+
 export const WsGitListRecentCommitsRpc = Rpc.make(WS_METHODS.gitListRecentCommits, {
   payload: GitListRecentCommitsInput,
   success: GitListRecentCommitsResult,
+  error: WsRpcError,
+});
+
+export const WsGitListCommitHistoryRpc = Rpc.make(WS_METHODS.gitListCommitHistory, {
+  payload: GitListCommitHistoryInput,
+  success: GitListCommitHistoryResult,
+  error: WsRpcError,
+});
+
+export const WsGitReadCommitDiffRpc = Rpc.make(WS_METHODS.gitReadCommitDiff, {
+  payload: GitReadCommitDiffInput,
+  success: GitReadCommitDiffResult,
+  error: WsRpcError,
+});
+
+export const WsGitCheckoutRemoteBranchRpc = Rpc.make(WS_METHODS.gitCheckoutRemoteBranch, {
+  payload: GitCheckoutRemoteBranchInput,
+  success: GitCheckoutRemoteBranchResult,
+  error: WsRpcError,
+});
+
+export const WsGitFetchRpc = Rpc.make(WS_METHODS.gitFetch, {
+  payload: GitFetchInput,
+  success: GitFetchResult,
+  error: WsRpcError,
+});
+
+export const WsGitCheckoutCommitRpc = Rpc.make(WS_METHODS.gitCheckoutCommit, {
+  payload: GitCheckoutCommitInput,
+  success: Schema.Void,
+  error: WsRpcError,
+});
+
+export const WsGitCherryPickCommitRpc = Rpc.make(WS_METHODS.gitCherryPickCommit, {
+  payload: GitCherryPickCommitInput,
+  success: GitCommitActionResult,
+  error: WsRpcError,
+});
+
+export const WsGitRevertCommitRpc = Rpc.make(WS_METHODS.gitRevertCommit, {
+  payload: GitRevertCommitInput,
+  success: GitCommitActionResult,
+  error: WsRpcError,
+});
+
+export const WsGitCreateTagRpc = Rpc.make(WS_METHODS.gitCreateTag, {
+  payload: GitCreateTagInput,
+  success: GitCreateTagResult,
+  error: WsRpcError,
+});
+
+export const WsGitDeleteBranchRefRpc = Rpc.make(WS_METHODS.gitDeleteBranchRef, {
+  payload: GitDeleteBranchRefInput,
+  success: GitDeleteRefResult,
+  error: WsRpcError,
+});
+
+export const WsGitDeleteTagRefRpc = Rpc.make(WS_METHODS.gitDeleteTagRef, {
+  payload: GitDeleteTagRefInput,
+  success: GitDeleteRefResult,
   error: WsRpcError,
 });
 
@@ -1489,6 +1587,24 @@ export const WsGitStashInfoRpc = Rpc.make(WS_METHODS.gitStashInfo, {
   error: WsRpcError,
 });
 
+export const WsGitStashCreateRpc = Rpc.make(WS_METHODS.gitStashCreate, {
+  payload: GitStashCreateInput,
+  success: GitStashCreateResult,
+  error: WsRpcError,
+});
+
+export const WsGitStashListRpc = Rpc.make(WS_METHODS.gitStashList, {
+  payload: GitStashListInput,
+  success: GitStashListResult,
+  error: WsRpcError,
+});
+
+export const WsGitStashApplyRpc = Rpc.make(WS_METHODS.gitStashApply, {
+  payload: GitStashApplyInput,
+  success: GitStashApplyResult,
+  error: WsRpcError,
+});
+
 export const WsGitRemoveIndexLockRpc = Rpc.make(WS_METHODS.gitRemoveIndexLock, {
   payload: GitRemoveIndexLockInput,
   success: Schema.Void,
@@ -1513,9 +1629,39 @@ export const WsGitUnstageFilesRpc = Rpc.make(WS_METHODS.gitUnstageFiles, {
   error: WsRpcError,
 });
 
+export const WsGitDiscardFilesRpc = Rpc.make(WS_METHODS.gitDiscardFiles, {
+  payload: GitDiscardFilesInput,
+  success: GitDiscardFilesResult,
+  error: WsRpcError,
+});
+
 export const WsGitHandoffThreadRpc = Rpc.make(WS_METHODS.gitHandoffThread, {
   payload: GitHandoffThreadInput,
   success: GitHandoffThreadResult,
+  error: WsRpcError,
+});
+
+export const WsGitPushBranchRpc = Rpc.make(WS_METHODS.gitPushBranch, {
+  payload: GitPushBranchInput,
+  success: GitBranchActionResult,
+  error: WsRpcError,
+});
+
+export const WsGitPullBranchRpc = Rpc.make(WS_METHODS.gitPullBranch, {
+  payload: GitPullBranchInput,
+  success: GitPullResult,
+  error: WsRpcError,
+});
+
+export const WsGitMergeBranchRpc = Rpc.make(WS_METHODS.gitMergeBranch, {
+  payload: GitMergeBranchInput,
+  success: GitBranchActionResult,
+  error: WsRpcError,
+});
+
+export const WsGitRebaseBranchRpc = Rpc.make(WS_METHODS.gitRebaseBranch, {
+  payload: GitRebaseBranchInput,
+  success: GitBranchActionResult,
   error: WsRpcError,
 });
 
@@ -2711,7 +2857,18 @@ export type WsFeatureRpc =
   | typeof WsPullRequestsGetAutoFixRpc
   | typeof WsPullRequestsSetAutoFixRpc
   | typeof WsGitListBranchesRpc
+  | typeof WsGitRefineBranchMergeStatesRpc
   | typeof WsGitListRecentCommitsRpc
+  | typeof WsGitListCommitHistoryRpc
+  | typeof WsGitReadCommitDiffRpc
+  | typeof WsGitCheckoutCommitRpc
+  | typeof WsGitCheckoutRemoteBranchRpc
+  | typeof WsGitFetchRpc
+  | typeof WsGitCherryPickCommitRpc
+  | typeof WsGitRevertCommitRpc
+  | typeof WsGitCreateTagRpc
+  | typeof WsGitDeleteBranchRefRpc
+  | typeof WsGitDeleteTagRefRpc
   | typeof WsGitCreateWorktreeRpc
   | typeof WsGitCreateDetachedWorktreeRpc
   | typeof WsGitRemoveWorktreeRpc
@@ -2725,7 +2882,15 @@ export type WsFeatureRpc =
   | typeof WsGitInitRpc
   | typeof WsGitStageFilesRpc
   | typeof WsGitUnstageFilesRpc
+  | typeof WsGitDiscardFilesRpc
   | typeof WsGitHandoffThreadRpc
+  | typeof WsGitStashCreateRpc
+  | typeof WsGitStashListRpc
+  | typeof WsGitStashApplyRpc
+  | typeof WsGitPushBranchRpc
+  | typeof WsGitPullBranchRpc
+  | typeof WsGitMergeBranchRpc
+  | typeof WsGitRebaseBranchRpc
   | typeof WsTerminalOpenRpc
   | typeof WsTerminalWriteRpc
   | typeof WsTerminalAckOutputRpc
@@ -2955,7 +3120,18 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsPullRequestsGetAutoFixRpc,
   WsPullRequestsSetAutoFixRpc,
   WsGitListBranchesRpc,
+  WsGitRefineBranchMergeStatesRpc,
   WsGitListRecentCommitsRpc,
+  WsGitListCommitHistoryRpc,
+  WsGitReadCommitDiffRpc,
+  WsGitCheckoutCommitRpc,
+  WsGitCheckoutRemoteBranchRpc,
+  WsGitFetchRpc,
+  WsGitCherryPickCommitRpc,
+  WsGitRevertCommitRpc,
+  WsGitCreateTagRpc,
+  WsGitDeleteBranchRefRpc,
+  WsGitDeleteTagRefRpc,
   WsGitCreateWorktreeRpc,
   WsGitCreateDetachedWorktreeRpc,
   WsGitRemoveWorktreeRpc,
@@ -2969,7 +3145,15 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsGitInitRpc,
   WsGitStageFilesRpc,
   WsGitUnstageFilesRpc,
+  WsGitDiscardFilesRpc,
   WsGitHandoffThreadRpc,
+  WsGitStashCreateRpc,
+  WsGitStashListRpc,
+  WsGitStashApplyRpc,
+  WsGitPushBranchRpc,
+  WsGitPullBranchRpc,
+  WsGitMergeBranchRpc,
+  WsGitRebaseBranchRpc,
   WsTerminalOpenRpc,
   WsTerminalWriteRpc,
   WsTerminalAckOutputRpc,
