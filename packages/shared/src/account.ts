@@ -126,6 +126,9 @@ export function resolveAccountUrlAlias(
 ): { readonly identityUrl: string; readonly transportUrl: string } | undefined {
   const issuer = env[ACCOUNT_ISSUER_ENV_NAME]?.trim();
   const configured = env[ACCOUNT_URL_ENV_NAME]?.trim();
+  if (!issuer && !configured) {
+    return { identityUrl: DEFAULT_ACCOUNT_URL, transportUrl: "https://api.trysynara.com" };
+  }
   if (!issuer || !configured) return undefined;
   const issuerUrl = URL.parse(issuer.replace(/\/+$/, ""));
   if (

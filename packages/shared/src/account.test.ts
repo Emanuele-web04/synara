@@ -748,12 +748,13 @@ describe("account address alias", () => {
   });
 });
 
-const accountApiIssuer = (url: string) => `${url.replace(/\/+$/, "")}/api/v1`;
-
 describe("built-in account origin", () => {
-  it("keeps the built-in account origin on the issuer the account API signs with", () => {
-    expect(accountApiIssuer(resolveAccountUrl({ env: {} }))).toBe(
-      "https://synara-account-api-trial.synara-orgs.workers.dev/api/v1",
-    );
+  it("uses the Stable transport while keeping the signing identity", () => {
+    const identity = resolveAccountUrl({ env: {} });
+    expect(identity).toBe("https://synara-account-api-trial.synara-orgs.workers.dev");
+    expect(accountTransportUrl(identity, {})).toBe("https://api.trysynara.com");
+    expect(resolveAccountUrl({ env: {}, flag: "https://api.trysynara.com" })).toBe(identity);
+    expect(resolveConfiguredAccountUrl({ env: {} })).toBeUndefined();
+    expect(accountTransportUrl(identity, { SYNARA_ACCOUNT_URL: identity })).toBe(identity);
   });
 });
