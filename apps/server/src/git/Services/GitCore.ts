@@ -350,7 +350,9 @@ export interface GitCoreShape {
     input: GitSetBranchUpstreamInput,
   ) => Effect.Effect<void, GitCommandError>;
 
-  readonly removeWorktree: (input: GitRemoveWorktreeInput) => Effect.Effect<void, GitCommandError>;
+  readonly removeWorktree: (
+    input: GitRemoveWorktreeInput & { readonly timeoutMs?: number },
+  ) => Effect.Effect<void, GitCommandError>;
 
   readonly deleteBranch: (input: GitDeleteBranchInput) => Effect.Effect<void, GitCommandError>;
 

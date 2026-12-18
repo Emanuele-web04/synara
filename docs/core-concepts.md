@@ -578,7 +578,7 @@ Before creating a chat's worktree, Synara fetches that base branch from its remo
 has no commits of its own, the worktree starts from the newest remote commit; your local branch does not
 move. If it has unpushed commits, or you copy uncommitted changes into the worktree, it starts from your
 local commit. When the remote does not answer within 5 seconds, Synara uses the last version it fetched.
-Turn off **Fetch before creating worktrees** in **Settings → Worktrees** to always start from the local
+Turn off **Fetch before creating worktrees** in **Settings → Storage** to always start from the local
 branch as it is.
 
 If the project has a setup action, it runs in the new worktree before the first message is sent. From
@@ -596,15 +596,43 @@ several tasks in the same repository.
 ### Cleaning up worktrees
 
 Deleting a task offers to delete its worktree when no other task uses it. Turn on **Delete worktree
-on archive** in **Settings → General** to remove a finished task's clean checkout after its Undo
+on archive** in **Settings → Storage** to remove a finished task's clean checkout after its Undo
 period ends. If another task still refers to the checkout, the session has not stopped, or Git finds
 uncommitted changes, the checkout stays. Automatic archive cleanup preserves its branch so commits
 remain recoverable. Restoring an archived task later restores its conversation, but a removed
-checkout must be recreated from that branch before work resumes. **Settings → Managed worktrees**
-lists managed worktrees for explicit removal. Those removals also delete the temporary `synara/*`
-branch, its empty managed folder, and recovery
-snapshots cached for that path. Automatic retention keeps the 15 most recently archived worktrees
-and snapshots older ones before removing them; those snapshots expire after 30 days.
+checkout must be recreated from that branch before work resumes. Automatic retention keeps the 15
+most recently archived worktrees and snapshots older ones before removing them; those snapshots
+expire after 30 days.
+
+**Settings → Storage** shows how much disk space Synara uses, split by worktrees, database, backups,
+agent accounts and other files. **Graph** draws every project with its worktrees around it, marks the
+ones a running task is using, and shows space being freed during a cleanup. Every part of it opens:
+
+- A project or a group of small worktrees zooms in to show only its worktrees. Go back with the arrow,
+  the path at the top, the total in the middle or Escape.
+- A worktree shows its status, its tasks and the folders that take up most of its space. Dependencies
+  shared with another checkout are not counted.
+- The total, or **Other files** in the legend, shows the database, backups, agent accounts, attachments
+  and logs.
+- Any other legend entry highlights the worktrees with that status.
+
+**List** shows each managed worktree with its size and whether it is safe to delete. Narrow windows
+always use the list. A worktree is safe when all of these are true:
+
+- No active task or project uses it. Archived and deleted tasks do not count.
+- Git finds no uncommitted changes, and its commits are on a branch or tag.
+- It is more than 24 hours old, or an archived task used it.
+
+**Free up** in the graph and **Delete safe** in the list remove only those worktrees. After zooming in,
+**Free up** covers only what is in view. Synara checks each one again just before deleting it and keeps
+its branch and its archived tasks. Files Git ignores, such as `.env` files, are deleted with the
+checkout. To delete any other worktree, select it in the graph or open its **…** menu in the list: this
+also deletes its archived tasks, the recovery snapshots cached for that path, and anything not committed
+to a branch. Its branch stays.
+
+Worktree sizes are estimates. On macOS, Synara clones dependencies without copying them, so it leaves
+`node_modules` out of the size except for build caches. Dependencies installed separately in a worktree
+are not counted either, so deleting it can free more than the page shows.
 
 ![Delete worktree on archive setting](assets/worktree-cleanup/1-setting-delete-worktree-on-archive.png)
 

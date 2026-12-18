@@ -26,10 +26,7 @@ import {
 import { AccountsSettingsPanel } from "../components/settings/accounts/AccountsSettingsPanel";
 import { ComputerSettingsPanel } from "../components/settings/ComputerSettingsPanel";
 import { ConnectionsSettingsPanel } from "../components/settings/ConnectionsSettingsPanel";
-import {
-  ArchivedSettingsPanel,
-  WorktreesSettingsPanel,
-} from "../components/settings/ConversationStorageSettingsPanels";
+import { ArchivedSettingsPanel } from "../components/settings/ConversationStorageSettingsPanels";
 import {
   AppSnapSettingsPanel,
   NotificationsSettingsPanel,
@@ -52,6 +49,7 @@ import { GeneralSettingsView } from "../components/settings/views/GeneralSetting
 import { LayoutSettingsView } from "../components/settings/views/LayoutSettingsView";
 import { PrivacySettingsView } from "../components/settings/views/PrivacySettingsView";
 import { UsageLimitSettingsSection } from "../components/settings/views/UsageLimitSettingsSection";
+import { StorageSettingsPanel } from "../components/settings/StorageSettingsPanel";
 import { WorktreeDefaultsSection } from "../components/settings/views/WorktreeDefaultsSection";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -173,12 +171,12 @@ function SettingsRouteView() {
         return <PrivacySettingsView />;
       case "about":
         return <AboutSettingsView onOpenReleaseHistory={() => setReleaseHistoryOpen(true)} />;
-      case "worktrees":
-        return isController ? (
-          <div className="mb-6">
-            <WorktreeDefaultsSection {...binding} />
-          </div>
-        ) : null;
+      case "storage":
+        return (
+          <StorageSettingsPanel
+            defaults={isController ? <WorktreeDefaultsSection {...binding} /> : null}
+          />
+        );
       case "shortcuts":
         return (
           <div className="space-y-6">
@@ -243,11 +241,13 @@ function SettingsRouteView() {
             <div
               className={cn(
                 "mx-auto w-full px-6 py-8",
-                activeSection === "connectors" || activeSection === "usage"
-                  ? "max-w-4xl"
-                  : activeSection === "profile"
-                    ? "max-w-3xl"
-                    : "max-w-2xl",
+                activeSection === "storage"
+                  ? "max-w-5xl"
+                  : activeSection === "connectors" || activeSection === "usage"
+                    ? "max-w-4xl"
+                    : activeSection === "profile"
+                      ? "max-w-3xl"
+                      : "max-w-2xl",
               )}
             >
               <SettingsComputerPicker section={activeSection} />
@@ -307,7 +307,6 @@ function SettingsRouteView() {
                   defaults={defaults}
                   updateSettings={updateSettings}
                 />
-                <WorktreesSettingsPanel active={activeSection === "worktrees"} />
                 <ArchivedSettingsPanel active={activeSection === "archived"} />
                 <ModelsSettingsPanel
                   active={activeSection === "models"}

@@ -5,39 +5,12 @@ import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
-  worktrees: [
-    {
-      workspaceRoot: "/repo",
-      path: "/repo/.worktrees/feature",
-    },
-  ],
   selectThreads: vi.fn(),
-  checkQuery: vi.fn(),
   threadShells: [] as Array<Record<string, unknown>>,
   projects: [{ id: "project-1", name: "Project One" }],
   removeDeletedThreadFromClientState: vi.fn(),
-  mutateAsync: vi.fn(),
-  invalidateQueries: vi.fn(),
   confirm: vi.fn(async (_message: string) => true),
   deleteArchivedThreadsFromClient: vi.fn(async (_input: { threadIds: string[] }) => {}),
-}));
-
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: (options: { enabled?: boolean }) => {
-    harness.checkQuery(options.enabled);
-    return { data: { worktrees: harness.worktrees }, isLoading: false, isError: false };
-  },
-  useMutation: () => ({ isPending: false, mutateAsync: harness.mutateAsync }),
-  useQueryClient: () => ({ invalidateQueries: harness.invalidateQueries }),
-}));
-
-vi.mock("~/lib/serverReactQuery", () => ({
-  serverQueryKeys: { worktrees: () => ["worktrees"] },
-  serverWorktreesQueryOptions: () => ({ queryKey: ["worktrees"] }),
-}));
-
-vi.mock("~/lib/gitReactQuery", () => ({
-  gitRemoveWorktreeMutationOptions: () => ({}),
 }));
 
 vi.mock("~/storeSelectors", () => ({
@@ -64,7 +37,7 @@ vi.mock("~/lib/archivedThreadDelete", () => ({
   deleteArchivedThreadsFromClient: harness.deleteArchivedThreadsFromClient,
 }));
 
-import { ArchivedSettingsPanel, WorktreesSettingsPanel } from "./ConversationStorageSettingsPanels";
+import { ArchivedSettingsPanel } from "./ConversationStorageSettingsPanels";
 
 function thread(overrides: Record<string, unknown>) {
   return {
@@ -90,26 +63,18 @@ describe("ConversationStorageSettingsPanels", () => {
     harness.threadShells = [];
     harness.projects = [{ id: "project-1", name: "Project One" }];
     harness.selectThreads.mockClear();
-    harness.checkQuery.mockClear();
     harness.confirm.mockClear();
     harness.deleteArchivedThreadsFromClient.mockClear();
   });
 
-  it("skips hidden selectors and worktree reads, then resumes with current data and search", async () => {
-    const panels = (active: boolean) => (
-      <>
-        <ArchivedSettingsPanel active={active} />
-        <WorktreesSettingsPanel active={active} />
-      </>
-    );
+  it("skips hidden archive selectors, then resumes with current data and search", async () => {
+    const panels = (active: boolean) => <ArchivedSettingsPanel active={active} />;
     const screen = await render(panels(false));
-    expect(harness.checkQuery).toHaveBeenLastCalledWith(false);
     expect(harness.selectThreads).not.toHaveBeenCalled();
     harness.threadShells = [
       thread({ title: "New archive", archivedAt: "2026-01-02T00:00:00.000Z" }),
     ];
     await screen.rerender(panels(true));
-    expect(harness.checkQuery).toHaveBeenLastCalledWith(true);
     await screen.getByRole("searchbox").fill("archive");
     await screen.rerender(panels(false));
     harness.threadShells = [
@@ -118,28 +83,6 @@ describe("ConversationStorageSettingsPanels", () => {
     await screen.rerender(panels(true));
     await expect.element(screen.getByRole("searchbox")).toHaveValue("archive");
     await expect.element(screen.getByText("Updated archive")).toBeVisible();
-  });
-
-  it("uses one association rule for direct and associated worktree paths", async () => {
-    harness.threadShells = [
-      thread({
-        id: "direct",
-        title: "Direct link",
-        worktreePath: "/repo/.worktrees/feature",
-      }),
-      thread({
-        id: "associated",
-        title: "Associated link",
-        associatedWorktreePath: "/repo/.worktrees/feature",
-      }),
-      thread({ id: "other", title: "Other worktree", worktreePath: "/repo/.worktrees/other" }),
-    ];
-
-    await render(<WorktreesSettingsPanel active />);
-
-    expect(document.body.textContent).toContain("Direct link");
-    expect(document.body.textContent).toContain("Associated link");
-    expect(document.body.textContent).not.toContain("Other worktree");
   });
 
   it("sorts archived threads once and keeps orphaned projects visible", async () => {

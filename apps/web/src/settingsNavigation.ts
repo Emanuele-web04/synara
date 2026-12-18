@@ -15,7 +15,7 @@ export const SETTINGS_SECTION_IDS = [
   "appsnap",
   "computer",
   "shortcuts",
-  "worktrees",
+  "storage",
   "archived",
   "models",
   "providers",
@@ -234,12 +234,12 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
     badge: "workspace:beta",
   },
   {
-    id: "worktrees",
+    id: "storage",
     group: "workspace",
-    label: "settings:nav_worktrees",
-    description: "settings:reviewAndCleanUpIsolatedWorkspacesCreatedBySynara",
-    icon: "branch-simple",
-    eyebrow: "Workspace management",
+    label: "settings:nav_storage",
+    description: "settings:nav_storageDescription",
+    icon: "storage",
+    eyebrow: "Disk space and worktrees",
   },
   {
     id: "archived",
@@ -304,20 +304,25 @@ export function providerAccountsSectionId(provider: string): string {
   return `accounts-${provider.toLowerCase()}`;
 }
 
+const RENAMED_SETTINGS_SECTIONS: Readonly<Record<string, SettingsSectionId>> = {
+  worktrees: "storage",
+};
+
 export function normalizeSettingsSection(value: unknown): SettingsSectionId {
   if (typeof value !== "string") {
     return "general";
   }
+  const section = RENAMED_SETTINGS_SECTIONS[value] ?? value;
   return (
     SETTINGS_SECTION_IDS.find(
-      (candidate) => candidate === value && isSettingsSectionAvailable(candidate),
+      (candidate) => candidate === section && isSettingsSectionAvailable(candidate),
     ) ?? "general"
   );
 }
 
 const HOST_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   "accounts",
-  "worktrees",
+  "storage",
   "archived",
   "models",
   "providers",

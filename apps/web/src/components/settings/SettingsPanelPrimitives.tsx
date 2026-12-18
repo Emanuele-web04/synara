@@ -172,6 +172,7 @@ export function SettingsListRow({
   actions,
   leading,
   align: alignProp,
+  inlineActions,
   onContextMenu,
 }: {
   title: ReactNode;
@@ -179,6 +180,7 @@ export function SettingsListRow({
   actions?: ReactNode;
   leading?: ReactNode;
   align?: "center" | "start";
+  inlineActions?: boolean;
   onContextMenu?: ComponentProps<"div">["onContextMenu"];
 }) {
   const align = alignProp ?? "center";
@@ -190,7 +192,10 @@ export function SettingsListRow({
     >
       <div
         className={cn(
-          "flex flex-col gap-2.5 sm:flex-row sm:justify-between",
+          inlineActions
+            ? "flex justify-between gap-2.5"
+            : "flex flex-col gap-2.5 sm:flex-row sm:justify-between",
+          inlineActions && (align === "start" ? "items-start" : "items-center"),
           align === "start" ? "sm:items-start" : "sm:items-center",
         )}
       >
@@ -208,7 +213,12 @@ export function SettingsListRow({
           </div>
         </div>
         {actions != null ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-2 sm:w-auto sm:justify-end",
+              !inlineActions && "w-full",
+            )}
+          >
             {actions}
           </div>
         ) : null}

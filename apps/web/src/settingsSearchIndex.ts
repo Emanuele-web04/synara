@@ -270,8 +270,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
   {
-    id: "worktrees:managed-worktrees",
-    section: "worktrees",
+    id: "storage:disk-space",
+    section: "storage",
+    title: "settings:storage_diskSpace",
+    keywords: ["settings:storage_diskSpaceKeywords"],
+    target: null,
+  },
+  {
+    id: "storage:managed-worktrees",
+    section: "storage",
     title: "onboarding:managedWorktrees",
     keywords: ["settings:reviewAndCleanUpTheWorktreesCreatedBySynara"],
     target: null,
