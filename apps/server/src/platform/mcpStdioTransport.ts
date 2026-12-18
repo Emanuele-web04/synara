@@ -52,7 +52,7 @@ export class McpStdioTransport implements Transport {
       if (Buffer.byteLength(buffered) > 16 * 1024 * 1024) {
         buffered = "";
         this.onerror?.(new Error("MCP response exceeded the size limit."));
-        void this.close().catch(() => this.onerror?.(new Error("MCP process cleanup failed.")));
+        void this.close();
         return;
       }
       let newline: number;
@@ -84,7 +84,16 @@ export class McpStdioTransport implements Transport {
     });
   }
 
+  // The SDK discards Client.connect's failure-path close(), so close() must never reject; callers that await cleanup use terminate().
   async close(): Promise<void> {
+    try {
+      await this.terminate();
+    } catch {
+      this.onerror?.(new Error("MCP process cleanup failed."));
+    }
+  }
+
+  async terminate(): Promise<void> {
     await this.stop?.();
   }
 }
