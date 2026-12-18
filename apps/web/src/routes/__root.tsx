@@ -190,6 +190,7 @@ import {
   ThreadSubscriptionRegistry,
   type ThreadCatchupBackoff,
 } from "./-threadSubscriptionRegistry";
+import { canBatchBackgroundShell, createBackgroundShellBatch } from "./-backgroundShellBatch";
 import { getThreadFromState } from "../threadDerivation";
 import {
   coalesceOrchestrationUiEvents,
@@ -1617,7 +1618,14 @@ function EventRouter() {
       return THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS * 2 ** entry.reconcileNoopStreak;
     };
 
+    const backgroundShellUpdates = createBackgroundShellBatch((batch) => {
+      applyShellEvents(batch);
+      if (batch.some(({ thread }) => thread.archivedAt != null))
+        removeOrphanedTerminalsForCurrentState();
+    }, PENDING_SHELL_EVENT_BUFFER_LIMIT);
+
     const beginThreadSubscription = (threadId: ThreadId) => {
+      backgroundShellUpdates.flush();
       // Seed the live cursor on resume so events apply at once; buffering for a snapshot caused the resubscribe race that re-shipped history.
       const resumeCursor = getThreadDetailResumeCursor(threadId);
       nextThreadSubscriptionGeneration += 1;
@@ -1865,22 +1873,9 @@ function EventRouter() {
       }
     }
 
-    let backgroundShellUpdates: Extract<
-      OrchestrationShellStreamEvent,
-      { kind: "thread-upserted" }
-    >[] = [];
-    const flushBackgroundShellUpdates = () => {
-      if (backgroundShellUpdates.length === 0) return;
-      const batch = backgroundShellUpdates;
-      backgroundShellUpdates = [];
-      applyShellEvents(batch);
-      if (batch.some(({ thread }) => thread.archivedAt != null))
-        removeOrphanedTerminalsForCurrentState();
-    };
-
     const applyAuthoritativeShellSnapshot = (snapshot: OrchestrationShellSnapshot) => {
       if (disposed) return false;
-      flushBackgroundShellUpdates();
+      backgroundShellUpdates.flush();
       // A query can resolve after the live shell stream has already moved
       // forward. Never roll the store back behind the EventRouter fence.
       if (shellSnapshotSequence >= 0 && snapshot.snapshotSequence < shellSnapshotSequence) {
@@ -1945,7 +1940,7 @@ function EventRouter() {
 
     const unregisterShellSnapshotRefresh = registerShellSnapshotRefresh(async (minSequence) => {
       if (disposed) return false;
-      flushBackgroundShellUpdates();
+      backgroundShellUpdates.flush();
       if (shellSnapshotSequence >= minSequence) return true;
       const snapshot = await api.orchestration.getShellSnapshot();
       applyAuthoritativeShellSnapshot(snapshot);
@@ -1995,7 +1990,7 @@ function EventRouter() {
       scheduleShellSnapshotFallback(generation);
       const refresh = settleAfter(
         async () => {
-          flushBackgroundShellUpdates();
+          backgroundShellUpdates.flush();
           // Keep the applied shellSnapshotSequence so a same-server `replay` applies without the 1.5s snapshot fallback.
           awaitingShellFence = true;
           pendingShellEvents = [];
@@ -2604,7 +2599,7 @@ function EventRouter() {
     );
 
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
-      if (item.kind === "snapshot" || item.kind === "replay") flushBackgroundShellUpdates();
+      if (item.kind === "snapshot" || item.kind === "replay") backgroundShellUpdates.flush();
       if (item.kind === "snapshot") {
         toastManager.close("stream-overflow:shell");
         awaitingShellFence = false;
@@ -2714,14 +2709,14 @@ function EventRouter() {
       if (
         item.kind === "thread-upserted" &&
         !threadStates.isSubscribed(item.thread.id) &&
+        !isThreadDetailVisible(item.thread.id) &&
         !useComposerDraftStore.getState().draftThreadsByThreadId[item.thread.id] &&
-        useStore.getState().threadShellById?.[item.thread.id]
+        canBatchBackgroundShell(useStore.getState(), item.thread)
       ) {
         backgroundShellUpdates.push(item);
-        if (backgroundShellUpdates.length === 1) queueMicrotask(flushBackgroundShellUpdates);
         return;
       }
-      flushBackgroundShellUpdates();
+      backgroundShellUpdates.flush();
       const previousSessionStatus =
         item.kind === "thread-upserted"
           ? (useStore.getState().threadSessionById?.[item.thread.id]?.status ?? null)
@@ -2913,7 +2908,7 @@ function EventRouter() {
           onClick: () => {
             toastManager.close(toastId);
             if (disposed) return;
-            flushBackgroundShellUpdates();
+            backgroundShellUpdates.flush();
             shellSnapshotSequence = -1;
             pendingShellEvents = [];
             const generation = shellSubscriptionGeneration;
@@ -3255,6 +3250,7 @@ function EventRouter() {
     });
     const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
       if (disposed) return;
+      backgroundShellUpdates.flush();
       flushPendingBackgroundDomainEvents(true);
       refreshEvictedLeasesStillInUse();
     });
@@ -3308,6 +3304,7 @@ function EventRouter() {
     const handleDocumentVisibilityChange = () => {
       if (disposed || document.visibilityState !== "visible") return;
       hiddenCatchupTickCount = 0;
+      backgroundShellUpdates.flush();
       flushPendingBackgroundDomainEvents(true);
       wakeThreadDetailCatchupIfIdle();
     };
@@ -3445,7 +3442,7 @@ function EventRouter() {
     scheduleThreadDetailCatchupTick();
 
     return () => {
-      flushBackgroundShellUpdates();
+      backgroundShellUpdates.flush();
       flushPendingDomainEvents({ includeBackground: true });
       disposed = true;
       clearBackgroundDomainEventFlushTimer();
