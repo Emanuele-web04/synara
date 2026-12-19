@@ -86,6 +86,12 @@ describe("appendPastedTextsToPrompt / extractTrailingPastedTexts", () => {
   });
 });
 
+it("uses the default number format when the pasted-text locale is malformed", () => {
+  expect(formatPastedTextCountLabel({ lineCount: 1, charCount: 10000 }, t, "a")).toBe(
+    `${(10000).toLocaleString()} chars`,
+  );
+});
+
 it("formats pasted-text UI counts without changing pasted content", () => {
   expect(
     formatPastedTextCountLabel({ lineCount: 25, charCount: 10000 }, t, getFormatLocale()),

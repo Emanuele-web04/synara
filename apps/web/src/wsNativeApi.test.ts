@@ -248,10 +248,20 @@ describe("wsNativeApi", () => {
     const cursors = await import("./threadDetailResumeCursors");
     const thread = ThreadId.makeUnsafe("same-thread");
     cursors.setThreadDetailResumeCursor(thread, 42);
-    transportInstances[0]!.options.onGenerationChanged?.();
-    expect(cursors.getThreadDetailResumeCursor(thread)).toBe(42);
-    transportInstances[1]!.options.onGenerationChanged?.();
-    expect(cursors.getThreadDetailResumeCursor(thread)).toBeUndefined();
+    const { onExecutionGenerationChanged } = await import("./wsNativeApi");
+    const onChanged = vi.fn();
+    const unsubscribe = onExecutionGenerationChanged(onChanged);
+    try {
+      transportInstances[0]!.options.onGenerationChanged?.();
+      expect(cursors.getThreadDetailResumeCursor(thread)).toBe(42);
+      expect(onChanged).not.toHaveBeenCalled();
+      transportInstances[1]!.options.onGenerationChanged?.();
+      expect(cursors.getThreadDetailResumeCursor(thread)).toBeUndefined();
+      expect(onChanged).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      cursors.resetThreadDetailResumeCursorsForTests();
+    }
     Reflect.deleteProperty(getWindowForTest(), "frameElement");
   });
 

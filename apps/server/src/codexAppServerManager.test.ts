@@ -6310,6 +6310,29 @@ describe("collab child conversation routing", () => {
     );
   });
 
+  it("keeps the active parent through a conflicting start and its late abort", () => {
+    const { manager, context, emitEvent, updateSession } = createCollabNotificationHarness();
+    updateSession.mockRestore();
+    const start = {
+      method: "turn/started",
+      params: { threadId: "provider_parent", turn: { id: "turn_other" } },
+    };
+    handleServerNotificationForTest(manager, context, start);
+    expect(emitEvent).not.toHaveBeenCalled();
+    expect(context.session.activeTurnId).toBe("turn_parent");
+    handleServerNotificationForTest(manager, context, {
+      method: "turn/aborted",
+      params: { threadId: "provider_parent", turnId: "turn_other" },
+    });
+    expect(context.session).toMatchObject({ status: "running", activeTurnId: "turn_parent" });
+    handleServerNotificationForTest(manager, context, {
+      method: "turn/completed",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent", status: "completed" } },
+    });
+    handleServerNotificationForTest(manager, context, start);
+    expect(context.session).toMatchObject({ status: "ready", activeTurnId: undefined });
+  });
+
   it("drops a repeated start and a replayed completion for a parent turn", () => {
     const { manager, context, emitEvent, updateSession } = createCollabNotificationHarness();
     const started = {
@@ -6557,13 +6580,19 @@ describe("handleServerNotification error normalization", () => {
     (method) => {
       vi.useFakeTimers();
       try {
-        const { manager, context, updateSession } = createCollabNotificationHarness();
+        const { manager, context, updateSession, emitEvent } = createCollabNotificationHarness();
         updateSession.mockRestore();
         context.reviewTurnIds.add("turn_parent");
         handleServerNotificationForTest(manager, context, {
           method: "turn/started",
           params: { threadId: "provider_parent", turn: { id: "turn_review_continuation" } },
         });
+        expect(emitEvent).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            turnId: "turn_review_continuation",
+            reviewContinuationOf: "turn_parent",
+          }),
+        );
         handleServerNotificationForTest(manager, context, {
           method: "codex/event/task_complete",
           params: {
