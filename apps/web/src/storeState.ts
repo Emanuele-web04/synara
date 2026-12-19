@@ -15,6 +15,7 @@ export type ThreadDetailSyncState = "synced" | "failed";
 
 export interface AppState {
   shellSnapshotSequence?: number;
+  awaitingNewServerSnapshot?: boolean;
   spaces: Space[];
   projects: Project[];
   sidebarThreadSummaryById: Record<string, SidebarThreadSummary>;

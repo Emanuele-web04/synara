@@ -2,11 +2,29 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   formatCompact,
   formatDays,
+  formatHourLabel,
   formatNumber,
   formatShortDate,
   normalizeHandle,
   toDisplayName,
 } from "./formatting";
+
+it("uses the default format when a locale tag is malformed", () => {
+  expect(formatNumber(-3, "a")).toBe(formatNumber(-3));
+  expect(formatDays(-3, "a")).toBe(formatDays(-3));
+  expect(formatHourLabel(-3, "a")).toBe(formatHourLabel(-3));
+  expect(formatCompact(1200, "a")).toBe(formatCompact(1200));
+  expect(formatShortDate("2026-04-03", "a")).toBe(formatShortDate("2026-04-03"));
+});
+
+it("keeps an explicit valid locale for numbers and hours", () => {
+  expect(formatNumber(1234, "de-DE")).toBe((1234).toLocaleString("de-DE"));
+  expect(formatHourLabel(-3, "de-DE")).toBe(
+    new Intl.DateTimeFormat("de-DE", { hour: "numeric", timeZone: "UTC" }).format(
+      new Date("2026-01-01T21:00:00Z"),
+    ),
+  );
+});
 
 describe("formatCompact", () => {
   it("formats billions, millions, and thousands with trimmed decimals", () => {

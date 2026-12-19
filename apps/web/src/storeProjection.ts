@@ -53,6 +53,7 @@ import {
   EMPTY_THREAD_TURN_STATE_BY_ID,
   EMPTY_TURN_DIFF_BY_THREAD,
   EMPTY_TURN_DIFF_IDS_BY_THREAD,
+  initialState,
   type AppState,
   type ThreadDetailSyncState,
 } from "./storeState";
@@ -1285,7 +1286,10 @@ export function syncServerShellSnapshot(
   snapshot: OrchestrationShellSnapshot,
 ): AppState {
   if (isStaleSnapshot(state, snapshot.snapshotSequence)) {
-    return state;
+    if (!state.awaitingNewServerSnapshot) return state;
+    // A restored journal can predate cached detail and tombstones even for IDs still present.
+    resetThreadDetailResumeCursors();
+    state = { ...state, ...initialState, projects: state.projects };
   }
   rememberProjectState(state.projects);
   const deletedProjectIdsById = state.deletedProjectIdsById ?? {};
@@ -1337,7 +1341,8 @@ export function syncServerShellSnapshot(
   return retireConfirmedDeletionTombstones(
     {
       ...normalizedState,
-      shellSnapshotSequence: Math.max(state.shellSnapshotSequence ?? 0, snapshot.snapshotSequence),
+      awaitingNewServerSnapshot: false,
+      shellSnapshotSequence: snapshot.snapshotSequence,
       spaces,
       projects,
       sidebarThreadSummaryById,

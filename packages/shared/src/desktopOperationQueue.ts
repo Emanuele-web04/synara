@@ -174,14 +174,12 @@ export class DesktopOperationQueue {
       signal && inheritedSignal
         ? AbortSignal.any([signal, inheritedSignal])
         : (signal ?? inheritedSignal);
-    const predecessor = this.scopedTails.get(key) ?? Promise.resolve();
     this.pending += 1;
     let finish!: () => void;
     const active = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const admission = this.enqueueScopedAdmission(active, callerSignal);
-    const operation = Promise.all([predecessor, admission]).then(async () => {
+    const operation = this.waitForScopedTurn(key, active, callerSignal).then(async () => {
       if (this.closed) throw new this.errorCtor("Computer manager is closed.");
       callerSignal?.throwIfAborted();
 
@@ -189,46 +187,45 @@ export class DesktopOperationQueue {
       this.scopedControllers.add(controller);
       const transaction = {
         active: true,
+        key,
         signal: callerSignal
           ? AbortSignal.any([callerSignal, controller.signal])
           : controller.signal,
       };
       try {
-        return await execution.run(transaction, () =>
-          this.scopedContext.run({ active: true, key }, action),
-        );
+        return await execution.run(transaction, () => this.scopedContext.run(transaction, action));
       } finally {
         transaction.active = false;
         this.scopedControllers.delete(controller);
       }
     });
-    const result = operation.finally(() => {
+    return operation.finally(() => {
+      this.pending -= 1;
       this.activeScoped.delete(active);
+      if (this.scopedTails.get(key) === active) this.scopedTails.delete(key);
       finish();
     });
-    const settled = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.scopedTails.set(key, settled);
-    void settled.finally(() => {
-      this.pending -= 1;
-      if (this.scopedTails.get(key) === settled) this.scopedTails.delete(key);
-    });
-    return result;
   }
 
-  private enqueueScopedAdmission(active: Promise<void>, signal?: AbortSignal): Promise<void> {
+  private waitForScopedTurn(
+    key: string,
+    active: Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const admission = this.tail.then(() => {
       if (this.closed) throw new this.errorCtor("Computer manager is closed.");
       signal?.throwIfAborted();
+      const predecessor = this.scopedTails.get(key);
+      this.scopedTails.set(key, active);
       this.activeScoped.add(active);
+      return { predecessor };
     });
     this.tail = admission.then(
       () => undefined,
       () => undefined,
     );
-    return admission;
+    // Waiting on the target inside admission would also block unrelated targets.
+    return admission.then(({ predecessor }) => predecessor);
   }
 
   async close(): Promise<void> {

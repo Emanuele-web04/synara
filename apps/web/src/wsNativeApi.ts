@@ -189,6 +189,8 @@ const computerEventListeners = createListenerRegistry<ComputerEvent>();
 const orchestrationDomainEventListeners = createListenerRegistry<OrchestrationEvent>();
 const orchestrationShellEventListeners = createListenerRegistry<OrchestrationShellStreamItem>();
 const orchestrationThreadEventListeners = createListenerRegistry<OrchestrationThreadStreamItem>();
+const executionGenerationListeners = createListenerRegistry<void>();
+export const onExecutionGenerationChanged = executionGenerationListeners.subscribe;
 const shellStreamFailureListeners = createListenerRegistry<WsShellStreamFailure>();
 const threadStreamFailureListeners = createListenerRegistry<WsThreadStreamFailure>();
 const fallbackBrowserStateListeners = createListenerRegistry<ThreadBrowserState>();
@@ -215,6 +217,7 @@ function clearWsNativeApiListeners(): void {
   orchestrationShellEventListeners.clear();
   orchestrationThreadEventListeners.clear();
   threadStreamFailureListeners.clear();
+  executionGenerationListeners.clear();
   shellStreamFailureListeners.clear();
   fallbackBrowserStateListeners.clear();
 }
@@ -492,6 +495,7 @@ export function createWsNativeApi(): NativeApi {
 
   setExecutionGenerationHandler(() => {
     resetThreadDetailResumeCursors();
+    executionGenerationListeners.emit();
     useDeviceStateStore.getState().clear();
     useComputerStateStore.getState().clear();
   });

@@ -1,3 +1,5 @@
+import { formatNumber } from "@synara/profile-ui/formatting";
+
 export interface PastedTextDraft {
   id: string;
   createdAt: string;
@@ -83,7 +85,7 @@ export function formatPastedTextCountLabel(
   const count = isMultiline ? metrics.lineCount : metrics.charCount;
   return translate(isMultiline ? "chat:pastedTextLines" : "chat:pastedTextCharacters", {
     count,
-    formattedCount: count.toLocaleString(formatLocale),
+    formattedCount: formatNumber(count, formatLocale),
   });
 }
 

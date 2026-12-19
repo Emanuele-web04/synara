@@ -61,7 +61,7 @@ import {
   projectionThreadJsonFields,
   resolveStoredPullRequestLinks,
 } from "../../persistence/projectionThreadRow.ts";
-import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
+import { deriveThreadSummaryMetadata, maxIso } from "@synara/shared/threadSummary";
 import {
   BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE,
   canSessionFinishBackgroundTasks,
@@ -514,13 +514,6 @@ export const SHELL_SNAPSHOT_REVISION_SQL = `
     || ';' || COALESCE((SELECT revision FROM shell_snapshot_revision WHERE id = 1), '-')
       AS "revision"
 `;
-
-function maxIso(left: string | null, right: string): string {
-  if (left === null) {
-    return right;
-  }
-  return left > right ? left : right;
-}
 
 function maxOptionalIso(left: string | null, right: string | null | undefined): string | null {
   return right ? maxIso(left, right) : left;

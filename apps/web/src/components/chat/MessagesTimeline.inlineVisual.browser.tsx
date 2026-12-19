@@ -95,6 +95,9 @@ function Transcript({ turn = { timelineEntries: baseEntries } }: { turn?: TurnSt
         onMessagesWheel={scroll.onMessagesWheelBase}
         onMessagesPointerDown={scroll.onMessagesPointerDownBase}
         onMessagesPointerUp={scroll.onMessagesPointerUpBase}
+        onMessagesPointerCancel={scroll.onMessagesPointerCancelBase}
+        onMessagesTouchStart={scroll.onMessagesTouchStartBase}
+        onMessagesTouchEnd={scroll.onMessagesTouchEndBase}
         onEmbeddedScrollIntent={scroll.onEmbeddedScrollIntent}
         timelineEntries={turn.timelineEntries}
         turnDiffSummaryByAssistantMessageId={new Map()}
@@ -168,6 +171,61 @@ it("keeps a reader at the end while a visual grows", async () => {
 
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
 });
+
+it.each(["pointer", "touch", "both"] as const)(
+  "resumes follow after a stationary press during growth (%s)",
+  async (kind) => {
+    const { list, distanceFromEnd, grow } = await mountTranscript();
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+    if (kind !== "touch") list.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    if (kind !== "pointer") list.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    await expect.poll(followState).toBe("detached");
+    await grow(kind === "pointer" ? 202 : 296);
+    expect(distanceFromEnd()).toBeGreaterThan(1);
+    if (kind !== "touch") list.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    if (kind !== "pointer") list.dispatchEvent(new Event("touchend", { bubbles: true }));
+    await expect.poll(followState).toBe("following");
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+  },
+);
+
+it.each(["scroll", "drag back", "selection", "cancel", "button"] as const)(
+  "preserves detachment during growth after a press with %s",
+  async (kind) => {
+    const { list, distanceFromEnd, grow } = await mountTranscript();
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+    const target = kind === "button" ? list.appendChild(document.createElement("button")) : list;
+    if (kind === "button") target.style.position = "absolute";
+    const selection = window.getSelection()!;
+    try {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await expect.poll(followState).toBe("detached");
+      if (kind === "scroll") list.scrollTop -= 12;
+      const top = list.scrollTop;
+      await grow(296);
+      if (kind === "drag back") {
+        const scrolled = new Promise<void>((resolve) =>
+          list.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), {
+            once: true,
+          }),
+        );
+        list.scrollTop -= 12;
+        await scrolled;
+        list.scrollTop = top;
+      }
+      if (kind === "selection") selection.selectAllChildren(list.querySelector("p")!);
+      if (kind === "cancel")
+        target.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }));
+      target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      await grow(400);
+      expect(followState()).toBe("detached");
+      expect(list.scrollTop).toBeCloseTo(top, 0);
+    } finally {
+      if (kind === "selection") selection.removeAllRanges();
+      if (target !== list) target.remove();
+    }
+  },
+);
 
 it("leaves a reader who scrolled up in place while a visual grows", async () => {
   const { list, distanceFromEnd, grow } = await mountTranscript();

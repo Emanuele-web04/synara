@@ -15,7 +15,13 @@ import type {
 } from "../../persistence/Errors.ts";
 import type { ManagedAttachmentPrincipal } from "../../managedAttachmentPrincipal.ts";
 
+export interface OrchestrationDispatchResult {
+  readonly sequence: number;
+  readonly replayedPromotion?: true;
+}
+
 export interface OrchestrationDispatchContext {
+  readonly queuedPromotion?: { readonly queuedEventSequence: number; readonly claimOwner: string };
   readonly attachmentPrincipal?: ManagedAttachmentPrincipal;
   /** Runtime lookup for guarded steers, run by the engine before committing the command. */
   readonly readLiveSteerTurn?: (ownerThreadId: ThreadId) => Effect.Effect<TurnId | undefined>;
@@ -95,7 +101,7 @@ export interface OrchestrationEngineShape {
   readonly dispatch: (
     command: OrchestrationCommand,
     context?: OrchestrationDispatchContext,
-  ) => Effect.Effect<{ sequence: number }, OrchestrationDispatchError, never>;
+  ) => Effect.Effect<OrchestrationDispatchResult, OrchestrationDispatchError, never>;
 
   readonly repairState: () => Effect.Effect<
     OrchestrationReadModel,
