@@ -1091,6 +1091,10 @@ export class McpConnectorRuntime {
         stdio: [...this.document.stdio.filter((entry) => entry !== existing), saved],
       };
     });
+    await this.stdio.invalidateIfConfigChanged(saved.connectorId, {
+      ...saved,
+      env: saved.env ?? {},
+    });
     return { authorizationUrl: null, connector: publicStdio(saved) };
   }
 
