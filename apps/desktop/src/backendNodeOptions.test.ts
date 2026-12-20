@@ -26,21 +26,22 @@ describe("resolveBackendMaxOldSpaceMb", () => {
 
   it("ignores non-numeric overrides", () => {
     expect(resolveBackendMaxOldSpaceMb({ configuredMb: "lots", totalMemoryBytes: gb(24) })).toBe(
-      6144,
+      2048,
     );
   });
 
   it("computes a bounded default from system memory", () => {
-    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(8) })).toBe(3072);
-    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(24) })).toBe(6144);
-    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(128) })).toBe(8192);
+    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(8) })).toBe(1024);
+    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(12) })).toBe(1536);
+    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(24) })).toBe(2048);
+    expect(resolveBackendMaxOldSpaceMb({ totalMemoryBytes: gb(128) })).toBe(2048);
   });
 });
 
 describe("withBackendHeapLimitArg", () => {
   it("adds a heap limit when none exists", () => {
-    expect(withBackendHeapLimitArg("--trace-warnings", 4096)).toEqual([
-      "--max-old-space-size=4096",
+    expect(withBackendHeapLimitArg("--trace-warnings", 2048)).toEqual([
+      "--max-old-space-size=2048",
     ]);
   });
 
@@ -60,6 +61,6 @@ describe("resolveBackendNodeArgs", () => {
         existingNodeOptions: "--enable-source-maps",
         totalMemoryBytes: gb(24),
       }),
-    ).toEqual(["--max-old-space-size=6144"]);
+    ).toEqual(["--max-old-space-size=2048"]);
   });
 });

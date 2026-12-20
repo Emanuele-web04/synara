@@ -208,9 +208,11 @@ export class ComputerShield implements ComputerShieldHost {
     if (this.spawning) return this.spawning;
     const pending = Promise.resolve().then(() => this.start());
     this.spawning = pending;
-    pending.catch(() => {
-      if (this.spawning === pending) this.spawning = undefined;
-    });
+    void pending
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.spawning === pending) this.spawning = undefined;
+      });
     return pending;
   }
 

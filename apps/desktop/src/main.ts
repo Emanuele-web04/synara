@@ -118,6 +118,7 @@ import {
   waitForHttpReady,
 } from "./backendReadiness";
 import { resolveBackendNodeArgs } from "./backendNodeOptions";
+import { startMainIdleMemoryReclamation } from "./mainIdleMemoryReclamation";
 import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
@@ -1115,11 +1116,13 @@ function writeDesktopStreamChunk(
   const buffer = Buffer.isBuffer(chunk)
     ? chunk
     : Buffer.from(String(chunk), typeof chunk === "string" ? encoding : undefined);
-  desktopLogSink.write(`[${logTimestamp()}] [${logScope(streamName)}] `);
-  desktopLogSink.write(buffer);
-  if (buffer.length === 0 || buffer[buffer.length - 1] !== 0x0a) {
-    desktopLogSink.write("\n");
-  }
+  const prefix = Buffer.from(`[${logTimestamp()}] [${logScope(streamName)}] `, "utf8");
+  const needsNewline = buffer.length === 0 || buffer[buffer.length - 1] !== 0x0a;
+  desktopLogSink.write(
+    needsNewline
+      ? Buffer.concat([prefix, buffer, Buffer.from("\n")])
+      : Buffer.concat([prefix, buffer]),
+  );
 }
 
 function installStdIoCapture(): void {
@@ -1183,7 +1186,9 @@ function initializePackagedLogging(): void {
   }
 }
 
-initializePackagedLogging();
+if (hasSingleInstanceLock) {
+  initializePackagedLogging();
+}
 
 function getDestructiveMenuIcon(): Electron.NativeImage | undefined {
   if (process.platform !== "darwin") return undefined;
@@ -3058,8 +3063,8 @@ function refreshMacIconCacheOnVersionChange(): void {
   });
 }
 
-const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
-const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
+const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
+const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 5 * 60_000;
 
 let bundleSwapPollTimer: NodeJS.Timeout | null = null;
 let bundleSwapPromptOpen = false;
@@ -3067,6 +3072,14 @@ let bundleSwapPromptOpen = false;
 function readBundleSignature(bundlePath: string): BundleSignature | null {
   try {
     return bundleSignatureFromStats(OriginalFS.statSync(bundlePath));
+  } catch {
+    return null;
+  }
+}
+
+async function readBundleSignatureAsync(bundlePath: string): Promise<BundleSignature | null> {
+  try {
+    return bundleSignatureFromStats(await OriginalFS.promises.stat(bundlePath));
   } catch {
     return null;
   }
@@ -3124,38 +3137,53 @@ function startBundleSwapWatcher(): void {
     return;
   }
 
+  let bundleSwapCheckInFlight = false;
   const checkBundleSwap = () => {
-    if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
+    if (
+      isQuitting ||
+      isUpdaterInstallPreparing ||
+      bundleSwapPromptOpen ||
+      bundleSwapCheckInFlight
+    ) {
       return;
     }
-    const current = readBundleSignature(bundlePath);
-    if (!baseline || !isBundleSwapped(baseline, current)) {
-      return;
-    }
-    writeDesktopLogHeader(
-      `bundle swap detected path=${bundlePath} size=${baseline.size}->${current?.size ?? "unknown"}`,
-    );
-    baseline = current;
-    bundleSwapPromptOpen = true;
-    void dialog
-      .showMessageBox({
-        type: "warning",
-        title: t("desktop:synaraWasReplacedOnDisk"),
-        message: t("desktop:theInstalledSynaraAppChangedWhileItWasRunning"),
-        detail: t("desktop:theInterfaceKeepsRunningFromASafeguardedCopyBut"),
-        buttons: [t("desktop:restartNow"), t("desktop:later")],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then(({ response }) => {
-        bundleSwapPromptOpen = false;
-        if (response === 0) {
-          app.relaunch();
-          requestGracefulAppQuit("bundle-swap-restart");
+    bundleSwapCheckInFlight = true;
+    void readBundleSignatureAsync(bundlePath)
+      .then((current) => {
+        if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
+          return;
         }
+        if (!baseline || !isBundleSwapped(baseline, current)) {
+          return;
+        }
+        writeDesktopLogHeader(
+          `bundle swap detected path=${bundlePath} size=${baseline.size}->${current?.size ?? "unknown"}`,
+        );
+        baseline = current;
+        bundleSwapPromptOpen = true;
+        void dialog
+          .showMessageBox({
+            type: "warning",
+            title: t("desktop:synaraWasReplacedOnDisk"),
+            message: t("desktop:theInstalledSynaraAppChangedWhileItWasRunning"),
+            detail: t("desktop:theInterfaceKeepsRunningFromASafeguardedCopyBut"),
+            buttons: [t("desktop:restartNow"), t("desktop:later")],
+            defaultId: 0,
+            cancelId: 1,
+          })
+          .then(({ response }) => {
+            bundleSwapPromptOpen = false;
+            if (response === 0) {
+              app.relaunch();
+              requestGracefulAppQuit("bundle-swap-restart");
+            }
+          })
+          .catch(() => {
+            bundleSwapPromptOpen = false;
+          });
       })
-      .catch(() => {
-        bundleSwapPromptOpen = false;
+      .finally(() => {
+        bundleSwapCheckInFlight = false;
       });
   };
 
@@ -7226,8 +7254,19 @@ if (hasSingleInstanceLock) {
         ),
       });
 
+      const mainIdleReclamation = startMainIdleMemoryReclamation({
+        clearCaches: () => session.defaultSession.clearCache(),
+      });
+      app.once("will-quit", () => mainIdleReclamation.dispose());
+
       app.on("browser-window-blur", () => {
         markDesktopAppBackgrounded();
+        if (BrowserWindow.getFocusedWindow() === null) {
+          mainIdleReclamation.notifyBackgrounded();
+        }
+      });
+      app.on("browser-window-focus", () => {
+        mainIdleReclamation.notifyForegrounded();
       });
 
       if (betaDiagnostics) {

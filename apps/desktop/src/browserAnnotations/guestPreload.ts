@@ -1231,8 +1231,19 @@ const OVERLAY_MARKUP = `
   <div class="cursor" hidden></div>
 `;
 
+let readySent = false;
+
+function signalGuestReady(): void {
+  if (readySent || !document.documentElement) return;
+  readySent = true;
+  globalThis.addEventListener("popstate", handleHistoryNavigation);
+  globalThis.addEventListener("hashchange", handleHistoryNavigation);
+  sendReady();
+}
+
 function initializeOverlay(): void {
   if (host || !document.documentElement) return;
+  signalGuestReady();
   host = document.createElement("div");
   host.setAttribute(HOST_ATTRIBUTE, "");
   host.style.cssText =
@@ -1271,15 +1282,12 @@ function initializeOverlay(): void {
     childList: true,
     subtree: true,
   });
-  globalThis.addEventListener("popstate", handleHistoryNavigation);
-  globalThis.addEventListener("hashchange", handleHistoryNavigation);
-  sendReady();
 }
 
 ipcRenderer.on(BROWSER_ANNOTATION_GUEST_COMMAND_CHANNEL, (_event, rawCommand: unknown) => {
   if (!isGuestAnnotationCommand(rawCommand) || rawCommand.documentToken !== documentToken) return;
-  initializeOverlay();
   if (rawCommand.kind === "start") {
+    initializeOverlay();
     activeSession = { sessionId: rawCommand.sessionId };
     applyVisualTheme(rawCommand.theme);
     host?.setAttribute("data-interactive", "");
@@ -1302,6 +1310,9 @@ ipcRenderer.on(BROWSER_ANNOTATION_GUEST_COMMAND_CHANNEL, (_event, rawCommand: un
   }
   projectionVersion = rawCommand.projectionVersion;
   projectedMarkers = rawCommand.markers;
+  if (projectedMarkers.length > 0 || host !== null) {
+    initializeOverlay();
+  }
   projectionAckPending = true;
   markersNeedResolve = true;
   scheduleFrame();
@@ -1311,7 +1322,7 @@ ipcRenderer.on(BROWSER_ANNOTATION_GUEST_COMMAND_CHANNEL, (_event, rawCommand: un
 installInteractionListeners();
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initializeOverlay, { once: true });
+  document.addEventListener("DOMContentLoaded", signalGuestReady, { once: true });
 } else {
-  initializeOverlay();
+  signalGuestReady();
 }
