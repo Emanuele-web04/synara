@@ -59,14 +59,14 @@ import {
 } from "./localHtmlPreviewProtocol";
 
 export { BROWSER_SESSION_PARTITION } from "./browserSessionPolicy";
-const BROWSER_INACTIVE_TAB_SUSPEND_DELAY_MS = 5 * 60_000;
-const BROWSER_INACTIVE_TAB_SUSPEND_DELAY_PRESSURED_MS = 45_000;
-const BROWSER_MAX_WARM_INACTIVE_RUNTIMES_PER_THREAD = 3;
+const BROWSER_INACTIVE_TAB_SUSPEND_DELAY_MS = 10 * 60_000;
+const BROWSER_INACTIVE_TAB_SUSPEND_DELAY_PRESSURED_MS = 60_000;
+const BROWSER_MAX_WARM_INACTIVE_RUNTIMES_PER_THREAD = 5;
 const BROWSER_MAX_LIVE_TAB_RUNTIMES = 12;
 const BROWSER_MAX_BACKGROUND_AUTOMATION_RUNTIMES = 4;
 // Browser tools have a 30 s maximum deadline; keep a newly acquired runtime out of the eviction pool until the action drains.
 const BROWSER_AUTOMATION_RUNTIME_USE_GRACE_MS = 31_000;
-const BROWSER_THREAD_SUSPEND_DELAY_MS = 2 * 60_000;
+const BROWSER_THREAD_SUSPEND_DELAY_MS = 5 * 60_000;
 const BROWSER_AUTOMATION_WINDOW_OPEN_FALLBACK_MS = 2_000;
 const BROWSER_DEFERRED_PUBLICATION_DELAY_MS = 16;
 const BROWSER_AUTOMATION_INPUT_RELEASE_GRACE_MS = 100;
@@ -2105,9 +2105,10 @@ export class DesktopBrowserManager {
       image.isEmpty()
     )
       return null;
-    const maxPreviewWidth = this.previewThreadIds.has(input.threadId) ? 640 : 1280;
     const thumbnail =
-      image.getSize().width > maxPreviewWidth ? image.resize({ width: maxPreviewWidth }) : image;
+      this.previewThreadIds.has(input.threadId) && image.getSize().width > 640
+        ? image.resize({ width: 640 })
+        : image;
     return thumbnail.toJPEG(70);
   }
 
@@ -2859,7 +2860,6 @@ export class DesktopBrowserManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        spellcheck: false,
         ...(this.options.annotationPreloadPath
           ? { preload: this.options.annotationPreloadPath }
           : {}),

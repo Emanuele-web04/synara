@@ -338,6 +338,7 @@ export class DesktopBrowserAutomationHost {
       this.idempotencyTrimTimer = null;
     }
     this.idempotency.clear();
+    this.idempotencyTombstones.clear();
     this.idempotencyTotalBytes = 0;
     this.disposal = (async () => {
       await Promise.allSettled([...this.activeOperations]);
@@ -521,14 +522,12 @@ export class DesktopBrowserAutomationHost {
         this.idempotency.set(cacheKey, entry);
         void operation.then(
           (resolvedValue) => {
+            if (this.idempotency.get(cacheKey) !== entry) return;
             entry.settled = true;
             entry.expiresAt = performance.now() + IDEMPOTENCY_TTL_MS;
             const bytes = estimateValueBytes(resolvedValue);
             if (bytes > MAX_IDEMPOTENCY_ENTRY_BYTES) {
-              // Avoid pinning multi-MiB payloads (e.g. full-page screenshots) in main heap for 15m.
-              if (this.idempotency.get(cacheKey) === entry) {
-                this.evictIdempotencyEntry(cacheKey, entry, performance.now());
-              }
+              this.evictIdempotencyEntry(cacheKey, entry, performance.now());
             } else {
               entry.estimatedBytes = bytes;
               this.idempotencyTotalBytes += bytes;
@@ -608,6 +607,7 @@ export class DesktopBrowserAutomationHost {
     }
     for (const [key, tombstone] of this.idempotencyTombstones) {
       if (tombstone.expiresAt <= now) this.idempotencyTombstones.delete(key);
+      else earliestExpiry = Math.min(earliestExpiry, tombstone.expiresAt);
     }
     while (
       this.idempotency.size > MAX_IDEMPOTENCY_ENTRIES ||

@@ -226,7 +226,6 @@ export class BrowserSessionPolicy {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        spellcheck: false,
       },
     };
   }

@@ -118,7 +118,6 @@ import {
   waitForHttpReady,
 } from "./backendReadiness";
 import { resolveBackendNodeArgs } from "./backendNodeOptions";
-import { startMainIdleMemoryReclamation } from "./mainIdleMemoryReclamation";
 import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
@@ -3063,8 +3062,8 @@ function refreshMacIconCacheOnVersionChange(): void {
   });
 }
 
-const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
-const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 5 * 60_000;
+const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
 
 let bundleSwapPollTimer: NodeJS.Timeout | null = null;
 let bundleSwapPromptOpen = false;
@@ -7254,19 +7253,8 @@ if (hasSingleInstanceLock) {
         ),
       });
 
-      const mainIdleReclamation = startMainIdleMemoryReclamation({
-        clearCaches: () => session.defaultSession.clearCache(),
-      });
-      app.once("will-quit", () => mainIdleReclamation.dispose());
-
       app.on("browser-window-blur", () => {
         markDesktopAppBackgrounded();
-        if (BrowserWindow.getFocusedWindow() === null) {
-          mainIdleReclamation.notifyBackgrounded();
-        }
-      });
-      app.on("browser-window-focus", () => {
-        mainIdleReclamation.notifyForegrounded();
       });
 
       if (betaDiagnostics) {
