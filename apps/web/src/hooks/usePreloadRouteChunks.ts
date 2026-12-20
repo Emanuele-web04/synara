@@ -5,7 +5,7 @@ import { useStore } from "~/store";
 
 const SETTINGS_PRELOAD_AFTER_HYDRATION_DELAY_MS = 2_500;
 
-/** Settings (~547 KB) waits until the initial workspace snapshot has hydrated and settled. */
+/** Preloads the active chat thread route chunk without eagerly pulling the ~640 KB settings bundle on every launch. */
 export function usePreloadRouteChunks() {
   const router = useRouter();
 
@@ -19,12 +19,6 @@ export function usePreloadRouteChunks() {
 
     void warmThreadChunk();
   }, [router]);
-
-  useWarmAfterHydration(() => {
-    void Promise.resolve(router.loadRouteChunk(router.routesById["/_chat/settings"])).catch(
-      () => undefined,
-    );
-  });
 }
 
 export function useWarmAfterHydration(warm: () => void) {

@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query
 import { createRouter } from "@tanstack/react-router";
 
 import { watchAccountIdentityChanges } from "./lib/accountReactQuery";
+import { registerIdleCacheReclaimer } from "./lib/rendererIdleCacheRegistry";
 import { attachRendererIdleMemoryReclamationBridge } from "./lib/rendererIdleMemoryReclamationBridge";
 import { routeTree } from "./routeTree.gen";
 import { StoreProvider } from "./store";
@@ -16,6 +17,9 @@ type RouterHistory = NonNullable<Parameters<typeof createRouter>[0]["history"]>;
 export function getRouter(history: RouterHistory) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { queryKeyHashFn: (key) => hashKey(windowQueryNamespace(key)) } },
+  });
+  registerIdleCacheReclaimer(() => {
+    queryClient.removeQueries({ type: "inactive", stale: true });
   });
   watchAccountIdentityChanges(queryClient);
   registerExecutionSwitchGuard({

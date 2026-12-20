@@ -22,6 +22,7 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
   const observedRowsRef = useRef(new Set<HTMLElement>());
   const positionObserversRef = useRef(new Set<MutationObserver>());
   const containerTopsRef = useRef(new WeakMap<HTMLElement, number>());
+  const scheduledFrameRef = useRef<number | null>(null);
 
   const closeOverlaps = useCallback((entries?: readonly ResizeObserverEntry[]) => {
     const containerTops = new Map<HTMLElement, number>();
@@ -103,10 +104,26 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
     }
   }, []);
 
+  const scheduleCloseOverlaps = useCallback(() => {
+    if (scheduledFrameRef.current !== null) return;
+    if (typeof requestAnimationFrame !== "function") {
+      closeOverlaps();
+      return;
+    }
+    scheduledFrameRef.current = requestAnimationFrame(() => {
+      scheduledFrameRef.current = null;
+      closeOverlaps();
+    });
+  }, [closeOverlaps]);
+
   useEffect(() => {
     const observedRows = observedRowsRef.current;
     const positionObservers = positionObserversRef.current;
     return () => {
+      if (scheduledFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(scheduledFrameRef.current);
+        scheduledFrameRef.current = null;
+      }
       observerRef.current?.disconnect();
       observerRef.current = null;
       observedRows.clear();
@@ -132,7 +149,7 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
             if (
               Number.parseFloat(container.style.top) !== containerTopsRef.current.get(container)
             ) {
-              closeOverlaps();
+              scheduleCloseOverlaps();
             }
           })
         : null;
@@ -147,6 +164,6 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
         observedRowsRef.current.delete(element);
       };
     },
-    [closeOverlaps],
+    [closeOverlaps, scheduleCloseOverlaps],
   );
 }

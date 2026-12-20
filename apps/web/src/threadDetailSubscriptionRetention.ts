@@ -2,6 +2,7 @@ import { WS_STREAM_LIMITS, type ThreadId } from "@synara/contracts";
 import { estimateJsonChars } from "@synara/shared/schemaJson";
 import { useSyncExternalStore } from "react";
 import { isSessionOrLatestTurnStartingOrRunning } from "./session-logic";
+import { registerIdleCacheReclaimer } from "./lib/rendererIdleCacheRegistry";
 import { useStore } from "./store";
 import type { AppState } from "./storeState";
 
@@ -45,6 +46,20 @@ function estimateThreadDetailBytes(state: AppState, threadId: ThreadId): number 
       bytes +=
         RETAINED_MESSAGE_OVERHEAD_BYTES +
         (message.id.length + message.text.length) * UTF16_BYTES_PER_CHARACTER;
+      if (message.textSegments) {
+        for (const segment of message.textSegments) {
+          bytes += segment.text.length * UTF16_BYTES_PER_CHARACTER;
+        }
+      }
+      if (message.attachments) {
+        for (const attachment of message.attachments) {
+          const previewLen =
+            "previewUrl" in attachment && typeof attachment.previewUrl === "string"
+              ? attachment.previewUrl.length
+              : 0;
+          bytes += 256 + previewLen * UTF16_BYTES_PER_CHARACTER;
+        }
+      }
     }
   }
   const activities = state.activityByThreadId?.[threadId];
@@ -60,11 +75,17 @@ function estimateThreadDetailBytes(state: AppState, threadId: ThreadId): number 
   }
   const proposedPlans = state.proposedPlanByThreadId?.[threadId];
   if (proposedPlans) {
-    bytes += Object.keys(proposedPlans).length * RETAINED_PROPOSED_PLAN_OVERHEAD_BYTES;
+    for (const plan of Object.values(proposedPlans)) {
+      bytes +=
+        RETAINED_PROPOSED_PLAN_OVERHEAD_BYTES +
+        plan.planMarkdown.length * UTF16_BYTES_PER_CHARACTER;
+    }
   }
   const turnDiffs = state.turnDiffSummaryByThreadId?.[threadId];
   if (turnDiffs) {
-    bytes += Object.keys(turnDiffs).length * RETAINED_TURN_DIFF_OVERHEAD_BYTES;
+    for (const diff of Object.values(turnDiffs)) {
+      bytes += RETAINED_TURN_DIFF_OVERHEAD_BYTES + diff.files.length * 160;
+    }
   }
   return bytes;
 }
@@ -315,24 +336,33 @@ function reconcileRetentionEntries(): void {
 
 // Re-entrant by design: evictEntry deletes its entry before touching the store, and eviction notices must not run inline.
 useStore.subscribe((current, previous) => {
-  let refreshedIdleDetail = false;
-  if (current.activityByThreadId !== previous.activityByThreadId) {
-    // A snapshot can arrive after release, while the original eviction timer is already armed.
+  let refreshedDetail = false;
+  const activitiesChanged = current.activityByThreadId !== previous.activityByThreadId;
+  const messagesChanged = current.messageByThreadId !== previous.messageByThreadId;
+  if (activitiesChanged || messagesChanged) {
     for (const [threadId, entry] of retainedThreadEntries) {
-      if (
-        entry.evictionTimeout !== null &&
-        current.activityByThreadId?.[threadId] !== previous.activityByThreadId?.[threadId]
-      ) {
+      const threadDetailChanged =
+        (activitiesChanged &&
+          current.activityByThreadId?.[threadId] !== previous.activityByThreadId?.[threadId]) ||
+        (messagesChanged &&
+          current.messageByThreadId?.[threadId] !== previous.messageByThreadId?.[threadId]);
+      if (!threadDetailChanged) continue;
+      // A snapshot can arrive after release, while the original eviction timer is already armed.
+      if (entry.evictionTimeout !== null) {
         refreshRetainedThreadBytes(threadId, entry);
-        refreshedIdleDetail = true;
+        refreshedDetail = true;
       }
     }
   }
   if (shouldReconcileThreadDetailRetention(current, previous)) {
     reconcileRetentionEntries();
-  } else if (refreshedIdleDetail) {
+  } else if (refreshedDetail) {
     evictIdleEntriesToCapacity();
   }
+});
+
+registerIdleCacheReclaimer(() => {
+  evictIdleEntriesToCapacity();
 });
 
 export function retainThreadDetailSubscription(

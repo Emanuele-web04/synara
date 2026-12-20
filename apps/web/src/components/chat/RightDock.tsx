@@ -274,9 +274,24 @@ export function RightDock(props: RightDockProps) {
     widthStorageKey,
     shouldAcceptWidth,
   ]);
+  // Unmount closed non-keep-mounted panes (e.g., Diff + worker pool, Sidechat) once the close slide finishes.
+  const [activePaneMounted, setActivePaneMounted] = useState(props.state.open);
+  if (props.state.open && !activePaneMounted) {
+    setActivePaneMounted(true);
+  }
+  useEffect(() => {
+    if (props.state.open || !activePaneMounted) return;
+    const timer = window.setTimeout(() => {
+      setActivePaneMounted(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [props.state.open, activePaneMounted]);
   // Mounted in id order, not tab order: reordering must not move a pane's DOM node, which would reload an embedded frame.
   const renderedPanes = props.state.panes
-    .filter((pane) => pane.id === activePane?.id || keepMountedPaneIds.has(pane.id))
+    .filter(
+      (pane) =>
+        (activePaneMounted && pane.id === activePane?.id) || keepMountedPaneIds.has(pane.id),
+    )
     .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const [motionState, setMotionState] = useState<{
     key: RightDockProps["motionKey"];

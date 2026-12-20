@@ -10,10 +10,15 @@ import {
   type DesignRenderContext,
   type LoadedCanvasAsset,
 } from "~/lib/designCanvas";
+import { registerIdleCacheReclaimer } from "~/lib/rendererIdleCacheRegistry";
 import { ensureNativeApi } from "~/nativeApi";
 
 const loaded = new Map<string, { data: Promise<string>; bytes: number }>();
 const MAX_CACHED_BYTES = 64 * 1024 * 1024;
+
+registerIdleCacheReclaimer(() => {
+  loaded.clear();
+});
 
 function evict() {
   let total = 0;

@@ -384,12 +384,22 @@ export const useStore = create<AppStore>((set) => ({
 }));
 
 let lastRememberedProjects: readonly Project[] | undefined;
+let lastScheduledPersistHydrated = false;
+let lastScheduledPersistProjects: readonly Project[] | undefined;
 useStore.subscribe((state) => {
   if (state.projects !== lastRememberedProjects) {
     lastRememberedProjects = state.projects;
     rememberProjectState(state.projects);
   }
-  debouncedPersistState.maybeExecute(state);
+  // persistState only reads threadsHydrated and projects; skip scheduling on streaming/detail churn.
+  if (
+    state.threadsHydrated !== lastScheduledPersistHydrated ||
+    state.projects !== lastScheduledPersistProjects
+  ) {
+    lastScheduledPersistHydrated = state.threadsHydrated;
+    lastScheduledPersistProjects = state.projects;
+    debouncedPersistState.maybeExecute(state);
+  }
 });
 
 if (typeof window !== "undefined") {

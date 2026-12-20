@@ -3,6 +3,7 @@ import type { DesktopBridge } from "@synara/contracts";
 import { isSessionOrLatestTurnStartingOrRunning } from "../session-logic";
 import { useStore, type AppState } from "../store";
 import { subscribeThreadDetailEvictions } from "../threadDetailSubscriptionRetention";
+import { runIdleCacheReclaimers } from "./rendererIdleCacheRegistry";
 
 export function hasActiveRendererThreadWork(state: AppState): boolean {
   for (const summary of Object.values(state.sidebarThreadSummaryById)) {
@@ -81,10 +82,16 @@ export function attachRendererIdleMemoryReclamationBridge(
     if (nextBusy !== lastBusy) {
       lastBusy = nextBusy;
       bridge.setBusy(nextBusy);
+      if (!nextBusy) {
+        runIdleCacheReclaimers();
+      }
     }
   });
 
   const unsubscribeEvictions = subscribeThreadDetailEvictions(() => {
+    if (!lastBusy) {
+      runIdleCacheReclaimers();
+    }
     bridge.notifyCandidate();
   });
 
