@@ -2087,10 +2087,11 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const isOrchestrationSequenceSql = `EXISTS (
+  const isOrchestrationSequence = sql.literal(`EXISTS (
     SELECT 1
     FROM orchestration_events AS appended
     WHERE appended.sequence = activity.sequence
+      AND appended.event_type IN ('thread.activity-appended', 'thread.turn-interrupt-requested')
       AND json_valid(appended.payload_json)
       AND (
         (appended.event_type = 'thread.activity-appended'
@@ -2100,17 +2101,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           AND appended.event_id = activity.activity_id
           AND json_extract(appended.payload_json, '$.requestedBy') = 'user')
       )
-  )`;
-  // Short-circuit on materialized sequence_source so reads skip per-row orchestration_events lookups.
-  const resolvedSequenceSource = sql.literal(`CASE
-    WHEN activity.sequence IS NULL THEN NULL
-    WHEN activity.sequence_source IS NOT NULL THEN
-      CASE WHEN activity.sequence_source = 'orchestration' THEN 'orchestration' END
-    WHEN ${isOrchestrationSequenceSql} THEN 'orchestration'
-  END`);
-  const isNonOrchestrationSequence = sql.literal(`(
-    activity.sequence_source = 'runtime'
-    OR (activity.sequence_source IS NULL AND NOT ${isOrchestrationSequenceSql})
   )`);
   const taskLifecyclePredicate = sql`
     kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
@@ -2129,7 +2119,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         thread_id AS "threadId",
         turn_id AS "turnId",
         tone, kind, summary, payload_json AS "payload", sequence,
-        ${resolvedSequenceSource} AS "sequenceSource",
+        CASE WHEN sequence IS NOT NULL AND ${isOrchestrationSequence}
+          THEN 'orchestration' END AS "sequenceSource",
         created_at AS "createdAt"
       FROM projection_thread_activities AS activity
       WHERE rowid IN (
@@ -2142,7 +2133,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         UNION ALL
         SELECT (
           SELECT rowid FROM projection_thread_activities AS activity
-          WHERE thread_id = ${threadId} AND sequence IS NOT NULL AND ${isNonOrchestrationSequence}
+          WHERE thread_id = ${threadId} AND sequence IS NOT NULL AND NOT ${isOrchestrationSequence}
           ORDER BY sequence DESC LIMIT 1
         )
       )
@@ -2329,7 +2320,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             )
           ), activity.payload_json) ELSE activity.payload_json END AS "payload",
           sequence,
-          ${resolvedSequenceSource} AS "sequenceSource",
+          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+            THEN 'orchestration' END AS "sequenceSource",
           created_at AS "createdAt"
         FROM ranked
         JOIN projection_thread_activities AS activity USING (thread_id, activity_id)
@@ -2455,7 +2447,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           activity.summary,
           activity.payload_json AS "payload",
           activity.sequence,
-          ${resolvedSequenceSource} AS "sequenceSource",
+          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+            THEN 'orchestration' END AS "sequenceSource",
           activity.created_at AS "createdAt"
         FROM (
           SELECT rowid

@@ -1318,7 +1318,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               summary: activity.summary,
               payload: activity.payload,
               sequence: event.sequence,
-              sequenceSource: "orchestration",
               createdAt: activity.createdAt,
             });
           }
@@ -1334,8 +1333,6 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             summary: event.payload.activity.summary,
             payload: event.payload.activity.payload,
             sequence: event.payload.activity.sequence ?? event.sequence,
-            sequenceSource:
-              event.payload.activity.sequence !== undefined ? "runtime" : "orchestration",
             createdAt: event.payload.activity.createdAt,
           });
           return;
