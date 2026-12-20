@@ -270,6 +270,14 @@ describe("local connector approval and execution", () => {
       const sessionB = startB.sessionId!;
       expect(sessionA).not.toBe(sessionB);
 
+      const saved = await h.runtime.connect({
+        name: "SharedFixture",
+        command: process.execPath,
+        args: [fixture],
+        cwd: dir,
+        env: { MCP_TEST_SECRET: "v1" },
+      });
+      expect(saved.connector?.status).toBe("connected");
       const launches1 = (await readEvents()).filter((entry) => entry.event === "start");
       expect(launches1).toHaveLength(1);
       const pid1 = launches1[0]!.pid as number;

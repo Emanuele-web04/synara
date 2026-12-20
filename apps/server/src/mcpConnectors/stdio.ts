@@ -34,6 +34,7 @@ interface StdioUpstream {
   connectPromise?: Promise<StdioConnection | undefined> | undefined;
   waiters: number;
   announced: boolean;
+  crashed?: boolean;
   stopping: boolean;
   closed: boolean;
   closing?: Promise<void> | undefined;
@@ -68,16 +69,29 @@ async function open(
   owned: Set<StdioConnection>,
   connectorId: string | null,
   McpClient: McpClientConstructor,
+  upstream?: StdioUpstream,
 ): Promise<StdioConnection> {
   const client = new McpClient({ name: "Synara", version: "1.0.0" }, { capabilities: {} });
   const transport = new McpStdioTransport(config);
   const connection = { client, transport, connectorId };
   owned.add(connection);
+  if (upstream) {
+    client.onclose = () => {
+      upstream.crashed = true;
+    };
+  }
   try {
     await client.connect(transport, { timeout: 5_000 });
+    if (upstream?.crashed) throw new StdioUnavailable("The local MCP server exited.");
     return connection;
   } catch {
-    await transport.close();
+    try {
+      await transport.terminate();
+    } catch (error) {
+      if (upstream?.crashed) throw new StdioUnavailable("The local MCP server exited.");
+      if (upstream) upstream.connection = connection;
+      throw error;
+    }
     owned.delete(connection);
     throw new StdioUnavailable("The local MCP server is not running or did not initialize.");
   }
@@ -85,7 +99,6 @@ async function open(
 
 export class StdioConnectorSessions {
   private readonly upstreams = new Map<string, StdioUpstream>();
-  private readonly closingUpstreams = new Map<StdioUpstream, Promise<void>>();
   private readonly sessions = new Map<string, StdioSession>();
   private readonly retired = new Set<string>();
   private readonly starting = new Map<string, Set<Promise<McpConnectorProxyResult>>>();
@@ -96,19 +109,46 @@ export class StdioConnectorSessions {
 
   constructor(
     private readonly ownerActive: (token: string) => boolean,
-    private readonly statusChanged: (connectorId: string, available: boolean) => Promise<void>,
+    private readonly statusChanged: (
+      connectorId: string,
+      available: boolean,
+      configKey: string,
+    ) => Promise<void>,
+    private readonly isCurrent: (id: string, key: string) => boolean = () => true,
   ) {}
 
   async probe(config: StdioConfig, connectorId: string | null = null): Promise<boolean> {
     const { Client: McpClient } = await loadMcpSdk();
     if (this.disposed) throw new StdioUnavailable("The connector runtime is closed.");
     if (connectorId && this.retired.has(connectorId)) return false;
-    const pending = this.probeConnection(config, connectorId, McpClient);
+    const pending = connectorId
+      ? this.probeShared(config, connectorId, McpClient)
+      : this.probeConnection(config, connectorId, McpClient);
     this.probes.add(pending);
     try {
       return await pending;
     } finally {
       this.probes.delete(pending);
+    }
+  }
+
+  private async probeShared(
+    config: StdioConfig,
+    connectorId: string,
+    McpClient: McpClientConstructor,
+  ): Promise<boolean> {
+    const upstream = await this.acquire(connectorId, config, McpClient);
+    if (!upstream) return false;
+    try {
+      const connection = upstream.connection ?? (await upstream.connectPromise);
+      return !!connection && !upstream.stopping && !this.disposed && !this.retired.has(connectorId);
+    } catch (error) {
+      if (error instanceof StdioUnavailable) return false;
+      throw error;
+    } finally {
+      upstream.waiters -= 1;
+      if (!upstream.stopping && !upstream.sessions.size && !upstream.waiters)
+        await this.closeUpstream(upstream);
     }
   }
 
@@ -124,7 +164,7 @@ export class StdioConnectorSessions {
       if (error instanceof StdioUnavailable) return false;
       throw error;
     }
-    await connection.transport.close();
+    await connection.transport.terminate();
     await connection.client.close();
     this.owned.delete(connection);
     return true;
@@ -203,6 +243,14 @@ export class StdioConnectorSessions {
         });
       return { status: 202, sessionId: request.sessionId!, body: { kind: "empty" } };
     }
+    const params = message.params;
+    const meta = params?._meta;
+    if (params && meta && typeof meta === "object" && "progressToken" in meta) {
+      // The shared client cannot route provider-local progress tokens back to their owners.
+      const copy = { ...meta };
+      Reflect.deleteProperty(copy, "progressToken");
+      message.params = { ...params, _meta: copy };
+    }
     const requestKey = JSON.stringify(message.id);
     if (session.requests.has(requestKey))
       return jsonRpcErrorResult(body, "MCP request ID is already in use.", 400);
@@ -244,32 +292,23 @@ export class StdioConnectorSessions {
     const body = request.body;
     if (this.sessions.size + this.opening >= 64)
       return jsonRpcErrorResult(body, "Too many local MCP sessions.");
-    const configKey = stdioConfigKey(config);
-    let upstream = this.upstreams.get(connectorId);
-    if (!upstream || upstream.stopping || upstream.configKey !== configKey) {
-      const previousClose = upstream ? this.detachUpstream(upstream) : undefined;
-      upstream = {
-        connectorId,
-        configKey,
-        sessions: new Set(),
-        waiters: 0,
-        announced: false,
-        stopping: false,
-        closed: false,
-      };
-      this.upstreams.set(connectorId, upstream);
-      upstream.connectPromise = this.openUpstream(upstream, config, McpClient, previousClose);
-    }
     this.opening += 1;
-    upstream.waiters += 1;
+    let upstream: StdioUpstream | undefined;
     let connection: StdioConnection | undefined;
     try {
-      connection = upstream.connection ?? (await upstream.connectPromise);
+      upstream = await this.acquire(connectorId, config, McpClient);
+      if (!upstream) return jsonRpcErrorResult(body, "MCP request cancelled.");
+      try {
+        connection = upstream.connection ?? (await upstream.connectPromise);
+      } finally {
+        upstream.waiters -= 1;
+      }
     } finally {
       this.opening -= 1;
     }
     if (
       !connection ||
+      !this.isCurrent(connectorId, upstream.configKey) ||
       request.signal?.aborted ||
       !this.ownerActive(owner) ||
       this.retired.has(connectorId) ||
@@ -277,7 +316,6 @@ export class StdioConnectorSessions {
       upstream.stopping ||
       this.upstreams.get(connectorId) !== upstream
     ) {
-      upstream.waiters -= 1;
       if (upstream.sessions.size === 0 && upstream.waiters === 0) {
         await this.closeUpstream(upstream);
       }
@@ -296,10 +334,27 @@ export class StdioConnectorSessions {
     };
     this.sessions.set(sessionId, session);
     upstream.sessions.add(sessionId);
-    upstream.waiters -= 1;
     if (!upstream.announced) {
       upstream.announced = true;
-      await this.statusChanged(connectorId, true);
+      try {
+        await this.statusChanged(connectorId, true, upstream.configKey);
+      } catch (error) {
+        await this.close(sessionId);
+        throw error;
+      }
+      if (
+        !this.isCurrent(connectorId, upstream.configKey) ||
+        this.sessions.get(sessionId) !== session ||
+        session.stopping ||
+        upstream.stopping ||
+        request.signal?.aborted ||
+        !this.ownerActive(owner) ||
+        this.retired.has(connectorId) ||
+        this.disposed
+      ) {
+        await this.close(sessionId);
+        return jsonRpcErrorResult(body, "MCP request cancelled.");
+      }
     }
     return {
       status: 200,
@@ -319,71 +374,71 @@ export class StdioConnectorSessions {
     };
   }
 
+  private async acquire(
+    connectorId: string,
+    config: StdioConfig,
+    McpClient: McpClientConstructor,
+  ): Promise<StdioUpstream | undefined> {
+    const configKey = stdioConfigKey(config);
+    while (
+      !this.disposed &&
+      !this.retired.has(connectorId) &&
+      this.isCurrent(connectorId, configKey)
+    ) {
+      let upstream = this.upstreams.get(connectorId);
+      if (upstream && (upstream.stopping || upstream.configKey !== configKey)) {
+        await this.detachUpstream(upstream);
+        continue;
+      }
+      if (!upstream) {
+        upstream = {
+          connectorId,
+          configKey,
+          sessions: new Set(),
+          waiters: 0,
+          announced: false,
+          stopping: false,
+          closed: false,
+        };
+        this.upstreams.set(connectorId, upstream);
+        upstream.connectPromise = this.openUpstream(upstream, config, McpClient);
+      }
+      upstream.waiters += 1;
+      return upstream;
+    }
+    return undefined;
+  }
+
   private async openUpstream(
     upstream: StdioUpstream,
     config: StdioConfig,
     McpClient: McpClientConstructor,
-    previousClose?: Promise<void>,
-  ): Promise<StdioConnection | undefined> {
-    if (previousClose) {
-      try {
-        await previousClose;
-      } catch (error) {
-        upstream.stopping = true;
-        upstream.closed = true;
-        if (this.upstreams.get(upstream.connectorId) === upstream) {
-          this.upstreams.delete(upstream.connectorId);
-        }
-        throw error;
-      }
-    }
-    if (
-      upstream.stopping ||
-      this.disposed ||
-      this.retired.has(upstream.connectorId) ||
-      this.upstreams.get(upstream.connectorId) !== upstream
-    ) {
-      upstream.stopping = true;
-      upstream.closed = true;
-      return undefined;
-    }
+  ): Promise<StdioConnection> {
     let connection: StdioConnection;
     try {
-      connection = await open(config, this.owned, upstream.connectorId, McpClient);
+      connection = await open(config, this.owned, upstream.connectorId, McpClient, upstream);
     } catch (error) {
       upstream.stopping = true;
-      upstream.closed = true;
+      upstream.closed = !upstream.connection;
       const isCurrent = this.upstreams.get(upstream.connectorId) === upstream;
-      if (isCurrent) this.upstreams.delete(upstream.connectorId);
+      if (isCurrent && upstream.closed) this.upstreams.delete(upstream.connectorId);
       if (
         error instanceof StdioUnavailable &&
         isCurrent &&
         !this.retired.has(upstream.connectorId) &&
         !this.disposed
       ) {
-        await this.statusChanged(upstream.connectorId, false);
+        await this.statusChanged(upstream.connectorId, false, upstream.configKey);
       }
       throw error;
     }
     upstream.connection = connection;
     connection.client.onclose = () => {
       if (upstream.stopping) return;
-      upstream.stopping = true;
-      upstream.closed = true;
-      if (this.upstreams.get(upstream.connectorId) === upstream) {
-        this.upstreams.delete(upstream.connectorId);
-      }
-      for (const sessionId of upstream.sessions) {
-        const session = this.sessions.get(sessionId);
-        if (session) {
-          session.stopping = true;
-          for (const controller of session.requests.values()) controller.abort();
-          upstream.sessions.delete(sessionId);
-          this.sessions.delete(sessionId);
-        }
-      }
-      this.owned.delete(connection);
-      void this.statusChanged(upstream.connectorId, false);
+      // McpStdioTransport emits close only on child exit.
+      upstream.crashed = true;
+      void this.detachUpstream(upstream).catch(() => undefined);
+      void this.statusChanged(upstream.connectorId, false, upstream.configKey);
     };
     return connection;
   }
@@ -403,49 +458,45 @@ export class StdioConnectorSessions {
     for (const controller of session.requests.values()) controller.abort();
     const upstream = session.upstream;
     upstream.sessions.delete(id);
-    if (upstream.sessions.size === 0 && upstream.waiters === 0 && !upstream.closed) {
-      await this.closeUpstream(upstream);
+    try {
+      if (upstream.sessions.size === 0 && upstream.waiters === 0 && !upstream.closed) {
+        await this.closeUpstream(upstream);
+      }
+    } finally {
+      this.sessions.delete(id);
     }
-    this.sessions.delete(id);
   }
 
   private closeUpstream(upstream: StdioUpstream): Promise<void> {
     if (upstream.closed) return Promise.resolve();
     upstream.stopping = true;
-    if (this.upstreams.get(upstream.connectorId) === upstream) {
-      this.upstreams.delete(upstream.connectorId);
-    }
-    if (!upstream.closing) {
-      const pending = this.teardownUpstream(upstream)
-        .catch((error: unknown) => {
-          upstream.closing = undefined;
-          throw error;
-        })
-        .finally(() => {
-          this.closingUpstreams.delete(upstream);
-        });
-      upstream.closing = pending;
-      this.closingUpstreams.set(upstream, pending);
-    }
+    upstream.closing ??= this.teardownUpstream(upstream).catch((error: unknown) => {
+      upstream.closing = undefined;
+      throw error;
+    });
     return upstream.closing;
   }
 
   private async teardownUpstream(upstream: StdioUpstream): Promise<void> {
-    const connection =
-      upstream.connection ?? (await upstream.connectPromise?.catch(() => undefined));
+    if (!upstream.connection) await upstream.connectPromise?.catch(() => undefined);
+    const connection = upstream.connection;
     if (connection) {
-      await connection.transport.close();
-      await connection.client.close();
-      this.owned.delete(connection);
+      try {
+        await connection.transport.terminate();
+        await connection.client.close();
+        this.owned.delete(connection);
+      } catch (error) {
+        // After spontaneous exit descendant capture can be impossible. Keep ownership for disconnect.
+        if (!upstream.crashed) throw error;
+      }
     }
     upstream.closed = true;
+    if (this.upstreams.get(upstream.connectorId) === upstream)
+      this.upstreams.delete(upstream.connectorId);
   }
 
   private detachUpstream(upstream: StdioUpstream): Promise<void> {
     upstream.stopping = true;
-    if (this.upstreams.get(upstream.connectorId) === upstream) {
-      this.upstreams.delete(upstream.connectorId);
-    }
     const closes = [...upstream.sessions].map((id) => this.close(id));
     closes.push(this.closeUpstream(upstream));
     return Promise.all(closes).then(() => undefined);
@@ -453,7 +504,12 @@ export class StdioConnectorSessions {
 
   async invalidateIfConfigChanged(connectorId: string, config: StdioConfig): Promise<void> {
     const upstream = this.upstreams.get(connectorId);
-    if (!upstream || upstream.configKey === stdioConfigKey(config)) return;
+    if (
+      !upstream ||
+      upstream.configKey === stdioConfigKey(config) ||
+      !this.isCurrent(connectorId, stdioConfigKey(config))
+    )
+      return;
     await this.detachUpstream(upstream);
   }
 
@@ -466,16 +522,11 @@ export class StdioConnectorSessions {
       .map(([id]) => this.close(id));
     await Promise.all(sessionCloses);
     if (upstream) await this.closeUpstream(upstream);
-    await Promise.allSettled(
-      [...this.closingUpstreams]
-        .filter(([item]) => item.connectorId === connectorId)
-        .map(([, pending]) => pending),
-    );
     await Promise.all(
       [...this.owned]
         .filter((connection) => connection.connectorId === connectorId)
         .map(async (connection) => {
-          await connection.transport.close();
+          await connection.transport.terminate();
           await connection.client.close();
           this.owned.delete(connection);
         }),
@@ -483,15 +534,18 @@ export class StdioConnectorSessions {
   }
 
   async sweep(ownerActive: (token: string) => boolean): Promise<void> {
-    await Promise.all(
-      [...this.sessions]
+    await Promise.all([
+      ...[...this.upstreams.values()]
+        .filter((item) => item.stopping)
+        .map((item) => this.closeUpstream(item)),
+      ...[...this.sessions]
         .filter(
           ([, session]) =>
             !ownerActive(session.owner) ||
             (session.active === 0 && Date.now() - session.touched > 30 * 60_000),
         )
         .map(([id]) => this.close(id)),
-    );
+    ]);
   }
 
   async dispose(): Promise<void> {
@@ -499,10 +553,9 @@ export class StdioConnectorSessions {
     await Promise.allSettled([...this.starting.values()].flatMap((starts) => [...starts]));
     await Promise.allSettled([...this.probes]);
     await Promise.all([...this.upstreams.values()].map((upstream) => this.closeUpstream(upstream)));
-    await Promise.allSettled(this.closingUpstreams.values());
     await Promise.all(
       [...this.owned].map(async (connection) => {
-        await connection.transport.close();
+        await connection.transport.terminate();
         await connection.client.close();
         this.owned.delete(connection);
       }),

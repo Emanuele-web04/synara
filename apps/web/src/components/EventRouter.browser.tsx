@@ -41,6 +41,7 @@ const threadSnapshotFailureListeners = vi.hoisted(
     >(),
 );
 
+const executionGenerationListeners = vi.hoisted(() => new Set<() => void>());
 const shellStreamFailureListeners = vi.hoisted(
   () => new Set<(failure: { readonly code: string | null; readonly error: Error }) => void>(),
 );
@@ -49,6 +50,10 @@ vi.mock("../wsNativeApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../wsNativeApi")>();
   return {
     ...actual,
+    onExecutionGenerationChanged: (listener: () => void) => {
+      executionGenerationListeners.add(listener);
+      return () => executionGenerationListeners.delete(listener);
+    },
     onShellStreamFailure: (
       listener: (failure: { readonly code: string | null; readonly error: Error }) => void,
     ) => {
@@ -695,6 +700,7 @@ describe("EventRouter scoped orchestration sync", () => {
   beforeEach(async () => {
     await resetWsNativeApiForTest();
     threadSnapshotFailureListeners.clear();
+    executionGenerationListeners.clear();
     shellStreamFailureListeners.clear();
     fixture = buildFixture();
     document.body.innerHTML = "";
@@ -716,6 +722,7 @@ describe("EventRouter scoped orchestration sync", () => {
     });
     useStore.setState({
       shellSnapshotSequence: 0,
+      awaitingNewServerSnapshot: false,
       projects: [],
       threadIds: [],
       threadShellById: {},
@@ -1305,6 +1312,56 @@ describe("EventRouter scoped orchestration sync", () => {
     },
   );
 
+  it("keeps the same-server fence while releasing live events after an older reconnect snapshot", async () => {
+    const mounted = await mountApp();
+    try {
+      const shell = createShellSnapshotFromReadModel(fixture.snapshot);
+      const project = shell.projects[0]!;
+      sendShellEventPush({
+        kind: "project-upserted",
+        sequence: 3,
+        project: { ...project, title: "Current" },
+      });
+      await vi.waitFor(() => expect(useStore.getState().projects[0]?.name).toBe("Current"));
+      suppressNextShellSnapshot = true;
+      sendServerWelcomePush();
+      await vi.waitFor(() => expect(subscribeShellRequestCount).toBe(2));
+      sendShellEventPush({ kind: "snapshot", snapshot: shell });
+      sendShellEventPush({
+        kind: "project-upserted",
+        sequence: 2,
+        project: { ...project, title: "Stale" },
+      });
+      sendShellEventPush({ kind: "thread-removed", sequence: 4, threadId: THREAD_ID });
+      await vi.waitFor(() => expect(useStore.getState().threadIds).not.toContain(THREAD_ID));
+      expect(useStore.getState().projects[0]?.name).toBe("Current");
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("replaces a newer sidebar with the first snapshot from a restored server", async () => {
+    const mounted = await mountApp();
+    try {
+      const shell = createShellSnapshotFromReadModel(fixture.snapshot);
+      const oldThread = { ...shell.threads[0]!, id: OTHER_THREAD_ID };
+      sendShellEventPush({
+        kind: "snapshot",
+        snapshot: { ...shell, snapshotSequence: 2, threads: [...shell.threads, oldThread] },
+      });
+      await vi.waitFor(() => expect(useStore.getState().threadIds).toContain(OTHER_THREAD_ID));
+      for (const listener of executionGenerationListeners) listener();
+      sendShellEventPush({ kind: "snapshot", snapshot: shell });
+      await vi.waitFor(() => expect(useStore.getState().shellSnapshotSequence).toBe(1));
+      expect(useStore.getState().threadIds).toEqual([THREAD_ID]);
+      await vi.waitFor(() =>
+        expect(useStore.getState().threadDetailSyncById?.[THREAD_ID]).toBe("synced"),
+      );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("retains terminal runtimes when a buffered unarchive is newer than the reconnect snapshot", async () => {
     const mounted = await mountApp();
     const cleanup = vi.fn();
@@ -1716,6 +1773,35 @@ describe("EventRouter scoped orchestration sync", () => {
         { timeout: 4_000, interval: 16 },
       );
       expect(replayRequestCursors).toContain(1);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("keeps a snapshot retry cursorless when an older catch-up completes after a fault", async () => {
+    const mounted = await mountApp();
+    try {
+      delayedReplayResponseCount = 1;
+      replayEvents = [resumedThreadEvent()];
+      sendShellEventPush({
+        kind: "thread-upserted",
+        sequence: 2,
+        thread: createShellSnapshotFromReadModel(fixture.snapshot).threads[0]!,
+      });
+      await vi.waitFor(() => expect(pendingReplayResponses).toHaveLength(1));
+      expect(buildThreadSubscribeInput(THREAD_ID).afterSequence).toBe(1);
+      for (const listener of threadSnapshotFailureListeners) {
+        listener({
+          threadId: THREAD_ID,
+          code: "ORCHESTRATION_PROJECTION_STATE_INCOMPLETE",
+          error: new Error("Missing projection cursor"),
+        });
+      }
+      const stale = pendingReplayResponses.shift()!;
+      sendEffectRpcExit(stale.client, stale.requestId, stale.result);
+      await createWsNativeApi().orchestration.getThreadDetailSnapshot({ threadId: THREAD_ID });
+      expect(buildThreadSubscribeInput(THREAD_ID)).toEqual({ threadId: THREAD_ID });
+      expect(useStore.getState().threadDetailSyncById?.[THREAD_ID]).toBe("failed");
     } finally {
       await mounted.cleanup();
     }

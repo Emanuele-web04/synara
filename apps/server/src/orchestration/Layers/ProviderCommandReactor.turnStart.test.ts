@@ -33,6 +33,7 @@ import {
   ProviderSessionNotFoundError,
   ProviderValidationError,
 } from "../../provider/Errors.ts";
+import { PersistenceSqlError } from "../../persistence/Errors.ts";
 import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/OrchestrationEventDeliveries.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import {
@@ -3124,6 +3125,212 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).toHaveBeenCalled();
     expect(harness.generateThreadTitle).not.toHaveBeenCalled();
     expect((await readHarnessThread(harness))?.title).toBe("New thread");
+  });
+
+  it("retries a transient promotion write without delivering the start twice", async () => {
+    const harness = await createHarness();
+    const liveTurnId = asTurnId("promotion-retry-live");
+    const sequence = await seedQueuedTurnBehindLiveTurn(harness, {
+      liveTurnId,
+      messageId: asMessageId("promotion-retry-first"),
+      text: "first",
+    });
+    const mark = vi
+      .spyOn(harness.queuedTurnPromotionRepository, "markPromoted")
+      .mockReturnValueOnce(
+        Effect.fail(
+          new PersistenceSqlError({
+            operation: "QueuedTurnPromotion.markPromoted",
+            detail: "transient",
+          }),
+        ),
+      );
+    await settleLiveTurn(harness, { turnId: liveTurnId, eventId: "promotion-retry-terminal" });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+    expect(mark).toHaveBeenCalledTimes(2);
+    expect(
+      await Effect.runPromise(harness.sql`
+      SELECT sequence FROM orchestration_events WHERE command_id = ${"server:dispatch-queued-turn:" + sequence}
+    `),
+    ).toHaveLength(1);
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls back the accepted start when the promotion write fails and recovers on restart", async () => {
+    const harness = await createHarness();
+    const liveTurnId = asTurnId("promotion-write-live");
+    const sequence = await seedQueuedTurnBehindLiveTurn(harness, {
+      liveTurnId,
+      messageId: asMessageId("promotion-write-first"),
+      text: "first",
+    });
+    await seedQueuedTurnBehindLiveTurn(harness, {
+      liveTurnId,
+      messageId: asMessageId("promotion-write-second"),
+      text: "second",
+    });
+    await Effect.runPromise(harness.sql`
+      CREATE TEMP TRIGGER fail_promotion BEFORE UPDATE OF state ON queued_turn_promotions
+      WHEN NEW.state = 'promoted' BEGIN SELECT RAISE(ABORT, 'promotion write failed'); END
+    `);
+    await settleLiveTurn(harness, { turnId: liveTurnId, eventId: "promotion-write-terminal" });
+    await waitFor(async () => {
+      const row = Option.getOrThrow(
+        await Effect.runPromise(harness.queuedTurnPromotionRepository.getBySequence(sequence)),
+      );
+      return row.attemptCount === 1 && row.state === "queued";
+    });
+    const commandId = `server:dispatch-queued-turn:${sequence}`;
+    expect(
+      await Effect.runPromise(
+        harness.sql`SELECT status FROM orchestration_command_receipts WHERE command_id = ${commandId}`,
+      ),
+    ).toEqual([]);
+    expect(
+      await Effect.runPromise(
+        harness.sql`SELECT sequence FROM orchestration_events WHERE command_id = ${commandId}`,
+      ),
+    ).toEqual([]);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    await Effect.runPromise(harness.sql`DROP TRIGGER fail_promotion`);
+    const fresh = await harness.restartReactor();
+    await fresh.start();
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await settleLiveTurn(harness, {
+      turnId: asTurnId("turn-1"),
+      eventId: "promotion-write-first-terminal",
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.sendTurn.mock.calls.map(([input]) => input.input)).toEqual(["first", "second"]);
+  });
+
+  it("moves past a delivered legacy promotion without waiting for another terminal", async () => {
+    const harness = await createHarness();
+    const liveTurnId = asTurnId("promotion-replay-live");
+    const sequence = await seedQueuedTurnBehindLiveTurn(harness, {
+      liveTurnId,
+      messageId: asMessageId("promotion-replay-first"),
+      text: "first",
+    });
+    await seedQueuedTurnBehindLiveTurn(harness, {
+      liveTurnId,
+      messageId: asMessageId("promotion-replay-second"),
+      text: "second",
+    });
+    await settleLiveTurn(harness, { turnId: liveTurnId, eventId: "promotion-replay-terminal" });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+    await Effect.runPromise(harness.sql`
+      UPDATE queued_turn_promotions SET state = 'queued', promoted_at = NULL
+      WHERE queued_event_sequence = ${sequence}
+    `);
+    await settleLiveTurn(harness, {
+      turnId: asTurnId("turn-1"),
+      eventId: "promotion-replay-first-terminal",
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.sendTurn.mock.calls.map(([input]) => input.input)).toEqual(["first", "second"]);
+  });
+
+  it.each(["current", "legacy", "live"] as const)(
+    "retries a %s checkpoint rejection after the revert fails",
+    async (version) => {
+      const harness = await createHarness();
+      const liveTurnId = asTurnId("promotion-revert-live");
+      const sequence = await seedQueuedTurnBehindLiveTurn(harness, {
+        liveTurnId,
+        messageId: asMessageId("promotion-revert"),
+        text: "after revert",
+      });
+      const threadId = ThreadId.makeUnsafe("thread-1");
+      await setHarnessSession(harness, {
+        commandId: "promotion-revert-ready",
+        status: "ready",
+        at: new Date().toISOString(),
+      });
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.checkpoint.revert",
+          commandId: CommandId.makeUnsafe("promotion-revert-start"),
+          threadId,
+          turnCount: 1,
+          createdAt: new Date().toISOString(),
+        }),
+      );
+      if (version === "legacy") {
+        const dispatch = harness.engine.dispatch;
+        let first = true;
+        harness.interceptEngineDispatch((command) => {
+          if (!first || command.type !== "thread.turn.dispatch-queued") return undefined;
+          first = false;
+          return dispatch(command);
+        });
+      }
+      await settleLiveTurn(harness, { turnId: liveTurnId, eventId: "promotion-revert-terminal" });
+      await waitFor(async () => {
+        const row = Option.getOrThrow(
+          await Effect.runPromise(harness.queuedTurnPromotionRepository.getBySequence(sequence)),
+        );
+        return row.attemptCount === 1 && row.state === "queued";
+      });
+      const fresh = version === "live" ? undefined : await harness.restartReactor();
+      const createdAt = new Date().toISOString();
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe("promotion-revert-failed"),
+          threadId,
+          createdAt,
+          activity: {
+            id: EventId.makeUnsafe("promotion-revert-failure"),
+            kind: "checkpoint.revert.failed",
+            tone: "error",
+            summary: "Checkpoint revert failed",
+            payload: { turnCount: 1, detail: "unavailable" },
+            turnId: null,
+            createdAt,
+          },
+        }),
+      );
+      await fresh?.start();
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      const commandId = `server:dispatch-queued-turn:${sequence}`;
+      expect(
+        await Effect.runPromise(harness.sql`
+      SELECT status FROM orchestration_command_receipts WHERE command_id IN (${commandId}, ${commandId + ":after-revert"}) ORDER BY command_id
+    `),
+      ).toEqual(
+        version === "legacy"
+          ? [{ status: "rejected" }, { status: "accepted" }]
+          : [{ status: "accepted" }],
+      );
+      expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe("after revert");
+    },
+  );
+
+  it("leaves a follow-up queued if a terminal event arrives during engine quiescence", async () => {
+    const harness = await createHarness();
+    const liveTurnId = asTurnId("promotion-quiesce-live");
+    const sequence = await seedQueuedTurnBehindLiveTurn(harness, {
+      liveTurnId,
+      messageId: asMessageId("promotion-quiesce"),
+      text: "next boot",
+    });
+    await Effect.runPromise(harness.engine.quiesce);
+    await settleLiveTurn(harness, { turnId: liveTurnId, eventId: "promotion-quiesce-terminal" });
+    await waitFor(async () => {
+      const row = Option.getOrThrow(
+        await Effect.runPromise(harness.queuedTurnPromotionRepository.getBySequence(sequence)),
+      );
+      return row.attemptCount === 1 && row.state === "queued";
+    });
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect(
+      await Effect.runPromise(
+        harness.sql`SELECT sequence FROM orchestration_events WHERE command_id = ${"server:dispatch-queued-turn:" + sequence}`,
+      ),
+    ).toEqual([]);
   });
 
   it("drains a thread again after a promotion dispatch failed", async () => {

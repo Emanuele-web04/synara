@@ -113,7 +113,10 @@ import {
 } from "./provider/codexImportRollout.ts";
 import { withoutProviderCredentialEnvironment } from "./providerChildEnvironment.ts";
 import { resolveCodexServiceTier } from "./codexServiceTier.ts";
-import { classifyTerminalTurnApplicability } from "./provider/terminalTurnApplicability.ts";
+import {
+  classifyTerminalTurnApplicability,
+  isStartedTurnApplicable,
+} from "./provider/terminalTurnApplicability.ts";
 import { assertCodexWorkingDirectoryExists } from "./codexWorkingDirectory.ts";
 import { startEventLoopDeadline } from "./eventLoopDeadline.ts";
 import { executableIdentity, resolveExecutable } from "./executableLookup.ts";
@@ -4567,6 +4570,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         notification.method === "turn/aborted" ||
         isTerminalError);
     let alreadySettled = false;
+    let reviewContinuationOf: TurnId | undefined;
     if (
       !isChildConversation &&
       rawRoute.turnId &&
@@ -4582,6 +4586,11 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       if (notification.method === "turn/started") {
         if (previous !== undefined) return;
         setRecentCacheEntry(recent, rawRoute.turnId, null, CODEX_RECENT_PARENT_TURNS);
+        const activeTurnId = context.session.activeTurnId;
+        if (!isStartedTurnApplicable({ activeTurnId, eventTurnId: rawRoute.turnId })) {
+          if (!activeTurnId || !context.reviewTurnIds.has(activeTurnId)) return;
+          reviewContinuationOf = activeTurnId;
+        }
       } else if (notification.method === "error") {
         if (!alreadySettled) {
           setRecentCacheEntry(recent, rawRoute.turnId, "error", CODEX_RECENT_PARENT_TURNS);
@@ -4632,6 +4641,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         : {}),
       method: notification.method,
       ...(rawRoute.turnId ? { turnId: rawRoute.turnId } : {}),
+      ...(reviewContinuationOf ? { reviewContinuationOf } : {}),
       ...(childParentTurnId ? { parentTurnId: childParentTurnId } : {}),
       ...(rawRoute.itemId ? { itemId: rawRoute.itemId } : {}),
       ...(providerThreadId ? { providerThreadId } : {}),
@@ -4670,20 +4680,16 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     }
 
     if (notification.method === "turn/started") {
-      if (isChildConversation) {
+      const turnId = rawRoute.turnId;
+      if (isChildConversation || !turnId) {
         return;
       }
       this.clearTaskCompleteFallback(context);
-      const turnId = toTurnId(this.readString(this.readObject(notification.params)?.turn, "id"));
-      if (
-        turnId !== undefined &&
-        context.session.activeTurnId !== undefined &&
-        context.reviewTurnIds.has(context.session.activeTurnId)
-      ) {
+      if (reviewContinuationOf !== undefined) {
         context.reviewTurnIds.add(turnId);
         log.info("[codex-review] extending tracked review turn set on turn/started", {
           threadId: context.session.threadId,
-          previousTurnId: context.session.activeTurnId,
+          previousTurnId: reviewContinuationOf,
           nextTurnId: turnId,
         });
       }

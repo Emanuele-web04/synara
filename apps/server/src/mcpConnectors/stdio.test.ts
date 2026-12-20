@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fakes = vi.hoisted(() => {
   const state = {
     connectCalls: 0,
+    failConnect: false,
+    exitOnConnect: false,
+    failClose: false,
     transportCloses: 0,
     clientCloses: 0,
     notifications: [] as string[],
@@ -12,8 +15,9 @@ const fakes = vi.hoisted(() => {
     resolveConnect: undefined as (() => void) | undefined,
   };
   class FakeTransport {
-    close() {
+    terminate() {
       state.transportCloses += 1;
+      if (state.failClose) return Promise.reject(new Error("cleanup failed"));
       if (state.releaseTransportClose) {
         return new Promise<void>((resolve) => {
           state.releaseTransportClose = resolve;
@@ -29,6 +33,8 @@ const fakes = vi.hoisted(() => {
     }
     async connect() {
       state.connectCalls += 1;
+      if (state.exitOnConnect) this.onclose?.();
+      if (state.failConnect) throw new Error("offline");
       if (state.pendingConnect) await state.pendingConnect;
     }
     async close() {
@@ -38,7 +44,7 @@ const fakes = vi.hoisted(() => {
       state.notifications.push(input.method);
     }
     async request(input: { method: string }) {
-      return { method: input.method, clientIndex: state.clients.indexOf(this) };
+      return { ...input, clientIndex: state.clients.indexOf(this) };
     }
     getServerCapabilities() {
       return {};
@@ -53,7 +59,7 @@ const fakes = vi.hoisted(() => {
 vi.mock("../platform/mcpStdioTransport.ts", () => ({ McpStdioTransport: fakes.FakeTransport }));
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({ Client: fakes.FakeClient }));
 
-import { StdioConnectorSessions } from "./stdio.ts";
+import { StdioConnectorSessions, stdioConfigKey } from "./stdio.ts";
 
 const config = { transport: "stdio", command: "fake-mcp", args: [], env: {} } as never;
 
@@ -76,6 +82,9 @@ async function openSession(
 describe("StdioConnectorSessions", () => {
   beforeEach(() => {
     fakes.state.connectCalls = 0;
+    fakes.state.failConnect = false;
+    fakes.state.exitOnConnect = false;
+    fakes.state.failClose = false;
     fakes.state.transportCloses = 0;
     fakes.state.clientCloses = 0;
     fakes.state.notifications = [];
@@ -363,5 +372,166 @@ describe("StdioConnectorSessions", () => {
     await Promise.all([deletion, disposing]);
     expect(fakes.state.transportCloses).toBe(1);
     expect(fakes.state.clientCloses).toBe(1);
+  });
+
+  it("holds replacement until the last process exits", async () => {
+    const sessions = new StdioConnectorSessions(
+      () => true,
+      async () => undefined,
+    );
+    await openSession(sessions);
+    fakes.state.releaseTransportClose = () => undefined;
+    const closing = sessions.sweep(() => false);
+    const next = openSession(sessions);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fakes.state.connectCalls).toBe(1);
+    fakes.state.releaseTransportClose?.();
+    fakes.state.releaseTransportClose = undefined;
+    await Promise.all([closing, next]);
+    expect(fakes.state.connectCalls).toBe(2);
+    await sessions.dispose();
+  });
+
+  it.each(["start", "sweep"])(
+    "retries unproven %s cleanup before opening a replacement",
+    async (phase) => {
+      const sessions = new StdioConnectorSessions(
+        () => true,
+        async () => undefined,
+      );
+      fakes.state.failClose = true;
+      if (phase === "start") {
+        fakes.state.failConnect = true;
+        await expect(openSession(sessions)).rejects.toThrow("cleanup failed");
+        fakes.state.failConnect = false;
+      } else {
+        await openSession(sessions);
+        await expect(sessions.sweep(() => false)).rejects.toThrow("cleanup failed");
+      }
+      await expect(openSession(sessions)).rejects.toThrow("cleanup failed");
+      expect(fakes.state.connectCalls).toBe(1);
+      fakes.state.failClose = false;
+      const attempts = fakes.state.transportCloses;
+      await sessions.sweep(() => false);
+      expect(fakes.state.transportCloses).toBe(attempts + 1);
+      await openSession(sessions);
+      expect(fakes.state.connectCalls).toBe(2);
+      await sessions.dispose();
+    },
+  );
+
+  it("keeps local progress tokens off the shared transport and preserves other metadata", async () => {
+    const sessions = new StdioConnectorSessions(
+      () => true,
+      async () => undefined,
+    );
+    const sessionId = await openSession(sessions);
+    const result = await sessions.forward("connector-1", config, {
+      ownerToken: "owner",
+      method: "POST",
+      sessionId,
+      body: {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/list",
+        params: { _meta: { progressToken: 42, other: "ok" } },
+      },
+    });
+    expect(result.body).toEqual({
+      kind: "json",
+      value: {
+        jsonrpc: "2.0",
+        id: 2,
+        result: { method: "tools/list", clientIndex: 0, params: { _meta: { other: "ok" } } },
+      },
+    });
+    await sessions.dispose();
+  });
+
+  it("does not return an expired session after publishing status", async () => {
+    const sessions = new StdioConnectorSessions(
+      () => true,
+      async () => {
+        await sessions.sweep(() => false);
+      },
+    );
+    const result = await sessions.forward("connector-1", config, {
+      ownerToken: "owner",
+      method: "POST",
+      body: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    });
+    expect(result.body).toMatchObject({
+      kind: "json",
+      value: { error: { message: "MCP request cancelled." } },
+    });
+    expect(result.sessionId).toBeNull();
+    expect(fakes.state.transportCloses).toBe(1);
+    await sessions.dispose();
+  });
+
+  it("allows recovery after witnessed exit but retains unverified descendants for disconnect", async () => {
+    const sessions = new StdioConnectorSessions(
+      () => true,
+      async () => undefined,
+    );
+    await openSession(sessions);
+    fakes.state.failClose = true;
+    fakes.state.clients[0]?.onclose?.();
+    await openSession(sessions);
+    expect(fakes.state.connectCalls).toBe(2);
+    fakes.state.failClose = false;
+    await sessions.sweep(() => false);
+    fakes.state.failClose = true;
+    await expect(sessions.disconnect("connector-1")).rejects.toThrow("cleanup failed");
+    fakes.state.failClose = false;
+    await sessions.dispose();
+  });
+
+  it("rejects a stale health probe and rechecks the config after draining a previous process", async () => {
+    let current = stdioConfigKey(config);
+    const sessions = new StdioConnectorSessions(
+      () => true,
+      async () => undefined,
+      (_, key) => key === current,
+    );
+    await openSession(sessions);
+    fakes.state.releaseTransportClose = () => undefined;
+    const closing = sessions.sweep(() => false);
+    const pending = sessions.probe(config, "connector-1");
+    await new Promise((resolve) => setImmediate(resolve));
+    const updated = {
+      transport: "stdio",
+      command: "fake-mcp",
+      args: [],
+      env: { VAR: "v2" },
+    } as const;
+    current = stdioConfigKey(updated);
+    fakes.state.releaseTransportClose?.();
+    fakes.state.releaseTransportClose = undefined;
+    await closing;
+    expect(await pending).toBe(false);
+    await openSession(sessions, "owner", updated);
+    expect(await sessions.probe(config, "connector-1")).toBe(false);
+    expect(fakes.state.connectCalls).toBe(2);
+    expect(fakes.state.transportCloses).toBe(1);
+    await sessions.dispose();
+  });
+
+  it("can reprobe after a witnessed process exit during initialize", async () => {
+    const sessions = new StdioConnectorSessions(
+      () => true,
+      async () => undefined,
+    );
+    fakes.state.exitOnConnect = true;
+    fakes.state.failConnect = true;
+    fakes.state.failClose = true;
+    expect(await sessions.probe(config, "connector-1")).toBe(false);
+    fakes.state.exitOnConnect = false;
+    fakes.state.failConnect = false;
+    fakes.state.failClose = false;
+    await openSession(sessions);
+    expect(fakes.state.connectCalls).toBe(2);
+    await sessions.dispose();
+    expect(fakes.state.transportCloses).toBe(3);
   });
 });

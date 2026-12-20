@@ -20,11 +20,14 @@ type CacheEntry = {
 
 const cache = new Map<string, CacheEntry>();
 
-/** A fresh caller makes its own call so it cannot inherit an answer the provider produced before its request arrived. */
-const inFlight = new Map<string, Promise<IdentityUser>>();
+type UserLookups = {
+  started: number;
+  applied: number;
+  active: number;
+  latest: Promise<IdentityUser> | undefined;
+};
 
-/** Bumped on deliberate drops so a lookup that began earlier cannot write a deleted user back into the cache. */
-let generation = 0;
+const inFlight = new Map<string, UserLookups>();
 
 let pruneCursor: Iterator<[string, CacheEntry]> | undefined;
 
@@ -50,46 +53,47 @@ export function clearUserCache(): void {
   cache.clear();
   inFlight.clear();
   pruneCursor = undefined;
-  generation += 1;
 }
 
 export function invalidateUserCache(userId: string): void {
   cache.delete(userId);
   inFlight.delete(userId);
-  generation += 1;
 }
 
 export function userCacheSize(): number {
   return cache.size;
 }
 
-async function lookUp(deps: UserCacheDeps, userId: string, clock: () => number) {
-  const startedIn = generation;
-  let user: IdentityUser;
-  try {
-    user = await deps.getUser(userId);
-  } catch (error) {
-    if (error instanceof IdentityProviderError && error.status === 404) invalidateUserCache(userId);
-    throw error;
-  }
-  if (startedIn === generation) cache.set(userId, { user, fetchedAt: clock() });
-  return user;
-}
-
-function startLookup(
+async function startLookup(
   deps: UserCacheDeps,
   userId: string,
   clock: () => number,
 ): Promise<IdentityUser> {
-  const pending = lookUp(deps, userId, clock);
-  if (!inFlight.has(userId)) {
-    inFlight.set(userId, pending);
-    const release = () => {
-      if (inFlight.get(userId) === pending) inFlight.delete(userId);
-    };
-    pending.then(release, release);
+  const lookups = inFlight.get(userId) ?? { started: 0, applied: 0, active: 0, latest: undefined };
+  inFlight.set(userId, lookups);
+  const order = ++lookups.started;
+  lookups.active += 1;
+  // A transient failure leaves older successes eligible, but a newer profile or 404 supersedes them.
+  const canApply = () => inFlight.get(userId) === lookups && order > lookups.applied;
+  try {
+    lookups.latest = deps.getUser(userId);
+    const user = await lookups.latest;
+    if (canApply()) {
+      lookups.applied = order;
+      cache.set(userId, { user, fetchedAt: clock() });
+    }
+    return user;
+  } catch (error) {
+    if (error instanceof IdentityProviderError && error.status === 404 && canApply()) {
+      lookups.applied = order;
+      cache.delete(userId);
+    }
+    throw error;
+  } finally {
+    if (lookups.started === order) lookups.latest = undefined;
+    lookups.active -= 1;
+    if (lookups.active === 0 && inFlight.get(userId) === lookups) inFlight.delete(userId);
   }
-  return pending;
 }
 
 export async function getCachedUser(
@@ -106,7 +110,7 @@ export async function getCachedUser(
   if (cached && isWithin(cached, clock(), CACHE_TTL_MS)) return cached.user;
 
   try {
-    return await (inFlight.get(userId) ?? startLookup(deps, userId, clock));
+    return await (inFlight.get(userId)?.latest ?? startLookup(deps, userId, clock));
   } catch (error) {
     if (error instanceof IdentityProviderError && error.status === 404) throw error;
     // Read again: the 404 of a concurrent lookup, or an invalidation, may have

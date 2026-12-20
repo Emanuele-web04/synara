@@ -1,5 +1,15 @@
 import type { ProviderGlyphKey as ProviderKind } from "./providerIcon";
 
+function validLocale(locale: string | undefined): string | undefined {
+  if (!locale) return undefined;
+  try {
+    return Intl.getCanonicalLocales(locale)[0];
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
 export function formatCompact(value: number | null | undefined, locale?: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "—";
@@ -19,16 +29,17 @@ export function formatCompact(value: number | null | undefined, locale?: string)
 
 function trimZero(value: number, locale: string | undefined): string {
   const rounded = Math.round(value * 10) / 10;
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false }).format(
-    rounded,
-  );
+  return new Intl.NumberFormat(validLocale(locale), {
+    maximumFractionDigits: 1,
+    useGrouping: false,
+  }).format(rounded);
 }
 
 export function formatNumber(value: number | null | undefined, locale?: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "—";
   }
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
+  return new Intl.NumberFormat(validLocale(locale), { maximumFractionDigits: 0 }).format(value);
 }
 
 export function formatDays(value: number, locale?: string): string {
@@ -67,7 +78,7 @@ export function formatShortDate(day: string | null, locale?: string): string | n
   if (!year || !month || !date) {
     return null;
   }
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat(validLocale(locale), {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -76,8 +87,9 @@ export function formatShortDate(day: string | null, locale?: string): string | n
 
 export function formatHourLabel(hour: number, locale?: string): string {
   const normalized = ((hour % 24) + 24) % 24;
-  if (locale) {
-    return new Intl.DateTimeFormat(locale, { hour: "numeric", timeZone: "UTC" }).format(
+  const hourLocale = validLocale(locale);
+  if (hourLocale) {
+    return new Intl.DateTimeFormat(hourLocale, { hour: "numeric", timeZone: "UTC" }).format(
       new Date(Date.UTC(2026, 0, 1, normalized)),
     );
   }

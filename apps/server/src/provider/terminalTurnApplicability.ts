@@ -13,10 +13,16 @@ export type TerminalTurnApplicability =
 export function isStartedTurnApplicable(input: {
   readonly activeTurnId: string | null | undefined;
   readonly eventTurnId: string | null | undefined;
+  readonly reviewContinuationOf?: string | undefined;
 }): boolean {
   const activeTurnId = input.activeTurnId ?? undefined;
   const eventTurnId = input.eventTurnId ?? undefined;
-  return activeTurnId === undefined || eventTurnId === undefined || activeTurnId === eventTurnId;
+  return (
+    activeTurnId === undefined ||
+    eventTurnId === undefined ||
+    activeTurnId === eventTurnId ||
+    activeTurnId === input.reviewContinuationOf
+  );
 }
 
 export function classifyTerminalTurnApplicability(input: {

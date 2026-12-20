@@ -22,6 +22,7 @@ describe("orchestration command admission policy", () => {
 
   it.each([
     "thread.turn.start",
+    "thread.turn.dispatch-queued",
     "thread.create",
     "thread.checkpoint.revert",
     "thread.conversation.rollback",

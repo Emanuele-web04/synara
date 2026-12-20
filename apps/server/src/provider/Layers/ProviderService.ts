@@ -2162,9 +2162,17 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               !isStartedTurnApplicable({
                 activeTurnId: currentActiveTurnId,
                 eventTurnId: event.turnId === undefined ? undefined : String(event.turnId),
+                reviewContinuationOf: event.payload.reviewContinuationOf,
               })
             ) {
               return;
+            }
+            if (event.type === "turn.started" && event.payload.reviewContinuationOf) {
+              const previous = event.payload.reviewContinuationOf;
+              const dispatch = dispatchStateByThread.get(event.threadId);
+              dispatch?.outstandingTurnIds.delete(previous);
+              if (dispatch?.inFlightGenerations.size)
+                recordRecentlyCompletedTurn(event.threadId, previous);
             }
             if (event.type === "turn.completed" || event.type === "turn.aborted") {
               const applicability = classifyTerminalTurnApplicability({
