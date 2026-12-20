@@ -31,11 +31,15 @@ export function pendingRequestInstanceKey(requestId: string, lifecycleGeneration
   return `${requestId}\u0000${lifecycleGeneration ?? "legacy"}`;
 }
 
-function maxIso(left: string | null, right: string): string {
-  if (left === null) {
-    return right;
+export function maxIso(left: string | null, right: string): string {
+  if (left === null || left === right) return right;
+  if (left.endsWith("Z") && right.endsWith("Z")) {
+    if (left.length === right.length) return left > right ? left : right;
+    // At mixed precision the trailing Z sorts after both the decimal point and the digits.
+    return left.slice(0, -1) > right.slice(0, -1) ? left : right;
   }
-  return left > right ? left : right;
+  const leftTime = Date.parse(left);
+  return Number.isNaN(leftTime) || Date.parse(right) > leftTime ? right : left;
 }
 
 function compareActivitiesByOrder(

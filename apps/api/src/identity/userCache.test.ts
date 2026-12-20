@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IdentityProviderError, type IdentityUser } from "./interfaces";
 import {
   clearUserCache,
@@ -46,9 +46,8 @@ function deferredLookup(user: IdentityUser) {
   return { deps, calls };
 }
 
-beforeEach(() => {
-  clearUserCache();
-});
+beforeEach(clearUserCache);
+afterEach(clearUserCache);
 
 describe("user cache", () => {
   it("serves a repeat lookup from cache until the entry ages past its TTL", async () => {
@@ -282,6 +281,87 @@ describe("user cache", () => {
     await expect(later).rejects.toBe(deleted);
     await earlier;
   });
+
+  it.each(["profile", "404"] as const)(
+    "keeps a fresh profile when an older lookup returns a late %s",
+    async (response) => {
+      const old = deferredLookup({ id: "user_1", email: "old@example.com" });
+      const provider = makeDeps();
+      const updated = { id: "user_1", email: "new@example.com" };
+      provider.users.set(updated.id, updated);
+      const earlier = getCachedUser(old.deps, updated.id);
+      await getCachedUser(provider.deps, updated.id, { fresh: true });
+
+      if (response === "404") {
+        const missing = new IdentityProviderError(404, "User not found");
+        old.calls[0]!.reject(missing);
+        await expect(earlier).rejects.toBe(missing);
+      } else {
+        old.calls[0]!.resolve();
+        await expect(earlier).resolves.toMatchObject({ email: "old@example.com" });
+      }
+
+      await expect(getCachedUser(provider.deps, updated.id)).resolves.toEqual(updated);
+      expect(provider.lookups).toEqual([updated.id]);
+    },
+  );
+
+  it.each(["invalidation", "404"] as const)(
+    "refills a profile despite an unrelated user's %s",
+    async (drop) => {
+      const provider = makeDeps();
+      provider.users.set("user_1", { id: "user_1", email: "old@example.com" });
+      provider.users.set("user_2", { id: "user_2", email: "other@example.com" });
+      await getCachedUser(provider.deps, "user_1");
+      await getCachedUser(provider.deps, "user_2");
+      const updated = { id: "user_1", email: "new@example.com" };
+      const gate = deferredLookup(updated);
+      const refill = getCachedUser(gate.deps, updated.id, { fresh: true });
+      if (drop === "invalidation") {
+        invalidateUserCache("user_2");
+      } else {
+        provider.users.delete("user_2");
+        await expect(getCachedUser(provider.deps, "user_2", { fresh: true })).rejects.toMatchObject(
+          {
+            status: 404,
+          },
+        );
+      }
+      gate.calls[0]!.resolve();
+      await expect(refill).resolves.toEqual(updated);
+      await expect(getCachedUser(provider.deps, updated.id)).resolves.toEqual(updated);
+      expect(userCacheSize()).toBe(1);
+    },
+  );
+
+  it("keeps a successful refill when a newer request fails transiently", async () => {
+    const updated = { id: "user_1", email: "new@example.com" };
+    const gate = deferredLookup(updated);
+    const refill = getCachedUser(gate.deps, updated.id, { fresh: true });
+    const retry = getCachedUser(gate.deps, updated.id, { fresh: true });
+    gate.calls[1]!.reject(new IdentityProviderError(503, "Provider outage"));
+    await expect(retry).rejects.toMatchObject({ status: 503 });
+    gate.calls[0]!.resolve();
+    await refill;
+    await expect(getCachedUser(makeDeps().deps, updated.id)).resolves.toEqual(updated);
+  });
+
+  it.each([invalidateUserCache, clearUserCache])(
+    "ignores a late 404 from before %s while a replacement lookup is running",
+    async (drop) => {
+      const gate = deferredLookup({ id: "user_1", email: "new@example.com" });
+      const earlier = getCachedUser(gate.deps, "user_1");
+      drop("user_1");
+      const replacement = getCachedUser(gate.deps, "user_1");
+      gate.calls[0]!.reject(new IdentityProviderError(404, "User not found"));
+      await expect(earlier).rejects.toMatchObject({ status: 404 });
+      const joined = getCachedUser(gate.deps, "user_1");
+      expect(gate.calls).toHaveLength(2);
+      gate.calls[1]!.resolve();
+      await Promise.all([replacement, joined]);
+      expect(userCacheSize()).toBe(1);
+    },
+  );
 
   it("lets a plain read share a fresh read already in flight", async () => {
     const gate = deferredLookup({ id: "user_1", email: "ada@example.com" });

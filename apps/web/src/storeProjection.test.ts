@@ -2140,6 +2140,36 @@ describe("deletion tombstone retirement", () => {
     expect(next.deletedThreadIdsById?.[deletedThreadId]).toBe(1);
   });
 
+  it("drops cached detail and resume cursors when the restored journal reuses a thread ID", () => {
+    const thread = makeReadModelThread({ id: deletedThreadId, projectId });
+    const cached = syncServerReadModel(makeState(makeThread()), makeReadModel(thread));
+    setThreadDetailResumeCursor(deletedThreadId, 5);
+    const restored = syncServerShellSnapshot(
+      { ...cached, shellSnapshotSequence: 5, awaitingNewServerSnapshot: true },
+      makeShellSnapshotListingDeletedThread(4, "Restored"),
+    );
+    expect(restored.threadIds).toEqual([deletedThreadId]);
+    expect(restored.threadDetailSyncById?.[deletedThreadId]).toBeUndefined();
+    expect(hasThreadDetailResumeCursor(deletedThreadId)).toBe(false);
+  });
+
+  it("discards old tombstones only when a new server rolls back the journal", () => {
+    const deleted = {
+      ...makeDeletedThreadState(5),
+      shellSnapshotSequence: 5,
+      awaitingNewServerSnapshot: true,
+    };
+    const restored = makeShellSnapshotListingDeletedThread(4, "Restored");
+    const next = syncServerShellSnapshot(deleted, restored);
+    expect(next.threadIds).toEqual([deletedThreadId]);
+    expect(next.shellSnapshotSequence).toBe(4);
+    expect(syncServerShellSnapshot(next, makeEmptyShellSnapshot(3))).toBe(next);
+
+    const restarted = syncServerShellSnapshot(deleted, { ...restored, snapshotSequence: 6 });
+    expect(restarted.threadIds).toEqual([]);
+    expect(syncServerShellSnapshot(restarted, restored)).toBe(restarted);
+  });
+
   it("does not let a stale shell snapshot resurrect a thread whose tombstone was already retired", () => {
     const deletedState = makeDeletedThreadState(5);
 

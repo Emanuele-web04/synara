@@ -19,7 +19,6 @@ export function usesReservedCommandAdmission(type: OrchestrationCommand["type"])
     case "thread.approval.respond":
     case "thread.user-input.respond":
     case "thread.session.stop":
-    case "thread.turn.dispatch-queued":
     case "thread.session.set":
     case "thread.message.assistant.complete":
     case "thread.turn.diff.complete":
@@ -52,6 +51,7 @@ export function orchestrationCommandLane(
     // Own lane, not control, so ready turn starts on other keys do not outrank a ready stop.
     case "thread.create":
     case "thread.turn.start":
+    case "thread.turn.dispatch-queued":
     case "thread.turn.resume":
     case "thread.checkpoint.revert":
     case "thread.conversation.rollback":
