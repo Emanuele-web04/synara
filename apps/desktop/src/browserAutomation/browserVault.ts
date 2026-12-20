@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { access, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   BrowserAutomationErrorMessages,
@@ -27,39 +28,8 @@ interface PageOrigin {
   isDestroyed(): boolean;
 }
 
-const REDACTED_PASSWORD_PLACEHOLDER = "[REDACTED_PASSWORD]";
-
-function redactPendingSecrets<T>(value: T, secrets: ReadonlySet<string>): T {
-  const ordered = [...secrets].filter(Boolean).sort((a, b) => b.length - a.length);
-  if (ordered.length === 0) return value;
-  const redactText = (text: string): string => {
-    let out = text;
-    for (const secret of ordered) {
-      if (out.includes(secret)) out = out.replaceAll(secret, REDACTED_PASSWORD_PLACEHOLDER);
-    }
-    return out;
-  };
-  const seen = new WeakSet<object>();
-  const walk = (input: unknown): unknown => {
-    if (typeof input === "string") return redactText(input);
-    if (input === null || typeof input !== "object") return input;
-    if (seen.has(input)) return "[Circular]";
-    seen.add(input);
-    if (Array.isArray(input)) return input.map(walk);
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(input)) {
-      out[redactText(key)] = walk(item);
-    }
-    return out;
-  };
-  return walk(value) as T;
-}
-
 export class BrowserVault {
-  // Defer loading betterwright/vault (and its tldts trie) until a vault operation actually needs it.
   private vaultInstance: LocalCredentialVault | undefined;
-  private vaultPromise: Promise<LocalCredentialVault> | undefined;
-  private readonly pendingTrackedSecrets = new Set<string>();
   private readyPromise: Promise<void> | undefined;
   private keyProtection: VaultKeyProtection | undefined;
   private disposed = false;
@@ -83,26 +53,18 @@ export class BrowserVault {
     return this.readyPromise;
   }
 
-  private async getVault(): Promise<LocalCredentialVault> {
-    if (this.vaultInstance) return this.vaultInstance;
-    this.vaultPromise ??= import("betterwright/vault")
-      .then(({ createLocalCredentialVault }) => {
-        const vault = createLocalCredentialVault({
-          home: this.home,
-          keyProvider: () => this.keys.provide(),
-        });
-        for (const secret of this.pendingTrackedSecrets) {
-          vault.trackRedactionSecret(secret);
-        }
-        this.pendingTrackedSecrets.clear();
-        this.vaultInstance = vault;
-        return vault;
-      })
-      .catch((error) => {
-        this.vaultPromise = undefined;
-        throw error;
+  private get vault(): LocalCredentialVault {
+    if (!this.vaultInstance) {
+      // Capture must register secrets synchronously with the same bounded redactor used by the vault.
+      const { createLocalCredentialVault } = createRequire(__filename)(
+        "betterwright/vault",
+      ) as typeof import("betterwright/vault");
+      this.vaultInstance = createLocalCredentialVault({
+        home: this.home,
+        keyProvider: () => this.keys.provide(),
       });
-    return this.vaultPromise;
+    }
+    return this.vaultInstance;
   }
 
   private get keys(): VaultKeyProtection {
@@ -183,7 +145,7 @@ export class BrowserVault {
     };
     const { credentials, pendingCredentials } = protection.locked
       ? { credentials: [], pendingCredentials: [] }
-      : await (await this.getVault()).ownerList({ category: "login" });
+      : await this.vault.ownerList({ category: "login" });
     return this.redact({
       protection,
       settings: this.settings,
@@ -235,7 +197,7 @@ export class BrowserVault {
   }): Promise<{ password: string; expiresAt: number }> {
     await this.ensureReady();
     await this.keys.authenticate(input.password);
-    const vault = await this.getVault();
+    const vault = this.vault;
     const record = await vault.ownerReveal(input.id);
     if (record.category !== "login" || record.secret == null)
       throw new Error("No saved password exists for this login.");
@@ -257,7 +219,7 @@ export class BrowserVault {
 
   async remove(id: string): Promise<BrowserVaultSnapshot> {
     await this.ensureReady();
-    await (await this.getVault()).ownerRemove(id);
+    await this.vault.ownerRemove(id);
     this.sources.delete(id);
     await this.persist();
     this.changed();
@@ -265,9 +227,11 @@ export class BrowserVault {
   }
 
   private async request(action: Action, payload: Payload, origin: string, source: Source) {
-    const result = await (
-      await this.getVault()
-    ).handleRequest(action, { ...payload, matchMode: "exact-origin" }, origin);
+    const result = await this.vault.handleRequest(
+      action,
+      { ...payload, matchMode: "exact-origin" },
+      origin,
+    );
     if (
       ["save", "update", "commit"].includes(action) &&
       result &&
@@ -324,17 +288,11 @@ export class BrowserVault {
   }
 
   redact<T>(value: T): T {
-    if (this.vaultInstance) return this.vaultInstance.redact(value);
-    if (this.pendingTrackedSecrets.size === 0) return value;
-    return redactPendingSecrets(value, this.pendingTrackedSecrets);
+    return this.vaultInstance ? this.vaultInstance.redact(value) : value;
   }
 
   trackSecret(secret: string): void {
-    if (this.vaultInstance) {
-      this.vaultInstance.trackRedactionSecret(secret);
-      return;
-    }
-    if (secret) this.pendingTrackedSecrets.add(secret);
+    this.vault.trackRedactionSecret(secret);
   }
 
   async shouldOfferSave(input: {
@@ -344,7 +302,7 @@ export class BrowserVault {
   }): Promise<boolean> {
     await this.ensureReady();
     if (!this.settings.offerSave || (await this.keys.status()).locked) return false;
-    const vault = await this.getVault();
+    const vault = this.vault;
     const { credentials } = await vault.ownerList({ category: "login" });
     const existing = credentials.find(
       (entry) => entry.origin === input.origin && entry.username === input.username,

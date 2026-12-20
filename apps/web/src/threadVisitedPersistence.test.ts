@@ -35,6 +35,25 @@ function stateWithVisits(visits: ReadonlyArray<Visit>): AppState {
 describe("threadVisitedPersistence", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("saves a previous snapshot again after a newer one was persisted", async () => {
+    const storage = new Map<string, string>();
+    const { persistThreadVisitedState } = await importThreadVisitedPersistence(storage);
+    const unread = stateWithVisits([
+      {
+        id: "restored",
+        updatedAt: "2026-09-30T10:00:00.000Z",
+        completedAt: "2026-09-30T10:00:00.000Z",
+        lastVisitedAt: "2026-09-30T08:00:00.000Z",
+      },
+    ]);
+    persistThreadVisitedState(unread);
+    persistThreadVisitedState(stateWithVisits([]));
+    persistThreadVisitedState(unread);
+    expect(JSON.parse(storage.get(THREAD_VISITED_STORAGE_KEY) ?? "{}").byThreadId).toEqual({
+      restored: "2026-09-30T08:00:00.000Z",
+    });
+  });
+
   it("keeps first-run behavior when nothing was saved", async () => {
     const { resolveInitialLastVisitedAt } = await importThreadVisitedPersistence(new Map());
 

@@ -103,6 +103,25 @@ describe("startVisibleInterval", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("keeps the other subscribers running when a tick throws", () => {
+    const report = vi.fn();
+    vi.stubGlobal("reportError", report);
+    const error = new Error("tick failed");
+    const stopA = startVisibleInterval(() => {
+      throw error;
+    }, 1_000);
+    const tick = vi.fn();
+    const stopB = startVisibleInterval(tick, 1_000);
+    try {
+      vi.advanceTimersByTime(1_000);
+      expect(report).toHaveBeenCalledWith(error);
+      expect(tick).toHaveBeenCalledTimes(2);
+    } finally {
+      stopA();
+      stopB();
+    }
+  });
+
   it("shares a single interval timer across subscribers with the same cadence", () => {
     const tickA = vi.fn();
     const tickB = vi.fn();

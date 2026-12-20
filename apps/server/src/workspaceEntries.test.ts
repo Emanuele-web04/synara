@@ -403,6 +403,53 @@ describe("searchWorkspaceEntries", () => {
     assert.isAtMost(peakReads, 32);
   });
 
+  it.each(["repeat", "eviction"])(
+    "keeps the newer scan when an old one finishes last (%s)",
+    async (mode) => {
+      const cwd = makeTempDir("synara-workspace-rebuild-");
+      writeFile(cwd, "before.ts");
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const readdir = fsPromises.readdir.bind(fsPromises);
+      let hold = true;
+      vi.spyOn(fsPromises, "readdir").mockImplementation((async (
+        ...args: Parameters<typeof fsPromises.readdir>
+      ) => {
+        const result = await readdir(...args);
+        if (args[0] === cwd && hold) {
+          hold = false;
+          started.resolve();
+          await resume.promise;
+        }
+        return result;
+      }) as typeof fsPromises.readdir);
+
+      const search = () => searchWorkspaceEntries({ cwd, query: "", limit: 100 });
+      if (mode === "repeat") clearWorkspaceIndexCache(cwd);
+      const stale = search();
+      await started.promise;
+      try {
+        writeFile(cwd, "after.ts");
+        clearWorkspaceIndexCache(cwd);
+        if (mode === "eviction") {
+          for (let i = 0; i < 257; i++) clearWorkspaceIndexCache(path.join(cwd, String(i)));
+        }
+        assert.include(
+          (await search()).entries.map((entry) => entry.path),
+          "after.ts",
+        );
+      } finally {
+        resume.resolve();
+        await stale;
+      }
+      assert.include(
+        (await search()).entries.map((entry) => entry.path),
+        "after.ts",
+      );
+      clearWorkspaceIndexCache(cwd);
+    },
+  );
+
   it("does not let a build that started before invalidation repopulate the cache", async () => {
     const cwd = makeTempDir("synara-workspace-invalidate-race-");
     writeFile(cwd, "before.ts");

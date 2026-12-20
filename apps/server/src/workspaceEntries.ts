@@ -46,7 +46,6 @@ import { isContainedPath, resolveRealPathWithinRoot } from "./workspace/realPath
 
 const WORKSPACE_CACHE_TTL_MS = 15_000;
 const WORKSPACE_CACHE_MAX_KEYS = 2;
-const WORKSPACE_GENERATION_MAX_KEYS = 256;
 const WORKSPACE_INDEX_MAX_ENTRIES = 25_000;
 const WORKSPACE_SCAN_READDIR_CONCURRENCY = 32;
 const PROJECT_SCRIPT_DISCOVERY_DEFAULT_DEPTH = 2;
@@ -805,9 +804,6 @@ async function buildWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
   };
 }
 
-// Bump on every invalidation so a build that started earlier cannot repopulate the cache with a stale snapshot.
-const workspaceIndexGenerations = new Map<string, number>();
-
 async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
   const cached = workspaceIndexCache.get(cwd);
   if (cached) {
@@ -822,10 +818,9 @@ async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
     return inFlight;
   }
 
-  const generation = workspaceIndexGenerations.get(cwd) ?? 0;
   const nextPromise = buildWorkspaceIndex(cwd)
     .then((next) => {
-      if ((workspaceIndexGenerations.get(cwd) ?? 0) === generation) {
+      if (inFlightWorkspaceIndexBuilds.get(cwd) === nextPromise) {
         workspaceIndexCache.delete(cwd);
         workspaceIndexCache.set(cwd, next);
         while (workspaceIndexCache.size > WORKSPACE_CACHE_MAX_KEYS) {
@@ -853,16 +848,6 @@ export function clearWorkspaceIndexCache(cwd: string): void {
     stopWorkspaceCacheEvictionTimer();
   }
   inFlightWorkspaceIndexBuilds.delete(cwd);
-  workspaceIndexGenerations.delete(cwd);
-  workspaceIndexGenerations.set(cwd, (workspaceIndexGenerations.get(cwd) ?? 0) + 1);
-  if (workspaceIndexGenerations.size > WORKSPACE_GENERATION_MAX_KEYS) {
-    for (const key of workspaceIndexGenerations.keys()) {
-      if (workspaceIndexGenerations.size <= WORKSPACE_GENERATION_MAX_KEYS) break;
-      if (!workspaceIndexCache.has(key) && !inFlightWorkspaceIndexBuilds.has(key)) {
-        workspaceIndexGenerations.delete(key);
-      }
-    }
-  }
 }
 
 export function prewarmWorkspaceSearchIndex(

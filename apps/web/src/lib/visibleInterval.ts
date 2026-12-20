@@ -100,7 +100,12 @@ export function startVisibleInterval(onTick: () => void, intervalMs: number): ()
 
   const tick = () => {
     if (!active) return;
-    onTick();
+    try {
+      onTick();
+    } catch (error) {
+      // A shared interval must isolate failures just like separate browser timers.
+      globalThis.reportError(error);
+    }
   };
 
   if (!scheduler.listening) {
