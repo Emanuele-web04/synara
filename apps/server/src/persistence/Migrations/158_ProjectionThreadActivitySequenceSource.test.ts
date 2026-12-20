@@ -27,7 +27,9 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
             (11, 'evt-rt', 'thread', 'thread-1', 2, 'thread.activity-appended', ${at}, 'cmd-2', NULL, NULL, 'provider',
               '{"threadId":"thread-1","activity":{"id":"act-rt","tone":"tool","kind":"tool.completed","summary":"s","payload":{},"sequence":500,"createdAt":"2026-12-20T00:00:00.000Z"}}', '{}'),
             (12, 'evt-bad', 'thread', 'thread-1', 3, 'thread.activity-appended', ${at}, 'cmd-3', NULL, NULL, 'provider',
-              '{not-valid-json', '{}')
+              '{not-valid-json', '{}'),
+            (13, 'stop-event', 'thread', 'thread-1', 4, 'thread.turn-interrupt-requested', ${at}, 'cmd-4', NULL, NULL, 'server',
+              '{"threadId":"thread-1","requestedBy":"user"}', '{}')
         `;
 
         yield* sql`
@@ -36,9 +38,12 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
           ) VALUES
             ('act-orch', 'thread-1', NULL, 'info', 'thread.note', 's', '{}', ${at}, 10),
             ('act-rt', 'thread-1', NULL, 'tool', 'tool.completed', 's', '{}', ${at}, 500),
+            ('stop-event', 'thread-1', 'turn-1', 'info', 'turn.stop-requested', 'Stop requested', '{}', ${at}, 13),
+            ('act-invalid', 'thread-1', NULL, 'info', 'thread.note', 's', '{}', ${at}, 12),
             ('act-null', 'thread-1', NULL, 'info', 'thread.note', 's', '{}', ${at}, NULL)
         `;
 
+        yield* sql`CREATE TABLE main.temp_synara_orchestration_activity_sources AS SELECT 42 AS value`;
         const executed = yield* runMigrations({ toMigrationInclusive: 158 });
         assert.deepEqual(executed, [[158, "ProjectionThreadActivitySequenceSource"]]);
 
@@ -51,14 +56,20 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
 
         const first = yield* readRows();
         assert.deepEqual(first, [
+          { activityId: "act-invalid", sequenceSource: "runtime" },
           { activityId: "act-null", sequenceSource: null },
           { activityId: "act-orch", sequenceSource: "orchestration" },
           { activityId: "act-rt", sequenceSource: "runtime" },
+          { activityId: "stop-event", sequenceSource: "orchestration" },
         ]);
 
         // Re-running migration directly must be idempotent and preserve existing rows.
         yield* migration;
         assert.deepEqual(yield* readRows(), first);
+        assert.deepEqual(
+          yield* sql`SELECT value FROM main.temp_synara_orchestration_activity_sources`,
+          [{ value: 42 }],
+        );
       }),
     );
   },

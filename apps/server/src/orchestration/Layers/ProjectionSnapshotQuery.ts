@@ -2091,9 +2091,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     SELECT 1
     FROM orchestration_events AS appended
     WHERE appended.sequence = activity.sequence
-      AND appended.event_type = 'thread.activity-appended'
-      AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
-      AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
+      AND json_valid(appended.payload_json)
+      AND (
+        (appended.event_type = 'thread.activity-appended'
+          AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
+          AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL)
+        OR (appended.event_type = 'thread.turn-interrupt-requested'
+          AND appended.event_id = activity.activity_id
+          AND json_extract(appended.payload_json, '$.requestedBy') = 'user')
+      )
   )`;
   // Short-circuit on materialized sequence_source so reads skip per-row orchestration_events lookups.
   const resolvedSequenceSource = sql.literal(`CASE

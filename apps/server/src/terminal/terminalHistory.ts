@@ -93,6 +93,7 @@ export class TerminalHistoryBuffer {
       const front = this.chunks[this.head];
       if (front === undefined) break;
       if (this.totalBytes - front.bytes < maxBytes) break;
+      front.text = "";
       this.head += 1;
       this.totalBytes -= front.bytes;
     }

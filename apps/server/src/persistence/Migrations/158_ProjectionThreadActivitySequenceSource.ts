@@ -14,43 +14,24 @@ export default Effect.gen(function* () {
     `;
   }
 
-  yield* sql`DROP TABLE IF EXISTS temp_synara_orchestration_activity_sources`;
-
   yield* sql`
-    CREATE TEMP TABLE temp_synara_orchestration_activity_sources (
-      activity_id TEXT NOT NULL,
-      sequence INTEGER NOT NULL,
-      PRIMARY KEY (activity_id, sequence)
-    ) WITHOUT ROWID
-  `;
-
-  // Index orchestration-sourced activities once so read queries avoid probing orchestration_events per row.
-  yield* sql`
-    INSERT OR IGNORE INTO temp_synara_orchestration_activity_sources (activity_id, sequence)
-    SELECT
-      json_extract(payload_json, '$.activity.id') AS activity_id,
-      sequence
-    FROM orchestration_events
-    WHERE event_type = 'thread.activity-appended'
-      AND json_valid(payload_json)
-      AND json_type(payload_json, '$.activity.id') = 'text'
-      AND json_extract(payload_json, '$.activity.sequence') IS NULL
-  `;
-
-  yield* sql`
-    UPDATE projection_thread_activities
+    UPDATE projection_thread_activities AS activity
     SET sequence_source = CASE
       WHEN EXISTS (
-        SELECT 1
-        FROM temp_synara_orchestration_activity_sources AS src
-        WHERE src.activity_id = projection_thread_activities.activity_id
-          AND src.sequence = projection_thread_activities.sequence
+        SELECT 1 FROM orchestration_events AS event
+        WHERE event.sequence = activity.sequence
+          AND json_valid(event.payload_json)
+          AND (
+            (event.event_type = 'thread.activity-appended'
+              AND json_extract(event.payload_json, '$.activity.id') = activity.activity_id
+              AND json_extract(event.payload_json, '$.activity.sequence') IS NULL)
+            OR (event.event_type = 'thread.turn-interrupt-requested'
+              AND event.event_id = activity.activity_id
+              AND json_extract(event.payload_json, '$.requestedBy') = 'user')
+          )
       ) THEN 'orchestration'
       ELSE 'runtime'
     END
-    WHERE sequence IS NOT NULL
-      AND sequence_source IS NULL
+    WHERE sequence IS NOT NULL AND sequence_source IS NULL
   `;
-
-  yield* sql`DROP TABLE temp_synara_orchestration_activity_sources`;
 });
