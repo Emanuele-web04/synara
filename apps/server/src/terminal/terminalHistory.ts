@@ -55,6 +55,7 @@ export function capHistoryByLimits(history: string, limits: HistoryLimits): stri
 
 export class TerminalHistoryBuffer {
   private chunks: Array<{ text: string; bytes: number }> = [];
+  private head = 0;
   private totalBytes = 0;
   private cached: string | null = "";
 
@@ -81,33 +82,46 @@ export class TerminalHistoryBuffer {
 
   reset(): void {
     this.chunks = [];
+    this.head = 0;
     this.totalBytes = 0;
     this.cached = "";
   }
 
   private evictFront(): void {
     const { maxBytes } = this.limits;
-    while (this.chunks.length > 1) {
-      const front = this.chunks[0];
+    while (this.chunks.length - this.head > 1) {
+      const front = this.chunks[this.head];
       if (front === undefined) break;
       if (this.totalBytes - front.bytes < maxBytes) break;
-      this.chunks.shift();
+      this.head += 1;
       this.totalBytes -= front.bytes;
+    }
+    if (this.head > 64 && this.head * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.head);
+      this.head = 0;
     }
   }
 
   toString(): string {
     if (this.cached !== null) return this.cached;
+    const liveCount = this.chunks.length - this.head;
     const joined =
-      this.chunks.length === 1
-        ? (this.chunks[0]?.text ?? "")
-        : this.chunks.map((chunk) => chunk.text).join("");
+      liveCount === 0
+        ? ""
+        : liveCount === 1
+          ? (this.chunks[this.head]?.text ?? "")
+          : this.chunks
+              .slice(this.head)
+              .map((chunk) => chunk.text)
+              .join("");
     const capped = capHistoryByLimits(joined, this.limits);
     if (capped.length > 0) {
       this.chunks = [{ text: capped, bytes: Buffer.byteLength(capped, "utf8") }];
+      this.head = 0;
       this.totalBytes = this.chunks[0]?.bytes ?? 0;
     } else {
       this.chunks = [];
+      this.head = 0;
       this.totalBytes = 0;
     }
     this.cached = capped;

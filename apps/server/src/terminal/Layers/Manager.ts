@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -89,7 +90,11 @@ const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const SUBPROCESS_IDLE_POLL_MULTIPLIER = 8;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
-const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
+const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 32;
+
+function historyDigest(history: string): string {
+  return `${history.length}:${createHash("sha256").update(history).digest("base64url")}`;
+}
 const OUTPUT_BATCH_INTERVAL_MS = 16;
 const OUTPUT_BATCH_SIZE_LIMIT = 131_072;
 const OUTPUT_BUFFER_HIGH_WATERMARK = 1_048_576;
@@ -684,6 +689,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
   private readonly persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Store a thunk so the O(maxBytes) history cap runs only when the debounced write fires, not on the per-flush hot path. */
   private readonly pendingPersistHistory = new Map<string, () => string>();
+  /** Store a compact digest instead of a full duplicate scrollback string for write deduplication. */
   private readonly persistedHistoryByKey = new Map<string, string>();
   private persistTempCounter = 0;
   private readonly threadLocks = new Map<string, Promise<void>>();
@@ -1839,7 +1845,8 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
   ): Promise<void> {
     const persistenceKey = toSessionKey(threadId, terminalId);
     const task = async () => {
-      if (this.persistedHistoryByKey.get(persistenceKey) === history) {
+      const digest = historyDigest(history);
+      if (this.persistedHistoryByKey.get(persistenceKey) === digest) {
         return;
       }
       const finalPath = this.historyPath(threadId, terminalId);
@@ -1851,7 +1858,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         });
         await fs.promises.rename(tempPath, finalPath);
         await repairPrivateFile(finalPath);
-        this.persistedHistoryByKey.set(persistenceKey, history);
+        this.persistedHistoryByKey.set(persistenceKey, digest);
       } catch (error) {
         await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
         throw error;
@@ -1922,7 +1929,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           mode: PRIVATE_FILE_MODE,
         });
       }
-      this.persistedHistoryByKey.set(persistenceKey, capped);
+      this.persistedHistoryByKey.set(persistenceKey, historyDigest(capped));
       return capped;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -1947,7 +1954,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         mode: PRIVATE_FILE_MODE,
       });
       await repairPrivateFile(nextPath);
-      this.persistedHistoryByKey.set(persistenceKey, capped);
+      this.persistedHistoryByKey.set(persistenceKey, historyDigest(capped));
       try {
         await fs.promises.rm(legacyPath, { force: true });
       } catch (cleanupError) {
@@ -1960,7 +1967,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       return capped;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        this.persistedHistoryByKey.set(persistenceKey, "");
+        this.persistedHistoryByKey.set(persistenceKey, historyDigest(""));
         return "";
       }
       throw error;

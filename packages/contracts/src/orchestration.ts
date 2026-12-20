@@ -1259,7 +1259,9 @@ export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.T
 
 export const OrchestrationCompactWireItem = Schema.Struct({
   kind: Schema.Literal("c"),
-  d: Schema.Json,
+  // Effect's toCodecJson treats Schema.Any as the zero-clone pass-through escape hatch;
+  // compact wire payloads are already JSON-safe structures encoded/decoded by wsCompactWire.
+  d: Schema.Any,
 });
 export type OrchestrationCompactWireItem = typeof OrchestrationCompactWireItem.Type;
 

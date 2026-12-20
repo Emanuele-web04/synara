@@ -10,6 +10,7 @@ import {
   ListProjectionThreadActivitiesInput,
   ProjectionThreadActivity,
   ProjectionThreadActivityRepository,
+  ProjectionThreadActivitySequenceSource,
   type ProjectionThreadActivityRepositoryShape,
 } from "../Services/ProjectionThreadActivities.ts";
 
@@ -17,6 +18,7 @@ const ProjectionThreadActivityDbRowSchema = ProjectionThreadActivity.mapFields(
   Struct.assign({
     payload: Schema.fromJsonString(Schema.Unknown),
     sequence: Schema.NullOr(NonNegativeInt),
+    sequenceSource: Schema.NullOr(ProjectionThreadActivitySequenceSource),
   }),
 );
 
@@ -36,6 +38,7 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
               summary,
               payload_json,
               sequence,
+              sequence_source,
               created_at
             )
             VALUES (
@@ -47,6 +50,7 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
               ${row.summary},
               ${JSON.stringify(row.payload)},
               ${row.sequence ?? null},
+              ${row.sequenceSource ?? null},
               ${row.createdAt}
             )
             ON CONFLICT (activity_id)
@@ -58,6 +62,7 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
               summary = excluded.summary,
               payload_json = excluded.payload_json,
               sequence = excluded.sequence,
+              sequence_source = excluded.sequence_source,
               created_at = excluded.created_at
           `,
   });
@@ -76,6 +81,7 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
           summary,
           payload_json AS "payload",
           sequence,
+          sequence_source AS "sequenceSource",
           created_at AS "createdAt"
         FROM projection_thread_activities
         WHERE thread_id = ${threadId}
@@ -92,7 +98,8 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
     Result: ProjectionThreadActivityDbRowSchema,
     execute: ({ threadId, activityId }) => sql`
       SELECT activity_id AS "activityId", thread_id AS "threadId", turn_id AS "turnId",
-        tone, kind, summary, payload_json AS "payload", sequence, created_at AS "createdAt"
+        tone, kind, summary, payload_json AS "payload", sequence,
+        sequence_source AS "sequenceSource", created_at AS "createdAt"
       FROM projection_thread_activities
       WHERE thread_id = ${threadId} AND activity_id = ${activityId}
     `,
@@ -135,6 +142,7 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
           summary: row.summary,
           payload: row.payload,
           ...(row.sequence !== null ? { sequence: row.sequence } : {}),
+          ...(row.sequenceSource !== null ? { sequenceSource: row.sequenceSource } : {}),
           createdAt: row.createdAt,
         })),
       ),
@@ -149,9 +157,10 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
         ),
       ),
       Effect.map(
-        Option.map(({ sequence, ...row }) => ({
+        Option.map(({ sequence, sequenceSource, ...row }) => ({
           ...row,
           ...(sequence !== null ? { sequence } : {}),
+          ...(sequenceSource !== null ? { sequenceSource } : {}),
         })),
       ),
     );

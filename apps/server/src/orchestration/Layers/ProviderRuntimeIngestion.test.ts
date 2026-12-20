@@ -352,12 +352,12 @@ describe("ProviderRuntimeIngestion", () => {
   it("backs off idle journal safety polls and returns to the fast recovery cadence", () => {
     let delayMs = 250;
     const idleDelays: number[] = [];
-    for (let index = 0; index < 6; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       delayMs = nextRuntimeJournalSafetyPollDelayMs(delayMs, false);
       idleDelays.push(delayMs);
     }
 
-    expect(idleDelays).toEqual([500, 1_000, 2_000, 4_000, 5_000, 5_000]);
+    expect(idleDelays).toEqual([500, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000]);
     expect(nextRuntimeJournalSafetyPollDelayMs(delayMs, true)).toBe(250);
   });
 

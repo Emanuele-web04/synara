@@ -11,6 +11,10 @@ import type { Effect } from "effect";
 
 import type { ProjectionRepositoryError } from "../Errors.ts";
 
+export const ProjectionThreadActivitySequenceSource = Schema.Literals(["orchestration", "runtime"]);
+export type ProjectionThreadActivitySequenceSource =
+  typeof ProjectionThreadActivitySequenceSource.Type;
+
 export const ProjectionThreadActivity = Schema.Struct({
   activityId: EventId,
   threadId: ThreadId,
@@ -20,6 +24,7 @@ export const ProjectionThreadActivity = Schema.Struct({
   summary: Schema.String,
   payload: Schema.Unknown,
   sequence: Schema.optional(NonNegativeInt),
+  sequenceSource: Schema.optional(ProjectionThreadActivitySequenceSource),
   createdAt: IsoDateTime,
 });
 export type ProjectionThreadActivity = typeof ProjectionThreadActivity.Type;

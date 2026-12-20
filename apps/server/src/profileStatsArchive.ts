@@ -924,6 +924,13 @@ const makeProfileStatsArchive = Effect.gen(function* () {
             OR json_extract(payload_json, '$.threadId') = ${threadId}
           )
       `;
+      // Retain client command receipts for idempotency while pruning high-volume provider delta receipts.
+      yield* sql`
+        DELETE FROM orchestration_command_receipts
+        WHERE aggregate_kind = 'thread'
+          AND aggregate_id = ${threadId}
+          AND command_id LIKE 'provider:%'
+      `;
       yield* sql`DELETE FROM checkpoint_diff_blobs WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM provider_session_runtime WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM project_import_history WHERE thread_id = ${threadId}`;

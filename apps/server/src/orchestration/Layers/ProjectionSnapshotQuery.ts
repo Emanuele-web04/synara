@@ -2087,13 +2087,24 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const isOrchestrationSequence = sql.literal(`EXISTS (
+  const isOrchestrationSequenceSql = `EXISTS (
     SELECT 1
     FROM orchestration_events AS appended
     WHERE appended.sequence = activity.sequence
       AND appended.event_type = 'thread.activity-appended'
       AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
       AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
+  )`;
+  // Short-circuit on materialized sequence_source so reads skip per-row orchestration_events lookups.
+  const resolvedSequenceSource = sql.literal(`CASE
+    WHEN activity.sequence IS NULL THEN NULL
+    WHEN activity.sequence_source IS NOT NULL THEN
+      CASE WHEN activity.sequence_source = 'orchestration' THEN 'orchestration' END
+    WHEN ${isOrchestrationSequenceSql} THEN 'orchestration'
+  END`);
+  const isNonOrchestrationSequence = sql.literal(`(
+    activity.sequence_source = 'runtime'
+    OR (activity.sequence_source IS NULL AND NOT ${isOrchestrationSequenceSql})
   )`);
   const taskLifecyclePredicate = sql`
     kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
@@ -2112,8 +2123,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         thread_id AS "threadId",
         turn_id AS "turnId",
         tone, kind, summary, payload_json AS "payload", sequence,
-        CASE WHEN sequence IS NOT NULL AND ${isOrchestrationSequence}
-          THEN 'orchestration' END AS "sequenceSource",
+        ${resolvedSequenceSource} AS "sequenceSource",
         created_at AS "createdAt"
       FROM projection_thread_activities AS activity
       WHERE rowid IN (
@@ -2126,7 +2136,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         UNION ALL
         SELECT (
           SELECT rowid FROM projection_thread_activities AS activity
-          WHERE thread_id = ${threadId} AND sequence IS NOT NULL AND NOT ${isOrchestrationSequence}
+          WHERE thread_id = ${threadId} AND sequence IS NOT NULL AND ${isNonOrchestrationSequence}
           ORDER BY sequence DESC LIMIT 1
         )
       )
@@ -2313,8 +2323,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             )
           ), activity.payload_json) ELSE activity.payload_json END AS "payload",
           sequence,
-          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
-            THEN 'orchestration' END AS "sequenceSource",
+          ${resolvedSequenceSource} AS "sequenceSource",
           created_at AS "createdAt"
         FROM ranked
         JOIN projection_thread_activities AS activity USING (thread_id, activity_id)
@@ -2432,29 +2441,30 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     execute: ({ threadId, maxActivities }) =>
       sql`
         SELECT
-          activity_id AS "activityId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          tone,
-          kind,
-          summary,
-          payload_json AS "payload",
-          sequence,
-          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
-            THEN 'orchestration' END AS "sequenceSource",
-          created_at AS "createdAt"
+          activity.activity_id AS "activityId",
+          activity.thread_id AS "threadId",
+          activity.turn_id AS "turnId",
+          activity.tone,
+          activity.kind,
+          activity.summary,
+          activity.payload_json AS "payload",
+          activity.sequence,
+          ${resolvedSequenceSource} AS "sequenceSource",
+          activity.created_at AS "createdAt"
         FROM (
-          SELECT *
+          SELECT rowid
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
           ORDER BY ${activityWindowOrderDesc}
           LIMIT ${Math.max(1, Math.floor(maxActivities))}
-        ) AS activity
+        ) AS latest
+        JOIN projection_thread_activities AS activity
+          ON activity.rowid = latest.rowid
         ORDER BY
-          created_at ASC,
-          CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
-          sequence ASC,
-          activity_id ASC
+          activity.created_at ASC,
+          CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+          activity.sequence ASC,
+          activity.activity_id ASC
       `,
   });
 
