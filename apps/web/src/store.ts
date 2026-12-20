@@ -59,7 +59,8 @@ export {
 export { applyOrchestrationEvents, applyOrchestrationEventsHotPath } from "./storeEventReducer";
 
 const debouncedPersistState = new Debouncer(
-  (state: AppState) => {
+  () => {
+    const state = useStore.getState();
     persistState(state);
     persistThreadVisitedState(state);
   },
@@ -383,22 +384,16 @@ export const useStore = create<AppStore>((set) => ({
     set((state) => setThreadWorkspace(state, threadId, patch)),
 }));
 
-let lastRememberedProjects: readonly Project[] | undefined;
-let lastScheduledPersistHydrated = false;
-let lastScheduledPersistProjects: readonly Project[] | undefined;
-useStore.subscribe((state) => {
-  if (state.projects !== lastRememberedProjects) {
-    lastRememberedProjects = state.projects;
+useStore.subscribe((state, previous) => {
+  if (state.projects !== previous.projects) {
     rememberProjectState(state.projects);
   }
-  // persistState only reads threadsHydrated and projects; skip scheduling on streaming/detail churn.
   if (
-    state.threadsHydrated !== lastScheduledPersistHydrated ||
-    state.projects !== lastScheduledPersistProjects
+    state.threadsHydrated !== previous.threadsHydrated ||
+    state.projects !== previous.projects ||
+    state.sidebarThreadSummaryById !== previous.sidebarThreadSummaryById
   ) {
-    lastScheduledPersistHydrated = state.threadsHydrated;
-    lastScheduledPersistProjects = state.projects;
-    debouncedPersistState.maybeExecute(state);
+    debouncedPersistState.maybeExecute();
   }
 });
 

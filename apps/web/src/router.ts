@@ -2,12 +2,12 @@ import { windowQueryNamespace } from "./lib/hosts/controlQueryScope";
 import { registerExecutionSwitchGuard } from "./lib/hosts/executionSwitch";
 import { recoverWorkspaceEditors, readWorkspaceEditorDrafts } from "./lib/workspaceEditorSession";
 import { flushDeferredStorage } from "./lib/storage";
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 import { watchAccountIdentityChanges } from "./lib/accountReactQuery";
-import { registerIdleCacheReclaimer } from "./lib/rendererIdleCacheRegistry";
+import { registerIdleQueryReclaimer } from "./lib/rendererIdleCacheRegistry";
 import { attachRendererIdleMemoryReclamationBridge } from "./lib/rendererIdleMemoryReclamationBridge";
 import { routeTree } from "./routeTree.gen";
 import { StoreProvider } from "./store";
@@ -17,9 +17,6 @@ type RouterHistory = NonNullable<Parameters<typeof createRouter>[0]["history"]>;
 export function getRouter(history: RouterHistory) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { queryKeyHashFn: (key) => hashKey(windowQueryNamespace(key)) } },
-  });
-  registerIdleCacheReclaimer(() => {
-    queryClient.removeQueries({ type: "inactive", stale: true });
   });
   watchAccountIdentityChanges(queryClient);
   registerExecutionSwitchGuard({
@@ -43,12 +40,14 @@ export function getRouter(history: RouterHistory) {
     context: {
       queryClient,
     },
-    Wrap: ({ children }) =>
-      createElement(
+    Wrap: function Wrap({ children }) {
+      useEffect(() => registerIdleQueryReclaimer(queryClient), []);
+      return createElement(
         QueryClientProvider,
         { client: queryClient },
         createElement(StoreProvider, null, children),
-      ),
+      );
+    },
   });
   attachRendererIdleMemoryReclamationBridge(router);
   return router;

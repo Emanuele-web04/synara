@@ -9,8 +9,7 @@ const OVERLAY_SELECTOR = `:is(.${FLOATING_OVERLAY_SURFACE_CLASS_NAME}, .composer
 
 const MIN_OVERLAY_OPACITY = 0.5;
 
-/** Stop after a few unchanged frames when overlays are stable so scroll/resize does not spin 31 rAF ticks. */
-const UNCHANGED_FRAMES_BEFORE_STOP = 4;
+/** Some overlays stay mounted while hidden, so "nothing mounted" never arrives; extra frames stop the loop and outlast a fade. */
 const IDLE_FRAMES_BEFORE_STOP = 30;
 
 /** An overlay on another portaled layer cannot be cut out from under, so index.css gives it a near-opaque fill instead. */
@@ -293,7 +292,7 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     if (covering > 0) {
       idleFrames = 0;
       unchangedFrames = changed ? 0 : unchangedFrames + 1;
-      if (unchangedFrames > UNCHANGED_FRAMES_BEFORE_STOP) return;
+      if (unchangedFrames > IDLE_FRAMES_BEFORE_STOP) return;
     } else {
       unchangedFrames = 0;
       idleFrames += 1;
@@ -312,36 +311,10 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
     overlayResizeObserver = new ResizeObserver(schedule);
     overlayResizeObserver.observe(root);
   }
-  const onViewportChange = (event: Event) => {
-    if (applied.size === 0 && inPageOverlayWrappers.size === 0) {
-      return;
+  const onViewportChange = () => {
+    if (applied.size > 0 || inPageOverlayWrappers.size > 0) {
+      schedule();
     }
-    // Inner transcript scrolls cannot move fixed/portaled overlays or wrappers outside that scroll container.
-    if (
-      event.type === "scroll" &&
-      event.target instanceof HTMLElement &&
-      event.target !== document.documentElement &&
-      event.target !== document.body
-    ) {
-      const target = event.target;
-      let affectsOverlay = false;
-      for (const overlay of observedOverlayElements) {
-        if (target.contains(overlay)) {
-          affectsOverlay = true;
-          break;
-        }
-      }
-      if (!affectsOverlay) {
-        for (const wrapper of inPageOverlayWrappers) {
-          if (target.contains(wrapper)) {
-            affectsOverlay = true;
-            break;
-          }
-        }
-      }
-      if (!affectsOverlay) return;
-    }
-    schedule();
   };
   window.addEventListener("resize", onViewportChange, { passive: true });
   window.addEventListener("scroll", onViewportChange, { capture: true, passive: true });

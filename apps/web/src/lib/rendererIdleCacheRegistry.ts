@@ -1,3 +1,5 @@
+import type { QueryClient } from "@tanstack/react-query";
+
 const reclaimers = new Set<() => void>();
 const HIDDEN_RECLAIM_DELAY_MS = 30_000;
 const MIN_RECLAIM_INTERVAL_MS = 15_000;
@@ -12,6 +14,17 @@ export function registerIdleCacheReclaimer(reclaimer: () => void): () => void {
   return () => {
     reclaimers.delete(reclaimer);
   };
+}
+
+export function registerIdleQueryReclaimer(client: QueryClient): () => void {
+  return registerIdleCacheReclaimer(() => {
+    // Removing an unobserved prefetch cancels its promise, even while a route is waiting for it.
+    client.removeQueries({
+      stale: true,
+      fetchStatus: "idle",
+      predicate: (query) => query.getObserversCount() === 0,
+    });
+  });
 }
 
 export function runIdleCacheReclaimers(options?: { readonly force?: boolean }): number {
