@@ -936,7 +936,7 @@ const requireAccountUrl = (flag: Option.Option<string>) =>
 const baseAuthCommand = Command.make("auth", {
   accountUrl: accountUrlFlag,
   deviceCode: Flag.boolean("device-code").pipe(
-    Flag.withDescription("Link a headless host using a browser approval code."),
+    Flag.withDescription("Link a headless host using a code approved in the Synara desktop app."),
   ),
 }).pipe(Command.withDescription("Link this machine as an account host."));
 
