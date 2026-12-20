@@ -289,6 +289,16 @@ function isDriverSessionDeath(reply: CuaReply): boolean {
   return joined.includes("has ended") && joined.includes("start_session");
 }
 
+const MAX_ENDED_DRIVER_SESSIONS = 256;
+
+function rememberBoundedSession(set: Set<string>, label: string): void {
+  set.delete(label);
+  set.add(label);
+  while (set.size > MAX_ENDED_DRIVER_SESSIONS) {
+    set.delete(set.values().next().value!);
+  }
+}
+
 export class CuaDriverHost {
   private static readonly defaultOwnPids: ReadonlySet<number> = new Set([process.pid]);
   private directory = "";
@@ -563,10 +573,10 @@ export class CuaDriverHost {
             { timeoutMs: 5_000 },
           );
           generation.liveBrowserSessions.delete(label);
-          generation.endedBrowserSessions.add(label);
+          rememberBoundedSession(generation.endedBrowserSessions, label);
         } catch {
           generation.liveBrowserSessions.delete(label);
-          generation.endedBrowserSessions.add(label);
+          rememberBoundedSession(generation.endedBrowserSessions, label);
         }
       })();
       this.operations = endOperation.then(
@@ -1206,14 +1216,10 @@ export class CuaDriverHost {
         if (isDriverSessionDeath(attemptReply)) {
           if (isBrowser && label) {
             generation.liveBrowserSessions.delete(label);
-            generation.endedBrowserSessions.add(label);
+            rememberBoundedSession(generation.endedBrowserSessions, label);
             if (attempt === 0) continue;
           } else if (agentLabel) {
-            generation.endedTaskSessions.add(agentLabel);
-            while (generation.endedTaskSessions.size > 256)
-              generation.endedTaskSessions.delete(
-                generation.endedTaskSessions.values().next().value!,
-              );
+            rememberBoundedSession(generation.endedTaskSessions, agentLabel);
             if (attempt === 0) continue;
           } else if (attempt === 0) {
             await this.retire(generation).catch(() => undefined);
@@ -1590,7 +1596,7 @@ export class CuaDriverHost {
     if (generation.controlSocket && !generation.controlSocket.destroyed) return;
     if (generation.controlSocket) {
       for (const label of generation.liveBrowserSessions)
-        generation.endedBrowserSessions.add(label);
+        rememberBoundedSession(generation.endedBrowserSessions, label);
       generation.liveBrowserSessions.clear();
     }
     const socket = createConnection(generation.socket);

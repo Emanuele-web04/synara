@@ -13,7 +13,7 @@ interface PersistedThreadVisitedState {
 }
 
 let persisted: PersistedThreadVisitedState | null = null;
-let lastSavedSummaries: AppState["sidebarThreadSummaryById"] | null = null;
+const savedSummaries = new WeakSet<AppState["sidebarThreadSummaryById"]>();
 
 function isTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
@@ -89,8 +89,8 @@ export function persistThreadVisitedState(
 ): void {
   if (typeof window === "undefined" || !state.threadsHydrated) return;
   const summaries = state.sidebarThreadSummaryById;
-  if (!options.force && summaries === lastSavedSummaries) return;
-  lastSavedSummaries = summaries;
+  if (!options.force && savedSummaries.has(summaries)) return;
+  savedSummaries.add(summaries);
 
   let watermarkMs = 0;
   let unread: SidebarThreadSummary[] = [];

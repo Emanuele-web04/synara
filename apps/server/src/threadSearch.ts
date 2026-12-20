@@ -79,24 +79,35 @@ export const makeThreadSearchQuery = Effect.gen(function* () {
         return { matches: [] };
       }
       const limit = Math.min(input.limit ?? DEFAULT_LIMIT, ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT);
+      // Prefilter plain-text rows with escaped LIKE (longest token first) so misses avoid lower() allocations,
+      // then confirm with exact instr(lower(...)) for NUL/text_json fidelity.
+      const tokensBySelectivity = tokens.toSorted((left, right) => right.length - left.length);
+      const bodyExpr = sql`CASE WHEN messages.text_json IS NOT NULL THEN json_extract(messages.text_json, '$') ELSE messages.text END`;
+      const likePrefilters = tokensBySelectivity
+        .filter((token) => !token.includes("\0"))
+        .map((token) => {
+          const escaped = token
+            .replaceAll("\\", "\\\\")
+            .replaceAll("%", "\\%")
+            .replaceAll("_", "\\_");
+          return sql`(messages.text_json IS NOT NULL OR messages.text LIKE ${`%${escaped}%`} ESCAPE '\\')`;
+        });
       // Literal substring matching avoids LIKE wildcards and truncation at NUL; text_json holds bodies with NULs or lone surrogates.
       const tokenPredicates = sql.join(
         " AND ",
         false,
-      )(
-        tokens.map(
-          (token) =>
-            sql`instr(lower(COALESCE(json_extract(messages.text_json, '$'), messages.text)), ${token}) > 0`,
-        ),
-      );
+      )([
+        ...likePrefilters,
+        ...tokensBySelectivity.map((token) => sql`instr(lower(${bodyExpr}), ${token}) > 0`),
+      ]);
       const rows = yield* sql<SearchRow>`
         WITH hits AS (
           SELECT
+            messages.rowid AS message_rowid,
             messages.thread_id,
             messages.message_id,
             messages.role,
             messages.created_at,
-            COALESCE(json_extract(messages.text_json, '$'), messages.text) AS body,
             threads.updated_at AS thread_updated_at
           FROM projection_thread_messages AS messages
           INNER JOIN projection_threads AS threads
@@ -113,8 +124,8 @@ export const makeThreadSearchQuery = Effect.gen(function* () {
         ),
         ranked AS (
           SELECT
+            message_rowid,
             thread_id,
-            body,
             thread_updated_at,
             COUNT(*) OVER (PARTITION BY thread_id) AS match_count,
             ROW_NUMBER() OVER (
@@ -122,12 +133,22 @@ export const makeThreadSearchQuery = Effect.gen(function* () {
               ORDER BY CASE role WHEN 'user' THEN 0 ELSE 1 END, created_at DESC, message_id
             ) AS thread_rank
           FROM hits
+        ),
+        top_matches AS (
+          SELECT message_rowid, thread_id, thread_updated_at, match_count
+          FROM ranked
+          WHERE thread_rank = 1
+          ORDER BY thread_updated_at DESC, thread_id
+          LIMIT ${limit}
         )
-        SELECT thread_id AS "threadId", body, match_count AS "matchCount"
-        FROM ranked
-        WHERE thread_rank = 1
-        ORDER BY thread_updated_at DESC, thread_id
-        LIMIT ${limit}
+        SELECT
+          top_matches.thread_id AS "threadId",
+          CASE WHEN messages.text_json IS NOT NULL THEN json_extract(messages.text_json, '$') ELSE messages.text END AS body,
+          top_matches.match_count AS "matchCount"
+        FROM top_matches
+        INNER JOIN projection_thread_messages AS messages
+          ON messages.rowid = top_matches.message_rowid
+        ORDER BY top_matches.thread_updated_at DESC, top_matches.thread_id
       `.pipe(Effect.mapError(toPersistenceSqlError("ThreadSearchQuery.searchThreads")));
 
       return {

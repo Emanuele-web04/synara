@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   BrowserAutomationErrorMessages,
@@ -9,7 +8,7 @@ import {
   type BrowserVaultSnapshot,
 } from "@synara/contracts";
 import type { CredentialVault } from "betterwright";
-import { createLocalCredentialVault, type LocalCredentialVault } from "betterwright/vault";
+import type { LocalCredentialVault } from "betterwright/vault";
 import { Schema } from "effect";
 import { VaultKeyProtection, type VaultKeyStore } from "./vaultKeyProtection";
 
@@ -28,9 +27,40 @@ interface PageOrigin {
   isDestroyed(): boolean;
 }
 
+const REDACTED_PASSWORD_PLACEHOLDER = "[REDACTED_PASSWORD]";
+
+function redactPendingSecrets<T>(value: T, secrets: ReadonlySet<string>): T {
+  const ordered = [...secrets].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (ordered.length === 0) return value;
+  const redactText = (text: string): string => {
+    let out = text;
+    for (const secret of ordered) {
+      if (out.includes(secret)) out = out.replaceAll(secret, REDACTED_PASSWORD_PLACEHOLDER);
+    }
+    return out;
+  };
+  const seen = new WeakSet<object>();
+  const walk = (input: unknown): unknown => {
+    if (typeof input === "string") return redactText(input);
+    if (input === null || typeof input !== "object") return input;
+    if (seen.has(input)) return "[Circular]";
+    seen.add(input);
+    if (Array.isArray(input)) return input.map(walk);
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(input)) {
+      out[redactText(key)] = walk(item);
+    }
+    return out;
+  };
+  return walk(value) as T;
+}
+
 export class BrowserVault {
-  private readonly vault: LocalCredentialVault;
-  private readonly ready: Promise<void>;
+  // Defer loading betterwright/vault (and its tldts trie) until a vault operation actually needs it.
+  private vaultInstance: LocalCredentialVault | undefined;
+  private vaultPromise: Promise<LocalCredentialVault> | undefined;
+  private readonly pendingTrackedSecrets = new Set<string>();
+  private readyPromise: Promise<void> | undefined;
   private keyProtection: VaultKeyProtection | undefined;
   private disposed = false;
   private settings: BrowserVaultSettings = { agentUse: true, offerSave: false, autosave: false };
@@ -46,16 +76,33 @@ export class BrowserVault {
   constructor(
     private readonly home: string,
     private readonly keyStore?: VaultKeyStore,
-  ) {
-    if (
-      ["key-protection.json", "vault.key", "vault.enc"].some((name) =>
-        existsSync(join(home, "vault", name)),
-      )
-    ) {
-      this.keyProtection = new VaultKeyProtection(join(home, "vault"), keyStore);
-    }
-    this.vault = createLocalCredentialVault({ home, keyProvider: () => this.keys.provide() });
-    this.ready = this.load();
+  ) {}
+
+  private ensureReady(): Promise<void> {
+    this.readyPromise ??= this.load();
+    return this.readyPromise;
+  }
+
+  private async getVault(): Promise<LocalCredentialVault> {
+    if (this.vaultInstance) return this.vaultInstance;
+    this.vaultPromise ??= import("betterwright/vault")
+      .then(({ createLocalCredentialVault }) => {
+        const vault = createLocalCredentialVault({
+          home: this.home,
+          keyProvider: () => this.keys.provide(),
+        });
+        for (const secret of this.pendingTrackedSecrets) {
+          vault.trackRedactionSecret(secret);
+        }
+        this.pendingTrackedSecrets.clear();
+        this.vaultInstance = vault;
+        return vault;
+      })
+      .catch((error) => {
+        this.vaultPromise = undefined;
+        throw error;
+      });
+    return this.vaultPromise;
   }
 
   private get keys(): VaultKeyProtection {
@@ -65,6 +112,20 @@ export class BrowserVault {
   }
 
   private async load(): Promise<void> {
+    if (!this.keyProtection && !this.disposed) {
+      const vaultDir = join(this.home, "vault");
+      const exists = await Promise.all(
+        ["key-protection.json", "vault.key", "vault.enc"].map((name) =>
+          access(join(vaultDir, name)).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+      if (exists.some(Boolean) && !this.keyProtection && !this.disposed) {
+        this.keyProtection = new VaultKeyProtection(vaultDir, this.keyStore);
+      }
+    }
     let text: string;
     try {
       text = await readFile(join(this.home, "preferences.json"), "utf8");
@@ -114,7 +175,7 @@ export class BrowserVault {
   }
 
   async snapshot(): Promise<BrowserVaultSnapshot> {
-    await this.ready;
+    await this.ensureReady();
     const protection = (await this.keyProtection?.status()) ?? {
       configured: false,
       locked: true,
@@ -122,8 +183,8 @@ export class BrowserVault {
     };
     const { credentials, pendingCredentials } = protection.locked
       ? { credentials: [], pendingCredentials: [] }
-      : await this.vault.ownerList({ category: "login" });
-    return this.vault.redact({
+      : await (await this.getVault()).ownerList({ category: "login" });
+    return this.redact({
       protection,
       settings: this.settings,
       logins: [
@@ -152,7 +213,7 @@ export class BrowserVault {
   }
 
   async setupMaster(password: string): Promise<void> {
-    await this.ready;
+    await this.ensureReady();
     await this.keys.setup(password);
     this.changed();
   }
@@ -172,17 +233,18 @@ export class BrowserVault {
     id: string;
     password: string;
   }): Promise<{ password: string; expiresAt: number }> {
-    await this.ready;
+    await this.ensureReady();
     await this.keys.authenticate(input.password);
-    const record = await this.vault.ownerReveal(input.id);
+    const vault = await this.getVault();
+    const record = await vault.ownerReveal(input.id);
     if (record.category !== "login" || record.secret == null)
       throw new Error("No saved password exists for this login.");
-    this.vault.trackRedactionSecret(record.secret);
+    vault.trackRedactionSecret(record.secret);
     return { password: record.secret, expiresAt: Date.now() + 20_000 };
   }
 
   async configure(input: BrowserVaultSettings): Promise<BrowserVaultSnapshot> {
-    await this.ready;
+    await this.ensureReady();
     const settings = Schema.decodeUnknownSync(BrowserVaultSettings)(input);
     if (settings.autosave && !settings.offerSave)
       throw new Error("Enable password saving before autosave.");
@@ -194,8 +256,8 @@ export class BrowserVault {
   }
 
   async remove(id: string): Promise<BrowserVaultSnapshot> {
-    await this.ready;
-    await this.vault.ownerRemove(id);
+    await this.ensureReady();
+    await (await this.getVault()).ownerRemove(id);
     this.sources.delete(id);
     await this.persist();
     this.changed();
@@ -203,11 +265,9 @@ export class BrowserVault {
   }
 
   private async request(action: Action, payload: Payload, origin: string, source: Source) {
-    const result = await this.vault.handleRequest(
-      action,
-      { ...payload, matchMode: "exact-origin" },
-      origin,
-    );
+    const result = await (
+      await this.getVault()
+    ).handleRequest(action, { ...payload, matchMode: "exact-origin" }, origin);
     if (
       ["save", "update", "commit"].includes(action) &&
       result &&
@@ -248,7 +308,7 @@ export class BrowserVault {
     };
     return {
       handleRequest: async (action, payload, origin) => {
-        await this.ready;
+        await this.ensureReady();
         assertOrigin(origin);
         // Agent code can read and transform anything filled into its page, even
         // across worker restarts. Never give this adapter a secret-bearing action.
@@ -259,16 +319,22 @@ export class BrowserVault {
         assertOrigin(origin);
         return result;
       },
-      redact: (value) => this.vault.redact(value),
+      redact: (value) => this.redact(value),
     };
   }
 
   redact<T>(value: T): T {
-    return this.vault.redact(value);
+    if (this.vaultInstance) return this.vaultInstance.redact(value);
+    if (this.pendingTrackedSecrets.size === 0) return value;
+    return redactPendingSecrets(value, this.pendingTrackedSecrets);
   }
 
   trackSecret(secret: string): void {
-    this.vault.trackRedactionSecret(secret);
+    if (this.vaultInstance) {
+      this.vaultInstance.trackRedactionSecret(secret);
+      return;
+    }
+    if (secret) this.pendingTrackedSecrets.add(secret);
   }
 
   async shouldOfferSave(input: {
@@ -276,14 +342,15 @@ export class BrowserVault {
     username: string;
     password: string;
   }): Promise<boolean> {
-    await this.ready;
+    await this.ensureReady();
     if (!this.settings.offerSave || (await this.keys.status()).locked) return false;
-    const { credentials } = await this.vault.ownerList({ category: "login" });
+    const vault = await this.getVault();
+    const { credentials } = await vault.ownerList({ category: "login" });
     const existing = credentials.find(
       (entry) => entry.origin === input.origin && entry.username === input.username,
     );
     if (!existing) return true;
-    const filled = await this.vault.handleRequest("fill", { id: existing.id }, input.origin);
+    const filled = await vault.handleRequest("fill", { id: existing.id }, input.origin);
     return !(
       filled &&
       typeof filled === "object" &&
@@ -305,13 +372,13 @@ export class BrowserVault {
   }
 
   async saveCaptured(origin: string, payload: Payload, source: Source): Promise<void> {
-    await this.ready;
+    await this.ensureReady();
     if (!this.settings.offerSave) return;
     await this.request("save", payload, origin, source);
   }
 
   async askSave(input: Omit<BrowserVaultSavePrompt, "id">): Promise<"save" | "dismiss"> {
-    await this.ready;
+    await this.ensureReady();
     if (!this.settings.offerSave) return "dismiss";
     if (this.settings.autosave) return "save";
     if (this.pending.size >= 8) return "dismiss";
