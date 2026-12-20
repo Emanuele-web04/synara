@@ -25,12 +25,12 @@ sequenceDiagram
 
 `validateWsFeatureCompatibility` ([`wsCompatibility.ts`][2]) rejects a mismatch with **HTTP 426** and a typed reason:
 
-| Condition                            | Reason                    | Client action |
-| ------------------------------------ | ------------------------- | ------------- |
-| Epoch differs, or parameters missing | `WS_NEGOTIATION_REQUIRED` | reload        |
-| Revision below the server's minimum  | —                         | update client |
-| Revision above the server's maximum  | —                         | update server |
-| `serverInstanceId` does not match    | `WS_NEGOTIATION_REQUIRED` | reload        |
+| Condition                            | Reason                         | Client action   |
+| ------------------------------------ | ------------------------------ | --------------- |
+| Epoch differs, or parameters missing | `WS_NEGOTIATION_REQUIRED`      | `reload`        |
+| Revision below the server's minimum  | `WS_PROTOCOL_INCOMPATIBLE`     | `update-client` |
+| Revision above the server's maximum  | `WS_PROTOCOL_INCOMPATIBLE`     | `update-server` |
+| `serverInstanceId` does not match    | `WS_SERVER_GENERATION_CHANGED` | `reload`        |
 
 The instance id is a fresh UUID per server boot. That is what makes a restart mid-negotiation detectable: a client holding credentials from a previous server generation is told to reload rather than silently talking a stale protocol against a new process. A 426 on `/ws` is therefore **expected behaviour** for any client that has not negotiated — not a fault.
 
