@@ -86,6 +86,7 @@ import {
   createFullscreenTestHost,
 } from "../test/browserHarness";
 import { getThreadFromState } from "../threadDerivation";
+import { THREAD_DETAIL_PREWARM_RELEASE_MS } from "../threadDetailPrewarm";
 import {
   buildThreadSubscribeInput,
   resetThreadDetailResumeCursorsForTests,
@@ -93,8 +94,10 @@ import {
 } from "../threadDetailResumeCursors";
 import {
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+  isThreadDetailVisible,
   resetRetainedThreadDetailSubscriptionsForTests,
   retainThreadDetailSubscription,
+  setRetainedThreadDetailByteBudgetForTests,
 } from "../threadDetailSubscriptionRetention";
 import { retryThreadDetailSync } from "../threadDetailSyncRetry";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -762,6 +765,7 @@ describe("EventRouter scoped orchestration sync", () => {
   });
 
   afterEach(() => {
+    resetRetainedThreadDetailSubscriptionsForTests();
     vi.useRealTimers();
     document.body.innerHTML = "";
   });
@@ -3010,6 +3014,53 @@ describe("EventRouter scoped orchestration sync", () => {
       expect(observedMessageStates).toEqual([{ text: "Working done.", streaming: false }]);
     } finally {
       unsubscribe();
+      await mounted.cleanup();
+    }
+  });
+
+  it("releases idle sidebar neighbors under cache pressure", async ({ onTestFinished }) => {
+    const neighbor = ThreadId.makeUnsafe("thread-sidebar-neighbor");
+    fixture.snapshot = {
+      ...fixture.snapshot,
+      threads: [
+        ...fixture.snapshot.threads,
+        { ...fixture.snapshot.threads[0]!, id: neighbor, title: "Neighbor", session: null },
+      ],
+    };
+    const viewportSize = [window.innerWidth, window.innerHeight] as const;
+    onTestFinished(() => {
+      resetThreadDetailResumeCursorsForTests();
+      useStore.setState(useStore.getInitialState(), true);
+      return page.viewport(...viewportSize);
+    });
+    await page.viewport(1280, 820);
+    const mounted = await mountApp({ routeThreadId: neighbor, waitForThreadId: neighbor });
+    try {
+      await vi.waitFor(() =>
+        expect(document.querySelectorAll("[data-thread-item]")).toHaveLength(2),
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
+      await vi.waitFor(() => {
+        expect(isThreadDetailVisible(THREAD_ID)).toBe(true);
+        expect(useStore.getState().messageIdsByThreadId?.[THREAD_ID]).toHaveLength(1);
+      });
+      expect(useStore.getState().messageIdsByThreadId?.[neighbor]).toHaveLength(1);
+      expect(buildThreadSubscribeInput(neighbor).afterSequence).toBeDefined();
+      setRetainedThreadDetailByteBudgetForTests(1);
+      await vi.advanceTimersByTimeAsync(THREAD_DETAIL_PREWARM_RELEASE_MS);
+      expect(useStore.getState().messageIdsByThreadId?.[neighbor]).toBeUndefined();
+      expect(buildThreadSubscribeInput(neighbor).afterSequence).toBeUndefined();
+      expect(useStore.getState().messageIdsByThreadId?.[THREAD_ID]).toHaveLength(1);
+      expect(subscribeThreadRequestCountById.get(neighbor)).toBe(1);
+
+      await mounted.router.navigate({ to: "/$threadId", params: { threadId: neighbor } });
+      await vi.waitFor(() => {
+        expect(subscribeThreadRequestCountById.get(neighbor)).toBe(2);
+        expect(useStore.getState().messageIdsByThreadId?.[neighbor]).toHaveLength(1);
+      });
+    } finally {
+      vi.useRealTimers();
       await mounted.cleanup();
     }
   });
