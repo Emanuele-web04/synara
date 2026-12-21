@@ -91,7 +91,8 @@ export function clearIdleProviderUsageCaches(): void {
 
 function scheduleClaudeTranscriptCacheEviction(): void {
   if (claudeTranscriptCacheIdleTimer !== null) {
-    clearTimeout(claudeTranscriptCacheIdleTimer);
+    claudeTranscriptCacheIdleTimer.refresh();
+    return;
   }
   claudeTranscriptCacheIdleTimer = setTimeout(() => {
     claudeTranscriptCacheIdleTimer = null;
@@ -940,6 +941,7 @@ export async function readRecentClaudeUsageSamples(
   nowMs: number = Date.now(),
   signal?: AbortSignal,
 ): Promise<ReadonlyArray<ClaudeUsageSample>> {
+  claudeTranscriptCacheIdleTimer?.refresh();
   const transcriptFiles = await listRecentClaudeTranscriptFiles(projectsRoot, nowMs, signal);
   const samplesByFile = await mapWithConcurrency(
     transcriptFiles,

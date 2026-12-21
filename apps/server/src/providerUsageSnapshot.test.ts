@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  clearIdleProviderUsageCaches,
   loadLocalProviderUsageLines,
   readClaudeUsageSamples,
   readCodexSessionSummary,
@@ -39,6 +40,8 @@ async function makeSessionFile(contents: string, name = "rollout.jsonl"): Promis
 }
 
 afterEach(async () => {
+  clearIdleProviderUsageCaches();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
@@ -293,6 +296,25 @@ describe("readRecentClaudeUsageSamples", () => {
     const second = await readRecentClaudeUsageSamples(root);
     expect(open).not.toHaveBeenCalled();
     expect(second).toEqual(first);
+  });
+
+  it("keeps unchanged transcripts warm until five minutes after the last scan", async () => {
+    const { root, projectDir } = await makeProjectsRoot();
+    await fs.writeFile(path.join(projectDir, "a.jsonl"), line(1, 60, "m1"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = await readRecentClaudeUsageSamples(root);
+    expect(totalTokens(first)).toBe(60);
+    const open = vi.spyOn(fs, "open");
+
+    vi.advanceTimersByTime(4 * 60_000);
+    expect(await readRecentClaudeUsageSamples(root)).toEqual(first);
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(await readRecentClaudeUsageSamples(root)).toEqual(first);
+    expect(open).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(await readRecentClaudeUsageSamples(root)).toEqual(first);
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("stops a cancelled read without caching its partial result", async () => {
