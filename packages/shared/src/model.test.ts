@@ -149,13 +149,17 @@ describe("normalizeModelSlug", () => {
     expect(normalizeModelSlug("claude-fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
     expect(normalizeModelSlug("claude-fable-5-2", "claudeAgent")).toBe("claude-fable-5-2");
     expect(normalizeModelSlug("fable-5.1", "claudeAgent")).toBe("claude-fable-5-1");
-    expect(normalizeModelSlug("sonnet", "claudeAgent")).toBe("claude-sonnet-5-5");
+    expect(normalizeModelSlug("sonnet", "claudeAgent")).toBe("claude-sonnet-5-6");
+    expect(normalizeModelSlug("sonnet-5.6", "claudeAgent")).toBe("claude-sonnet-5-6");
+    expect(normalizeModelSlug("claude-sonnet-5.6", "claudeAgent")).toBe("claude-sonnet-5-6");
     expect(normalizeModelSlug("sonnet-5.5", "claudeAgent")).toBe("claude-sonnet-5-5");
     expect(normalizeModelSlug("sonnet-5", "claudeAgent")).toBe("claude-sonnet-5");
     expect(normalizeModelSlug("haiku", "claudeAgent")).toBe("claude-haiku-5-5");
     expect(normalizeModelSlug("haiku-5.5", "claudeAgent")).toBe("claude-haiku-5-5");
     expect(normalizeModelSlug("haiku-4.5", "claudeAgent")).toBe("claude-haiku-4-5");
-    expect(normalizeModelSlug("opus", "claudeAgent")).toBe("claude-opus-5-5");
+    expect(normalizeModelSlug("opus", "claudeAgent")).toBe("claude-opus-5-6");
+    expect(normalizeModelSlug("opus-5.6", "claudeAgent")).toBe("claude-opus-5-6");
+    expect(normalizeModelSlug("claude-opus-5.6", "claudeAgent")).toBe("claude-opus-5-6");
     expect(normalizeModelSlug("opus-5.5", "claudeAgent")).toBe("claude-opus-5-5");
     expect(normalizeModelSlug("claude-opus-5.5", "claudeAgent")).toBe("claude-opus-5-5");
     expect(normalizeModelSlug("opus-5", "claudeAgent")).toBe("claude-opus-5");
@@ -190,7 +194,10 @@ describe("resolveModelSlug", () => {
     expect(resolveModelSlugForProvider("claudeAgent", undefined)).toBe(
       DEFAULT_MODEL_BY_PROVIDER.claudeAgent,
     );
-    expect(resolveModelSlugForProvider("claudeAgent", "sonnet")).toBe("claude-sonnet-5-5");
+    expect(resolveModelSlugForProvider("claudeAgent", "sonnet")).toBe("claude-sonnet-5-6");
+    expect(resolveModelSlugForProvider("claudeAgent", "claude-opus-5-6[1m]")).toBe(
+      "claude-opus-5-6",
+    );
     expect(resolveModelSlugForProvider("claudeAgent", "fable")).toBe("claude-fable-5-2");
     expect(resolveModelSlugForProvider("claudeAgent", "claude-opus-5-5[1m]")).toBe(
       "claude-opus-5-5",
@@ -250,10 +257,10 @@ describe("resolveSelectableModel", () => {
     expect(
       resolveSelectableModel("claudeAgent", "sonnet", [
         { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
+        { slug: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
         { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
-        { slug: "claude-sonnet-5", name: "Claude Sonnet 5" },
       ]),
-    ).toBe("claude-sonnet-5-5");
+    ).toBe("claude-sonnet-5-6");
     expect(
       resolveSelectableModel("claudeAgent", "sonnet-4.6", [
         { slug: "claude-sonnet-5", name: "Claude Sonnet 5" },
@@ -1068,13 +1075,32 @@ describe("getModelCapabilities Claude capability flags", () => {
 
   it("gives uncatalogued newer Claude releases their family's newest capabilities", () => {
     const caps = (slug: string) => getModelCapabilities("claudeAgent", slug);
-    expect(caps("claude-opus-6")).toBe(caps("claude-opus-5-5"));
-    expect(caps("claude-opus-6[1m]")).toBe(caps("claude-opus-5-5"));
-    expect(caps("claude-opus-5-6")).toBe(caps("claude-opus-5-5"));
+    expect(caps("claude-opus-6")).toBe(caps("claude-opus-5-6"));
+    expect(caps("claude-opus-6[1m]")).toBe(caps("claude-opus-5-6"));
+    expect(caps("claude-opus-5-7")).toBe(caps("claude-opus-5-6"));
     expect(caps("claude-fable-6")).toBe(caps("claude-fable-5-2"));
-    expect(caps("claude-sonnet-6")).toBe(caps("claude-sonnet-5-5"));
+    expect(caps("claude-sonnet-6")).toBe(caps("claude-sonnet-5-6"));
     expect(caps("claude-haiku-6")).toBe(caps("claude-haiku-5-5"));
-    expect(resolveNewestKnownClaudeFamilyModel("claude-opus-6[1m]")).toBe("claude-opus-5-5");
+    expect(resolveNewestKnownClaudeFamilyModel("claude-opus-6[1m]")).toBe("claude-opus-5-6");
+  });
+
+  it("defaults Opus 5.6 and Sonnet 5.6 to medium effort without fast mode", () => {
+    for (const slug of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+      const capabilities = getModelCapabilities("claudeAgent", slug);
+      expect(capabilities.reasoningEffortLevels.find((level) => level.isDefault)?.value).toBe(
+        "medium",
+      );
+      expect(capabilities.reasoningEffortLevels.map((level) => level.value)).toEqual([
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultracode",
+      ]);
+      expect(capabilities.supportsFastMode).toBe(false);
+      expect(capabilities.promptInjectedEffortLevels).toEqual([]);
+    }
   });
 
   it("keeps older or unrecognized uncatalogued Claude ids on empty capabilities", () => {

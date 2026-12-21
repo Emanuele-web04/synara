@@ -98,7 +98,7 @@ describe("resolvePreferredComposerModelSelection", () => {
     expect(resolved).toEqual({
       provider: "claudeAgent",
       instanceId: "claudeAgent",
-      model: "claude-sonnet-5",
+      model: "opus",
     });
   });
 });
@@ -120,7 +120,7 @@ describe("resolvePreferredComposerModelSelection default account", () => {
         },
         resolveProviderForInstanceId: resolveClaudeAccounts,
       }),
-    ).toEqual({ provider: "claudeAgent", instanceId: "claude_work", model: "claude-sonnet-5" });
+    ).toEqual({ provider: "claudeAgent", instanceId: "claude_work", model: "opus" });
   });
 
   it("keeps the sticky last-used selection ahead of the default account", () => {

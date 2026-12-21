@@ -243,6 +243,11 @@ const listDefaultTestModels: (typeof ProviderDiscoveryService)["Service"]["listM
         name: "Claude Sonnet 5",
       },
       {
+        slug: "opus",
+        name: "Claude Opus alias",
+        resolvedModel: "claude-opus-5-6",
+      },
+      {
         slug: "sonnet",
         name: "Claude Sonnet alias",
         resolvedModel: "claude-sonnet-5",

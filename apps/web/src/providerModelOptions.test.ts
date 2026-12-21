@@ -383,8 +383,8 @@ describe("mergeDynamicModelOptions", () => {
       { slug: "claude-fable-5-1", name: "Claude Fable 5.1" },
       { slug: "claude-fable-5", name: "Claude Fable 5" },
       { slug: "claude-opus-6", name: "Claude Opus 6" },
+      { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
       { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
-      { slug: "claude-opus-5", name: "Claude Opus 5" },
     ]);
     expect(options).toHaveLength(MODEL_OPTIONS_BY_PROVIDER.claudeAgent.length + 1);
   });

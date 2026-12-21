@@ -527,6 +527,19 @@ const CLAUDE_OPUS_5_CAPABILITIES: ModelCapabilities = {
   supportsFastMode: true,
 };
 
+// Anthropic defaults Opus 5.6 and Sonnet 5.6 to medium effort, and fast mode is not on the Claude API for either.
+const CLAUDE_5_6_CAPABILITIES: ModelCapabilities = {
+  ...CLAUDE_NO_FAST_XHIGH_CAPABILITIES,
+  reasoningEffortLevels: [
+    claudeApiEffortOption("low", "Low"),
+    claudeApiEffortOption("medium", "Medium", { isDefault: true }),
+    claudeApiEffortOption("high", "High"),
+    claudeApiEffortOption("xhigh", "Extra High"),
+    claudeApiEffortOption("max", "Max"),
+    claudeCodeModeOption("ultracode", "Ultracode", "xhigh", "xhigh + workflows"),
+  ],
+};
+
 const CLAUDE_FLAGSHIP_CAPABILITIES: ModelCapabilities = {
   reasoningEffortLevels: [
     claudeApiEffortOption("low", "Low"),
@@ -644,6 +657,11 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
       capabilities: CLAUDE_FABLE_CAPABILITIES,
     },
     {
+      slug: "claude-opus-5-6",
+      name: "Claude Opus 5.6",
+      capabilities: CLAUDE_5_6_CAPABILITIES,
+    },
+    {
       slug: "claude-opus-5-5",
       name: "Claude Opus 5.5",
       capabilities: CLAUDE_OPUS_5_CAPABILITIES,
@@ -683,6 +701,11 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
         contextWindowOptions: [],
         contextWindowTokens: 200_000,
       },
+    },
+    {
+      slug: "claude-sonnet-5-6",
+      name: "Claude Sonnet 5.6",
+      capabilities: CLAUDE_5_6_CAPABILITIES,
     },
     {
       slug: "claude-sonnet-5-5",
@@ -1158,7 +1181,7 @@ export type ProviderWithDefaultModel = Exclude<ProviderKind, "pi" | "omp">;
 
 export const DEFAULT_MODEL_BY_PROVIDER: Record<ProviderWithDefaultModel, ModelSlug> = {
   codex: "gpt-6-astra",
-  claudeAgent: "claude-sonnet-5",
+  claudeAgent: "opus",
   cursor: "auto",
   devin: "adaptive",
   antigravity: "Gemini 3.5 Flash",
@@ -1205,7 +1228,10 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Record<ProviderKind, Record<string,
     "claude-fable-5-1": "claude-fable-5-1",
     "fable-5": "claude-fable-5",
     "claude-fable-5": "claude-fable-5",
-    opus: "claude-opus-5-5",
+    opus: "claude-opus-5-6",
+    "opus-5.6": "claude-opus-5-6",
+    "claude-opus-5.6": "claude-opus-5-6",
+    "claude-opus-5-6": "claude-opus-5-6",
     "opus-5.5": "claude-opus-5-5",
     "claude-opus-5.5": "claude-opus-5-5",
     "claude-opus-5-5": "claude-opus-5-5",
@@ -1223,7 +1249,10 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Record<ProviderKind, Record<string,
     "opus-4.5": "claude-opus-4-5",
     "claude-opus-4.5": "claude-opus-4-5",
     "claude-opus-4-5-20250120": "claude-opus-4-5",
-    sonnet: "claude-sonnet-5-5",
+    sonnet: "claude-sonnet-5-6",
+    "sonnet-5.6": "claude-sonnet-5-6",
+    "claude-sonnet-5.6": "claude-sonnet-5-6",
+    "claude-sonnet-5-6": "claude-sonnet-5-6",
     "sonnet-5.5": "claude-sonnet-5-5",
     "claude-sonnet-5.5": "claude-sonnet-5-5",
     "claude-sonnet-5-5": "claude-sonnet-5-5",
