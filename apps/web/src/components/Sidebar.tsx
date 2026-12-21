@@ -589,9 +589,11 @@ import { useThreadActionShortcuts } from "../hooks/useThreadActionShortcuts";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { usePinnedProjectsStore } from "../pinnedProjectsStore";
 import { reconcileOptimisticPinState } from "../pinning.logic";
-import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
+import {
+  createThreadDetailPrewarmController,
+  useThreadDetailPrewarm,
+} from "../threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
-import { retainThreadDetailSubscription } from "../threadDetailSubscriptionRetention";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   areSidebarSearchThreadListsEqual,
@@ -5983,16 +5985,12 @@ export default function Sidebar() {
       visibleThreadIds: visibleSidebarThreadIds,
       activeThreadId: activeSidebarThreadId,
     });
-    // Retaining a thread without cached detail opens a full-history snapshot stream; only cursor-resumable threads are cheap to keep warm.
-    const releaseCallbacks = threadIdsToPrewarm
-      .filter((threadId) => hasThreadDetailResumeCursor(threadId))
-      .map((threadId) => retainThreadDetailSubscription(threadId));
-
-    return () => {
-      for (const release of releaseCallbacks) {
-        release();
-      }
-    };
+    // A permanent hold for a sidebar row would exempt its transcript from idle cache eviction.
+    const prewarm = createThreadDetailPrewarmController({
+      maxRetainedThreads: threadIdsToPrewarm.length,
+    });
+    prewarm.prewarmThreadDetails(threadIdsToPrewarm);
+    return prewarm.dispose;
   }, [activeSidebarThreadId, visibleSidebarThreadIds]);
 
   function resolvePinnedThreadProjectLabel(projectId: ProjectId): string {
