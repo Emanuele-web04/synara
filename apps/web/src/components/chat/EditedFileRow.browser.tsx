@@ -83,9 +83,7 @@ function editedFileRow(props: {
         workspaceRoot={props.workspaceRoot}
         keybindings={[]}
         availableEditors={AVAILABLE_EDITORS}
-        resolvedTheme="light"
         fontSize={13}
-        withFirstReset
         onReview={props.onReview ?? vi.fn()}
       />
     </TestProviders>
