@@ -1,5 +1,6 @@
 import type { DesignFrame, DesignViewport } from "@synara/contracts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { readCameraWheel, trackHeldCtrlKey } from "~/lib/cameraWheel";
 import { fitDesignCanvas, zoomDesignCanvas } from "~/lib/designCanvas";
 import type { CanvasSelectionItem } from "../canvasStores";
 import { useCanvasEditor, type CanvasEditorApi } from "./CanvasEditorContext";
@@ -7,8 +8,6 @@ import { elementBox, screenToWorldRect, type WorldRect } from "./canvasMeasure";
 
 export const CANVAS_WHEEL_SETTLE_MS = 150;
 export const CANVAS_CAMERA_ANIMATION_MS = 200;
-const PINCH_ZOOM_RATE = 0.01;
-const WHEEL_ZOOM_RATE = 0.002;
 
 const animations = new WeakMap<object, () => void>();
 
@@ -150,46 +149,25 @@ export function useCanvasViewportCamera({
     const element = rootRef.current!;
     let settle: ReturnType<typeof setTimeout> | undefined;
     // A pinch arrives as ctrl+wheel without the Ctrl key being down; they are told apart.
-    let ctrlDown = false;
-    const keys = (event: KeyboardEvent) => {
-      ctrlDown = event.ctrlKey;
-    };
-    const blur = () => {
-      ctrlDown = false;
-    };
+    const ctrl = trackHeldCtrlKey();
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       if (pausedWheel()) return;
-      const rect = element.getBoundingClientRect();
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1;
       const view = camera.get();
-      const pinch = event.ctrlKey && !ctrlDown;
+      const move = readCameraWheel(event, element, ctrl.held());
+      // Pinch and Cmd/Ctrl+wheel zoom around the cursor; a mouse wheel's large steps slower.
       camera.preview(
-        event.ctrlKey || event.metaKey
-          ? zoomDesignCanvas(
-              view,
-              event.clientX - rect.left,
-              event.clientY - rect.top,
-              Math.exp(-event.deltaY * unit * (pinch ? PINCH_ZOOM_RATE : WHEEL_ZOOM_RATE)),
-            )
-          : {
-              ...view,
-              x: view.x - (event.shiftKey ? event.deltaY : event.deltaX) * unit,
-              y: view.y - (event.shiftKey ? 0 : event.deltaY) * unit,
-            },
+        move.kind === "zoom"
+          ? zoomDesignCanvas(view, move.x, move.y, move.factor)
+          : { ...view, x: view.x + move.dx, y: view.y + move.dy },
       );
       clearTimeout(settle);
       settle = setTimeout(camera.commit, CANVAS_WHEEL_SETTLE_MS);
     };
     element.addEventListener("wheel", wheel, { passive: false });
-    window.addEventListener("keydown", keys, true);
-    window.addEventListener("keyup", keys, true);
-    window.addEventListener("blur", blur);
     return () => {
       element.removeEventListener("wheel", wheel);
-      window.removeEventListener("keydown", keys, true);
-      window.removeEventListener("keyup", keys, true);
-      window.removeEventListener("blur", blur);
+      ctrl.dispose();
       clearTimeout(settle);
       camera.commit();
     };

@@ -257,6 +257,37 @@ describe("MessagesTimeline row overlap under streaming", () => {
     }
   });
 
+  it("lays rows out in its own pixels inside a scaled container (a zoomed canvas)", async () => {
+    const handleRef: { current: HarnessHandle | null } = { current: null };
+    const host = createTimelineHost();
+    // Synara Infinity draws chats inside a CSS-scaled canvas; rows measured there must not
+    // shrink by the scale, or they overlap at that zoom and after it.
+    host.style.transform = "scale(0.5)";
+    host.style.transformOrigin = "top left";
+    const screen = await render(<RowOverlapTimeline handleRef={handleRef} />, { container: host });
+    try {
+      await expect.poll(() => handleRef.current?.listRef.current != null).toBe(true);
+      handleRef.current!.update((current) => [
+        ...current,
+        ...Array.from({ length: 8 }, (_, index) =>
+          messageEntry(
+            `scaled-${index}`,
+            "assistant",
+            "Measured while zoomed out. ".repeat(4 + index),
+          ),
+        ),
+      ]);
+      for (let frame = 0; frame < 20; frame += 1) await nextFrame();
+      expect(deepestRowOverlap().overlapPx, "while scaled").toBeLessThanOrEqual(1);
+      host.style.transform = "none";
+      for (let frame = 0; frame < 20; frame += 1) await nextFrame();
+      expect(deepestRowOverlap().overlapPx, "back at 100%").toBeLessThanOrEqual(1);
+    } finally {
+      await screen.unmount();
+      host.remove();
+    }
+  });
+
   it("keeps virtualized rows from overlapping while tool calls stream, groups collapse, and disclosures animate", async () => {
     const handleRef: { current: HarnessHandle | null } = { current: null };
     const host = createTimelineHost();

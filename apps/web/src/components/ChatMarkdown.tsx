@@ -29,7 +29,6 @@ import React, {
   lazy,
   memo,
   Suspense,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -2023,9 +2022,10 @@ function ChatMarkdown({
     }
     return aliases;
   }, [imageAttachments, isUserVariant]);
+  const smoothedText = useSmoothStreamedText(text, isStreaming);
   // A fresh array per streamed token would rebuild the render context and re-render every link and code node.
   const extractedAbsoluteFilePaths = useStableValue(
-    useMemo(() => extractAbsoluteFilesystemPaths(text), [text]),
+    useMemo(() => extractAbsoluteFilesystemPaths(smoothedText), [smoothedText]),
     stringArraysEqual,
   );
   const knownAbsoluteFilePaths = useMemo(() => {
@@ -2037,7 +2037,6 @@ function ChatMarkdown({
     }
     return [...new Set([...(knownAbsoluteFilePathsProp ?? []), ...extractedAbsoluteFilePaths])];
   }, [extractedAbsoluteFilePaths, knownAbsoluteFilePathsProp]);
-  const smoothedText = useSmoothStreamedText(text, isStreaming);
   // The user variant has no math, so its text stays byte-for-byte as typed; table repair runs first so find offsets match.
   const sourceText = useMemo(
     () => (isUserVariant || !text.includes("|") ? text : repairMarkdownTableDelimiters(text)),
@@ -2057,10 +2056,7 @@ function ChatMarkdown({
       ? protectLiteralMarkdownDollars(repairedText)
       : { text: repairedText, hasMath: false };
   }, [isUserVariant, smoothedText, text, sourceText]);
-  const deferredMarkdown = useDeferredValue(normalizedMarkdown);
-  const { text: renderedText, hasMath: needsMathPlugins } = isStreaming
-    ? deferredMarkdown
-    : normalizedMarkdown;
+  const { text: renderedText, hasMath: needsMathPlugins } = normalizedMarkdown;
   // Authored HTML previews go through rehype-raw, which re-parses positions, and are never streamed.
   const splitBlocks = isStreaming && !isUserVariant && !parseHtml;
   const [mathPlugins, setMathPlugins] = useState<MathPluginsBundle | null>(() => cachedMathPlugins);

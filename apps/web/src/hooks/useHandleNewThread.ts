@@ -64,6 +64,17 @@ import { useTranslation } from "~/i18n";
 export interface NewThreadNavigationOptions {
   signal?: AbortSignal;
   deferNavigation?: boolean;
+  /**
+   * With `deferNavigation`, a fresh draft that leaves the project's draft slot alone, so a
+   * surface can hold several drafts of one project (Synara Infinity's panes). Without it the
+   * new draft takes the slot and the previous one is dropped once nothing else maps it.
+   */
+  standalone?: boolean;
+  /**
+   * Search params applied when the hook navigates to the created thread.
+   * Lets callers keep view-level state (e.g. the editor workspace view)
+   * across the route change; default navigation clears all search params.
+   */
   search?: (previous: Record<string, unknown>) => Record<string, unknown>;
 }
 
@@ -462,7 +473,10 @@ export function useHandleNewThread() {
         // TanStack resolves an older navigate() promise when a newer navigation supersedes it, so verify the committed route first.
         isDestinationActive: () =>
           navigation?.deferNavigation === true || router.state.location.pathname === `/${threadId}`,
-        finalize: () => setProjectDraftThreadId(projectId, threadId, draftSeed),
+        finalize: () => {
+          if (navigation?.deferNavigation && navigation.standalone) return;
+          setProjectDraftThreadId(projectId, threadId, draftSeed);
+        },
         rollback: () => {
           clearDraftThread(threadId);
           clearTerminalState(threadId);

@@ -2,7 +2,11 @@ import { type MessageId } from "@synara/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
-import { ANCHOR_SLIDE_DURATION_MS, anchorSlideOffsetPx } from "./transcriptScroll";
+import {
+  ANCHOR_SLIDE_DURATION_MS,
+  anchorSlideOffsetPx,
+  transcriptAnchorOffset,
+} from "./transcriptScroll";
 
 const ANCHOR_SLIDE_MAX_MS = 3_000;
 // Releasing on "landed" is not enough: rows above keep settling for a few hundred ms and would shove the message off its coordinate.
@@ -56,8 +60,7 @@ function anchoredScrollTargetPx(
   if (!anchorElement || anchorElement.getClientRects().length === 0) {
     return null;
   }
-  const offsetFromViewportTop =
-    anchorElement.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  const offsetFromViewportTop = transcriptAnchorOffset(container, anchorElement);
   const maxScrollTopPx = Math.max(0, container.scrollHeight - container.clientHeight);
   const desired = Math.max(0, container.scrollTop + offsetFromViewportTop - topInsetPx);
   return {

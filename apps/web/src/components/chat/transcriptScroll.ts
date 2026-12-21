@@ -1,5 +1,13 @@
 import type { LegendListRef } from "@legendapp/list/react";
 
+import type { RefObject } from "react";
+
+export function readLegendListState(
+  listRef: RefObject<LegendListRef | null>,
+): ReturnType<NonNullable<LegendListRef["getState"]>> | undefined {
+  return listRef.current?.getState?.();
+}
+
 export type TranscriptScrollTarget = Pick<LegendListRef, "scrollToEnd">;
 export type TranscriptScrollCancellationTarget = Pick<
   LegendListRef,
@@ -49,4 +57,24 @@ export async function scrollTranscriptToSettledEnd(input: {
   input.beforeFinalScroll?.();
   await input.target.scrollToEnd({ animated: false });
   return input.isCurrent();
+}
+
+export function getElementLayoutScale(
+  element: HTMLElement,
+  rect = element.getBoundingClientRect(),
+): number {
+  const layoutWidth = element.offsetWidth;
+  const scale = rect.width / layoutWidth;
+  // Match LegendList's tolerance for fractional widths rounded by offsetWidth.
+  return Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > 0.01 ? scale : 1;
+}
+
+export function unscaledElementHeight(element: HTMLElement): number {
+  const rect = element.getBoundingClientRect();
+  return rect.height / getElementLayoutScale(element, rect);
+}
+
+export function transcriptAnchorOffset(container: HTMLElement, anchor: HTMLElement): number {
+  const rect = container.getBoundingClientRect();
+  return (anchor.getBoundingClientRect().top - rect.top) / getElementLayoutScale(container, rect);
 }

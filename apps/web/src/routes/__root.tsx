@@ -45,7 +45,7 @@ import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { isBetaFeatureOn, MATES_ON } from "../betaFeatures";
+import { INFINITY_ON, isBetaFeatureOn, MATES_ON } from "../betaFeatures";
 import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
 import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
@@ -237,6 +237,9 @@ import { useProjectAgentSummariesStore } from "../components/chat/project/usePro
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { createArtifactPaneOpener } from "../components/artifacts/artifactPane";
+import { infinityLeasedThreadIds, infinityVisibleDockStates } from "../infinity.logic";
+import { useInfinityStore } from "../infinityStore";
+import { InfinityChildPlacement } from "../components/infinity/InfinityChildPlacement";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -444,6 +447,8 @@ function RootRouteView() {
           <CanvasEventBridge />
           {!readWorkspaceFrame() && <NotchIslandPublisher />}
           {!readWorkspaceFrame() && isMiniChatAvailable() ? <MiniChatHost /> : null}
+          {/* Synara Infinity: new orchestration children join their parent's desktop. */}
+          {INFINITY_ON ? <InfinityChildPlacement /> : null}
           <QueuedComposerDrainCoordinator />
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
@@ -1335,14 +1340,23 @@ function EventRouter() {
   const activeSplitView = useSplitViewStore(
     useMemo(() => selectSplitView(routeSearch.splitViewId ?? null), [routeSearch.splitViewId]),
   );
+  // Synara Infinity mounts a ChatView per live pane on a thread-less route, so each needs
+  // a detail lease like a split-view pane, and so does the thread its open inspector shows
+  // (even with its pane off screen). Both are empty outside `/infinity`.
+  const infinityLiveThreadIds = useInfinityStore((store) => store.liveThreadIds);
+  const infinityInspectedThreadId = useInfinityStore((store) => store.inspectedThreadId);
+  const infinityThreadIds = useMemo(
+    () => infinityLeasedThreadIds(infinityLiveThreadIds, infinityInspectedThreadId),
+    [infinityInspectedThreadId, infinityLiveThreadIds],
+  );
   const hostThreadIds = useMemo(
     () =>
       activeSplitView
         ? resolveSplitViewThreadIds(activeSplitView)
         : routeThreadId
           ? [routeThreadId]
-          : [],
-    [activeSplitView, routeThreadId],
+          : infinityThreadIds,
+    [activeSplitView, infinityThreadIds, routeThreadId],
   );
   const dockStateByThreadId = useRightDockStore((store) => store.dockStateByThreadId);
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
@@ -1363,27 +1377,37 @@ function EventRouter() {
         : EMPTY_THREAD_IDS,
     [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
   );
+  // Whose dock is on screen: the chat's (or the split panes'), or on `/infinity` only the
+  // inspected thread's, shown open as the inspector shows it, not every live pane's saved
+  // side-chat tab.
+  const visibleDocks = useMemo(
+    () =>
+      activeSplitView || routeThreadId
+        ? { hostThreadIds, dockStateByThreadId }
+        : infinityVisibleDockStates(dockStateByThreadId, infinityInspectedThreadId),
+    [activeSplitView, dockStateByThreadId, hostThreadIds, infinityInspectedThreadId, routeThreadId],
+  );
   const visibleThreadIds = useMemo(
     () => [
       ...hostThreadIds,
       ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
-        dockStateByThreadId,
+        dockStateByThreadId: visibleDocks.dockStateByThreadId,
         hostThreadIds: isGitHubInboxRoute
-          ? [...hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
+          ? [...visibleDocks.hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
           : canvasWorkId
-            ? [...hostThreadIds, canvasDockHostId(canvasWorkId)]
-            : hostThreadIds,
+            ? [...visibleDocks.hostThreadIds, canvasDockHostId(canvasWorkId)]
+            : visibleDocks.hostThreadIds,
       }),
     ],
     [
       canvasWorkId,
-      dockStateByThreadId,
       hostThreadIds,
       isGitHubInboxRoute,
       matesPageThreads,
       routeSearch.view,
+      visibleDocks,
     ],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();

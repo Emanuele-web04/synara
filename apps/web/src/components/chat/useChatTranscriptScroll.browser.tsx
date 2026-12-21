@@ -1,6 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { ThreadId } from "@synara/contracts";
-import { useLayoutEffect } from "react";
+import { createRef, useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { useChatTranscriptScroll } from "./useChatTranscriptScroll";
@@ -13,6 +13,56 @@ const waitForFrames = () =>
   );
 
 describe("transcript follow after switching threads", () => {
+  it("anchors a clicked row in the transcript as its pane moves and zooms", async () => {
+    const scroller = createRef<HTMLDivElement>();
+    const spacer = createRef<HTMLDivElement>();
+    const listRef = {
+      current: {
+        getScrollableNode: () => scroller.current,
+        scrollToEnd: async () => {},
+      } as unknown as LegendListRef,
+    };
+    function Harness() {
+      const controls = useChatTranscriptScroll({
+        activeThreadId: ThreadId.makeUnsafe("zoom-anchor"),
+        legendListRef: listRef,
+        timelineEntries: EMPTY_TIMELINE,
+        hasStreamingAssistantText: false,
+        composerTranscriptInsetPx: 0,
+        isInactiveSplitPane: false,
+      });
+      return (
+        <div
+          ref={scroller}
+          onClickCapture={controls.onMessagesClickCaptureBase}
+          style={{
+            height: 200,
+            width: 400,
+            overflow: "auto",
+            overflowAnchor: "none",
+            transformOrigin: "top left",
+          }}
+        >
+          <div ref={spacer} style={{ height: 350 }} />
+          <button type="button">Details</button>
+          <div style={{ height: 900 }} />
+        </div>
+      );
+    }
+    const screen = await render(<Harness />);
+    try {
+      const node = scroller.current!;
+      node.scrollTop = 300;
+      node.querySelector("button")!.click();
+      spacer.current!.style.height = "390px";
+      node.style.transform = "translateY(60px) scale(1.5)";
+      await waitForFrames();
+      expect(node.scrollTop).toBe(340);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("follows an idle destination after leaving a detached transcript", async () => {
     const node = document.createElement("div");
     Object.defineProperties(node, {

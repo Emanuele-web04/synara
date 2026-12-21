@@ -489,8 +489,14 @@ function normalizeEventKey(key: string): string {
   return normalized;
 }
 
-/** A typed letter matches only as itself (its physical key too would double-fire on AZERTY); other keys (ß, !) also match physically. */
-function resolveEventKeys(event: ShortcutEventLike): Set<string> {
+/**
+ * The keys a press can match as. A typed letter or digit is the only one: it is the key
+ * the user's layout prints, and the one the recorder saves. Matching its physical key as
+ * well would fire two bindings at once on layouts that move letters (AZERTY's Q types
+ * "a"). Anything else, such as "ß" from Option+S or "!" from Shift+1, also matches as the
+ * physical key, since that is the key the binding names.
+ */
+export function resolveEventKeys(event: Pick<ShortcutEventLike, "key" | "code">): Set<string> {
   const typed = normalizeEventKey(event.key);
   const keys = new Set([typed]);
   if (/^[a-z0-9]$/.test(typed)) return keys;

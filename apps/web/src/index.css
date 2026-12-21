@@ -145,7 +145,10 @@
       0 0 / 100% 100% no-repeat;
   }
 
-  [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] {
+  /* Empty chat landing over the dithered backdrop (EmptyChatBackdrop.tsx): a soft halo in
+     the page background keeps the heading and banner legible over the dots. */
+  [data-empty-chat-backdrop-host]
+    [data-empty-chat-backdrop-quiet]:not([data-empty-chat-backdrop-ignore] *) {
     text-shadow:
       0 0 1px var(--background),
       0 0 2px var(--background),
@@ -341,6 +344,31 @@
     border-radius: var(--app-rail-inset-radius) 0 0 var(--app-rail-inset-radius);
   }
 
+  /* Synara Infinity: a pane on the canvas wears the route block's edge (its radius, hairline
+     and surface), so a full-screen pane reads as the block itself. Outside the rail layout
+     the shared border and radius stand in. */
+  .infinity-pane-surface {
+    background: var(--color-background-surface);
+    border: var(--app-rail-inset-border-width, 1px) solid
+      var(--app-rail-inset-border, var(--border));
+    border-radius: var(--app-rail-inset-radius, calc(var(--radius) * 1.3));
+  }
+
+  /* Empty panes have a solid surface behind the composer. Blurring that flat
+     fill would require a backdrop pass per live pane on every camera frame. */
+  .infinity-pane-surface [data-empty-landing-composer-block] {
+    --composer-glass-filter: none;
+  }
+
+  /* Synara Infinity: the desktop's wallpaper drifts a little behind the camera. The canvas sets
+     the variable on the backdrop; only its layers move, so the backdrop still measures itself
+     and its quiet zones from the canvas area, and its overflow clips the oversized layers. */
+  [data-infinity-canvas-area] > [data-empty-chat-backdrop] > * {
+    transform: var(--infinity-parallax, none);
+    transform-origin: center;
+  }
+
+  /* No sidebar material sits behind the rail layout's rows, so chips take the panel tone. */
   [data-sidebar-layout="rail"] .sidebar-icon-chip {
     background: var(--app-rail-panel-background);
   }
@@ -3256,10 +3284,34 @@ diffs-container {
   );
 }
 
-[data-split-pane-focused="true"] [data-chat-composer-slot] {
+/* Split view: the focused pane is marked by its composer outline alone, tinted toward
+   the accent. Scoped to the composer slot so the pane's other raised chrome keeps the
+   neutral border. A Synara Infinity pane is marked by its own border instead (below). */
+[data-split-pane-focused="true"]:not(.infinity-pane-surface) [data-chat-composer-slot] {
   --surface-border: color-mix(in srgb, var(--info) 50%, transparent);
 }
 
+/* Synara Infinity: the selected (or centred) pane wears the accent on its border, with a
+   one-screen-pixel ring outside it at any zoom, and it eases there when the selection moves.
+   Full screen covers the canvas, so it needs no mark. */
+.infinity-pane-surface {
+  transition:
+    border-color 180ms ease-out,
+    box-shadow 180ms ease-out;
+}
+.infinity-pane-surface[data-split-pane-focused="true"]:not([data-infinity-full-screen]) {
+  border-color: color-mix(in srgb, var(--info) 55%, transparent);
+  box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, var(--info) 30%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .infinity-pane-surface {
+    transition: none;
+  }
+}
+
+/* Composer shell/surface corner geometry — single source of truth so radius
+   tweaks are not split across Tailwind utilities (and HMR cannot leave stale rules). */
 :root {
   --composer-radius: 1.2rem;
 }
@@ -3434,6 +3486,21 @@ diffs-container {
   box-shadow: none;
 }
 
+/* Synara Infinity paints its own canvas (wallpaper, dots, panes) over the route body, so the
+   canvas takes the body's corners, which the card cannot clip under the band: rounded on top
+   like every route block, square beside the open inspector, where the block goes on. */
+[data-sidebar-layout="rail"] [data-infinity-canvas-area] {
+  border-radius: var(--app-rail-block-radii);
+  transition: border-radius 120ms ease-out var(--app-rail-corner-delay, 0ms);
+}
+
+[data-sidebar-layout="rail"] [data-infinity-canvas-area][data-inspector-open] {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* The block's hairline border; with the panel open its left edge is the seam with the panel,
+   which draws no right border of its own. */
 [data-sidebar-layout="rail"] .chat-content-card::after {
   z-index: 30;
   border: var(--app-rail-inset-border-width) solid var(--app-rail-inset-border);
@@ -4088,8 +4155,15 @@ diffs-container {
   }
 }
 
-/* Soft grey text themes (Solarized, Notion) lose labels in the dithered backdrop; unlayered so it beats text color utilities. */
-:root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet],
-:root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] * {
+/* Light themes with soft grey text (Solarized, Notion) lose the landing heading and banner
+   labels in the dithered backdrop (EmptyChatBackdrop.tsx); push them toward black while it
+   shows. Unlayered so it beats the text color utilities. Dark mode is unchanged. */
+:root:not(.dark)
+  [data-empty-chat-backdrop-host]
+  [data-empty-chat-backdrop-quiet]:not([data-empty-chat-backdrop-ignore] *),
+:root:not(.dark)
+  [data-empty-chat-backdrop-host]
+  [data-empty-chat-backdrop-quiet]:not([data-empty-chat-backdrop-ignore] *)
+  * {
   color: color-mix(in oklab, var(--foreground) 35%, black);
 }

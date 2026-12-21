@@ -26,6 +26,7 @@ describe("rail item order", () => {
       "automations",
       "home",
       "mates",
+      "infinity",
       "inbox",
       "canvas",
       "spaces",
@@ -41,6 +42,7 @@ describe("rail item order", () => {
       "kanban",
       "home",
       "mates",
+      "infinity",
       "inbox",
       "spaces",
       "canvas",
@@ -49,11 +51,27 @@ describe("rail item order", () => {
       "automations",
       "studio",
     ]);
-    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
+    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 5)).toEqual([
       "home",
       "mates",
+      "infinity",
       "spaces",
       "inbox",
+    ]);
+  });
+
+  it("slots Infinity next to Home in saved orders, then keeps the place the user gave it", () => {
+    expect(normalizeRailItemOrder(["home", "mates", "inbox", "canvas"]).slice(0, 4)).toEqual([
+      "home",
+      "infinity",
+      "mates",
+      "inbox",
+    ]);
+    expect(normalizeRailItemOrder(["home", "mates", "inbox", "infinity"]).slice(0, 4)).toEqual([
+      "home",
+      "mates",
+      "inbox",
+      "infinity",
     ]);
   });
 
@@ -71,6 +89,7 @@ describe("rail item order", () => {
         studioAvailable: false,
         inboxAvailable: false,
         matesAvailable: false,
+        infinityAvailable: false,
       }),
     ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
     expect(
@@ -81,12 +100,18 @@ describe("rail item order", () => {
         studioAvailable: true,
         inboxAvailable: true,
         matesAvailable: false,
+        infinityAvailable: true,
       }),
     ).toEqual(order.filter((id) => id !== "mates"));
   });
 
-  it("offers Inbox and Studio in Customize only where they exist", () => {
-    const stable = { studioAvailable: false, inboxAvailable: false, matesAvailable: false };
+  it("offers Inbox, Infinity and Studio in Customize only where they exist", () => {
+    const stable = {
+      studioAvailable: false,
+      inboxAvailable: false,
+      matesAvailable: false,
+      infinityAvailable: false,
+    };
     expect(RAIL_ORDERABLE_ITEM_IDS.filter((id) => isRailItemAvailable(id, stable))).toEqual([
       "home",
       "canvas",
@@ -101,6 +126,15 @@ describe("rail item order", () => {
         studioAvailable: false,
         inboxAvailable: true,
         matesAvailable: false,
+        infinityAvailable: false,
+      }),
+    ).toBe(true);
+    expect(
+      isRailItemAvailable("infinity", {
+        studioAvailable: false,
+        inboxAvailable: false,
+        matesAvailable: false,
+        infinityAvailable: true,
       }),
     ).toBe(true);
   });
@@ -113,6 +147,7 @@ describe("rail item order", () => {
             studioAvailable,
             inboxAvailable,
             matesAvailable: false,
+            infinityAvailable: inboxAvailable,
           }),
         ).toBe(true);
   });
@@ -170,6 +205,7 @@ describe("railItemShowsPanel", () => {
     expect(railItemShowsPanel("tasks")).toBe(false);
     expect(railItemShowsPanel("pullRequests")).toBe(false);
     expect(railItemShowsPanel("inbox")).toBe(false);
+    expect(railItemShowsPanel("infinity")).toBe(false);
     for (const id of ["home", "spaces", "automations", "studio", "settings"] as const) {
       expect(railItemShowsPanel(id)).toBe(true);
     }
@@ -179,6 +215,7 @@ describe("railItemShowsPanel", () => {
 describe("railItemForPathname", () => {
   it("maps route prefixes to their rail item and everything else to null", () => {
     expect(railItemForPathname("/inbox")).toBe("inbox");
+    expect(railItemForPathname("/infinity")).toBe("infinity");
     expect(railItemForPathname("/kanban")).toBe("kanban");
     expect(railItemForPathname("/tasks")).toBe("tasks");
     expect(railItemForPathname("/pull-requests/42")).toBe("pullRequests");
@@ -254,7 +291,12 @@ describe("buildRailSpacesSections", () => {
 
 describe("Mates rail item", () => {
   it("sits next to Hubs where SynMate ships and owns /mates", () => {
-    const availability = { studioAvailable: true, inboxAvailable: true, matesAvailable: true };
+    const availability = {
+      studioAvailable: true,
+      inboxAvailable: true,
+      matesAvailable: true,
+      infinityAvailable: false,
+    };
     expect(isRailItemAvailable("mates", availability)).toBe(true);
     expect(isRailItemAvailable("studio", availability)).toBe(true);
     expect(isRailItemAvailable("mates", { ...availability, matesAvailable: false })).toBe(false);

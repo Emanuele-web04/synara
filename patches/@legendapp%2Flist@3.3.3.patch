@@ -15,7 +15,7 @@ index db7841d8cf328b46f70f5b4b4754bc58d1a33335..c8d798060784298730b00108a51f305b
       * Returns a stable item type used for pooling and size estimation.
       */
 diff --git a/react.js b/react.js
-index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea16326586405239250 100644
+index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39941c4344 100644
 --- a/react.js
 +++ b/react.js
 @@ -1145,7 +1145,7 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
@@ -185,7 +185,73 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
    if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
      for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
        const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
-@@ -5610,6 +5698,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
+@@ -4906,6 +4994,21 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
+   return 0;
+ }
+ 
++// Synara: sizes in the list's own (untransformed) pixels. getBoundingClientRect includes the CSS
++// transforms of every ancestor, so a list inside a scaled container (Synara Infinity's canvas
++// zoom) would measure rows too small or too large and lay them out on top of each other. The
++// layout width (offsetWidth) gives the scale; within 1% it is left alone.
++function synaraUnscaledSize(element, rect) {
++  const layoutWidth = element == null ? void 0 : element.offsetWidth;
++  if (layoutWidth > 0 && rect.width > 0) {
++    const scale = rect.width / layoutWidth;
++    if (Math.abs(scale - 1) > 0.01) {
++      return { height: rect.height / scale, width: rect.width / scale };
++    }
++  }
++  return { height: rect.height, width: rect.width };
++}
++
+ // src/core/measureContainersInLayoutEffect.ts
+ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+   const measurements = [];
+@@ -4916,11 +5019,12 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+     const element = viewRef == null ? void 0 : viewRef.current;
+     if (itemKey !== void 0 && element) {
+       const rect = element.getBoundingClientRect();
+-      setContainerLayoutBaseline(element, rect);
++      const size = synaraUnscaledSize(element, rect);
++      setContainerLayoutBaseline(element, size);
+       measurements.push({
+         containerId,
+         itemKey,
+-        size: { height: rect.height, width: rect.width }
++        size
+       });
+     }
+   }
+@@ -5293,7 +5397,9 @@ function useOnLayoutSync({
+     };
+     let prevRect;
+     if (measureInLayoutEffect) {
+-      const rect = element.getBoundingClientRect();
++      const domRect = element.getBoundingClientRect();
++      const size = synaraUnscaledSize(element, domRect);
++      const rect = { height: size.height, left: domRect.left, top: domRect.top, width: size.width };
+       emit(toLayout(rect), true);
+       prevRect = rect;
+     }
+@@ -5306,7 +5412,7 @@ function useOnLayoutSync({
+         left: entry.contentRect.left,
+         top: entry.contentRect.top,
+         width: borderBoxSize.inlineSize
+-      } : (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;
++      } : target != null ? Object.assign({ left: entry.contentRect.left, top: entry.contentRect.top }, synaraUnscaledSize(target, target.getBoundingClientRect())) : entry.contentRect;
+       const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
+       const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
+       prevRect = rectObserved;
+@@ -5377,7 +5483,7 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
+         const element = ref.current;
+         const rect = (_a4 = element == null ? void 0 : element.getBoundingClientRect) == null ? void 0 : _a4.call(element);
+         if (rect) {
+-          layout = { height: rect.height, width: rect.width };
++          layout = synaraUnscaledSize(element, rect);
+         }
+         applyLayout();
+       }
+@@ -5610,6 +5716,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
  });
  
  // src/utils/reordering.ts
@@ -204,7 +270,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
  function sortDOMElements(container, indexByElement) {
    const elements = Array.from(container.children);
    if (elements.length <= 1) return elements;
-@@ -5649,9 +5749,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5649,9 +5767,9 @@ function sortDOMElements(container, indexByElement) {
          }
        }
        if (nextStableElement) {
@@ -216,7 +282,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
        }
      }
    }
-@@ -7406,12 +7506,22 @@ function getRenderedItem(ctx, key) {
+@@ -7406,12 +7524,22 @@ function getRenderedItem(ctx, key) {
    }
    const {
      indexByKey,
@@ -241,7 +307,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
    let renderedItem = null;
    const extraData = peek$(ctx, "extraData");
    const item = data[index];
-@@ -7582,6 +7692,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7582,6 +7710,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedItemSize = 100,
      estimatedListSize,
      extraData,
@@ -249,7 +315,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
      getFixedItemSize,
      getItemType,
      horizontal,
-@@ -7839,6 +7950,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7839,6 +7968,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      dataVersion,
      drawDistance,
      estimatedItemSize,
@@ -257,7 +323,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
      getItemType: useWrapIfItem(getItemType),
      horizontal: !!horizontal,
-@@ -8113,6 +8225,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8113,6 +8243,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          clearTimeout(timeout);
        }
        state.timeouts.clear();
@@ -268,7 +334,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea163265864
    }, [state]);
    React3.useLayoutEffect(() => {
 diff --git a/react.mjs b/react.mjs
-index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c12405e21 100644
+index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f2b782bcf 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -1124,7 +1124,7 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
@@ -438,7 +504,73 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c
    if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
      for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
        const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
-@@ -5589,6 +5677,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
+@@ -4885,6 +4973,21 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
+   return 0;
+ }
+ 
++// Synara: sizes in the list's own (untransformed) pixels. getBoundingClientRect includes the CSS
++// transforms of every ancestor, so a list inside a scaled container (Synara Infinity's canvas
++// zoom) would measure rows too small or too large and lay them out on top of each other. The
++// layout width (offsetWidth) gives the scale; within 1% it is left alone.
++function synaraUnscaledSize(element, rect) {
++  const layoutWidth = element == null ? void 0 : element.offsetWidth;
++  if (layoutWidth > 0 && rect.width > 0) {
++    const scale = rect.width / layoutWidth;
++    if (Math.abs(scale - 1) > 0.01) {
++      return { height: rect.height / scale, width: rect.width / scale };
++    }
++  }
++  return { height: rect.height, width: rect.width };
++}
++
+ // src/core/measureContainersInLayoutEffect.ts
+ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+   const measurements = [];
+@@ -4895,11 +4998,12 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+     const element = viewRef == null ? void 0 : viewRef.current;
+     if (itemKey !== void 0 && element) {
+       const rect = element.getBoundingClientRect();
+-      setContainerLayoutBaseline(element, rect);
++      const size = synaraUnscaledSize(element, rect);
++      setContainerLayoutBaseline(element, size);
+       measurements.push({
+         containerId,
+         itemKey,
+-        size: { height: rect.height, width: rect.width }
++        size
+       });
+     }
+   }
+@@ -5272,7 +5376,9 @@ function useOnLayoutSync({
+     };
+     let prevRect;
+     if (measureInLayoutEffect) {
+-      const rect = element.getBoundingClientRect();
++      const domRect = element.getBoundingClientRect();
++      const size = synaraUnscaledSize(element, domRect);
++      const rect = { height: size.height, left: domRect.left, top: domRect.top, width: size.width };
+       emit(toLayout(rect), true);
+       prevRect = rect;
+     }
+@@ -5285,7 +5391,7 @@ function useOnLayoutSync({
+         left: entry.contentRect.left,
+         top: entry.contentRect.top,
+         width: borderBoxSize.inlineSize
+-      } : (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;
++      } : target != null ? Object.assign({ left: entry.contentRect.left, top: entry.contentRect.top }, synaraUnscaledSize(target, target.getBoundingClientRect())) : entry.contentRect;
+       const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
+       const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
+       prevRect = rectObserved;
+@@ -5356,7 +5462,7 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
+         const element = ref.current;
+         const rect = (_a4 = element == null ? void 0 : element.getBoundingClientRect) == null ? void 0 : _a4.call(element);
+         if (rect) {
+-          layout = { height: rect.height, width: rect.width };
++          layout = synaraUnscaledSize(element, rect);
+         }
+         applyLayout();
+       }
+@@ -5589,6 +5695,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
  });
  
  // src/utils/reordering.ts
@@ -457,7 +589,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c
  function sortDOMElements(container, indexByElement) {
    const elements = Array.from(container.children);
    if (elements.length <= 1) return elements;
-@@ -5628,9 +5728,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5628,9 +5746,9 @@ function sortDOMElements(container, indexByElement) {
          }
        }
        if (nextStableElement) {
@@ -469,7 +601,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c
        }
      }
    }
-@@ -7385,12 +7485,22 @@ function getRenderedItem(ctx, key) {
+@@ -7385,12 +7503,22 @@ function getRenderedItem(ctx, key) {
    }
    const {
      indexByKey,
@@ -494,7 +626,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c
    let renderedItem = null;
    const extraData = peek$(ctx, "extraData");
    const item = data[index];
-@@ -7561,6 +7671,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7561,6 +7689,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedItemSize = 100,
      estimatedListSize,
      extraData,
@@ -502,7 +634,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c
      getFixedItemSize,
      getItemType,
      horizontal,
-@@ -7818,6 +7929,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7818,6 +7947,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      dataVersion,
      drawDistance,
      estimatedItemSize,
@@ -510,7 +642,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
      getItemType: useWrapIfItem(getItemType),
      horizontal: !!horizontal,
-@@ -8092,6 +8204,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8092,6 +8222,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          clearTimeout(timeout);
        }
        state.timeouts.clear();

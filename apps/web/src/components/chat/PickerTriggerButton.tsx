@@ -10,6 +10,11 @@ export function PickerTriggerButton(
     label: ReactNode;
     compact?: boolean;
     hideLabel?: boolean;
+    // Extra classes for the visible label, e.g. a container query that folds it to
+    // `sr-only` where the strip is narrow (the label stays the accessible name).
+    labelClassName?: string;
+    // Drop the trailing chevron so the trigger reads as a plain label (e.g. the
+    // folder picker) instead of an obvious dropdown.
     hideChevron?: boolean;
   } & Omit<ComponentProps<typeof Button>, "children" | "size">,
 ) {
@@ -18,6 +23,7 @@ export function PickerTriggerButton(
     label,
     compact,
     hideLabel,
+    labelClassName,
     hideChevron,
     className,
     variant = "chrome",
@@ -49,7 +55,7 @@ export function PickerTriggerButton(
         {hideLabel ? (
           <span className="sr-only">{label}</span>
         ) : (
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span className={cn("min-w-0 flex-1 truncate", labelClassName)}>{label}</span>
         )}
         {hideChevron ? null : (
           <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />

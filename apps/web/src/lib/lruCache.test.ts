@@ -14,6 +14,20 @@ describe("LRUCache", () => {
     expect(cache.get("c")).toBe("C");
   });
 
+  it("deletes an entry and frees its share of the budget", () => {
+    const cache = new LRUCache<string>(10, 20);
+    cache.set("a", "A", 10);
+    cache.set("b", "B", 10);
+    cache.delete("a");
+    cache.delete("missing");
+    expect(cache.get("a")).toBeNull();
+    expect(cache.size).toBe(1);
+    // The freed budget takes a new entry without evicting the one left.
+    cache.set("c", "C", 10);
+    expect(cache.get("b")).toBe("B");
+    expect(cache.get("c")).toBe("C");
+  });
+
   it("evicts by memory budget", () => {
     const cache = new LRUCache<string>(10, 25);
     cache.set("a", "A", 10);

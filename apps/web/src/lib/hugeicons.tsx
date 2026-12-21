@@ -229,6 +229,15 @@ export const FolderAddIcon = createHugeicon("FolderAddIcon", [
   { d: "M18 13V21M22 17H14", round: true },
 ]);
 
+/** Synara Infinity: the rail item and the views that name it (`infinity-01`). */
+export const Infinity01Icon = createHugeicon("Infinity01Icon", [
+  {
+    d: "M12 12C12 12 9.26142 17 6.5 17C3.73858 17 2 14.7614 2 12C2 9.23858 3.73858 7 6.5 7C9.26142 7 12 12 12 12ZM12 12C12 12 14.7386 17 17.5 17C20.2614 17 22 14.7614 22 12C22 9.23858 20.2614 7 17.5 7C14.7386 7 12 12 12 12Z",
+    round: true,
+  },
+]);
+
+/** Inbox: the sidebar nav entry and the rail's Inbox item (`inbox`). */
 export const InboxIcon = createHugeicon("InboxIcon", [
   {
     d: "M2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12Z",

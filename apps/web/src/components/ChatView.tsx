@@ -102,6 +102,7 @@ import {
   RefreshCwIcon,
   TemporaryThreadIcon,
   FolderIcon,
+  WorktreeIcon,
 } from "~/lib/icons";
 import { getLocalFolderBrowseRootPath } from "~/lib/localFolderMentions";
 import { findProviderStatus, resolveVoiceTranscriptionTarget } from "~/lib/providerAvailability";
@@ -141,7 +142,14 @@ import {
   type DraftThreadEnvMode,
 } from "../composerDraftStore";
 import { composerDraftHasUnsentContent } from "../composerDraftDomain";
-import { useComposerFocusRequestStore } from "../composerFocusRequestStore";
+import {
+  takeComposerActionRequest,
+  useComposerActionRequestStore,
+} from "../composerActionRequestStore";
+import {
+  takeComposerFocusRequest,
+  useComposerFocusRequestStore,
+} from "../composerFocusRequestStore";
 import {
   buildGoalSlashCommandPrompt,
   canExecuteSideSlashCommand,
@@ -336,13 +344,14 @@ import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import { RenameThreadDialog } from "./RenameThreadDialog";
 import { hasUnseenSnoozeReturn, resolveThreadProjectLabel } from "./Sidebar.logic";
 import { SidebarHeaderNavigationControls } from "./SidebarHeaderNavigationControls";
-import { SynaraLogo } from "@synara/profile-ui/logo";
 import { EmptyChatBackdrop } from "./chat/EmptyChatBackdrop";
+import { EmptyChatHero } from "./chat/EmptyChatHero";
 import { SponsorLandingBanner } from "./SponsorLandingBanner";
 import { ThreadWorktreeHandoffDialog } from "./ThreadWorktreeHandoffDialog";
 
 import { ChatComposerFooter } from "./chat/ChatComposerFooter";
-import { ChatHeader } from "./chat/ChatHeader";
+import { ChatHeader, type ChatPaneChrome } from "./chat/ChatHeader";
+import { useComposerFocusCancellation } from "./chat/useComposerFocusCancellation";
 import { OpenThreadTabStrip } from "./chat/OpenThreadTabStrip";
 import { ChatSurfaceHeader } from "./chat/ChatSurfaceHeader";
 import { useAsyncUserInputResponse } from "./chat/useAsyncUserInputResponse";
@@ -572,6 +581,9 @@ const EMPTY_PINNED_TEXT: ReadonlyMap<MessageId, string> = new Map();
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 
 const COMPOSER_EXTRAS_PANEL_ID = "composer-extras-panel";
+/** The new-chat strip's secondary chip labels (computer, Temporary): their icon alone where
+ *  the strip (a `@container`) is narrower than its full row of labels. */
+const EMPTY_LANDING_COMPACT_LABEL_CLASS_NAME = "@max-[34rem]:sr-only";
 
 const EMPTY_AVAILABLE_EDITORS: EditorId[] = [];
 
@@ -675,6 +687,11 @@ interface ChatViewProps {
     onClick: () => void;
   } | null;
   onCloseThreadPane?: () => void;
+  /**
+   * A host that keeps chats on its own surface (a mate's chat, a Synara Infinity pane) opens
+   * the threads this chat links to itself, in place of navigating: task cards and notices,
+   * breadcrumbs, run cards, subagents, source threads and commands that move to a new thread.
+   */
   onOpenLinkedThread?: (threadId: ThreadId) => void;
   openHubWorkerThreadId?: ThreadId | null;
   renderTranscript?: (input: ChatTranscriptSlotInput) => ReactNode;
@@ -684,6 +701,22 @@ interface ChatViewProps {
   mateEngine?: Pick<Mate, "id" | "modelSelection"> | null;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComposerReply | null;
+  /**
+   * Controls a canvas host adds to this pane's header (Synara Infinity). The pane is not at
+   * the window's edge, so its header drops the window-chrome gutters and drag region.
+   */
+  paneChrome?: ChatPaneChrome | null;
+  /**
+   * "auto" (the default) puts the caret in the composer when the chat opens or its pane takes
+   * focus. "on-request" leaves it until something asks (requestComposerFocus) or the user
+   * clicks the composer: Synara Infinity's panes, where keys drive the canvas until you type.
+   */
+  composerFocus?: "auto" | "on-request";
+  /**
+   * Whether this chat's side panel shows, when a host decides it rather than the thread's own
+   * dock flag (Synara Infinity's inspector: open and this pane selected).
+   */
+  rightDockOpen?: boolean;
 }
 
 function countTaskIdsOutside(
@@ -859,6 +892,9 @@ export default function ChatView({
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
   mateEngine,
+  paneChrome: paneChromeProp,
+  composerFocus: composerFocusProp,
+  rightDockOpen: rightDockOpenProp,
 }: ChatViewProps) {
   const { t } = useTranslation();
 
@@ -872,6 +908,10 @@ export default function ChatView({
   const composerStatusInBar = composerStatusTargetProp !== undefined;
   const isMateChat = renderTranscript !== undefined;
   const composerStatusTarget = composerStatusTargetProp ?? null;
+  const paneChrome = paneChromeProp ?? null;
+  const composerFocusOnRequest = composerFocusProp === "on-request";
+  // The header sits at the window's top edge unless it is the editor rail's or a canvas pane's.
+  const headerAtWindowEdge = presentationMode !== "editor" && paneChrome === null;
   const markThreadVisited = useStore((store) => store.markThreadVisited);
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
   const setStoreThreadError = useStore((store) => store.setError);
@@ -3097,11 +3137,24 @@ export default function ChatView({
   const composerFocusRequestNonce = useComposerFocusRequestStore(
     (store) => store.requestsByThreadId[threadId] ?? 0,
   );
+  // An on-request composer drops a focus it still owes once the user leaves typing (Esc or a
+  // key on the Infinity canvas, another pane): the caret never comes back on its own later.
+  useComposerFocusCancellation({
+    enabled: composerFocusOnRequest,
+    isFocusedPane,
+    pendingFocusRef: pendingComposerFocusRef,
+  });
+  const takeFocusRequest = useStableCallback((nonce: number) =>
+    takeComposerFocusRequest(threadId, nonce),
+  );
   useEffect(() => {
-    if (composerFocusRequestNonce > 0) {
-      scheduleComposerFocus();
-    }
-  }, [composerFocusRequestNonce, scheduleComposerFocus]);
+    if (composerFocusRequestNonce <= 0) return;
+    // An on-request composer acts on each request once, including one made just before it
+    // mounted, and never re-applies an old one when it remounts or re-renders.
+    const fresh = takeFocusRequest(composerFocusRequestNonce);
+    if (composerFocusOnRequest && !fresh) return;
+    scheduleComposerFocus();
+  }, [composerFocusOnRequest, composerFocusRequestNonce, scheduleComposerFocus, takeFocusRequest]);
   useEffect(() => {
     if (!pendingComposerFocusRef.current) return;
     const frame = window.requestAnimationFrame(() => {
@@ -3302,7 +3355,12 @@ export default function ChatView({
     },
     [activeThread, addComposerDraftPastedTexts, discardPromptHistoryNavigationForComposerMutation],
   );
-  const rightDockOpen = useRightDockStore((store) => selectRightDockState(threadId)(store).open);
+  // The terminal's panel toggle mirrors the right dock's collapse control: it shows
+  // or hides the side panel only when this thread already has a pane to show.
+  const storedRightDockOpen = useRightDockStore(
+    (store) => selectRightDockState(threadId)(store).open,
+  );
+  const rightDockOpen = rightDockOpenProp ?? storedRightDockOpen;
   const isMobileViewport = useIsMobile();
   const [mainContentElement, setMainContentElement] = useState<HTMLDivElement | null>(null);
   const [isNarrowChatColumn, setIsNarrowChatColumn] = useState(false);
@@ -3775,7 +3833,17 @@ export default function ChatView({
   }, [setIsRevertingCheckpoint, activeThread?.id]);
 
   useLayoutEffect(() => {
-    if (!activeThread?.id || terminalState.terminalOpen || isInactiveSplitPane) return;
+    if (
+      !activeThread?.id ||
+      terminalState.terminalOpen ||
+      isInactiveSplitPane ||
+      composerFocusOnRequest
+    ) {
+      return;
+    }
+    // Claim focus in the commit that activates the thread: text typed right behind the
+    // shortcut is queued behind this commit and would land on <body> until the next frame.
+    // The claim reports no change, so the draft store is not written while the route swaps.
     const target = resolveComposerFocusTarget();
     if (target && target !== "owned-elsewhere") target.claimFocusAtEnd();
     const frame = window.requestAnimationFrame(() => {
@@ -3786,6 +3854,7 @@ export default function ChatView({
     };
   }, [
     activeThread?.id,
+    composerFocusOnRequest,
     focusComposer,
     isInactiveSplitPane,
     resolveComposerFocusTarget,
@@ -5257,11 +5326,15 @@ export default function ChatView({
     threadId,
     syncServerShellSnapshot,
     navigateToThread: (nextThreadId, options) =>
-      navigate({
-        to: "/$threadId",
-        params: { threadId: nextThreadId },
-        ...(options?.splitViewId ? { search: () => ({ splitViewId: options.splitViewId }) } : {}),
-      }),
+      onOpenLinkedThread
+        ? Promise.resolve(onOpenLinkedThread(nextThreadId))
+        : navigate({
+            to: "/$threadId",
+            params: { threadId: nextThreadId },
+            ...(options?.splitViewId
+              ? { search: () => ({ splitViewId: options.splitViewId }) }
+              : {}),
+          }),
     handleClearConversation,
     handleInteractionModeChange,
     openForkTargetPicker: () => {
@@ -5321,6 +5394,31 @@ export default function ChatView({
     if (composerAutoSendRequest === 0) return;
     void lateComposerSendHandlersRef.current?.send();
   }, [composerAutoSendRequest]);
+
+  // A surface outside the chat (Synara Infinity's dock) sends through this composer or stops
+  // its turn: the same send (after any draft here) and Stop as the composer's own buttons.
+  const composerActionRequest = useComposerActionRequestStore(
+    (store) => store.requestsByThreadId[threadId],
+  );
+  useEffect(() => {
+    if (!composerActionRequest) return;
+    if (!takeComposerActionRequest(composerActionRequest, paneScopeId)) return;
+    const action = composerActionRequest.action;
+    if (action.kind === "interrupt") {
+      onInterruptFromStopControl();
+      return;
+    }
+    const draft = (composerEditorRef.current?.readSnapshot()?.value ?? promptRef.current).trimEnd();
+    setComposerPromptValue(draft.length > 0 ? `${draft}\n\n${action.text}` : action.text);
+    setComposerAutoSendRequest((current) => current + 1);
+  }, [
+    composerActionRequest,
+    composerEditorRef,
+    onInterruptFromStopControl,
+    paneScopeId,
+    promptRef,
+    setComposerPromptValue,
+  ]);
 
   const {
     onSelectComposerItem,
@@ -5438,7 +5536,8 @@ export default function ChatView({
     [isEditorRail, navigate, onOpenLinkedThread],
   );
   const activeThreadIdForSubagentRuns = activeThread?.id ?? null;
-  const onOpenSubagentThread = useOpenSubagentThread({
+  // A subagent opens in a split beside this chat instead of replacing it.
+  const openSubagentThreadInSplit = useOpenSubagentThread({
     hostThreadId: activeThreadIdForSubagentRuns,
     splitViewId: rawSearch.splitViewId ?? null,
     onNavigate: onNavigateToThread,
@@ -5480,6 +5579,15 @@ export default function ChatView({
         : undefined,
     [activeSplitView],
   );
+  // A host surface opens a subagent where it keeps chats, not in a split.
+  const onOpenSubagentThread = useCallback(
+    (nextThreadId: ThreadId): ReturnType<typeof openSubagentThreadInSplit> => {
+      if (!onOpenLinkedThread) return openSubagentThreadInSplit(nextThreadId);
+      onOpenLinkedThread(nextThreadId);
+      return "navigate";
+    },
+    [onOpenLinkedThread, openSubagentThreadInSplit],
+  );
   const subagentRunContext = useMemo(
     () =>
       activeThreadIdForSubagentRuns
@@ -5519,6 +5627,10 @@ export default function ChatView({
   );
   const onOpenThreadSplit = useCallback(
     (nextThreadId: ThreadId) => {
+      if (onOpenLinkedThread) {
+        onOpenLinkedThread(nextThreadId);
+        return;
+      }
       const ownerProjectId =
         useStore.getState().sidebarThreadSummaryById[nextThreadId]?.projectId ?? activeProjectId;
       if (!ownerProjectId) return;
@@ -5533,7 +5645,7 @@ export default function ChatView({
         search: () => ({ splitViewId }),
       });
     },
-    [activeProjectId, navigate],
+    [activeProjectId, onOpenLinkedThread, navigate],
   );
   const activeProjectIdForNewChat = activeProject?.id ?? null;
   const onNewEditorChat = useCallback(() => {
@@ -5966,9 +6078,15 @@ export default function ChatView({
   const emptyLandingControls = showEmptyLandingControls ? (
     <div
       data-empty-landing-controls="true"
+      // Top strip of the composer tray on the empty landing: the project / environment /
+      // branch chips wrap above the normal new-chat composer card. A size container: where
+      // the strip is narrow (a Synara Infinity pane, a phone) the computer and Temporary
+      // chips fold to their icons, then Worktree, so the project and branch keep their names.
       className="@container flex min-h-8 w-full min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden px-1 pb-1 pt-0.5 sm:min-h-7"
     >
-      {isLocalDraftThread ? <NewChatComputerPicker /> : null}
+      {isLocalDraftThread ? (
+        <NewChatComputerPicker labelClassName={EMPTY_LANDING_COMPACT_LABEL_CLASS_NAME} />
+      ) : null}
       {showContainerChatWorkspacePicker ? (
         <ProjectPicker
           align="start"
@@ -6009,8 +6127,10 @@ export default function ChatView({
       )}
       <div
         aria-hidden={showEmptyLandingBranchToolbar ? undefined : true}
+        // Sized by its branch, not by what is left over: with a zero basis the branch was
+        // the first thing squeezed out of a narrow strip, before any chip gave way.
         className={cn(
-          "flex min-w-0 flex-1 items-center transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+          "flex min-w-0 flex-[1_1_auto] items-center transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
           showEmptyLandingBranchToolbar
             ? "translate-y-0 opacity-100"
             : "pointer-events-none opacity-0",
@@ -6038,14 +6158,16 @@ export default function ChatView({
           }
           aria-label={t("chat:temporaryChat_ariaLabel")}
           className={cn(
-            "ml-auto shrink-0 gap-1.5 whitespace-nowrap px-2 sm:px-2.5",
+            "ml-auto shrink-0 gap-1.5 whitespace-nowrap px-2 @min-[34rem]:px-2.5",
             COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
             COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME,
             isThreadTemporary && "!text-[var(--color-text-accent)]",
           )}
         >
           <TemporaryThreadIcon className="size-3.5" />
-          <span className="sr-only sm:not-sr-only">{t("chat:temporaryChat_label")}</span>
+          <span className={EMPTY_LANDING_COMPACT_LABEL_CLASS_NAME}>
+            {t("chat:temporaryChat_label")}
+          </span>
         </Button>
       ) : null}
       {showEmptyLandingBranchToolbar && (isGitRepo || envMode === "worktree") ? (
@@ -6057,12 +6179,15 @@ export default function ChatView({
           aria-checked={envMode === "worktree"}
           data-slot="checkbox"
           onClick={() => onEnvModeChange(envMode === "worktree" ? "local" : "worktree")}
+          title={t("common:worktreeMode_worktree")}
           className={cn(
-            "shrink-0 gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [:hover,[data-pressed]]:bg-transparent data-pressed:bg-transparent",
+            "shrink-0 gap-1.5 whitespace-nowrap px-2 @min-[34rem]:px-2.5 [:hover,[data-pressed]]:bg-transparent data-pressed:bg-transparent",
             COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME,
           )}
         >
-          {t("common:worktreeMode_worktree")}
+          {/* The narrowest strip keeps the worktree glyph beside the box instead of the word. */}
+          <WorktreeIcon aria-hidden="true" className="hidden size-3.5 @max-[24rem]:block" />
+          <span className="@max-[24rem]:sr-only">{t("common:worktreeMode_worktree")}</span>
           {envMode === "worktree" ? (
             <CheckboxCheckedIcon className="size-4" />
           ) : (
@@ -6845,12 +6970,20 @@ export default function ChatView({
         hidden={hideHeader}
         className={cn(
           CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
-          !isEditorRail && CHAT_SURFACE_HEADER_PADDING_X_CLASS,
+          // A canvas pane's header keeps a tight, even inset (no window-width step); it is the
+          // containing block of the pane's move grip, which sits over its start padding.
+          !isEditorRail &&
+            (paneChrome === null ? CHAT_SURFACE_HEADER_PADDING_X_CLASS : "relative px-3"),
           "flex items-center",
           isEditorRail ? "h-10" : CHAT_SURFACE_HEADER_HEIGHT_CLASS,
-          isDesktopPresentation && "drag-region",
-          !isEditorRail && desktopTopBarTrafficLightGutterClassName,
-          !isEditorRail && desktopTopBarWindowControlsGutterClassName,
+          isDesktopPresentation && paneChrome === null && "drag-region",
+          // The editor-rail chat header sits in the editor's second row (inside the
+          // right-side chat pane), not flush against the window edges — the editor's
+          // own top bar already reserves both desktop window-control gutters. Applying
+          // them here just leaves redundant empty space on the sides. A canvas pane's
+          // header is not at the window's edge either.
+          headerAtWindowEdge && desktopTopBarTrafficLightGutterClassName,
+          headerAtWindowEdge && desktopTopBarWindowControlsGutterClassName,
         )}
       >
         <ChatHeader
@@ -6893,7 +7026,7 @@ export default function ChatView({
               }
             : {})}
           isSidechat={isSidechatThread(activeThread)}
-          hideSidebarControls={isEditorRail}
+          hideSidebarControls={isEditorRail || paneChrome !== null}
           hideHandoffControls={terminalWorkspaceTerminalTabActive || isEditorRail}
           minimalChrome={isCenteredEmptyLanding}
           isGitRepo={isGitRepo}
@@ -6948,6 +7081,7 @@ export default function ChatView({
           onNavigateToThread={onNavigateToThread}
           onRenameThread={() => setRenameDialogOpen(true)}
           {...(onCloseThreadPane ? { onCloseThreadPane } : {})}
+          paneChrome={paneChrome}
         />
       </ChatSurfaceHeader>
 
@@ -6959,7 +7093,7 @@ export default function ChatView({
           threadId={threadId}
           className={cn(
             terminalWorkspaceTerminalTabActive && "invisible",
-            !isEditorRail && desktopTopBarWindowControlsGutterClassName,
+            headerAtWindowEdge && desktopTopBarWindowControlsGutterClassName,
           )}
           onClose={() => setThreadFindOpen(false)}
           onJump={handleThreadFindJump}
@@ -7015,40 +7149,41 @@ export default function ChatView({
                   CHAT_COLUMN_GUTTER_CLASS_NAME,
                 )}
               >
-                {settings.showAsciiBackground && !terminalWorkspaceTerminalTabActive ? (
+                {/* A pane on a surface that draws the backdrop itself (Synara Infinity) keeps
+                    its own surface clear, or the scene would repeat inside every empty pane. */}
+                {settings.showAsciiBackground &&
+                !terminalWorkspaceTerminalTabActive &&
+                paneChrome === null ? (
                   <EmptyChatBackdrop
                     style={settings.emptyChatBackdropStyle}
                     intensity={settings.emptyChatBackdropIntensity}
                   />
                 ) : null}
                 <div className="relative flex min-h-0 flex-1 items-center justify-center">
-                  <div
-                    data-empty-chat-backdrop-quiet=""
-                    className="absolute inset-x-0 top-4 flex justify-center px-6 [@media(max-height:620px)]:hidden"
-                  >
-                    <SponsorLandingBanner className="w-full max-w-[520px]" />
-                  </div>
-                  <div
-                    data-empty-chat-backdrop-quiet=""
-                    className={cn(
-                      "flex flex-col items-center gap-4 px-6 text-center select-none",
-                      CHAT_COLUMN_FRAME_CLASS_NAME,
-                    )}
-                  >
-                    <SynaraLogo aria-label={t("chat:chat_synaraLogo")} className="size-10" />
-                    <h2
-                      data-testid="empty-landing-heading"
-                      // A combobox contributes its (empty) value, not its text, to the heading's name, which read as "What should we do in ?".
-                      aria-label={
-                        isEmptyChatLanding
-                          ? undefined
-                          : t("chat:whatShouldWeDoIn", {
-                              value0: activeProjectDisplayName ?? t("chat:emptyState_thisFolder"),
-                            })
-                      }
-                      className="text-[26px] font-normal leading-[1.15] tracking-[-0.015em] text-foreground sm:text-[30px]"
+                  {/* Pinned to the top so the heading stays optically centered; hidden on
+                      short panes where it would crowd the heading, and in a Synara Infinity
+                      pane, where it would repeat in every empty chat on the canvas. */}
+                  {paneChrome === null ? (
+                    <div
+                      data-empty-chat-backdrop-quiet=""
+                      className="absolute inset-x-0 top-4 flex justify-center px-6 [@media(max-height:620px)]:hidden"
                     >
-                      {isEmptyChatLanding ? (
+                      <SponsorLandingBanner className="w-full max-w-[520px]" />
+                    </div>
+                  ) : null}
+                  <EmptyChatHero
+                    className={CHAT_COLUMN_FRAME_CLASS_NAME}
+                    // A combobox contributes its (empty) value, not its text, to the
+                    // heading's name, which read as "What should we do in ?".
+                    headingAriaLabel={
+                      isEmptyChatLanding
+                        ? undefined
+                        : t("chat:whatShouldWeDoIn", {
+                            value0: activeProjectDisplayName ?? t("chat:emptyState_thisFolder"),
+                          })
+                    }
+                    heading={
+                      isEmptyChatLanding ? (
                         t("chat:emptyState_whatToWorkOn")
                       ) : (
                         <Translation
@@ -7082,9 +7217,9 @@ export default function ChatView({
                             ),
                           }}
                         />
-                      )}
-                    </h2>
-                  </div>
+                      )
+                    }
+                  />
                 </div>
                 <div className="relative w-full shrink-0 pb-3 sm:pb-4">
                   {activeThread.error ? (
@@ -7505,6 +7640,8 @@ export default function ChatView({
         expandedImage={expandedImage}
         onClose={closeExpandedImage}
         onNavigate={navigateExpandedImage}
+        // Over the whole window: a split, dock or Infinity pane would clip (and scale) it.
+        portalToBody
       />
     </div>
   );
