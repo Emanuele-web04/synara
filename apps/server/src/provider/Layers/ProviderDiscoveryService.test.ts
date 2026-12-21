@@ -453,6 +453,41 @@ describe("ProviderDiscoveryService provider instances", () => {
     ).resolves.toEqual({ models: [], source: "disabled", cached: false });
     expect(adapterCalls).toBe(0);
   });
+
+  it("does not invoke the Mistral Vibe adapter for a disabled instance", async () => {
+    let adapterCalls = 0;
+    await expect(
+      runDiscovery({
+        adapter: {
+          listModels: () => {
+            adapterCalls += 1;
+            return Effect.succeed({
+              models: [],
+              source: "stub",
+              cached: false,
+            } satisfies ProviderListModelsResult);
+          },
+        },
+        settings: {
+          providerInstances: {
+            vibe_disabled: {
+              driver: "mistralVibe",
+              enabled: false,
+              config: {},
+            },
+          },
+        },
+        effect: Effect.gen(function* () {
+          const discovery = yield* ProviderDiscoveryService;
+          return yield* discovery.listModels({
+            provider: "mistralVibe",
+            instanceId: "vibe_disabled",
+          });
+        }),
+      }),
+    ).resolves.toEqual({ models: [], source: "disabled", cached: false });
+    expect(adapterCalls).toBe(0);
+  });
 });
 
 describe("ProviderDiscoveryService.getComposerCapabilities", () => {

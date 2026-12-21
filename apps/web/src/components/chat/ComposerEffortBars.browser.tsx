@@ -31,6 +31,7 @@ const EMPTY_BY_PROVIDER: Record<ProviderKind, never[]> = {
   antigravity: [],
   grok: [],
   droid: [],
+  mistralVibe: [],
   omp: [],
   opencode: [],
   pi: [],

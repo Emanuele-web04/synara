@@ -335,7 +335,7 @@ export const providerDiscoveryQueryKeys = {
 };
 
 export function providerModelDiscoveryRetry(provider: ProviderKind): number {
-  return provider === "cursor" ? 0 : provider === "droid" ? 2 : 3;
+  return provider === "cursor" ? 0 : provider === "droid" || provider === "mistralVibe" ? 2 : 3;
 }
 
 export function providerComposerCapabilitiesQueryOptions(
@@ -536,13 +536,15 @@ export function providerModelsQueryOptions(input: {
     staleTime:
       input.provider === "devin"
         ? (query) => (query.state.data?.error ? 0 : 15 * 60_000)
-        : input.provider === "droid"
+        : input.provider === "droid" || input.provider === "mistralVibe"
           ? 30 * 60_000
           : input.provider === "omp"
             ? 30_000
             : 15 * 60_000,
-    // Devin returns a static catalog when discovery fails, so retry while observed; Droid must not refetch on focus; OMP is cheap and may poll.
-    ...(input.provider === "droid" ? { refetchOnWindowFocus: false } : {}),
+    // Devin returns a static catalog when discovery fails, so retry while observed; ACP catalogs must not refetch on focus; OMP is cheap and may poll.
+    ...(input.provider === "droid" || input.provider === "mistralVibe"
+      ? { refetchOnWindowFocus: false }
+      : {}),
     ...(input.provider === "omp"
       ? { refetchOnWindowFocus: true, refetchIntervalInBackground: true }
       : {}),

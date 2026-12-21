@@ -151,6 +151,7 @@ export function getRuntimeAwareModelCapabilities(input: {
       input.provider !== "antigravity" &&
       input.provider !== "grok" &&
       input.provider !== "droid" &&
+      input.provider !== "mistralVibe" &&
       input.provider !== "opencode" &&
       input.provider !== "pi" &&
       input.provider !== "devin" &&

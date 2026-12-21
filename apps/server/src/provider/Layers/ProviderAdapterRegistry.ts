@@ -25,6 +25,7 @@ import { OpenCodeAdapter } from "../Services/OpenCodeAdapter.ts";
 import { PiAdapter } from "../Services/PiAdapter.ts";
 import { OmpAdapter } from "../Services/OmpAdapter.ts";
 import { AntigravityAdapter } from "../Services/AntigravityAdapter.ts";
+import { MistralVibeAdapter } from "../Services/MistralVibeAdapter.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 
 export interface ProviderAdapterRegistryLiveOptions {
@@ -213,6 +214,7 @@ const makeProviderAdapterRegistry = (options?: ProviderAdapterRegistryLiveOption
             yield* OpenCodeAdapter,
             yield* OmpAdapter,
             yield* PiAdapter,
+            yield* MistralVibeAdapter,
           ];
 
     for (const adapter of adapters) {

@@ -11,6 +11,7 @@ export const PROVIDER_CLI_COMMAND_BY_KIND = {
   opencode: "opencode",
   pi: "pi",
   omp: "omp",
+  mistralVibe: "vibe",
 } as const satisfies Record<ProviderKind, string>;
 
 const CLI_COMMAND_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -117,6 +118,11 @@ export const PROVIDER_AUTHENTICATION = {
     instructions:
       "Complete any startup prompts, then choose Sign-in options to select a model provider and authenticate.",
     interactiveCommand: "/login",
+  },
+  mistralVibe: {
+    flow: "interactive",
+    args: ["--setup"],
+    instructions: "Sign in to Mistral or register your API key in Mistral Vibe.",
   },
 } as const satisfies Record<
   ProviderKind,

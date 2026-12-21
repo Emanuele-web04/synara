@@ -22,6 +22,7 @@ export const BUILT_IN_PROVIDER_KINDS = [
   "opencode",
   "pi",
   "omp",
+  "mistralVibe",
 ] as const satisfies ReadonlyArray<ProviderKind>;
 
 export interface ResolvedProviderInstance {
@@ -120,6 +121,8 @@ function normalizeBinaryPathOverride(provider: ProviderKind, value: unknown): st
       return trimmed === "pi" ? "" : trimmed;
     case "omp":
       return trimmed === "omp" ? "" : trimmed;
+    case "mistralVibe":
+      return trimmed === "vibe-acp" ? "" : trimmed;
   }
 }
 
@@ -185,6 +188,8 @@ export function inferLegacyProviderKindFromInstanceId(
     return "opencode";
   if (lowerInstanceId.startsWith("pi")) return "pi";
   if (lowerInstanceId.startsWith("devin")) return "devin";
+  if (lowerInstanceId.startsWith("mistralvibe") || lowerInstanceId.startsWith("vibe"))
+    return "mistralVibe";
   return undefined;
 }
 
@@ -409,6 +414,8 @@ function displayNameForInstance(
         return "Claude";
       case "opencode":
         return "OpenCode";
+      case "mistralVibe":
+        return "Mistral Vibe";
       default:
         return driver.charAt(0).toUpperCase() + driver.slice(1);
     }
@@ -589,6 +596,10 @@ export function providerStartOptionsFromInstance(
     case "droid":
       return binaryPath || environment.environment
         ? { droid: { ...environment, ...(binaryPath ? { binaryPath } : {}) } }
+        : undefined;
+    case "mistralVibe":
+      return binaryPath || environment.environment
+        ? { mistralVibe: { ...environment, ...(binaryPath ? { binaryPath } : {}) } }
         : undefined;
     case "opencode": {
       const serverUrl = trimString(config.serverUrl);

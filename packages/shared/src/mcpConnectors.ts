@@ -284,6 +284,7 @@ export const MCP_CONNECTOR_PROVIDER_IDS = [
   "droid",
   "omp",
   "antigravity",
+  "mistralVibe",
 ] as const;
 const MCP_CONNECTOR_PROVIDERS = new Set<string>(MCP_CONNECTOR_PROVIDER_IDS);
 

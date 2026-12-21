@@ -360,6 +360,9 @@ export function PluginLibrary(props?: {
   );
   const grokCapabilitiesQuery = useQuery(providerComposerCapabilitiesQueryOptions("grok"));
   const droidCapabilitiesQuery = useQuery(providerComposerCapabilitiesQueryOptions("droid"));
+  const mistralVibeCapabilitiesQuery = useQuery(
+    providerComposerCapabilitiesQueryOptions("mistralVibe"),
+  );
   const openCodeCapabilitiesQuery = useQuery(providerComposerCapabilitiesQueryOptions("opencode"));
   const piCapabilitiesQuery = useQuery(providerComposerCapabilitiesQueryOptions("pi"));
   const devinCapabilitiesQuery = useQuery(providerComposerCapabilitiesQueryOptions("devin"));
@@ -393,6 +396,10 @@ export function PluginLibrary(props?: {
     droid: {
       plugins: supportsPluginDiscovery(droidCapabilitiesQuery.data),
       skills: supportsSkillDiscovery(droidCapabilitiesQuery.data),
+    },
+    mistralVibe: {
+      plugins: supportsPluginDiscovery(mistralVibeCapabilitiesQuery.data),
+      skills: supportsSkillDiscovery(mistralVibeCapabilitiesQuery.data),
     },
     opencode: {
       plugins: supportsPluginDiscovery(openCodeCapabilitiesQuery.data),

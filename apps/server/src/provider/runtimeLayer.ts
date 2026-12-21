@@ -22,6 +22,7 @@ import { makeGrokAdapterLive } from "./Layers/GrokAdapter";
 import { makeOpenCodeAdapterLive } from "./Layers/OpenCodeAdapter";
 import { makePiAdapterLive } from "./Layers/PiAdapter";
 import { makeOmpAdapterLive } from "./Layers/OmpAdapter";
+import { makeMistralVibeAdapterLive } from "./Layers/MistralVibeAdapter";
 import { ProviderAdapterRegistryLive } from "./Layers/ProviderAdapterRegistry";
 import { ProviderDiscoveryServiceLive } from "./Layers/ProviderDiscoveryService";
 import { makeRemoteModelCatalog, RemoteModelCatalog } from "./remoteModelCatalog";
@@ -91,11 +92,17 @@ export function makeServerProviderLayer(
       }),
       makePiAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
       makeOmpAdapterLive({}, timedAdapterOptions),
+      makeMistralVibeAdapterLive({}, timedAdapterOptions),
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const adapterRegistryLayer = ProviderAdapterRegistryLive.pipe(
       Layer.provide(Layer.mergeAll(adaptersLayer, providerSessionDirectoryLayer, settingsLayer)),
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
+      providerIsEnabled: (provider) =>
+        serverSettings.getSettings.pipe(
+          Effect.orDie,
+          Effect.map((settings) => settings.providers[provider].enabled),
+        ),
       codexImportHome: resolveCodexImportHome(stateDir),
       isMateCoordinator: yield* makeMateCoordinatorLookup,
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),

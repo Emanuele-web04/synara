@@ -125,6 +125,7 @@ describe("providerRuntimeEventPump assistant text batching", () => {
           droid: "acp.jsonrpc",
           devin: "acp.jsonrpc",
           omp: "acp.jsonrpc",
+          mistralVibe: "acp.jsonrpc",
           pi: "pi.sdk.event",
           opencode: "opencode.sdk.event",
         } as const satisfies Record<ProviderKind, RuntimeEventRawSource>

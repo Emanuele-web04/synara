@@ -67,6 +67,7 @@ import {
   ProviderUnsupportedError,
   ProviderValidationError,
 } from "../Errors.ts";
+import { providerDisabledSettingsMessage } from "../enabledProviderAdapter.ts";
 import type {
   ProviderAdapterShape,
   ProviderInteractiveChat,
@@ -407,6 +408,7 @@ function redactProviderOptionsForPersistence(value: unknown): unknown {
       : {}),
     ...(value.pi ? { pi: redactRuntimeEnvironment(value.pi) } : {}),
     ...(value.omp ? { omp: redactRuntimeEnvironment(value.omp) } : {}),
+    ...(value.mistralVibe ? { mistralVibe: redactRuntimeEnvironment(value.mistralVibe) } : {}),
   } satisfies ProviderStartOptions;
 }
 
@@ -948,6 +950,21 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       PROVIDER_OPTIONS_FINGERPRINT_HMAC_SECRET,
       32,
     );
+    const ensureProviderEnabled = (provider: ProviderKind, operation: string) =>
+      options?.providerIsEnabled
+        ? options.providerIsEnabled(provider).pipe(
+            Effect.flatMap((enabled) =>
+              enabled
+                ? Effect.void
+                : Effect.fail(
+                    new ProviderValidationError({
+                      operation,
+                      issue: providerDisabledSettingsMessage(provider),
+                    }),
+                  ),
+            ),
+          )
+        : Effect.void;
     const getAdapterForInstance = (
       instance: ResolvedProviderInstance,
       options?: { readonly allowDisabled?: boolean },
@@ -969,7 +986,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           ),
           Effect.catch(() =>
             provider
-              ? registry.getByProvider(provider)
+              ? ensureProviderEnabled(provider, "ProviderService.getAdapterForBinding").pipe(
+                  Effect.andThen(registry.getByProvider(provider)),
+                )
               : Effect.fail(new ProviderUnsupportedError({ provider: binding.provider })),
           ),
         );
@@ -1048,21 +1067,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               ),
             )
         : Effect.succeed(false);
-    const ensureProviderEnabled = (provider: ProviderKind, operation: string) =>
-      options?.providerIsEnabled
-        ? options.providerIsEnabled(provider).pipe(
-            Effect.flatMap((enabled) =>
-              enabled
-                ? Effect.void
-                : Effect.fail(
-                    new ProviderValidationError({
-                      operation,
-                      issue: `${provider} is disabled in Settings > Providers.`,
-                    }),
-                  ),
-            ),
-          )
-        : Effect.void;
     const textBatchFlushers = new Map<ProviderKind, (threadId?: ThreadId) => Effect.Effect<void>>();
     const flushRuntimeText = (threadId?: ThreadId) =>
       Effect.suspend(() =>

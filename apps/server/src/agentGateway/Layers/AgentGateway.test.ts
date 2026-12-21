@@ -304,6 +304,16 @@ const listDefaultTestModels: (typeof ProviderDiscoveryService)["Service"]["listM
       },
     ],
     pi: [{ slug: "test-pi", name: "Test Pi" }],
+    mistralVibe: [
+      {
+        slug: "mistral-medium-latest",
+        name: "Mistral Medium",
+        supportedReasoningEfforts: [
+          { value: "low", label: "Low" },
+          { value: "high", label: "High" },
+        ],
+      },
+    ],
   };
   return Effect.succeed({ models: modelsByProvider[provider] ?? [], source: "test" });
 };
@@ -1117,6 +1127,7 @@ function makeHarnessLayer(
     "opencode",
     "pi",
     "omp",
+    "mistralVibe",
   ];
   let providerStatuses =
     options.providerStatuses ??

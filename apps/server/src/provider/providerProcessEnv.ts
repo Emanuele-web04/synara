@@ -12,7 +12,8 @@ export type ProviderProcessEnvDriver =
   | "kilo"
   | "opencode"
   | "pi"
-  | "omp";
+  | "omp"
+  | "mistralVibe";
 
 export const MODEL_PROVIDER_API_KEY_ENV_MAPPINGS: ReadonlyArray<{
   readonly provider: string;
@@ -369,6 +370,8 @@ function isProviderAccountEnvKey(driver: ProviderProcessEnvDriver, rawKey: strin
       return isModelProviderAccountEnvKey(key) || key.startsWith("PI_");
     case "omp":
       return isModelProviderAccountEnvKey(key) || key.startsWith("PI_") || key.startsWith("OMP_");
+    case "mistralVibe":
+      return isModelProviderAccountEnvKey(key);
   }
 }
 

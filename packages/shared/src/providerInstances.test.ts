@@ -10,6 +10,7 @@ import { Schema } from "effect";
 import {
   codexAccountInstanceId,
   deriveProviderInstances,
+  inferLegacyProviderKindFromModel,
   isUnresolvedAutomationInstanceId,
   providerStartOptionsFromInstance,
   resolveProviderInstance,
@@ -259,6 +260,13 @@ describe("provider instance resolution", () => {
     );
 
     expect(providerStartOptionsFromInstance(resolved!)?.grok?.environment).toEqual({});
+  });
+});
+
+describe("legacy provider model inference", () => {
+  it("does not infer Mistral Vibe from model names alone", () => {
+    expect(inferLegacyProviderKindFromModel("opencode/mistral-large-2411")).toBe("opencode");
+    expect(inferLegacyProviderKindFromModel("devstral-small")).toBe("codex");
   });
 });
 

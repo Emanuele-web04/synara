@@ -1,4 +1,5 @@
 import { t } from "~/i18n";
+import { isBetaFeatureOn } from "~/betaFeatures";
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceId,
@@ -185,18 +186,27 @@ export function resolveAvailableProviderPreference(input: {
   readonly statuses: readonly ServerProviderStatus[];
   readonly providerOrder?: readonly ProviderKind[];
   readonly hiddenProviders?: readonly ProviderKind[];
+  readonly isProviderEnabled?: (provider: ProviderKind) => boolean;
 }): ProviderKind {
-  if (input.statuses.length === 0) {
-    return input.preferredProvider;
+  const isProviderEnabled = input.isProviderEnabled ?? isBetaFeatureOn;
+  const preferredProvider = isProviderEnabled(input.preferredProvider)
+    ? input.preferredProvider
+    : "codex";
+  const statuses = input.statuses.filter((status) => {
+    const provider = providerForStatus(status);
+    return provider === null || isProviderEnabled(provider);
+  });
+  if (statuses.length === 0) {
+    return preferredProvider;
   }
 
-  if (findUsableProviderStatus(input.statuses, input.preferredProvider)) {
-    return input.preferredProvider;
+  if (findUsableProviderStatus(statuses, preferredProvider)) {
+    return preferredProvider;
   }
 
   const hiddenProviders = new Set(input.hiddenProviders ?? []);
   const providerOrder = input.providerOrder ?? [];
-  const orderedStatuses = input.statuses.toSorted((left, right) => {
+  const orderedStatuses = statuses.toSorted((left, right) => {
     const leftProvider = providerForStatus(left);
     const rightProvider = providerForStatus(right);
     const leftIndex = leftProvider ? providerOrder.indexOf(leftProvider) : -1;
@@ -227,9 +237,7 @@ export function resolveAvailableProviderPreference(input: {
     installed.find((status) => status.authStatus === "authenticated") ??
     installed.find((status) => status.authStatus !== "unauthenticated") ??
     installed[0];
-  return (
-    (preferredInstalled ? providerForStatus(preferredInstalled) : null) ?? input.preferredProvider
-  );
+  return (preferredInstalled ? providerForStatus(preferredInstalled) : null) ?? preferredProvider;
 }
 
 export function resolveUnsentComposerProvider(input: {
@@ -239,12 +247,24 @@ export function resolveUnsentComposerProvider(input: {
   readonly statuses: readonly ServerProviderStatus[];
   readonly providerOrder?: readonly ProviderKind[];
   readonly hiddenProviders?: readonly ProviderKind[];
+  readonly isProviderEnabled?: (provider: ProviderKind) => boolean;
 }): ProviderKind {
+  const isProviderEnabled = input.isProviderEnabled ?? isBetaFeatureOn;
+  const explicitProvider =
+    input.explicitProvider && isProviderEnabled(input.explicitProvider)
+      ? input.explicitProvider
+      : null;
+  const threadProvider =
+    input.threadProvider && isProviderEnabled(input.threadProvider) ? input.threadProvider : null;
+  const defaultProvider = isProviderEnabled(input.defaultProvider)
+    ? input.defaultProvider
+    : "codex";
   return (
-    input.explicitProvider ??
+    explicitProvider ??
     resolveAvailableProviderPreference({
-      preferredProvider: input.threadProvider ?? input.defaultProvider,
+      preferredProvider: threadProvider ?? defaultProvider,
       statuses: input.statuses,
+      isProviderEnabled,
       ...(input.providerOrder ? { providerOrder: input.providerOrder } : {}),
       ...(input.hiddenProviders ? { hiddenProviders: input.hiddenProviders } : {}),
     })

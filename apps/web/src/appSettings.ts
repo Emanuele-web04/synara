@@ -242,6 +242,7 @@ type CustomModelSettingsKey =
   | "customAntigravityModels"
   | "customGrokModels"
   | "customDroidModels"
+  | "customMistralVibeModels"
   | "customDevinModels"
   | "customOpenCodeModels"
   | "customPiModels"
@@ -264,6 +265,7 @@ const BUILT_IN_MODEL_SLUGS_BY_PROVIDER: Record<ProviderKind, ReadonlySet<string>
   antigravity: new Set(getModelOptions("antigravity").map((option) => option.slug)),
   grok: new Set(getModelOptions("grok").map((option) => option.slug)),
   droid: new Set(getModelOptions("droid").map((option) => option.slug)),
+  mistralVibe: new Set(getModelOptions("mistralVibe").map((option) => option.slug)),
   opencode: new Set(getModelOptions("opencode").map((option) => option.slug)),
   pi: new Set(getModelOptions("pi").map((option) => option.slug)),
   omp: new Set(getModelOptions("omp").map((option) => option.slug)),
@@ -291,6 +293,7 @@ const PersistedProviderKind = Schema.Literals([
   "gemini",
   "grok",
   "droid",
+  "mistralVibe",
   "kilo",
   "opencode",
   "pi",
@@ -395,6 +398,7 @@ export const AppSettingsSchema = Schema.Struct({
   geminiBinaryPath: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
   grokBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   droidBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
+  mistralVibeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   openCodeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   piBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   piAgentDir: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
@@ -548,6 +552,7 @@ export const AppSettingsSchema = Schema.Struct({
   customGeminiModels: Schema.optionalKey(Schema.Array(Schema.String)),
   customGrokModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
   customDroidModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
+  customMistralVibeModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
   customOpenCodeModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
   customPiModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
   customOmpModels: Schema.Array(Schema.String).pipe(withDefaults(() => [])),
@@ -672,6 +677,15 @@ const PROVIDER_CUSTOM_MODEL_CONFIG: Record<ProviderKind, ProviderCustomModelConf
     placeholder: "your-droid-model-slug",
     example: "claude-opus-4-8",
   },
+  mistralVibe: {
+    provider: "mistralVibe",
+    settingsKey: "customMistralVibeModels",
+    defaultSettingsKey: "customMistralVibeModels",
+    title: "Mistral Vibe",
+    description: "Save additional Mistral Vibe model slugs for the picker and `/model` command.",
+    placeholder: "your-mistral-vibe-model-slug",
+    example: "mistral-medium-latest",
+  },
   opencode: {
     provider: "opencode",
     settingsKey: "customOpenCodeModels",
@@ -703,9 +717,9 @@ const PROVIDER_CUSTOM_MODEL_CONFIG: Record<ProviderKind, ProviderCustomModelConf
 
 export const MODEL_PROVIDER_SETTINGS = Object.values(PROVIDER_CUSTOM_MODEL_CONFIG);
 
-// Droid's ACP catalog rejects unknown slugs, so its custom-model editor is not offered.
+// Droid and Mistral Vibe validate model values against their live ACP catalogs, so their custom-model editors are not offered.
 export const CUSTOM_MODEL_EDITOR_PROVIDER_SETTINGS = MODEL_PROVIDER_SETTINGS.filter(
-  (config) => config.provider !== "droid",
+  (config) => config.provider !== "droid" && config.provider !== "mistralVibe",
 );
 
 export function normalizeCustomModelSlugs(
@@ -810,7 +824,11 @@ function normalizeProviderBinaryPathOverride(
   value: string | null | undefined,
 ): string {
   const trimmed = value?.trim() ?? "";
-  if (!trimmed || trimmed === DEFAULT_SERVER_SETTINGS.providers[provider].binaryPath) {
+  if (
+    !trimmed ||
+    trimmed === DEFAULT_SERVER_SETTINGS.providers[provider].binaryPath ||
+    (provider === "mistralVibe" && trimmed === "vibe-acp")
+  ) {
     return "";
   }
   return trimmed;
@@ -913,6 +931,7 @@ const PROVIDER_INSTANCE_PROVIDER_ORDER = [
   "antigravity",
   "grok",
   "droid",
+  "mistralVibe",
   "opencode",
   "pi",
   "omp",
@@ -928,6 +947,8 @@ function defaultProviderInstanceLabel(provider: ProviderKind): string {
       return "Claude";
     case "opencode":
       return "OpenCode";
+    case "mistralVibe":
+      return "Mistral Vibe";
     default:
       return provider.charAt(0).toUpperCase() + provider.slice(1);
   }
@@ -1480,6 +1501,10 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     ),
     grokBinaryPath: normalizeProviderBinaryPathOverride("grok", settings.grokBinaryPath),
     droidBinaryPath: normalizeProviderBinaryPathOverride("droid", settings.droidBinaryPath),
+    mistralVibeBinaryPath: normalizeProviderBinaryPathOverride(
+      "mistralVibe",
+      settings.mistralVibeBinaryPath,
+    ),
     openCodeBinaryPath: normalizeProviderBinaryPathOverride(
       "opencode",
       settings.openCodeBinaryPath,
@@ -1512,6 +1537,10 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     ),
     customGrokModels: normalizeCustomModelSlugs(settings.customGrokModels, "grok"),
     customDroidModels: normalizeCustomModelSlugs(settings.customDroidModels, "droid"),
+    customMistralVibeModels: normalizeCustomModelSlugs(
+      settings.customMistralVibeModels,
+      "mistralVibe",
+    ),
     customOpenCodeModels: normalizeCustomModelSlugs(settings.customOpenCodeModels, "opencode"),
     customPiModels: normalizeCustomModelSlugs(settings.customPiModels, "pi"),
     customOmpModels: normalizeCustomModelSlugs(settings.customOmpModels, "omp"),
@@ -1579,6 +1608,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     antigravityBinaryPath: settings.providers.antigravity.binaryPath,
     grokBinaryPath: settings.providers.grok.binaryPath,
     droidBinaryPath: settings.providers.droid.binaryPath,
+    mistralVibeBinaryPath: settings.providers.mistralVibe.binaryPath,
     openCodeBinaryPath: settings.providers.opencode.binaryPath,
     openCodeExperimentalWebSockets: settings.providers.opencode.experimentalWebSockets,
     openCodeServerPasswordConfigured: settings.providers.opencode.serverPasswordConfigured,
@@ -1594,6 +1624,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     customAntigravityModels: settings.providers.antigravity.customModels,
     customGrokModels: settings.providers.grok.customModels,
     customDroidModels: settings.providers.droid.customModels,
+    customMistralVibeModels: settings.providers.mistralVibe.customModels,
     customOpenCodeModels: settings.providers.opencode.customModels,
     customPiModels: settings.providers.pi.customModels,
     customOmpModels: settings.providers.omp.customModels,
@@ -1632,6 +1663,7 @@ function touchesProviderDiscoverySettings(patch: Partial<AppSettings>): boolean 
     hasOwn(patch, "codexAccounts") ||
     hasOwn(patch, "selectedCodexAccountId") ||
     hasOwn(patch, "devinBinaryPath") ||
+    hasOwn(patch, "mistralVibeBinaryPath") ||
     hasOwn(patch, "providerInstances") ||
     hasOwn(patch, "claudeHomePath") ||
     hasOwn(patch, "openCodeBinaryPath") ||
@@ -1866,6 +1898,16 @@ export function appSettingsPatchToServerSettingsPatch(
         : {}),
     };
   }
+  if (hasOwn(patch, "mistralVibeBinaryPath") || hasOwn(patch, "customMistralVibeModels")) {
+    providers.mistralVibe = {
+      ...(hasOwn(patch, "mistralVibeBinaryPath")
+        ? { binaryPath: patch.mistralVibeBinaryPath ?? "" }
+        : {}),
+      ...(hasOwn(patch, "customMistralVibeModels")
+        ? { customModels: patch.customMistralVibeModels ?? [] }
+        : {}),
+    };
+  }
   if (
     hasOwn(patch, "openCodeBinaryPath") ||
     hasOwn(patch, "openCodeExperimentalWebSockets") ||
@@ -1968,6 +2010,7 @@ export function buildInitialServerSettingsMigrationPatch(
     "antigravityBinaryPath",
     "grokBinaryPath",
     "droidBinaryPath",
+    "mistralVibeBinaryPath",
     "openCodeBinaryPath",
     "openCodeExperimentalWebSockets",
     "openCodeServerPassword",
@@ -2001,6 +2044,7 @@ export function buildInitialServerSettingsMigrationPatch(
     "customAntigravityModels",
     "customGrokModels",
     "customDroidModels",
+    "customMistralVibeModels",
     "customOpenCodeModels",
     "customPiModels",
     "customOmpModels",
@@ -2158,6 +2202,7 @@ export function getCustomModelsByProvider(
     antigravity: getCustomModelsForProvider(settings, "antigravity"),
     grok: getCustomModelsForProvider(settings, "grok"),
     droid: getCustomModelsForProvider(settings, "droid"),
+    mistralVibe: getCustomModelsForProvider(settings, "mistralVibe"),
     opencode: getCustomModelsForProvider(settings, "opencode"),
     pi: getCustomModelsForProvider(settings, "pi"),
     omp: getCustomModelsForProvider(settings, "omp"),
@@ -2323,6 +2368,8 @@ function buildProviderStartOptionsFromInstanceConfig(
       return typeof binaryPath === "string" ? { grok: { binaryPath } } : undefined;
     case "droid":
       return typeof binaryPath === "string" ? { droid: { binaryPath } } : undefined;
+    case "mistralVibe":
+      return typeof binaryPath === "string" ? { mistralVibe: { binaryPath } } : undefined;
     case "opencode": {
       const serverUrl = readProviderInstanceConfigValue(config, "serverUrl");
       const experimentalWebSockets = readProviderInstanceConfigValue(
@@ -2384,6 +2431,9 @@ function mergeProviderStartOptionsForApp(
       : {}),
     ...(base.grok || overlay.grok ? { grok: { ...base.grok, ...overlay.grok } } : {}),
     ...(base.droid || overlay.droid ? { droid: { ...base.droid, ...overlay.droid } } : {}),
+    ...(base.mistralVibe || overlay.mistralVibe
+      ? { mistralVibe: { ...base.mistralVibe, ...overlay.mistralVibe } }
+      : {}),
     ...(base.opencode || overlay.opencode
       ? { opencode: { ...base.opencode, ...overlay.opencode } }
       : {}),
@@ -2415,6 +2465,7 @@ export function getProviderStartOptions(
     | "antigravityBinaryPath"
     | "grokBinaryPath"
     | "droidBinaryPath"
+    | "mistralVibeBinaryPath"
     | "openCodeBinaryPath"
     | "openCodeExperimentalWebSockets"
     | "openCodeServerUrl"
@@ -2438,6 +2489,10 @@ export function getProviderStartOptions(
   );
   const grokBinaryPath = normalizeProviderBinaryPathOverride("grok", settings.grokBinaryPath);
   const droidBinaryPath = normalizeProviderBinaryPathOverride("droid", settings.droidBinaryPath);
+  const mistralVibeBinaryPath = normalizeProviderBinaryPathOverride(
+    "mistralVibe",
+    settings.mistralVibeBinaryPath,
+  );
   const openCodeBinaryPath = normalizeProviderBinaryPathOverride(
     "opencode",
     settings.openCodeBinaryPath,
@@ -2504,6 +2559,13 @@ export function getProviderStartOptions(
       ? {
           droid: {
             binaryPath: droidBinaryPath,
+          },
+        }
+      : {}),
+    ...(mistralVibeBinaryPath
+      ? {
+          mistralVibe: {
+            binaryPath: mistralVibeBinaryPath,
           },
         }
       : {}),
@@ -2590,6 +2652,9 @@ export function mergeProviderStartOptions(
     ...(base.droid !== undefined || overlay.droid !== undefined
       ? { droid: { ...base.droid, ...overlay.droid } }
       : {}),
+    ...(base.mistralVibe !== undefined || overlay.mistralVibe !== undefined
+      ? { mistralVibe: { ...base.mistralVibe, ...overlay.mistralVibe } }
+      : {}),
     ...(base.opencode !== undefined || overlay.opencode !== undefined
       ? { opencode: { ...base.opencode, ...overlay.opencode } }
       : {}),
@@ -2630,6 +2695,7 @@ export function getCustomBinaryPathForProvider(
     | "antigravityBinaryPath"
     | "grokBinaryPath"
     | "droidBinaryPath"
+    | "mistralVibeBinaryPath"
     | "openCodeBinaryPath"
     | "piBinaryPath"
     | "ompBinaryPath"
@@ -2651,6 +2717,8 @@ export function getCustomBinaryPathForProvider(
       return normalizeProviderBinaryPathOverride(provider, settings.grokBinaryPath);
     case "droid":
       return normalizeProviderBinaryPathOverride(provider, settings.droidBinaryPath);
+    case "mistralVibe":
+      return normalizeProviderBinaryPathOverride(provider, settings.mistralVibeBinaryPath);
     case "opencode":
       return normalizeProviderBinaryPathOverride(provider, settings.openCodeBinaryPath);
     case "pi":

@@ -40,6 +40,7 @@ export type ProviderModelPrefetchSettings = Pick<
   | "antigravityBinaryPath"
   | "grokBinaryPath"
   | "droidBinaryPath"
+  | "mistralVibeBinaryPath"
   | "openCodeBinaryPath"
   | "piBinaryPath"
   | "piAgentDir"
@@ -61,18 +62,10 @@ export type ProviderModelPrefetchSettings = Pick<
     >
   >;
 
-/** Droid discovery spins a disposable ACP session per model, so it warms only on explicit new-thread intent. */
-export const NEW_THREAD_MODEL_PREFETCH_PROVIDERS: ReadonlyArray<Exclude<ProviderKind, "droid">> = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "antigravity",
-  "grok",
-  "opencode",
-  "pi",
-  "devin",
-  "omp",
-];
+/** Droid and Mistral Vibe discovery spin disposable ACP sessions, so they stay out of automatic warming. */
+export const NEW_THREAD_MODEL_PREFETCH_PROVIDERS: ReadonlyArray<
+  Exclude<ProviderKind, "droid" | "mistralVibe">
+> = ["codex", "claudeAgent", "cursor", "antigravity", "grok", "opencode", "pi", "devin", "omp"];
 
 export const NEW_THREAD_MODEL_PREFETCH_STALE_TIME_MS = 30 * 60_000;
 
@@ -229,6 +222,14 @@ export function providerModelsPrefetchQueryOptions(input: {
         cwd,
         priority,
       });
+    case "mistralVibe":
+      return providerModelsQueryOptions({
+        provider: "mistralVibe",
+        instanceId,
+        binaryPath: optionString("binaryPath"),
+        cwd,
+        priority,
+      });
     case "opencode":
       return providerModelsQueryOptions({
         provider: "opencode",
@@ -299,7 +300,7 @@ export function prefetchProviderModelsForNewThread(
 ): void {
   const cwd = input.cwd ?? null;
   const providers = (input.providers ?? NEW_THREAD_MODEL_PREFETCH_PROVIDERS).filter(
-    (provider) => provider !== "droid",
+    (provider) => provider !== "droid" && provider !== "mistralVibe",
   );
 
   for (const provider of providers) {
@@ -499,9 +500,13 @@ export function prefetchModelsForNewThread(
   );
   const shouldWarmSelectedDroid =
     input.includeDroid === true && selectedProvider === "droid" && selectedProviderWarmable;
+  // Vibe discovery spins ACP; protect an existing selected-provider query without starting a new one.
+  const shouldProtectSelectedMistralVibe =
+    selectedProvider === "mistralVibe" && selectedProviderWarmable;
   const desiredModelQueryKeys = [
     ...providers,
     ...(shouldWarmSelectedDroid ? (["droid"] as const) : []),
+    ...(shouldProtectSelectedMistralVibe ? (["mistralVibe"] as const) : []),
   ].map(
     (provider) =>
       providerModelsPrefetchQueryOptions({

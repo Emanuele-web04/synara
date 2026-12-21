@@ -70,6 +70,7 @@ import { hasDroidApiKeyEnv, resolveDroidCliBinaryPath } from "../acp/DroidAcpSup
 import { withAntigravityFileTokenStore } from "../antigravityCli";
 import { hasGrokApiKeyEnv } from "../acp/GrokAcpSupport";
 import { resolveOmpCliBinaryPath } from "../acp/OmpAcpSupport";
+import { hasMistralApiKeyEnv, resolveMistralVibeCliBinaryPath } from "../acp/MistralVibeAcpSupport";
 import {
   hasDevinApiKeyEnv,
   readDevinStoredCredentials,
@@ -141,6 +142,7 @@ const DEVIN_PROVIDER = "devin" as const;
 const OPENCODE_PROVIDER = "opencode" as const;
 const PI_PROVIDER = "pi" as const;
 const OMP_PROVIDER = "omp" as const;
+const MISTRAL_VIBE_PROVIDER = "mistralVibe" as const;
 type ProviderStatuses = ReadonlyArray<ServerProviderStatus>;
 const DISABLED_PROVIDER_STATUS_MESSAGE = "Provider is disabled in Synara settings.";
 const MINIMUM_ANTIGRAVITY_CLI_VERSION = "1.5.0";
@@ -156,6 +158,7 @@ const PROVIDERS = [
   OPENCODE_PROVIDER,
   PI_PROVIDER,
   OMP_PROVIDER,
+  MISTRAL_VIBE_PROVIDER,
 ] as const satisfies ReadonlyArray<ProviderKind>;
 
 const providerChildKind = (provider: ProviderKind): ProviderChildKind =>
@@ -729,6 +732,7 @@ const makeProviderProbeEnv = (
   environment?: Readonly<Record<string, string>>,
   instanceId?: string,
   paths?: { readonly homeDir: string; readonly isolationRootDir: string },
+  skipHomePreparation = false,
 ): NodeJS.ProcessEnv =>
   buildProviderChildEnvironment({
     provider,
@@ -741,6 +745,7 @@ const makeProviderProbeEnv = (
           ...(paths?.isolationRootDir !== undefined
             ? { isolationRootDir: paths.isolationRootDir }
             : {}),
+          skipHomePreparation,
         })
       : environment !== undefined
         ? { ...process.env, ...environment }
@@ -752,11 +757,15 @@ const tryMakeProviderProbeEnv = (
   environment?: Readonly<Record<string, string>>,
   instanceId?: string,
   paths?: { readonly homeDir: string; readonly isolationRootDir: string },
+  skipHomePreparation = false,
 ):
   | { readonly ok: true; readonly env: NodeJS.ProcessEnv }
   | { readonly ok: false; readonly cause: unknown } => {
   try {
-    return { ok: true, env: makeProviderProbeEnv(provider, environment, instanceId, paths) };
+    return {
+      ok: true,
+      env: makeProviderProbeEnv(provider, environment, instanceId, paths, skipHomePreparation),
+    };
   } catch (cause) {
     return { ok: false, cause };
   }
@@ -788,7 +797,8 @@ function isAccountIsolatedProviderDriver(
     provider === "grok" ||
     provider === "opencode" ||
     provider === "pi" ||
-    provider === "omp"
+    provider === "omp" ||
+    provider === "mistralVibe"
   );
 }
 
@@ -812,6 +822,7 @@ export const makeProviderUpdateEnv = (
     case "opencode":
     case "pi":
     case "omp":
+    case "mistralVibe":
       return makeProviderProbeEnv(instance.driver, environment, instance.instanceId, paths);
   }
 };
@@ -2420,6 +2431,101 @@ export const makeCheckDevinProviderStatus = (
 
 export const checkDevinProviderStatus = makeCheckDevinProviderStatus();
 
+export const checkMistralVibeProviderStatus = (
+  binaryPath?: string,
+  environment?: Readonly<Record<string, string>>,
+  instanceId?: string,
+  paths?: { readonly homeDir: string; readonly isolationRootDir: string },
+): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  Effect.gen(function* () {
+    const checkedAt = new Date().toISOString();
+    // Version discovery is read-only: isolated probes must not create or rewrite account homes.
+    const probeEnvResult = tryMakeProviderProbeEnv(
+      MISTRAL_VIBE_PROVIDER,
+      environment,
+      instanceId,
+      paths,
+      true,
+    );
+    if (!probeEnvResult.ok) {
+      return providerHomePreparationFailure(MISTRAL_VIBE_PROVIDER, checkedAt, probeEnvResult.cause);
+    }
+    const probeEnv = probeEnvResult.env;
+    const executable = resolveMistralVibeCliBinaryPath(nonEmptyTrimmed(binaryPath), {
+      env: probeEnv,
+    });
+    const versionProbe = yield* probeProviderCliVersion(
+      runProviderCommand(executable, ["--version"], { env: probeEnv }),
+      DEFAULT_TIMEOUT_MS,
+    );
+
+    if (versionProbe.outcome === "missing" || versionProbe.outcome === "failure") {
+      const error = versionProbe.cause;
+      return {
+        provider: MISTRAL_VIBE_PROVIDER,
+        instanceId: MISTRAL_VIBE_PROVIDER,
+        driver: MISTRAL_VIBE_PROVIDER,
+        status: "error" as const,
+        available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
+        authStatus: "unknown" as const,
+        checkedAt,
+        message:
+          versionProbe.outcome === "missing"
+            ? "Mistral Vibe ACP executable was not found. Install `vibe-acp` or check the configured binary path."
+            : `Failed to execute Mistral Vibe ACP health check: ${error instanceof Error ? error.message : String(error)}.`,
+      } satisfies ServerProviderStatus;
+    }
+
+    if (versionProbe.outcome === "timeout") {
+      return {
+        provider: MISTRAL_VIBE_PROVIDER,
+        instanceId: MISTRAL_VIBE_PROVIDER,
+        driver: MISTRAL_VIBE_PROVIDER,
+        status: "error" as const,
+        available: false,
+        authStatus: "unknown" as const,
+        checkedAt,
+        message: "Mistral Vibe ACP health check timed out while running `vibe-acp --version`.",
+      } satisfies ServerProviderStatus;
+    }
+
+    if (versionProbe.outcome === "nonzero") {
+      const detail = detailFromResult(versionProbe.result);
+      return {
+        provider: MISTRAL_VIBE_PROVIDER,
+        instanceId: MISTRAL_VIBE_PROVIDER,
+        driver: MISTRAL_VIBE_PROVIDER,
+        status: "error" as const,
+        available: false,
+        authStatus: "unknown" as const,
+        checkedAt,
+        message: detail
+          ? `Mistral Vibe ACP is installed but failed to run. ${detail}`
+          : "Mistral Vibe ACP is installed but failed to run.",
+      } satisfies ServerProviderStatus;
+    }
+
+    const version = versionProbe.result;
+    const hasApiKey = hasMistralApiKeyEnv(probeEnv);
+    return {
+      provider: MISTRAL_VIBE_PROVIDER,
+      instanceId: MISTRAL_VIBE_PROVIDER,
+      driver: MISTRAL_VIBE_PROVIDER,
+      status: "ready" as const,
+      available: true,
+      authStatus: hasApiKey ? ("authenticated" as const) : ("unknown" as const),
+      version: parseGenericCliVersion(`${version.stdout}\n${version.stderr}`),
+      checkedAt,
+      ...(hasApiKey
+        ? { authType: "apiKey" as const, authLabel: "Mistral API Key" }
+        : {
+            message:
+              "Mistral Vibe ACP is installed. No API key was detected and the browser login could not be verified; run `vibe` to authenticate or set MISTRAL_API_KEY if needed.",
+          }),
+    } satisfies ServerProviderStatus;
+  });
+
 function comparableProviderVersionAdvisory(
   advisory: ServerProviderStatus["versionAdvisory"] | undefined,
 ): Omit<NonNullable<ServerProviderStatus["versionAdvisory"]>, "checkedAt"> | null {
@@ -3246,6 +3352,18 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
                 readInstanceConfigString(instance, "agentDir"),
                 binaryPath,
                 ompOptions?.environment,
+                instance.instanceId,
+                { homeDir: serverConfig.homeDir, isolationRootDir: serverConfig.stateDir },
+              ),
+            );
+          }
+          case "mistralVibe": {
+            const mistralVibeOptions = providerStartOptionsFromInstance(instance)?.mistralVibe;
+            return checkProviderInstanceWhenEnabled(
+              instance,
+              checkMistralVibeProviderStatus(
+                binaryPath,
+                mistralVibeOptions?.environment,
                 instance.instanceId,
                 { homeDir: serverConfig.homeDir, isolationRootDir: serverConfig.stateDir },
               ),

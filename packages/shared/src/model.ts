@@ -42,6 +42,7 @@ const MODEL_SLUG_SET_BY_PROVIDER: Record<ProviderKind, ReadonlySet<ModelSlug>> =
   pi: new Set<ModelSlug>(),
   devin: new Set<ModelSlug>(),
   omp: new Set<ModelSlug>(),
+  mistralVibe: new Set<ModelSlug>(),
 };
 
 export interface SelectableModelOption {
@@ -400,7 +401,7 @@ function reasoningDescriptorId(provider: ProviderKind): string {
   if (provider === "opencode") {
     return "variant";
   }
-  if (provider === "pi" || provider === "omp") {
+  if (provider === "pi" || provider === "omp" || provider === "mistralVibe") {
     return "thinkingLevel";
   }
   return "reasoningEffort";
@@ -713,7 +714,10 @@ export function resolveSelectableModel(
 
   // Scoped providers list `<upstream>/<model>` while saved selections can hold the bare id; ambiguous matches resolve to nothing.
   if (
-    (provider === "omp" || provider === "pi" || provider === "opencode") &&
+    (provider === "omp" ||
+      provider === "pi" ||
+      provider === "opencode" ||
+      provider === "mistralVibe") &&
     !normalized.includes("/")
   ) {
     const scoped = options.filter((option) => option.slug.endsWith(`/${normalized}`));
@@ -734,7 +738,12 @@ export function resolveModelSlug(
     provider === "claudeAgent" && normalizedModel
       ? (stripClaudeContextWindowSuffix(normalizedModel) as ModelSlug)
       : normalizedModel;
-  if (provider === "devin" || provider === "pi" || provider === "omp") {
+  if (
+    provider === "devin" ||
+    provider === "pi" ||
+    provider === "omp" ||
+    provider === "mistralVibe"
+  ) {
     return normalized;
   }
   if (!normalized) {

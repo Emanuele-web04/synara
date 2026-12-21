@@ -14,11 +14,17 @@ describe("visibleProviderDescriptors", () => {
     );
   });
 
-  it("offers Oh My Pi and the other providers in Stable", () => {
-    const visible = visibleProviderDescriptors((feature) =>
+  it("hides Mistral Vibe in Stable and offers it in development", () => {
+    const stable = visibleProviderDescriptors((feature) =>
       isBetaFeatureEnabled(feature, "production"),
     );
-    expect(visible).toEqual(PROVIDER_DESCRIPTORS);
+    expect(stable.some((descriptor) => descriptor.kind === "mistralVibe")).toBe(false);
+    expect(stable).toEqual(PROVIDER_DESCRIPTORS.filter((d) => d.kind !== "mistralVibe"));
+
+    const development = visibleProviderDescriptors((feature) =>
+      isBetaFeatureEnabled(feature, "development"),
+    );
+    expect(development).toEqual(PROVIDER_DESCRIPTORS);
   });
 });
 

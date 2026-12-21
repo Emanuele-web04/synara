@@ -23,7 +23,10 @@ import { loadAcpSdk, type AcpSdkModule } from "./AcpSdk.ts";
 import { makeAcpNotificationDispatcher } from "./AcpNotificationDispatcher.ts";
 import { SetSessionConfigOptionResponse as SetSessionConfigOptionResponseCodec } from "./AcpExtensions.ts";
 
-import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
+import {
+  buildProviderChildEnvironment,
+  type ProviderChildKind,
+} from "../../providerChildEnvironment.ts";
 import { buildProviderProcessEnv, type ProviderProcessEnvDriver } from "../providerProcessEnv.ts";
 import {
   prepareProviderProcessTeardown,
@@ -119,7 +122,7 @@ export function isAcpStartupTimeoutError(
   );
 }
 
-function messageLooksLikeAuthRequired(message: string): boolean {
+export function messageLooksLikeAuthRequired(message: string): boolean {
   return /\b(?:unauthenticated|not authenticated|authentication required|authorization required|auth(?:orization|entication) (?:required|failed|expired|error)|login required|missing (?:auth(?:orization|entication)?|credentials|token|api[- ]?key)|invalid (?:credentials|token|api[- ]?key)|access denied|permission denied|token expired)\b/i.test(
     message,
   );
@@ -280,6 +283,7 @@ export interface AcpSpawnInput {
     readonly homeDir?: string | undefined;
     readonly isolationRootDir?: string | undefined;
   };
+  readonly credentialProvider?: ProviderChildKind;
 }
 
 export function buildAcpSpawnProcessEnv(
@@ -304,7 +308,10 @@ export function buildAcpSpawnProcessEnv(
     : spawn.env
       ? { ...env, ...overlay }
       : env;
-  return buildProviderChildEnvironment({ provider: "acp", baseEnv: accountIsolatedEnv });
+  return buildProviderChildEnvironment({
+    provider: spawn.credentialProvider ?? "acp",
+    baseEnv: accountIsolatedEnv,
+  });
 }
 
 /** ACP agents launched in WSL must get a Linux cwd in protocol payloads, though the Windows parent uses the WSL UNC path. */

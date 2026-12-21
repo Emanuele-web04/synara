@@ -26,6 +26,7 @@ export const PROVIDER_SERIES_COLOR: Record<UsageAnalyticsProvider, string> = {
   antigravity: "#4F9D8C",
   grok: "#9B8BD0",
   droid: "#D4A13A",
+  mistralVibe: "#F7D54A",
   opencode: "#6FA86B",
   pi: "#C77DA6",
   devin: "#5E9BD6",

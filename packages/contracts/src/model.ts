@@ -51,12 +51,14 @@ export const DROID_REASONING_EFFORT_OPTIONS = [
   "max",
 ] as const;
 export type DroidReasoningEffort = string;
+export type MistralVibeThinkingLevel = string;
 export type ProviderReasoningEffort =
   | CodexReasoningEffort
   | ClaudeCodeEffort
   | PiThinkingLevel
   | GrokReasoningEffort
-  | DroidReasoningEffort;
+  | DroidReasoningEffort
+  | MistralVibeThinkingLevel;
 
 export const ProviderOptionChoice = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -157,6 +159,11 @@ export const DroidModelOptions = Schema.Struct({
 });
 export type DroidModelOptions = typeof DroidModelOptions.Type;
 
+export const MistralVibeModelOptions = Schema.Struct({
+  thinkingLevel: Schema.optional(TrimmedNonEmptyString),
+});
+export type MistralVibeModelOptions = typeof MistralVibeModelOptions.Type;
+
 export const DevinModelOptions = Schema.Struct({
   reasoningEffort: Schema.optional(TrimmedNonEmptyString),
   fastMode: Schema.optional(Schema.Boolean),
@@ -178,6 +185,7 @@ export const ProviderModelOptions = Schema.Struct({
   opencode: Schema.optional(OpenCodeModelOptions),
   pi: Schema.optional(PiModelOptions),
   omp: Schema.optional(OmpModelOptions),
+  mistralVibe: Schema.optional(MistralVibeModelOptions),
 });
 export type ProviderModelOptions = typeof ProviderModelOptions.Type;
 
@@ -1171,6 +1179,7 @@ export const MODEL_OPTIONS_BY_PROVIDER = {
     },
   ],
   omp: [],
+  mistralVibe: [],
 } as const satisfies Record<ProviderKind, readonly ModelDefinition[]>;
 export type ModelOptionsByProvider = typeof MODEL_OPTIONS_BY_PROVIDER;
 
@@ -1188,6 +1197,7 @@ export const DEFAULT_MODEL_BY_PROVIDER: Record<ProviderWithDefaultModel, ModelSl
   grok: "grok-4.6",
   droid: "claude-opus-4-8",
   opencode: "openai/gpt-5",
+  mistralVibe: "auto",
 };
 
 export const DEFAULT_MODEL = DEFAULT_MODEL_BY_PROVIDER.codex;
@@ -1377,6 +1387,7 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Record<ProviderKind, Record<string,
     fable: "claude-fable-5",
   },
   omp: {},
+  mistralVibe: {},
 };
 
 export {
@@ -1414,4 +1425,5 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderKind, string> = {
   opencode: "OpenCode",
   pi: "Pi",
   omp: "Oh My Pi",
+  mistralVibe: "Mistral Vibe",
 };

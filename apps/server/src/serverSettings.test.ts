@@ -14,7 +14,10 @@ import {
 import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import { isBetaFeatureEnabled } from "@synara/shared/betaFeatures";
 import { describe, expect, it } from "vitest";
-import { providerDisabledSettingsMessage } from "./provider/enabledProviderAdapter";
+import {
+  ensureProviderEnabled,
+  providerDisabledSettingsMessage,
+} from "./provider/enabledProviderAdapter";
 import { ServerConfig } from "./config";
 import { ProviderCredentials, ProviderCredentialsLive } from "./providerCredentials";
 import {
@@ -23,6 +26,7 @@ import {
   redactServerSettingsForClient,
   ServerSettingsLive,
   ServerSettingsService,
+  type ServerSettingsShape,
   withoutNewThreadDefaultsOnlyChanges,
 } from "./serverSettings";
 import {
@@ -1083,11 +1087,42 @@ describe("gateBetaOnlyProviders", () => {
       },
     };
     const gated = gateBetaOnlyProviders(settings, stableFeatureEnabled);
-    expect(gated).toBe(settings);
     expect(gated.providers.omp.enabled).toBe(true);
     expect(gated.providerInstances.omp_work?.enabled).toBe(true);
     expect(providerDisabledSettingsMessage("omp", stableFeatureEnabled)).toBe(
       "Oh My Pi is disabled in Settings > Providers.",
+    );
+  });
+
+  it("refuses Mistral Vibe on Stable without rewriting persisted state", async () => {
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providers: {
+        ...DEFAULT_SERVER_SETTINGS.providers,
+        mistralVibe: { ...DEFAULT_SERVER_SETTINGS.providers.mistralVibe, enabled: true },
+      },
+      providerInstances: {
+        vibe_work: { driver: "mistralVibe", enabled: true, config: {} },
+        codex_work: { driver: "codex", enabled: true, config: {} },
+      },
+    };
+    const gated = gateBetaOnlyProviders(settings, stableFeatureEnabled);
+    expect(gated.providers.mistralVibe.enabled).toBe(false);
+    expect(gated.providerInstances.vibe_work?.enabled).toBe(false);
+    expect(gated.providerInstances.codex_work?.enabled).toBe(true);
+    expect(settings.providers.mistralVibe.enabled).toBe(true);
+    expect(settings.providerInstances.vibe_work?.enabled).toBe(true);
+
+    const error = await Effect.runPromise(
+      Effect.flip(
+        ensureProviderEnabled("mistralVibe", {
+          getSettings: Effect.succeed(gated),
+        } as unknown as ServerSettingsShape),
+      ),
+    );
+    expect(error.message).toContain("Mistral Vibe");
+    expect(providerDisabledSettingsMessage("mistralVibe", stableFeatureEnabled)).toBe(
+      "Mistral Vibe is not available in this build.",
     );
   });
 

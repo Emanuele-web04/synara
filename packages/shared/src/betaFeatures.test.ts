@@ -26,6 +26,12 @@ describe("isBetaFeatureEnabled", () => {
       expect(isBetaFeatureEnabled("codex", flavor)).toBe(true);
     }
   });
+  it("gates Mistral Vibe out of Stable only", () => {
+    expect(isBetaFeatureEnabled("mistralVibe", "production")).toBe(false);
+    for (const flavor of ["development", "canary", "cua", "remote", "unknown"] as const) {
+      expect(isBetaFeatureEnabled("mistralVibe", flavor)).toBe(true);
+    }
+  });
 });
 
 describe("desktopFlavorFromBundleId", () => {

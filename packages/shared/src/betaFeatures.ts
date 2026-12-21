@@ -66,7 +66,7 @@ export const QUICK_CHAT_BETA_FEATURE = "quick-chat";
  */
 export const INFINITY_BETA_FEATURE = "infinity";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = ["mistralVibe"];
 
 export function isBetaFeatureEnabled(
   feature: BetaOnlyFeature,

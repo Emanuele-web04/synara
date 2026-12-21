@@ -14,6 +14,7 @@ const ProviderDiscoveryKind = Schema.Literals([
   "pi",
   "devin",
   "omp",
+  "mistralVibe",
 ]);
 
 export const ProviderSkillInterface = Schema.Struct({

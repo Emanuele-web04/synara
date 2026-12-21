@@ -152,6 +152,9 @@ export function providerStartOptionsFromServerSettings(
     devin: {
       ...(providers.devin.binaryPath ? { binaryPath: providers.devin.binaryPath } : {}),
     },
+    mistralVibe: providers.mistralVibe.binaryPath
+      ? { binaryPath: providers.mistralVibe.binaryPath }
+      : {},
     omp: {
       ...(providers.omp.binaryPath ? { binaryPath: providers.omp.binaryPath } : {}),
       ...(providers.omp.agentDir ? { agentDir: providers.omp.agentDir } : {}),

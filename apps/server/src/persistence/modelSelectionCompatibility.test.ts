@@ -136,7 +136,7 @@ it("infers Pi from persisted instance labels", () => {
   );
 });
 
-it("preserves canonical Devin model selections", () => {
+it("preserves canonical Devin and Mistral Vibe model selections", () => {
   assert.deepEqual(
     normalizePersistedModelSelection({
       provider: "devin",
@@ -147,6 +147,18 @@ it("preserves canonical Devin model selections", () => {
       provider: "devin",
       model: "swe-1-7",
       options: { reasoningEffort: "high" },
+    },
+  );
+  assert.deepEqual(
+    normalizePersistedModelSelection({
+      provider: "mistralVibe",
+      model: "mistral-small-latest",
+      options: { thinkingLevel: "high" },
+    }),
+    {
+      provider: "mistralVibe",
+      model: "mistral-small-latest",
+      options: { thinkingLevel: "high" },
     },
   );
 });

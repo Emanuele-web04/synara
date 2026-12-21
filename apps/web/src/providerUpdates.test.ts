@@ -89,6 +89,7 @@ function serverSettings(overrides: Partial<ServerSettings["providers"]> = {}): S
       antigravity: { ...provider, binaryPath: "agy" },
       grok: { ...provider, binaryPath: "grok" },
       droid: { ...provider, binaryPath: "droid" },
+      mistralVibe: { ...provider, binaryPath: "" },
       opencode: {
         ...provider,
         binaryPath: "opencode",

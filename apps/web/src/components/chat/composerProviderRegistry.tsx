@@ -125,6 +125,15 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
       normalizedOptions = reasoningEffort ? { reasoningEffort } : undefined;
       break;
     }
+    case "mistralVibe": {
+      const providerOptions = modelOptions?.mistralVibe;
+      rawEffort = trimOrNull(providerOptions?.thinkingLevel);
+      // Preserve an explicit choice only while Vibe advertises it for the selected model.
+      const thinkingLevel =
+        rawEffort && hasEffortLevel(caps, rawEffort) ? providerOptions?.thinkingLevel : undefined;
+      normalizedOptions = thinkingLevel ? { thinkingLevel } : undefined;
+      break;
+    }
     case "opencode": {
       const providerOptions = modelOptions?.opencode;
       rawEffort = trimOrNull(providerOptions?.variant);

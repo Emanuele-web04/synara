@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ServerProviderStatus } from "@synara/contracts";
+import type { ProviderKind, ServerProviderStatus } from "@synara/contracts";
 import {
   findProviderStatus,
   isProviderUsable,
@@ -9,6 +9,7 @@ import {
   resolveAvailableProviderPreference,
   resolveProviderSendAvailability,
   resolveProviderSendAvailabilityWithRefresh,
+  resolveUnsentComposerProvider,
   resolveVoiceTranscriptionTarget,
 } from "./providerAvailability";
 
@@ -29,6 +30,8 @@ const READY_STATUS: ServerProviderStatus = {
   status: "ready",
   authStatus: "authenticated",
 };
+
+const isProviderEnabled = (provider: ProviderKind) => provider !== "mistralVibe";
 
 describe("normalizeProviderStatusForLocalConfig", () => {
   it("keeps Antigravity interactive when a custom binary path is configured locally", () => {
@@ -508,6 +511,35 @@ describe("resolveAvailableProviderPreference", () => {
         statuses: [],
       }),
     ).toBe("antigravity");
+  });
+
+  it("ignores a beta-gated provider and its statuses", () => {
+    const statuses = [
+      {
+        ...READY_STATUS,
+        provider: "mistralVibe",
+        instanceId: "mistralVibe",
+        driver: "mistralVibe",
+      },
+      { ...READY_STATUS, provider: "codex", instanceId: "codex", driver: "codex" },
+    ] as const;
+    expect(
+      resolveAvailableProviderPreference({
+        preferredProvider: "mistralVibe",
+        statuses,
+        providerOrder: ["mistralVibe", "codex"],
+        isProviderEnabled,
+      }),
+    ).toBe("codex");
+    expect(
+      resolveUnsentComposerProvider({
+        explicitProvider: "mistralVibe",
+        threadProvider: "mistralVibe",
+        defaultProvider: "mistralVibe",
+        statuses,
+        isProviderEnabled,
+      }),
+    ).toBe("codex");
   });
 });
 

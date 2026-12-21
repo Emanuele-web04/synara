@@ -299,6 +299,55 @@ it.effect("infers OpenCode for providerless OpenCode model selections", () =>
   }),
 );
 
+it.effect("infers Mistral Vibe and preserves its thinking option", () =>
+  Effect.gen(function* () {
+    const parsed = yield* decodeModelSelection({
+      instanceId: "vibe_work",
+      model: "devstral-small",
+      options: { thinkingLevel: "high" },
+    });
+
+    assert.deepStrictEqual(parsed, {
+      provider: "mistralVibe",
+      instanceId: "vibe_work",
+      model: "devstral-small",
+      options: { thinkingLevel: "high" },
+    });
+  }),
+);
+
+it.effect("defaults Mistral Vibe to its native current model", () =>
+  Effect.gen(function* () {
+    const parsed = yield* decodeModelSelection({
+      provider: "mistralVibe",
+      instanceId: "vibe_work",
+      options: { thinkingLevel: "high" },
+    });
+
+    assert.deepStrictEqual(parsed, {
+      provider: "mistralVibe",
+      instanceId: "vibe_work",
+      model: "auto",
+      options: { thinkingLevel: "high" },
+    });
+  }),
+);
+
+it.effect("keeps OpenCode inference for composite Mistral model slugs", () =>
+  Effect.gen(function* () {
+    const parsed = yield* decodeModelSelection({
+      instanceId: "work",
+      model: "opencode/mistral-large-2411",
+    });
+
+    assert.deepStrictEqual(parsed, {
+      provider: "opencode",
+      instanceId: "work",
+      model: "opencode/mistral-large-2411",
+    });
+  }),
+);
+
 it.effect("decodes providerless Codex account selections from instance-id payloads", () =>
   Effect.gen(function* () {
     const parsed = yield* decodeModelSelection({

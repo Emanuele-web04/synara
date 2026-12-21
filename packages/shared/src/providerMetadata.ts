@@ -123,6 +123,17 @@ export const PROVIDER_DESCRIPTORS = defineProviderDescriptors([
     },
   },
   {
+    kind: "mistralVibe",
+    displayName: PROVIDER_DISPLAY_NAMES.mistralVibe,
+    available: true,
+    setupDocsHref: "https://github.com/mistralai/mistral-vibe/blob/main/docs/acp-setup.md",
+    supportsNativeTurnSteering: false,
+    usage: {
+      signInCommand: "vibe --setup",
+      learnMoreHref: "https://docs.mistral.ai/vibe/code/overview",
+    },
+  },
+  {
     kind: "omp",
     displayName: PROVIDER_DISPLAY_NAMES.omp,
     available: true,

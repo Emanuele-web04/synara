@@ -738,6 +738,43 @@ describe("getComposerProviderState", () => {
     });
   });
 
+  it("dispatches only thinking levels advertised for the current Mistral Vibe model", () => {
+    const runtimeModel: ProviderModelDescriptor = {
+      slug: "mistral-large-latest",
+      name: "Mistral Large",
+      supportedReasoningEfforts: [
+        { value: "low", label: "Low" },
+        { value: "high", label: "High" },
+      ],
+      defaultReasoningEffort: "high",
+    };
+
+    expect(
+      getComposerProviderState({
+        provider: "mistralVibe",
+        model: "mistral-large-latest",
+        runtimeModel,
+        prompt: "",
+        modelOptions: { mistralVibe: { thinkingLevel: "low" } },
+      }),
+    ).toMatchObject({
+      promptEffort: "low",
+      modelOptionsForDispatch: { thinkingLevel: "low" },
+    });
+    expect(
+      getComposerProviderState({
+        provider: "mistralVibe",
+        model: "mistral-large-latest",
+        runtimeModel,
+        prompt: "",
+        modelOptions: { mistralVibe: { thinkingLevel: "max" } },
+      }),
+    ).toMatchObject({
+      promptEffort: "high",
+      modelOptionsForDispatch: undefined,
+    });
+  });
+
   it("dispatches Cursor fast mode off when the lightning bolt is inactive", () => {
     const state = getComposerProviderState({
       provider: "cursor",

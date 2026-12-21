@@ -23,6 +23,7 @@ import {
   useAppSettings,
 } from "../appSettings";
 import { resolveRuntimeModelDescriptor } from "../components/chat/runtimeModelCapabilities";
+import { isBetaFeatureOn } from "../betaFeatures";
 import { collapseCursorModelVariants } from "../cursorModelVariants";
 import {
   isInitialModelDiscoveryPending,
@@ -73,6 +74,7 @@ function selectQueryData<Data>(
 
 const CWD_SCOPED_MODEL_DISCOVERY_PROVIDERS: ReadonlySet<ProviderKind> = new Set([
   "droid",
+  "mistralVibe",
   "opencode",
   "pi",
   "devin",
@@ -184,7 +186,11 @@ export function useProviderModelCatalog(input: {
     [queryClient, settings, discoveryCwd],
   );
   const customModelsByProvider = useMemo(() => getCustomModelsByProvider(settings), [settings]);
-  const providerInstances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
+  const providerInstances = useMemo(
+    () =>
+      getProviderInstanceOptions(settings).filter((instance) => isBetaFeatureOn(instance.provider)),
+    [settings],
+  );
   const effectiveSelectedInstanceId = (selectedProviderInstanceId?.trim() ||
     selectedProvider) as ProviderInstanceId;
   const instanceModelData = useQueries({
@@ -254,6 +260,12 @@ export function useProviderModelCatalog(input: {
   const grokModelDiscoveryEnabled = shouldDiscoverProvider("grok");
   const droidPrefetchRequested = discoveryEnabled && (prefetchProviderSet?.has("droid") ?? false);
   const droidModelDiscoveryEnabled = shouldDiscoverProvider("droid", droidPrefetchRequested);
+  const mistralVibePrefetchRequested =
+    discoveryEnabled && (prefetchProviderSet?.has("mistralVibe") ?? false);
+  const mistralVibeModelDiscoveryEnabled = shouldDiscoverProvider(
+    "mistralVibe",
+    mistralVibePrefetchRequested,
+  );
   const openCodeModelDiscoveryEnabled = shouldDiscoverProvider("opencode");
   const piModelDiscoveryEnabled = shouldDiscoverProvider("pi");
   const devinModelDiscoveryEnabled = shouldDiscoverProvider("devin");
@@ -287,6 +299,7 @@ export function useProviderModelCatalog(input: {
     antigravity: queryOptionsForProvider("antigravity", antigravityModelDiscoveryEnabled),
     grok: queryOptionsForProvider("grok", grokModelDiscoveryEnabled),
     droid: queryOptionsForProvider("droid", droidModelDiscoveryEnabled),
+    mistralVibe: queryOptionsForProvider("mistralVibe", mistralVibeModelDiscoveryEnabled),
     opencode: queryOptionsForProvider("opencode", openCodeModelDiscoveryEnabled),
     pi: queryOptionsForProvider("pi", piModelDiscoveryEnabled),
     devin: queryOptionsForProvider("devin", devinModelDiscoveryEnabled),
@@ -299,6 +312,7 @@ export function useProviderModelCatalog(input: {
   const antigravityModelsQuery = useQuery(modelQueryOptionsByProvider.antigravity);
   const grokDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.grok);
   const droidDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.droid);
+  const mistralVibeDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.mistralVibe);
   const openCodeDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.opencode);
   const piDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.pi);
   const devinDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.devin);
@@ -390,6 +404,13 @@ export function useProviderModelCatalog(input: {
     droidModelDiscoveryEnabled &&
     !hasResolvedDroidModelDiscovery &&
     isInitialModelDiscoveryPending(droidDynamicModelsQuery);
+  const hasResolvedMistralVibeModelDiscovery =
+    mistralVibeDynamicModelsQuery.data?.source === "mistral-vibe-acp" &&
+    (mistralVibeDynamicModelsQuery.data.models.length ?? 0) > 0;
+  const mistralVibeModelDiscoveryPending =
+    mistralVibeModelDiscoveryEnabled &&
+    !hasResolvedMistralVibeModelDiscovery &&
+    isInitialModelDiscoveryPending(mistralVibeDynamicModelsQuery);
   const hasResolvedOpenCodeModelDiscovery =
     (openCodeDynamicModelsQuery.data?.source === "opencode-cli" ||
       openCodeDynamicModelsQuery.data?.source === "opencode") &&
@@ -452,6 +473,11 @@ export function useProviderModelCatalog(input: {
       ),
       grok: getAppModelOptions("grok", customModelsByProvider.grok, modelHintByProvider?.grok),
       droid: getAppModelOptions("droid", customModelsByProvider.droid, modelHintByProvider?.droid),
+      mistralVibe: getAppModelOptions(
+        "mistralVibe",
+        customModelsByProvider.mistralVibe,
+        modelHintByProvider?.mistralVibe,
+      ),
       opencode: getAppModelOptions(
         "opencode",
         customModelsByProvider.opencode,
@@ -480,6 +506,7 @@ export function useProviderModelCatalog(input: {
       antigravity: antigravityModelsQuery.data,
       grok: grokDynamicModelsQuery.data,
       droid: droidDynamicModelsQuery.data,
+      mistralVibe: mistralVibeDynamicModelsQuery.data,
       opencode: openCodeDynamicModelsQuery.data,
       pi: piDynamicModelsQuery.data,
       devin: devinDynamicModelsQuery.data,
@@ -492,6 +519,7 @@ export function useProviderModelCatalog(input: {
       "antigravity",
       "grok",
       "droid",
+      "mistralVibe",
       "opencode",
       "pi",
       "devin",
@@ -524,6 +552,7 @@ export function useProviderModelCatalog(input: {
     cursorRuntimeModels,
     customModelsByProvider,
     droidDynamicModelsQuery.data,
+    mistralVibeDynamicModelsQuery.data,
     grokDynamicModelsQuery.data,
     modelHintByProvider,
     openCodeDynamicModelsQuery.data,
@@ -586,6 +615,7 @@ export function useProviderModelCatalog(input: {
       antigravity: antigravityModelDiscoveryPending,
       cursor: cursorModelDiscoveryPending,
       droid: droidModelDiscoveryPending,
+      mistralVibe: mistralVibeModelDiscoveryPending,
       opencode: openCodeModelDiscoveryPending,
       pi: piModelDiscoveryPending,
       devin: devinModelDiscoveryPending,
@@ -595,6 +625,7 @@ export function useProviderModelCatalog(input: {
       antigravityModelDiscoveryPending,
       cursorModelDiscoveryPending,
       droidModelDiscoveryPending,
+      mistralVibeModelDiscoveryPending,
       openCodeModelDiscoveryPending,
       piModelDiscoveryPending,
       devinModelDiscoveryPending,
@@ -612,6 +643,7 @@ export function useProviderModelCatalog(input: {
       antigravity: antigravityModelsQuery.data?.models ?? [],
       grok: grokDynamicModelsQuery.data?.models ?? [],
       droid: droidDynamicModelsQuery.data?.models ?? [],
+      mistralVibe: mistralVibeDynamicModelsQuery.data?.models ?? [],
       opencode: openCodeDynamicModelsQuery.data?.models ?? [],
       pi: piDynamicModelsQuery.data?.models ?? [],
       devin: devinDynamicModelsQuery.data?.models ?? [],
@@ -623,6 +655,7 @@ export function useProviderModelCatalog(input: {
       codexDynamicModelsQuery.data?.models,
       cursorRuntimeModels,
       droidDynamicModelsQuery.data?.models,
+      mistralVibeDynamicModelsQuery.data?.models,
       grokDynamicModelsQuery.data?.models,
       openCodeDynamicModelsQuery.data?.models,
       piDynamicModelsQuery.data?.models,
@@ -690,6 +723,10 @@ export function useProviderModelCatalog(input: {
         droidDynamicModelsQuery.data?.error,
         droidDynamicModelsQuery.error,
       ),
+      mistralVibe: modelDiscoveryError(
+        mistralVibeDynamicModelsQuery.data?.error,
+        mistralVibeDynamicModelsQuery.error,
+      ),
       opencode: modelDiscoveryError(
         openCodeDynamicModelsQuery.data?.error,
         openCodeDynamicModelsQuery.error,
@@ -708,6 +745,8 @@ export function useProviderModelCatalog(input: {
       devinDynamicModelsQuery.error,
       droidDynamicModelsQuery.data?.error,
       droidDynamicModelsQuery.error,
+      mistralVibeDynamicModelsQuery.data?.error,
+      mistralVibeDynamicModelsQuery.error,
       grokDynamicModelsQuery.data?.error,
       grokDynamicModelsQuery.error,
       openCodeDynamicModelsQuery.data?.error,
@@ -734,13 +773,15 @@ export function useProviderModelCatalog(input: {
               ? grokDynamicModelsQuery
               : selectedProvider === "droid"
                 ? droidDynamicModelsQuery
-                : selectedProvider === "opencode"
-                  ? openCodeDynamicModelsQuery
-                  : selectedProvider === "pi"
-                    ? piDynamicModelsQuery
-                    : selectedProvider === "omp"
-                      ? ompDynamicModelsQuery
-                      : devinDynamicModelsQuery;
+                : selectedProvider === "mistralVibe"
+                  ? mistralVibeDynamicModelsQuery
+                  : selectedProvider === "opencode"
+                    ? openCodeDynamicModelsQuery
+                    : selectedProvider === "pi"
+                      ? piDynamicModelsQuery
+                      : selectedProvider === "omp"
+                        ? ompDynamicModelsQuery
+                        : devinDynamicModelsQuery;
   const selectedProviderModelsLoading =
     selectedProviderRuntimeModelDiscoveryPending ||
     (loadingModelProviders[selectedProvider] === undefined &&
