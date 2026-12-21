@@ -1,0 +1,40 @@
+/* The unanimated values are the reduced-motion still. */
+.infinity-tour-zoom {
+  transform: translate(-50%, -50%) scale(0.6);
+  animation: infinity-tour-zoom 6s cubic-bezier(0.5, 0, 0.1, 1) infinite;
+}
+.infinity-tour-cursor {
+  animation: infinity-tour-press 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 1 backwards;
+}
+
+@keyframes infinity-tour-zoom {
+  0%,
+  15%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  40%,
+  75% {
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+}
+@keyframes infinity-tour-press {
+  0% {
+    opacity: 0;
+    transform: translate(26px, 18px);
+  }
+  60% {
+    opacity: 1;
+    transform: none;
+  }
+  80% {
+    transform: scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .infinity-tour-zoom,
+  .infinity-tour-cursor {
+    animation: none;
+  }
+}

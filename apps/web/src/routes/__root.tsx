@@ -52,7 +52,7 @@ import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
-import { NotchIslandAnnouncement } from "../components/NotchIslandAnnouncement";
+import { InfinityAnnouncement } from "../components/infinity/InfinityAnnouncement";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { useFeatureTourStore } from "../featureTour/store";
@@ -457,8 +457,8 @@ function RootRouteView() {
               <SafariAccessOnboarding />
               <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
+              {INFINITY_ON ? <InfinityAnnouncement /> : null}
               <ProductAnalyticsAnnouncement />
-              <NotchIslandAnnouncement />
               <RemoteAnnouncementDialog />
             </>
           )}
@@ -1007,9 +1007,9 @@ const FeatureTourDialog = lazy(() =>
 );
 
 function GlobalFeatureTourDialog() {
-  const replay = useFeatureTourStore((state) => state.replay);
+  const requested = useFeatureTourStore((state) => state.tour !== null);
   const [hasOpened, setHasOpened] = useState(false);
-  if (replay && !hasOpened) setHasOpened(true);
+  if (requested && !hasOpened) setHasOpened(true);
   if (!hasOpened) return null;
   return (
     <Suspense fallback={null}>

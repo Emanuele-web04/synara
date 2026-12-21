@@ -42,3 +42,18 @@ the installed runtime and accounts; the illustrations do not initiate requests.
 Maintain content in `apps/web/src/featureTour/content.ts`. For another edition,
 change the storage key alongside the copy. Do not advertise pre-release-only features on
 Stable or put unreleased highlights into an older release entry.
+
+## Synara Infinity announcement
+
+`InfinityAnnouncement` introduces Infinity once per client with an animated sheet, on every
+build where `INFINITY_ON` is true. It replaces the notch island and mini chat announcement.
+
+- It claims the announcement slot as soon as startup settles. Leaving it, either way, hands the
+  slot off, so What's new, the product analytics notice and remote notices wait for a later
+  launch instead of stacking behind it. They are not marked as seen.
+- New installations acknowledge it silently after onboarding. Phone-width windows skip it
+  because the rail is in a closed sheet there.
+- **Show me how** opens the `infinity` tour from `content.ts`: three cards beside the ringed
+  rail button. The last card's **Open Infinity**, or a press on the ringed button, goes to
+  `/infinity`.
+- Acknowledgement is stored in `synara:infinity-announcement:v1`.

@@ -70,6 +70,7 @@ vi.mock("../wsNativeApi", async (importOriginal) => {
 });
 
 import { useComposerDraftStore } from "../composerDraftStore";
+import { INFINITY_ANNOUNCEMENT_STORAGE_KEY } from "./infinity/InfinityAnnouncement";
 import { getRouter } from "../router";
 import { useStore } from "../store";
 import {
@@ -717,6 +718,7 @@ describe("EventRouter scoped orchestration sync", () => {
     threadStreamClientByThreadId.clear();
     delayNextThreadSnapshot = false;
     localStorage.clear();
+    localStorage.setItem(INFINITY_ANNOUNCEMENT_STORAGE_KEY, JSON.stringify({ acknowledged: true }));
     toastManager.close();
     useComposerDraftStore.setState({
       draftsByThreadId: {},
