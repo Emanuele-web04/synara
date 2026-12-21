@@ -614,6 +614,32 @@ describe("DesktopBrowserAutomationHost", () => {
     ).toHaveLength(1);
   });
 
+  it("expires replay protection even when the last operation is idle", async () => {
+    const { manager } = createManager();
+    const host = new DesktopBrowserAutomationHost(manager);
+    vi.useFakeTimers();
+    try {
+      const request = {
+        sessionId: "session-expiry",
+        provider: "codex",
+        threadId: THREAD_ID,
+        name: "browser_resize" as const,
+        arguments: { idempotencyKey: "idle", width: 800, height: 600 },
+      };
+      const resizing = host.executeTool(request);
+      await vi.advanceTimersByTimeAsync(500);
+      await resizing;
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(host["idempotency"].size).toBe(0);
+      expect(host["idempotencyTombstones"].size).toBe(1);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(host["idempotencyTombstones"].size).toBe(0);
+    } finally {
+      await host.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("never evicts an in-flight idempotent operation under settled-cache pressure", async () => {
     const { manager, webContents } = createManager();
     const layout = deferred<{

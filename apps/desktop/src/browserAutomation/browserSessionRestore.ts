@@ -194,9 +194,10 @@ export class BrowserSessionRestore {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > MAX_BYTES || stat.size < 28)
         throw new Error("Invalid session snapshot.");
-      const buffer = Buffer.alloc(MAX_BYTES + 1);
+      const buffer = Buffer.alloc(Math.min(stat.size, MAX_BYTES) + 1);
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > MAX_BYTES) throw new Error("Invalid session snapshot.");
+      if (bytesRead > MAX_BYTES || bytesRead > stat.size)
+        throw new Error("Invalid session snapshot.");
       const encrypted = buffer.subarray(0, bytesRead);
       const dataKey = await this.keys.provide();
       let plaintext: Buffer | undefined;
