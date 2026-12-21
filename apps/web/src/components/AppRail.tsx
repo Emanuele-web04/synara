@@ -29,7 +29,7 @@ import {
   SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
 } from "~/sidebarRowStyles";
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
-import { MatesMarkIcon } from "./mates/MatesMarkIcon";
+import { MatesMarkFillIcon, MatesMarkIcon } from "./mates/MatesMarkIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { useTranslation } from "~/i18n";
@@ -75,18 +75,7 @@ export function railProjectGlyphs(
 
 const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
 
-type SingleGlyphRailItemId =
-  | "home"
-  | "infinity"
-  | "canvas"
-  | "inbox"
-  | "pullRequests"
-  | "automations"
-  | "tasks"
-  | "spaces"
-  | "studio"
-  | "mates";
-const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
+const RAIL_CUSTOM_GLYPHS = {
   home: sameGlyphs(HomeIcon),
   infinity: sameGlyphs(InfinityIcon),
   canvas: sameGlyphs(CanvasIcon),
@@ -96,20 +85,22 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   tasks: sameGlyphs(TasksIcon),
   spaces: sameGlyphs(FoldersIcon),
   studio: sameGlyphs(HubIcon),
-  mates: sameGlyphs(MatesMarkIcon),
-};
+  mates: { idle: MatesMarkIcon, active: MatesMarkFillIcon },
+} satisfies Partial<Record<RailItemId, AppRailGlyphs>>;
 
-const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, SingleGlyphRailItemId>, string> = {
+type CustomGlyphRailItemId = keyof typeof RAIL_CUSTOM_GLYPHS;
+
+const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, CustomGlyphRailItemId>, string> = {
   kanban: "columns-3-wide",
   settings: "settings-gear-4",
 };
 
-function isSingleGlyphRailItem(id: RailItemId): id is SingleGlyphRailItemId {
-  return id in RAIL_SINGLE_GLYPHS;
+function isCustomGlyphRailItem(id: RailItemId): id is CustomGlyphRailItemId {
+  return id in RAIL_CUSTOM_GLYPHS;
 }
 
 export function railItemGlyphs(id: RailItemId): AppRailGlyphs {
-  if (isSingleGlyphRailItem(id)) return RAIL_SINGLE_GLYPHS[id];
+  if (isCustomGlyphRailItem(id)) return RAIL_CUSTOM_GLYPHS[id];
   return railCentralGlyphs(RAIL_ITEM_GLYPH_NAMES[id]);
 }
 
