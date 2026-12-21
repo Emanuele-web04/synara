@@ -1310,10 +1310,12 @@ ipcRenderer.on(BROWSER_ANNOTATION_GUEST_COMMAND_CHANNEL, (_event, rawCommand: un
   }
   projectionVersion = rawCommand.projectionVersion;
   projectedMarkers = rawCommand.markers;
-  if (projectedMarkers.length > 0 || host !== null) {
-    initializeOverlay();
-  }
   projectionAckPending = true;
+  if (host === null && projectedMarkers.length === 0) {
+    resolveMarkers();
+    return;
+  }
+  initializeOverlay();
   markersNeedResolve = true;
   scheduleFrame();
 });
