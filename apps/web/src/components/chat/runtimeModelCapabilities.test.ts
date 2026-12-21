@@ -11,8 +11,8 @@ import {
 } from "./runtimeModelCapabilities";
 
 it("retains saved Auto support for a floating Claude alias without live discovery", () => {
-  expect(matchesPersistedClaudeModel("opus", "claude-opus-5-5", [])).toBe(true);
-  expect(matchesPersistedClaudeModel("opus", "claude-sonnet-5-5", [])).toBe(false);
+  expect(matchesPersistedClaudeModel("opus", "claude-opus-5-6", [])).toBe(true);
+  expect(matchesPersistedClaudeModel("opus", "claude-sonnet-5-6", [])).toBe(false);
   expect(
     matchesPersistedClaudeModel("sonnet", "claude-sonnet-5", [
       { slug: "claude-sonnet-5", name: "Sonnet 5", aliases: ["sonnet"] },
