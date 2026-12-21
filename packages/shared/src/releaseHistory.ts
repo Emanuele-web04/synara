@@ -16,6 +16,107 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.6.0": {
+    date: "Dec 21",
+    features: [
+      {
+        id: "put-your-chats-on-one-canvas",
+        title: "Put your chats on one canvas",
+        description:
+          "Open Infinity from the navigation rail, or choose Open in Infinity from a chat menu. Put a plan, an implementation and a review side by side. Each pane opens the original conversation, so you can keep working from either view.",
+      },
+      {
+        id: "give-each-project-its-own-desktop",
+        title: "Give each project its own desktop",
+        description:
+          "Add a desktop from the top bar and name it for a project or task. Dots show where agents are working or waiting for you. Layouts stay on this device. Closing a pane or deleting a desktop leaves the chats intact.",
+      },
+      {
+        id: "find-the-next-chat-that-needs-you",
+        title: "Find the next chat that needs you",
+        description:
+          "Click a marker at the edge of the canvas to jump to a waiting chat. Press Command+Option+A on Mac or Ctrl+Alt+A elsewhere to visit the next one, starting on this desktop. Press / on the canvas to search across desktops.",
+      },
+      {
+        id: "reply-without-leaving-the-overview",
+        title: "Reply without leaving the overview",
+        description:
+          "The floating dock names the chat that will receive your message. Send a reply there to bring that pane into view, or press Enter on the canvas to use its full composer. On an empty desktop, your first message starts a chat.",
+      },
+      {
+        id: "follow-work-an-agent-delegates",
+        title: "Follow work an agent delegates",
+        description:
+          "When an agent opens a child thread, it appears beneath its parent with a line connecting the two. The parent shows how many children are still working.",
+      },
+      {
+        id: "keep-the-inspector-open-as-you-switch-chats",
+        title: "Keep the inspector open as you switch chats",
+        description:
+          "Open a diff, file, terminal or browser beside the canvas. The inspector follows your selection and stays at normal size while you zoom. Each desktop remembers whether you left it open.",
+      },
+      {
+        id: "move-between-the-big-picture-and-one-reply",
+        title: "Move between the big picture and one reply",
+        description:
+          "Pinch or hold Command or Ctrl while scrolling to zoom from 10% to 200%. Shift+1 fits the whole desktop, Shift+2 fits the selected pane and Shift+0 restores actual size. Drag the minimap to travel across a large layout.",
+      },
+      {
+        id: "read-a-conversation-in-place",
+        title: "Read a conversation in place",
+        description:
+          "Scroll over a live pane to read it. Below 60% zoom, only the selected chat scrolls. Infinity restores your place when you return to a desktop, even if earlier messages arrive later. Scroll yourself to take control.",
+      },
+      {
+        id: "focus-on-one-pane-at-a-time",
+        title: "Focus on one pane at a time",
+        description:
+          "Press L for Centered mode and swipe sideways with two fingers to move between panes. Press F for full screen and Escape to return to the same view. On macOS, three-finger desktop switching depends on your trackpad settings.",
+      },
+      {
+        id: "arrange-panes-and-undo-layout-changes",
+        title: "Arrange panes and undo layout changes",
+        description:
+          "Drag a header to move a pane. Drag its right edge to resize all panes, or double-click the handle to reset their width. Tidy up groups panes by status or recent activity. Undo and redo apply to layout changes in the current session.",
+      },
+      {
+        id: "keep-larger-desktops-responsive",
+        title: "Keep larger desktops responsive",
+        description:
+          "Infinity displays up to four live chats at once. The selected pane loads first, followed by nearby chats. Other panes show previews. Zoom out further to see titles and simplified outlines.",
+      },
+      {
+        id: "take-the-three-step-infinity-tour",
+        title: "Take the three-step Infinity tour",
+        description:
+          "When Meet Synara Infinity appears after an update, choose Show me how. The tour highlights the rail button and ends with Open Infinity. New installations and phone-width windows skip the announcement. You can still open Infinity directly from the rail.",
+      },
+      {
+        id: "choose-claude-opus-and-sonnet-5.6",
+        title: "Choose Claude Opus and Sonnet 5.6",
+        description:
+          "New Claude chats default to the floating Opus alias, which follows the version your account reports. Opus 5.6 and Sonnet 5.6 are available in the picker with medium effort by default. You can still select 5.5 explicitly.",
+      },
+      {
+        id: "refresh-every-enabled-claude-account",
+        title: "Refresh every enabled Claude account",
+        description:
+          "Open Settings → Claude → Refresh models to check all enabled accounts without signing out. Synara can list new models between app updates. Auto permission mode still requires Claude Code to report the model for your account.",
+      },
+      {
+        id: "keep-the-last-valid-model-list-offline",
+        title: "Keep the last valid model list offline",
+        description:
+          "Synara checks its Claude catalog at startup and every six hours. If the download fails, it keeps the last valid copy. Catalog updates can add names and IDs, while existing models, aliases and defaults stay under app control.",
+      },
+      {
+        id: "recognize-mates-across-devices",
+        title: "Recognize Mates across devices",
+        description:
+          "The Mates button now uses the same outline as the iOS app. The navigation rail still highlights it when selected.",
+      },
+    ],
+  },
   "2.5.0": {
     date: "Dec 21",
     features: [
