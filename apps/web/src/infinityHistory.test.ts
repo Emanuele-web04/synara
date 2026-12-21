@@ -145,6 +145,10 @@ describe("infinityHistory", () => {
     expect(findInfinityDesktop(second.state, "b")!.name).toBe("b");
     expect(stepInfinityHistory(second.history, second.state, "undo")).toBeNull();
     expect(cells(second.state, "b").q1).toEqual([3, 0]);
+    const redoRename = step(second, "redo");
+    expect(findInfinityDesktop(redoRename.state, "b")!.name).toBe("Renamed");
+    expect(cells(redoRename.state, "a").p2).toEqual([1, 0]);
+    expect(cells(step(redoRename, "redo").state, "a").p2).toEqual([5, 5]);
     // Switching to desktop b reaches its move.
     const onB = { ...second, state: { ...second.state, activeDesktopId: "b" } };
     expect(cells(step(onB, "undo").state, "b").q1).toEqual([0, 0]);

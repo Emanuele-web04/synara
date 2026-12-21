@@ -1,9 +1,8 @@
 import { ThreadId } from "@synara/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  requestComposerInterrupt,
-  requestComposerSend,
+  requestComposerAction,
   takeComposerActionRequest,
   useComposerActionRequestStore,
 } from "./composerActionRequestStore";
@@ -11,23 +10,24 @@ import {
 const thread = ThreadId.makeUnsafe("thread-a");
 
 describe("composerActionRequestStore", () => {
-  beforeEach(() => {
+  afterEach(() => {
     useComposerActionRequestStore.setState(useComposerActionRequestStore.getInitialState(), true);
   });
 
   it("keeps the newest request per thread, taken once", () => {
-    requestComposerSend(thread, "first");
-    const first = useComposerActionRequestStore.getState().requestsByThreadId[thread]!;
-    requestComposerSend(thread, "second");
-    expect(takeComposerActionRequest(thread, first.nonce)).toBe(false);
-    const request = useComposerActionRequestStore.getState().requestsByThreadId[thread]!;
-    expect(request.action).toEqual({ kind: "send", text: "second" });
-    expect(takeComposerActionRequest(thread, request.nonce)).toBe(true);
+    const send = {
+      threadId: thread,
+      paneScopeId: "pane",
+      action: { kind: "send", text: "first" },
+    } as const;
+    const stop = { ...send, action: { kind: "interrupt" } } as const;
+    requestComposerAction(send);
+    expect(takeComposerActionRequest(send, "single")).toBe(false);
+    requestComposerAction(stop);
+    expect(takeComposerActionRequest(send, "pane")).toBe(false);
+    expect(takeComposerActionRequest(stop, "single")).toBe(false);
+    expect(takeComposerActionRequest(stop, "pane")).toBe(true);
+    expect(takeComposerActionRequest(stop, "pane")).toBe(false);
     expect(useComposerActionRequestStore.getState().requestsByThreadId[thread]).toBeUndefined();
-    expect(takeComposerActionRequest(thread, request.nonce)).toBe(false);
-    requestComposerInterrupt(thread);
-    const stop = useComposerActionRequestStore.getState().requestsByThreadId[thread]!;
-    expect(stop.action).toEqual({ kind: "interrupt" });
-    expect(takeComposerActionRequest(thread, stop.nonce)).toBe(true);
   });
 });

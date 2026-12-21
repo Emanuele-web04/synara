@@ -27,15 +27,17 @@ import { gitBranchesQueryOptions } from "../../lib/gitReactQuery";
 import { serverConfigQueryOptions } from "../../lib/serverReactQuery";
 import { waitForSidechatCreator } from "../../lib/sidechatCreatorRegistry";
 import { flushWorkspaceEditors } from "../../lib/workspaceEditorSession";
-import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
+import {
+  selectRightDockState,
+  useRightDockStore,
+  type RightDockVisibility,
+} from "../../rightDockStore";
 import {
   type OpenPaneInput,
   resolveActivePane,
   type RightDockPane,
   type RightDockPaneKind,
   type RightDockThreadState,
-  toggleSingletonPaneInState,
-  toggleTerminalPaneInState,
 } from "../../rightDockStore.logic";
 import { resolveFilePreviewWorkspaceRoot } from "../../routes/-chatThreadRoute.logic";
 import type { SplitViewPanePanelState } from "../../splitViewStore";
@@ -60,7 +62,7 @@ import {
   resolveRightDockLauncherItems,
 } from "./rightDockPaneMeta";
 import { SidechatDockPane, useSidechatDockPanePruning } from "./SidechatDockPane";
-import { type RightDockVisibility, useSidechatShortcut } from "./useSidechatShortcut";
+import { useSidechatShortcut } from "./useSidechatShortcut";
 
 const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
@@ -94,7 +96,6 @@ const CanvasDockPaneLocked = lazy(() =>
 );
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
-const PRESERVE_OPEN_FLAG = { preserveOpen: true } as const;
 const DIFF_INLINE_DEFAULT_WIDTH = "max(28rem, calc(50vw - 8rem))";
 /** The narrowest dock, wherever it is hosted. */
 export const THREAD_RIGHT_DOCK_MIN_WIDTH = 26 * 16;
@@ -172,46 +173,11 @@ export function useThreadRightDock({
   const setDockOpen = useRightDockStore((store) => store.setDockOpen);
   const setActivePane = useRightDockStore((store) => store.setActivePane);
 
-  // Open, select and toggle tabs. With a host's visibility the thread's own flag stays as it
-  // is and the host shows (or hides) the dock instead.
-  const tabOptions = visibility ? PRESERVE_OPEN_FLAG : undefined;
-  const setOpen = (open: boolean) => {
-    if (visibility) visibility.setOpen(open);
-    else setDockOpen(threadId, open);
-  };
-  const openTab = (input: Omit<OpenPaneInput, "paneId">) => {
-    openPane(threadId, input, tabOptions);
-    visibility?.setOpen(true);
-  };
-  const selectTab = (paneId: string) => {
-    setActivePane(threadId, paneId, tabOptions);
-    visibility?.setOpen(true);
-  };
-  const toggleTab = (input: Omit<OpenPaneInput, "paneId">) => {
-    if (!visibility) {
-      toggleSingletonPane(threadId, input);
-      return;
-    }
-    // The same switch as the dock's own toggle, read against the dock as shown.
-    const shown = {
-      ...selectRightDockState(threadId)(useRightDockStore.getState()),
-      open: visibility.readOpen(),
-    };
-    if (toggleSingletonPaneInState(shown, { ...input, paneId: "toggle" }).open) openTab(input);
-    else visibility.setOpen(false);
-  };
-  // Closing the last tab collapses the dock. The thread's own dock does that in the store; a
-  // host that owns visibility is told, so its dock collapses the same way.
-  const collapseIfEmpty = () => {
-    if (!visibility) return;
-    if (selectRightDockState(threadId)(useRightDockStore.getState()).panes.length === 0) {
-      visibility.setOpen(false);
-    }
-  };
-  const closeTab = (paneId: string) => {
-    closePane(threadId, paneId);
-    collapseIfEmpty();
-  };
+  const setOpen = (open: boolean) => setDockOpen(threadId, open);
+  const openTab = (input: Omit<OpenPaneInput, "paneId">) => openPane(threadId, input);
+  const selectTab = (paneId: string) => setActivePane(threadId, paneId);
+  const toggleTab = (input: Omit<OpenPaneInput, "paneId">) => toggleSingletonPane(threadId, input);
+  const closeTab = (paneId: string) => closePane(threadId, paneId);
   const activeProject = useStore(useMemo(() => createProjectSelector(projectId), [projectId]));
   const threadWorkspaceMetadata = useStore(
     useMemo(() => createThreadWorkspaceMetadataSelector(threadId), [threadId]),
@@ -273,19 +239,8 @@ export function useThreadRightDock({
       toggleDockTerminalPane(threadId);
       return;
     }
-    // The same switch, read against the dock as the host shows it.
-    const shown = {
-      ...selectRightDockState(threadId)(useRightDockStore.getState()),
-      open: visibility.readOpen(),
-    };
-    const next = toggleTerminalPaneInState(shown, { paneId: "toggle" });
-    if (!next.open) {
-      visibility.setOpen(false);
-      requestComposerFocus(threadId);
-      return;
-    }
-    if (next.activePaneId !== null && next.activePaneId !== "toggle") selectTab(next.activePaneId);
-    else openTab({ kind: "terminal" });
+    useRightDockStore.getState().toggleTerminalPane(threadId);
+    if (!visibility.readOpen()) requestComposerFocus(threadId);
   };
   const openBrowserUrl = () => {
     requestImmediateHydration("browser");
@@ -416,7 +371,6 @@ export function useThreadRightDock({
     openTab,
     selectTab,
     closeTab,
-    collapseIfEmpty,
     threadSummaries,
     existingThreadIds,
     paneLabelOverrides,
@@ -701,7 +655,7 @@ export function ThreadRightDock({
             hostThreadId: threadId,
             paneId,
             confirmationEnabled: appSettings.confirmTerminalTabClose,
-          }).then(dock.collapseIfEmpty);
+          });
           return;
         }
         if (dockState.panes.find((pane) => pane.id === paneId)?.kind !== "explorer") {

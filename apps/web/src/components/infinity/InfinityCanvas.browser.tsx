@@ -100,7 +100,7 @@ vi.mock("../chat/ChatThreadSurfacePrimitives", async (importOriginal) => ({
           </button>
         ) : null}
         {props.onToggleRightDock ? (
-          <button type="button" onClick={props.onToggleRightDock}>
+          <button type="button" data-chat-dock-toggle="" onClick={props.onToggleRightDock}>
             Side panel
           </button>
         ) : null}
@@ -970,6 +970,68 @@ describe("InfinityCanvas", () => {
     }
   });
 
+  it("keeps the inspector open when pressing another pane's sidebar button", async () => {
+    const width = window.innerWidth,
+      height = window.innerHeight;
+    await page.viewport(1600, 960);
+    const id = seedDesktop(2, { x: 10, y: 15, zoom: 0.75 });
+    useInfinityStore.getState().setInspectorOpen(id, true);
+    const screen = await mount();
+    try {
+      await panesShown(2);
+      await page
+        .getByTestId(`chat-${THREADS[1]}`)
+        .getByRole("button", { name: "Side panel" })
+        .click();
+      await expect.poll(() => focusedPane()?.threadId).toBe(THREADS[1]);
+      await settle();
+      expect(inspectorOpen()).toBe(true);
+    } finally {
+      await screen.unmount();
+      await page.viewport(width, height);
+    }
+  });
+
+  it("reveals external dock requests even if the regular dock was open", async () => {
+    const id = seedDesktop(1);
+    const thread = THREADS[0]!;
+    const dock = useRightDockStore.getState();
+    dock.openPane(thread, { kind: "subagents" });
+    const screen = await mount();
+    try {
+      await panesShown(1);
+      expect(inspectorOpen()).toBe(false);
+      for (const kind of ["sidechat", "subagents", "subagents"] as const) {
+        dock.openPane(thread, { kind });
+        await expect.poll(inspectorOpen).toBe(true);
+        useInfinityStore.getState().setInspectorOpen(id, false);
+        await expect.poll(() => inspector().open).toBe(false);
+        expect(threadDock(thread).open).toBe(true);
+      }
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("leaves Escape in the main composer to the canvas when a sidechat is open", async () => {
+    const id = seedDesktop(1);
+    useRightDockStore.getState().openPane(THREADS[0]!, { kind: "sidechat" });
+    useInfinityStore.getState().setInspectorOpen(id, true);
+    const screen = await mount();
+    try {
+      await expect.poll(() => inspector().open).toBe(true);
+      const composer = page.getByTestId(`composer-${THREADS[0]}`);
+      (composer.element() as HTMLElement).focus();
+      key(composer.element(), { key: "Escape", code: "Escape" });
+      await expect.poll(() => document.activeElement === viewport()).toBe(true);
+      expect(inspectorOpen()).toBe(true);
+      key(inspector().content!, { key: "Escape", code: "Escape" });
+      await expect.poll(inspectorOpen).toBe(false);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("opens the inspector from a pane's header, focusing that pane in place", async () => {
     seedDesktop(2);
     const screen = await mount();
@@ -1177,9 +1239,7 @@ describe("InfinityCanvas", () => {
       expect(threadDock(THREADS[0]!).open).toBe(false);
       // Closing the last tab collapses the inspector, as a chat's dock does.
       useRightDockStore.getState().removePane(THREADS[0]!, threadDock(THREADS[0]!).panes[0]!.id);
-      useRightDockStore
-        .getState()
-        .openPane(THREADS[0]!, { kind: "subagents" }, { preserveOpen: true });
+      useRightDockStore.getState().openPane(THREADS[0]!, { kind: "subagents" });
       await expect.poll(() => inspector().tabs).toEqual(["Subagents"]);
       await page.getByRole("button", { name: "Close Subagents", exact: true }).click();
       await expect.poll(() => inspectorOpen()).toBe(false);
@@ -2693,6 +2753,38 @@ describe("InfinityCanvas panes and dock (polish)", () => {
       await screen.unmount();
     }
   });
+
+  it.each(["desktop", "close", "unmount"])(
+    "saves unclaimed dock text as a draft on %s",
+    async (exit) => {
+      const id = seedDesktop(1);
+      const pane = focusedPane()!;
+      const screen = await mount();
+      try {
+        await panesShown(1);
+        const field = page.getByRole("textbox", { name: /^Reply in / });
+        await field.fill("unsent");
+        key(field.element(), { key: "Enter", code: "Enter" });
+        expect(
+          useComposerActionRequestStore.getState().requestsByThreadId[pane.threadId],
+        ).toBeDefined();
+        if (exit === "desktop") useInfinityStore.getState().addDesktop();
+        if (exit === "close") useInfinityStore.getState().removePane(id, pane.id);
+        if (exit !== "unmount")
+          await expect
+            .poll(() => useComposerActionRequestStore.getState().requestsByThreadId[pane.threadId])
+            .toBeUndefined();
+      } finally {
+        await screen.unmount();
+      }
+      expect(
+        useComposerActionRequestStore.getState().requestsByThreadId[pane.threadId],
+      ).toBeUndefined();
+      expect(useComposerDraftStore.getState().draftsByThreadId[pane.threadId]?.prompt).toBe(
+        "unsent",
+      );
+    },
+  );
 
   it("starts a new chat from an empty desktop's dock field, with that first message", async () => {
     fixture.newThread.mockResolvedValue(THREADS[6]!);

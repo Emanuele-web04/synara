@@ -5402,7 +5402,7 @@ export default function ChatView({
   );
   useEffect(() => {
     if (!composerActionRequest) return;
-    if (!takeComposerActionRequest(threadId, composerActionRequest.nonce)) return;
+    if (!takeComposerActionRequest(composerActionRequest, paneScopeId)) return;
     const action = composerActionRequest.action;
     if (action.kind === "interrupt") {
       onInterruptFromStopControl();
@@ -5415,9 +5415,9 @@ export default function ChatView({
     composerActionRequest,
     composerEditorRef,
     onInterruptFromStopControl,
+    paneScopeId,
     promptRef,
     setComposerPromptValue,
-    threadId,
   ]);
 
   const {

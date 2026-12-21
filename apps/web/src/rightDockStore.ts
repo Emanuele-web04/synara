@@ -26,20 +26,11 @@ import {
 
 const RIGHT_DOCK_STORAGE_KEY = "synara:right-dock-state:v1";
 
-/**
- * `preserveOpen` changes a thread's tabs without its own open flag: a host that shows the
- * dock on its own terms (Synara Infinity's inspector) keeps visibility to itself.
- */
-export interface RightDockTabOptions {
-  readonly preserveOpen?: boolean;
-}
-
 interface RightDockStore {
   dockStateByThreadId: Record<string, RightDockThreadState | undefined>;
   openPane: (
     threadId: RightDockHostId,
     input: Omit<OpenPaneInput, "paneId"> & { paneId?: string },
-    options?: RightDockTabOptions,
   ) => void;
   toggleSingletonPane: (
     threadId: RightDockHostId,
@@ -49,7 +40,7 @@ interface RightDockStore {
   closePane: (threadId: RightDockHostId, paneId: string) => void;
   removePane: (threadId: RightDockHostId, paneId: string) => void;
   movePane: (threadId: RightDockHostId, paneId: string, overPaneId: string) => void;
-  setActivePane: (threadId: RightDockHostId, paneId: string, options?: RightDockTabOptions) => void;
+  setActivePane: (threadId: RightDockHostId, paneId: string) => void;
   setDockOpen: (threadId: RightDockHostId, open: boolean) => void;
   updatePane: (
     threadId: RightDockHostId,
@@ -77,15 +68,19 @@ const DEFAULT_RIGHT_DOCK_STATE = createDefaultRightDockState();
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE);
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE.panes);
 
-/** With `preserveOpen`, a transition keeps the thread's open flag as it was. */
-function keepOpenFlag(
-  previous: RightDockThreadState,
-  next: RightDockThreadState,
-  options: RightDockTabOptions | undefined,
-): RightDockThreadState {
-  return options?.preserveOpen && next !== previous && next.open !== previous.open
-    ? { ...next, open: previous.open }
-    : next;
+export interface RightDockVisibility {
+  readonly open: boolean;
+  readonly readOpen: () => boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
+const hostedDocks = new Map<RightDockHostId, RightDockVisibility>();
+
+export function registerDockVisibility(threadId: RightDockHostId, visibility: RightDockVisibility) {
+  hostedDocks.set(threadId, visibility);
+  return () => {
+    if (hostedDocks.get(threadId) === visibility) hostedDocks.delete(threadId);
+  };
 }
 
 function commit(
@@ -95,14 +90,17 @@ function commit(
   transform: (state: RightDockThreadState) => RightDockThreadState,
 ): void {
   const previous = get().dockStateByThreadId[threadId] ?? DEFAULT_RIGHT_DOCK_STATE;
-  const next = transform(previous);
-  if (next === previous) {
-    return;
-  }
+  // Slash commands and links can open a tab even when the regular chat already has its dock open.
+  const host = hostedDocks.get(threadId);
+  const open = host?.readOpen() ?? previous.open;
+  const shown = open === previous.open ? previous : { ...previous, open };
+  const next = transform(shown);
+  if (next === shown) return;
+  if (host && next.open !== open) host.setOpen(next.open);
   set((store) => ({
     dockStateByThreadId: {
       ...store.dockStateByThreadId,
-      [threadId]: next,
+      [threadId]: host && next.open !== previous.open ? { ...next, open: previous.open } : next,
     },
   }));
 }
@@ -111,13 +109,9 @@ export const useRightDockStore = create<RightDockStore>()(
   persist(
     (set, get) => ({
       dockStateByThreadId: {},
-      openPane: (threadId, input, options) =>
+      openPane: (threadId, input) =>
         commit(set, get, threadId, (state) =>
-          keepOpenFlag(
-            state,
-            openPaneInState(state, { ...input, paneId: input.paneId ?? randomUUID() }),
-            options,
-          ),
+          openPaneInState(state, { ...input, paneId: input.paneId ?? randomUUID() }),
         ),
       toggleSingletonPane: (threadId, input) =>
         commit(set, get, threadId, (state) =>
@@ -133,10 +127,8 @@ export const useRightDockStore = create<RightDockStore>()(
         commit(set, get, threadId, (state) => removePaneFromState(state, paneId)),
       movePane: (threadId, paneId, overPaneId) =>
         commit(set, get, threadId, (state) => movePaneInState(state, paneId, overPaneId)),
-      setActivePane: (threadId, paneId, options) =>
-        commit(set, get, threadId, (state) =>
-          keepOpenFlag(state, setActivePaneInState(state, paneId), options),
-        ),
+      setActivePane: (threadId, paneId) =>
+        commit(set, get, threadId, (state) => setActivePaneInState(state, paneId)),
       setDockOpen: (threadId, open) =>
         commit(set, get, threadId, (state) => setDockOpenInState(state, open)),
       updatePane: (threadId, paneId, patch) =>

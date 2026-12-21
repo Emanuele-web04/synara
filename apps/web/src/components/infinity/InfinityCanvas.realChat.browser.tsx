@@ -617,6 +617,82 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
     }
   });
 
+  it.each(["ready", "empty", "late", "navigated"])(
+    "restores the detached reading row after switching desktops (%s)",
+    async (history) => {
+      seedRichThreads([threadId("read"), threadId("away")], 40);
+      const { d1, d2 } = seedMultiDesktopLayout([threadId("read")], [threadId("away")]);
+      const screen = await mountInfinity();
+      try {
+        const paneId = activeInfinityDesktop(useInfinityStore.getState()).panes[0]!.id;
+        const transcript = () =>
+          document.querySelector<HTMLElement>(
+            `[data-infinity-pane="${paneId}"] [data-chat-scroll-container]`,
+          );
+        await expect.poll(transcript).not.toBeNull();
+        await nextFrames(10);
+        const scroller = transcript()!;
+        scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -300 }));
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 1600);
+        scroller.dispatchEvent(new Event("scroll"));
+        await nextFrames(6);
+        const firstVisible = () => {
+          const el = transcript()!;
+          const top = el.getBoundingClientRect().top;
+          const row = [...el.querySelectorAll<HTMLElement>("[data-timeline-row-kind]")]
+            .filter((r) => r.getBoundingClientRect().bottom > top + 1)
+            .toSorted((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]!;
+          return {
+            text: row.innerText.slice(0, 50),
+            offset: row.getBoundingClientRect().top - top,
+          };
+        };
+        const before = firstVisible();
+        expect(before.text.length).toBeGreaterThan(0);
+        useInfinityStore.getState().setActiveDesktop(d2);
+        await expect.poll(transcript).toBeNull();
+        const id = threadId("read");
+        const allIds = useStore.getState().messageIdsByThreadId!;
+        if (history !== "ready") {
+          useStore.setState({
+            messageIdsByThreadId: {
+              ...allIds,
+              [id]: history === "empty" ? [] : allIds[id]!.slice(-12),
+            },
+          });
+        }
+        useInfinityStore.getState().setActiveDesktop(d1);
+        if (history === "empty") {
+          await nextFrames(12);
+          useStore.setState({ messageIdsByThreadId: allIds });
+        }
+        await expect.poll(transcript).not.toBeNull();
+        await nextFrames(12);
+        if (history === "navigated" || history === "late") {
+          expect(firstVisible().text).not.toBe(before.text);
+          const interim = transcript()!;
+          if (history === "navigated") {
+            interim.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -150 }));
+            interim.scrollTop -= 150;
+            await nextFrames(5);
+          }
+          const interimRow = firstVisible();
+          useStore.setState({ messageIdsByThreadId: allIds });
+          await nextFrames(12);
+          if (history === "navigated") {
+            expect(firstVisible().text).toBe(interimRow.text);
+            return;
+          }
+        }
+        const after = firstVisible();
+        expect(after.text).toBe(before.text);
+        expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(2);
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
+
   it("keeps swipe momentum separate from keyboard, pinch, desktop and in-chat input", async () => {
     const ids = Array.from({ length: 6 }, (_, i) => threadId(`int-${i}`));
     seedRichThreads(ids, 20);

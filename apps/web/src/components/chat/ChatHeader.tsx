@@ -576,6 +576,7 @@ export function ChatHeader({
                 ? "!size-7 [&_svg,&_[data-slot=central-icon]]:mx-0"
                 : null,
             )}
+            data-chat-dock-toggle={togglesRightDock ? "" : undefined}
             pressed={togglesRightDock ? rightDockOpen : diffOpen}
             onPressedChange={togglesRightDock ? onToggleRightDock : onToggleDiff}
             aria-label={

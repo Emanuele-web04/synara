@@ -1,11 +1,10 @@
 import type { ThreadId, TurnId } from "@synara/contracts";
-import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, type RefObject } from "react";
 
 import { useBrowserPanelDesktopBridge } from "~/hooks/useBrowserPanelDesktopBridge";
 import { useInfinityStore } from "~/infinityStore";
-import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
+import { registerDockVisibility, type RightDockVisibility } from "~/rightDockStore";
 import { ThreadRightDock, useThreadRightDock } from "../chat/ThreadRightDock";
-import type { RightDockVisibility } from "../chat/useSidechatShortcut";
 import { useInfinityPaneThread } from "./useInfinityThreads";
 
 /**
@@ -76,36 +75,7 @@ export function InfinityInspector({
   // The desktop app's menu toggles the browser of the chat on screen: the focused pane's here.
   useBrowserPanelDesktopBridge({ onToggle: dock.toggleBrowser, onOpen: null });
 
-  // A path that does not know about the inspector (a /side command in the pane's composer)
-  // still opens the thread's own dock: the inspector shows it instead, and the thread's flag
-  // goes back to what it was.
-  const desktopIdRef = useRef(desktopId);
-  useLayoutEffect(() => {
-    desktopIdRef.current = desktopId;
-  });
-  const baseline = useRef<{ threadId: ThreadId; open: boolean } | null>(null);
-  useLayoutEffect(() => {
-    baseline.current = {
-      threadId,
-      open: selectRightDockState(threadId)(useRightDockStore.getState()).open,
-    };
-  }, [threadId]);
-  useEffect(() => {
-    let restoring = false;
-    return useRightDockStore.subscribe((store) => {
-      const current = baseline.current;
-      if (restoring || !current) return;
-      const stored = store.dockStateByThreadId[current.threadId]?.open ?? false;
-      if (stored === current.open) return;
-      useInfinityStore.getState().setInspectorOpen(desktopIdRef.current, stored);
-      restoring = true;
-      try {
-        store.setDockOpen(current.threadId, current.open);
-      } finally {
-        restoring = false;
-      }
-    });
-  }, []);
+  useLayoutEffect(() => registerDockVisibility(threadId, visibility), [threadId, visibility]);
   const run = (action: InfinityDockAction) => {
     if (action === "toggle-panel") return visibility.setOpen(!open);
     if (action === "open-panel") return visibility.setOpen(true);

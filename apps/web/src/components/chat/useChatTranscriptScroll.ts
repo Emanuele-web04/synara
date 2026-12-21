@@ -1,4 +1,5 @@
 import { getScrollContainer } from "./useTailAnchorScroll";
+import { TranscriptReadingContext } from "./transcriptReadingContext";
 import { usePortalWindow } from "../ui/portalContainer";
 import type { LegendListRef } from "@legendapp/list/react";
 import { ThreadId } from "@synara/contracts";
@@ -6,6 +7,7 @@ import { Debouncer } from "@tanstack/react-pacer";
 import type { RefObject } from "react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -20,6 +22,7 @@ import { isEditableEventTarget } from "../../lib/editableEventTarget";
 import type { TimelineEntry } from "../../session-logic";
 import { buildTranscriptAutoFollowSignal, buildTranscriptTailKey } from "../ChatView.logic";
 import {
+  readLegendListState,
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
   transcriptAnchorOffset,
@@ -43,9 +46,12 @@ export function useChatTranscriptScroll({
   isInactiveSplitPane,
 }: ChatTranscriptScrollInput) {
   const ownerWindow = usePortalWindow();
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const reading = useContext(TranscriptReadingContext);
+  const pendingReading = reading?.pending;
+  const detachedOnMount = reading?.initial !== undefined;
+  const [showScrollToBottom, setShowScrollToBottom] = useState(detachedOnMount);
 
-  const isAtEndRef = useRef(true);
+  const isAtEndRef = useRef(!detachedOnMount);
   const autoFollowThreadIdRef = useRef<ThreadId | null>(null);
   const pendingInteractionAnchorRef = useRef<{
     element: HTMLElement;
@@ -81,7 +87,7 @@ export function useChatTranscriptScroll({
 
   const programmaticScrollUntilRef = useRef(0);
   // React renders external-store changes before the next frame, and flushSync is rejected when a gesture lands inside a commit.
-  const [detachedStore] = useState(createTranscriptDetachedStore);
+  const [detachedStore] = useState(() => createTranscriptDetachedStore(detachedOnMount));
   const isUserScrollDetached = useSyncExternalStore(
     detachedStore.subscribe,
     detachedStore.get,
@@ -90,10 +96,11 @@ export function useChatTranscriptScroll({
   const isUserScrollDetachedRef = useRef(isUserScrollDetached);
   const setTranscriptScrollDetached = useCallback(
     (detached: boolean) => {
+      if (!detached && pendingReading) pendingReading.current = false;
       isUserScrollDetachedRef.current = detached;
       detachedStore.set(detached);
     },
-    [detachedStore],
+    [detachedStore, pendingReading],
   );
   const pendingScrollGestureRef = useRef<{
     container: HTMLElement;
@@ -139,6 +146,7 @@ export function useChatTranscriptScroll({
     [cancelPendingScrollGesture, cancelPendingFollowCorrection, setTranscriptScrollDetached],
   );
   const clearTranscriptAutoFollow = useCallback(() => {
+    if (pendingReading) pendingReading.current = false;
     cancelPendingScrollGesture();
     cancelPendingFollowCorrection();
     const scrollTarget = settledScrollInFlightRef.current ? legendListRef.current : null;
@@ -158,6 +166,7 @@ export function useChatTranscriptScroll({
     }
   }, [
     legendListRef,
+    pendingReading,
     cancelPendingScrollGesture,
     cancelPendingFollowCorrection,
     setTranscriptScrollDetached,
@@ -186,6 +195,7 @@ export function useChatTranscriptScroll({
   });
   const onIsAtEndChange = useCallback(
     (isAtEnd: boolean) => {
+      if (pendingReading?.current) return;
       const container = getScrollContainer(legendListRef);
       const pending = pendingScrollGestureRef.current;
       if (pending?.keyboard && container === pending.container) {
@@ -258,7 +268,13 @@ export function useChatTranscriptScroll({
       }
       isAtEndRef.current = atEnd;
     },
-    [legendListRef, hasStreamingAssistantText, scrollToEnd, setTranscriptScrollDetached],
+    [
+      legendListRef,
+      pendingReading,
+      hasStreamingAssistantText,
+      scrollToEnd,
+      setTranscriptScrollDetached,
+    ],
   );
   const cancelPendingInteractionAnchorAdjustment = useCallback(() => {
     const pendingFrame = pendingInteractionAnchorFrameRef.current;
@@ -327,7 +343,7 @@ export function useChatTranscriptScroll({
     [legendListRef, ownerWindow, clearTranscriptAutoFollow],
   );
   const releaseTranscriptScrollGesture = useCallback(() => {
-    const state = legendListRef.current?.getState();
+    const state = readLegendListState(legendListRef);
     if (state) onIsAtEndChange(state.isAtEnd);
   }, [legendListRef, onIsAtEndChange]);
   const resumeStationaryFollow = useCallback(() => {
@@ -498,15 +514,31 @@ export function useChatTranscriptScroll({
   // Layout effect declared before the auto-follow effect, which reads the detached ref in the same commit; a passive reset runs too late.
   useLayoutEffect(() => {
     cancelPendingFollowCorrection();
-    isAtEndRef.current = true;
+    isAtEndRef.current = !detachedOnMount;
     settledScrollRequestRef.current += 1;
     settledScrollInFlightRef.current = false;
     programmaticScrollUntilRef.current = 0;
-    setTranscriptScrollDetached(false);
+    setTranscriptScrollDetached(detachedOnMount);
     showScrollDebouncer.current.cancel();
-    const settle = window.setTimeout(() => setShowScrollToBottom(false), 0);
+    const settle = window.setTimeout(() => setShowScrollToBottom(detachedOnMount), 0);
     return () => window.clearTimeout(settle);
-  }, [activeThreadId, cancelPendingFollowCorrection, setTranscriptScrollDetached]);
+  }, [activeThreadId, cancelPendingFollowCorrection, setTranscriptScrollDetached, detachedOnMount]);
+
+  useLayoutEffect(() => {
+    if (!reading) return;
+    return () => {
+      if (!isUserScrollDetachedRef.current) {
+        reading.save(null);
+        return;
+      }
+      const state = readLegendListState(legendListRef);
+      if (!state) return;
+      const rowId: unknown = state.data[state.start]?.id;
+      if (typeof rowId === "string") {
+        reading.save({ rowId, viewOffset: state.positionAtIndex(state.start) - state.scroll });
+      }
+    };
+  }, [reading, legendListRef]);
   useLayoutEffect(() => {
     const shouldFollowPendingTurn =
       activeThreadId !== null && autoFollowThreadIdRef.current === activeThreadId;
@@ -683,8 +715,8 @@ interface TranscriptDetachedStore {
   subscribe: (listener: () => void) => () => void;
 }
 
-function createTranscriptDetachedStore(): TranscriptDetachedStore {
-  let detached = false;
+function createTranscriptDetachedStore(initial: boolean): TranscriptDetachedStore {
+  let detached = initial;
   const listeners = new Set<() => void>();
   return {
     get: () => detached,

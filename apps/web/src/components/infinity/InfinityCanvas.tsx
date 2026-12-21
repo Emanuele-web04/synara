@@ -16,7 +16,12 @@ import {
 
 import { useAppSettings } from "~/appSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { requestComposerInterrupt, requestComposerSend } from "~/composerActionRequestStore";
+import {
+  requestComposerAction,
+  takeComposerActionRequest,
+  useComposerActionRequestStore,
+} from "~/composerActionRequestStore";
+import { infinityPaneScopeId } from "~/lib/chatPaneScope";
 import { cancelPendingComposerFocus, requestComposerFocus } from "~/composerFocusRequestStore";
 import { useContainerSize } from "~/hooks/useContainerSize";
 import { setsEqual, useStableValue } from "~/hooks/useStableValue";
@@ -50,6 +55,7 @@ import {
   type InfinityCamera,
   type InfinityCell,
   type InfinityCellRange,
+  type InfinityDesktop,
   type InfinityPane as InfinityPaneModel,
 } from "~/infinity.logic";
 import { resolveInfinityKey, type InfinityKeyCommand } from "~/infinityShortcuts";
@@ -189,7 +195,25 @@ const NEW_THREAD_TYPING_WINDOW_MS = 10_000;
 /** A pane whose chat is gone this long leaves the canvas (a promoted draft is gone briefly). */
 const MISSING_THREAD_GRACE_MS = 2000;
 
-/** Adds typed text to the end of a thread's composer draft. */
+function releaseDockRequests(desktop: InfinityDesktop | null) {
+  for (const request of Object.values(
+    useComposerActionRequestStore.getState().requestsByThreadId,
+  )) {
+    const { threadId, paneScopeId, action } = request;
+    if (
+      desktop?.panes.some(
+        (pane) =>
+          pane.threadId === threadId && infinityPaneScopeId(desktop.id, pane.id) === paneScopeId,
+      )
+    )
+      continue;
+    if (!takeComposerActionRequest(request, paneScopeId) || action.kind !== "send") continue;
+    const store = useComposerDraftStore.getState();
+    const draft = store.draftsByThreadId[threadId]?.prompt?.trimEnd();
+    store.setPrompt(threadId, draft ? `${draft}\n\n${action.text}` : action.text);
+  }
+}
+
 function appendToDraft(threadId: ThreadId, text: string): void {
   const store = useComposerDraftStore.getState();
   store.setPrompt(threadId, `${store.draftsByThreadId[threadId]?.prompt ?? ""}${text}`);
@@ -293,6 +317,20 @@ export function InfinityCanvas({
   const desktops = useInfinityStore((state) => state.desktops);
   const activeDesktopId = useInfinityStore((state) => state.activeDesktopId);
   const desktop = activeInfinityDesktop({ desktops, activeDesktopId });
+  useLayoutEffect(() => {
+    const unsubscribe = useInfinityStore.subscribe((state, previous) => {
+      const current = activeInfinityDesktop(state);
+      if (
+        current.id !== previous.activeDesktopId ||
+        current.panes !== activeInfinityDesktop(previous).panes
+      )
+        releaseDockRequests(current);
+    });
+    return () => {
+      unsubscribe();
+      releaseDockRequests(null);
+    };
+  }, []);
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
@@ -891,7 +929,12 @@ export function InfinityCanvas({
       }
       setFullScreen(null);
       latest.current.camera?.revealNewPane(pane);
-      if (firstMessage !== undefined) requestComposerSend(threadId, firstMessage);
+      if (firstMessage !== undefined)
+        requestComposerAction({
+          threadId,
+          paneScopeId: infinityPaneScopeId(desktopId, paneId),
+          action: { kind: "send", text: firstMessage },
+        });
       else if (typingWindow.current === opening) requestTyping(paneId, threadId);
       else if (opening?.text) appendToDraft(threadId, opening.text);
     } catch {
@@ -1099,9 +1142,12 @@ export function InfinityCanvas({
    * take it, so it comes into view first (and the message is sent once its chat is there).
    */
   const actFromDock = useCallback((paneId: string, threadId: ThreadId, text?: string) => {
-    if (text === undefined) requestComposerInterrupt(threadId);
-    else requestComposerSend(threadId, text);
     const { desktop: current, livePaneIds: live } = latest.current;
+    requestComposerAction({
+      threadId,
+      paneScopeId: infinityPaneScopeId(current.id, paneId),
+      action: text === undefined ? { kind: "interrupt" } : { kind: "send", text },
+    });
     if (!live.has(paneId)) useInfinityStore.getState().requestReveal(current.id, paneId, "show");
   }, []);
 

@@ -3,6 +3,8 @@ import {
   memo,
   useCallback,
   useMemo,
+  useRef,
+  useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -21,6 +23,10 @@ import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { ShortcutTooltip } from "../canvas/editor/ShortcutTooltip";
 import { ChatPaneBody } from "../chat/ChatPaneKeepAlive";
 import { CHAT_BACKGROUND_CLASS_NAME } from "../chat/composerPickerStyles";
+import {
+  TranscriptReadingContext,
+  type TranscriptReadingPosition,
+} from "../chat/transcriptReadingContext";
 import { ChatHeaderIconButton } from "../chat/chatHeaderControls";
 import { DeferredChatView, noopChatSurfaceAction } from "../chat/ChatThreadSurfacePrimitives";
 import { rightDockChatPanelState } from "../chat/ThreadRightDock";
@@ -144,6 +150,8 @@ function InfinityMoveHandle({
   );
 }
 
+const readingPositions = new WeakMap<InfinityPaneModel, TranscriptReadingPosition>();
+
 function InfinityLivePane({
   desktopId,
   pane,
@@ -160,6 +168,20 @@ function InfinityLivePane({
   handlers: InfinityPaneHandlers;
 }) {
   const paneScopeId = infinityPaneScopeId(desktopId, pane.id);
+  const [initial] = useState(() => readingPositions.get(pane));
+  const pending = useRef(initial !== undefined);
+  const reading = useMemo(
+    () => ({
+      initial,
+      pending,
+      save: (position: TranscriptReadingPosition | null) => {
+        if (pending.current) return;
+        if (position) readingPositions.set(pane, position);
+        else readingPositions.delete(pane);
+      },
+    }),
+    [initial, pane],
+  );
   const threadId = pane.threadId;
   const hasDeviceSupport = useDeviceSupport();
   // The header's toggles show the thread's dock as the inspector shows it: open only on the
@@ -224,29 +246,31 @@ function InfinityLivePane({
         surfaceClassName: CHAT_BACKGROUND_CLASS_NAME,
       }}
     >
-      <DeferredChatView
-        threadId={threadId}
-        paneScopeId={paneScopeId}
-        deferMount={false}
-        surfaceMode="split"
-        isFocusedPane={focused}
-        // Keys drive the canvas until you choose to type: a click on the composer, Enter,
-        // or a new pane put the caret in it, never a pane taking focus.
-        composerFocus="on-request"
-        panelState={panelState}
-        rightDockOpen={sidePanelOpen}
-        // The side panel is the canvas inspector: these open it on this pane's thread.
-        onToggleRightDock={dockActions.toggleRightDock}
-        onToggleDiff={dockActions.toggleDiff}
-        onToggleDockTerminal={dockActions.toggleDockTerminal}
-        onToggleBrowser={dockActions.toggleBrowser}
-        {...(hasDeviceSupport ? { onToggleDevice: dockActions.toggleDevice } : {})}
-        onOpenBrowserUrl={dockActions.openBrowserUrl}
-        onOpenTurnDiff={dockActions.openTurnDiff}
-        onCloseThreadPane={onCloseThreadPane}
-        onOpenLinkedThread={handlers.openThread}
-        paneChrome={paneChrome}
-      />
+      <TranscriptReadingContext.Provider value={reading}>
+        <DeferredChatView
+          threadId={threadId}
+          paneScopeId={paneScopeId}
+          deferMount={false}
+          surfaceMode="split"
+          isFocusedPane={focused}
+          // Keys drive the canvas until you choose to type: a click on the composer, Enter,
+          // or a new pane put the caret in it, never a pane taking focus.
+          composerFocus="on-request"
+          panelState={panelState}
+          rightDockOpen={sidePanelOpen}
+          // The side panel is the canvas inspector: these open it on this pane's thread.
+          onToggleRightDock={dockActions.toggleRightDock}
+          onToggleDiff={dockActions.toggleDiff}
+          onToggleDockTerminal={dockActions.toggleDockTerminal}
+          onToggleBrowser={dockActions.toggleBrowser}
+          {...(hasDeviceSupport ? { onToggleDevice: dockActions.toggleDevice } : {})}
+          onOpenBrowserUrl={dockActions.openBrowserUrl}
+          onOpenTurnDiff={dockActions.openTurnDiff}
+          onCloseThreadPane={onCloseThreadPane}
+          onOpenLinkedThread={handlers.openThread}
+          paneChrome={paneChrome}
+        />
+      </TranscriptReadingContext.Provider>
     </ChatPaneBody>
   );
 }
@@ -328,8 +352,13 @@ export const InfinityPane = memo(function InfinityPane({
       className="group/infinity-pane infinity-pane-surface absolute flex overflow-hidden [contain:layout_style_paint]"
       style={paneBoxStyle(pane, fullScreen)}
       onPointerDownCapture={(event) => {
-        // The middle button pans the canvas; any other press selects the pane.
-        if (event.button !== 1) handlers.focus(pane.id);
+        // The dock toggle needs the pre-click selection to distinguish opening from closing.
+        if (
+          event.button === 1 ||
+          (event.target instanceof Element && event.target.closest("[data-chat-dock-toggle]"))
+        )
+          return;
+        handlers.focus(pane.id);
       }}
       onPointerDown={(event) => {
         if (fullScreen) return;

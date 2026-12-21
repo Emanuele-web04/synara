@@ -16,6 +16,7 @@ import {
   lazy,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -164,6 +165,8 @@ import { useTimelineRows } from "./useTimelineRows";
 import { rewriteThreadIdsAsMarkdownLinks } from "./project/projectPanel.logic";
 import { LiveToolCallLine, ToolCallGroupSummaryRow } from "./ToolCallGroupSummaryRow";
 import { TurnHeaderLine } from "./TurnHeaderLine";
+import { readLegendListState } from "./transcriptScroll";
+import { TranscriptReadingContext } from "./transcriptReadingContext";
 import { getScrollContainer, useTailAnchorScroll } from "./useTailAnchorScroll";
 import { useTimelineRowOverlapGuard } from "./useTimelineRowOverlapGuard";
 import { useTimelineRowHeightHints } from "./useTimelineRowHeightHints";
@@ -249,14 +252,8 @@ function scrollLegendListToEnd(listRef: RefObject<LegendListRef | null>): void {
 function scrollLegendListToIndex(
   listRef: RefObject<LegendListRef | null>,
   params: Parameters<LegendListRef["scrollToIndex"]>[0],
-): void {
-  void listRef.current?.scrollToIndex(params);
-}
-
-function readLegendListState(
-  listRef: RefObject<LegendListRef | null>,
-): ReturnType<NonNullable<LegendListRef["getState"]>> | undefined {
-  return listRef.current?.getState?.();
+): Promise<void> | undefined {
+  return listRef.current?.scrollToIndex(params);
 }
 
 export interface MessagesTimelineController {
@@ -823,7 +820,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     ],
   );
   const rows = useTimelineRows(rowsInput, heightCacheScope);
+  const reading = useContext(TranscriptReadingContext);
   const structuralRows = useStableValue(rows, sameTimelineStructure);
+  const readingTarget = reading?.initial;
+  const readingIndex = useMemo(
+    () =>
+      readingTarget && !followLiveOutput
+        ? structuralRows.findIndex((row) => row.id === readingTarget.rowId)
+        : -1,
+    [structuralRows, readingTarget, followLiveOutput],
+  );
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -1009,7 +1015,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         }
         return changed ? next : previous;
       });
-      scrollLegendListToIndex(resolvedListRef, {
+      void scrollLegendListToIndex(resolvedListRef, {
         index: target.rowIndex,
         animated: true,
         viewPosition: 0.2,
@@ -1120,7 +1126,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           mounted.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
           return;
         }
-        scrollLegendListToIndex(resolvedListRef, {
+        void scrollLegendListToIndex(resolvedListRef, {
           index: target.rowIndex,
           animated: true,
           viewPosition: 0.3,
@@ -1176,11 +1182,35 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   useEffect(() => clearTailExpansionScrollTimers, [clearTailExpansionScrollTimers]);
   const ignoreTimelineImageLoad = useCallback(() => {}, []);
   const latestEditableUserMessageId = editableUserMessageId ?? null;
-  const previousRowCountRef = useRef(rows.length);
+  const previousRowCountRef = useRef(readingTarget ? 0 : rows.length);
+  useLayoutEffect(() => {
+    if (!readingTarget || !reading?.pending.current || readingIndex < 0) return;
+    if (!previousRowCountRef.current) {
+      reading.pending.current = false;
+      return;
+    }
+    // A prepend can remeasure rows above the target while LegendList is scrolling to an estimated position.
+    const params = { index: readingIndex, viewOffset: readingTarget.viewOffset, animated: false };
+    let cancelled = false;
+    void scrollLegendListToIndex(resolvedListRef, params)?.then(() => {
+      if (cancelled || !reading.pending.current) return;
+      reading.pending.current = false;
+      const state = readLegendListState(resolvedListRef);
+      if (
+        state &&
+        Math.abs(state.positionAtIndex(readingIndex) - state.scroll - params.viewOffset) > 1
+      ) {
+        void scrollLegendListToIndex(resolvedListRef, params);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reading, readingTarget, readingIndex, resolvedListRef]);
   useEffect(() => {
     const previousRowCount = previousRowCountRef.current;
     previousRowCountRef.current = rows.length;
-    if (previousRowCount > 0 || rows.length === 0) {
+    if (previousRowCount > 0 || rows.length === 0 || reading?.initial) {
       return;
     }
     onIsAtEndChange?.(true);
@@ -1190,7 +1220,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [onIsAtEndChange, resolvedListRef, rows.length]);
+  }, [onIsAtEndChange, resolvedListRef, rows.length, reading]);
   const userMessageAnchors = useMemo<MessageTrailAnchor[]>(() => {
     const anchors: MessageTrailAnchor[] = [];
     structuralRows.forEach((row, index) => {
@@ -2953,7 +2983,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           // LegendList caches rendered rows, so every local expansion map that changes row content must go through extraData.
           extraData={timelineExtraData}
           // Keyed off the inherited anchor, not `tailAnchorSlideInFlight`: LegendList re-targets the end on each data change while that is true.
-          initialScrollAtEnd={tailAnchorMessageId === null || hasInheritedTailAnchor}
+          {...(readingTarget && readingIndex >= 0
+            ? {
+                initialScrollIndex: {
+                  index: readingIndex,
+                  viewOffset: readingTarget.viewOffset,
+                },
+              }
+            : { initialScrollAtEnd: tailAnchorMessageId === null || hasInheritedTailAnchor })}
           {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
           maintainScrollAtEnd={followLiveOutput && !tailAnchorSlideInFlight}
           maintainScrollAtEndThreshold={

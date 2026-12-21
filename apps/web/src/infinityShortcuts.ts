@@ -6,36 +6,21 @@ import { formatShortcutLabel, resolveEventKeys } from "./keybindings";
 import { isMacPlatform } from "./lib/utils";
 
 export type InfinityKeyCommand =
-  /** Space held: a drag anywhere pans. */
   | { readonly id: "hold-space" }
-  /** ← → ↑ ↓: focus the nearest pane that way and centre it. */
   | { readonly id: "focus-direction"; readonly dCol: number; readonly dRow: number }
-  /** N / ⇧N: the next / previous pane in reading order. */
   | { readonly id: "cycle"; readonly step: 1 | -1 }
-  /** 1…9: the n-th pane in reading order (0-based here). */
   | { readonly id: "focus-index"; readonly index: number }
-  /** C: centre the focused pane at the zoom it has. */
   | { readonly id: "centre" }
-  /** ⇧1 */
   | { readonly id: "fit-all" }
-  /** ⇧2 */
   | { readonly id: "zoom-to-pane" }
-  /** ⇧0 (and ⌘0, so the app-wide zoom reset never fires on the canvas). */
   | { readonly id: "actual-size" }
-  /** ⌘+ / ⌘−. */
   | { readonly id: "zoom-step"; readonly direction: 1 | -1 }
-  /** F */
   | { readonly id: "toggle-full-screen" }
-  /** Enter: the caret goes into the focused pane's composer. */
   | { readonly id: "type" }
-  /** ⌘Z / ⇧⌘Z: the layout's undo and redo (moves, closes, adds, tidy-ups, desktops). */
   | { readonly id: "undo" }
   | { readonly id: "redo" }
-  /** /: the pane picker (every pane on every desktop). */
   | { readonly id: "search" }
-  /** ?: the app's shortcuts sheet. */
   | { readonly id: "help" }
-  /** L: Centered mode on or off. */
   | { readonly id: "toggle-centered" };
 
 const ARROWS: Readonly<Record<string, readonly [number, number]>> = {

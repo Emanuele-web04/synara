@@ -1,5 +1,13 @@
 import type { LegendListRef } from "@legendapp/list/react";
 
+import type { RefObject } from "react";
+
+export function readLegendListState(
+  listRef: RefObject<LegendListRef | null>,
+): ReturnType<NonNullable<LegendListRef["getState"]>> | undefined {
+  return listRef.current?.getState?.();
+}
+
 export type TranscriptScrollTarget = Pick<LegendListRef, "scrollToEnd">;
 export type TranscriptScrollCancellationTarget = Pick<
   LegendListRef,

@@ -209,11 +209,6 @@ function applyEntry(
   }
 }
 
-/**
- * ⌘Z / ⇧⌘Z: the newest step of the active desktop's history and the desktops' history, undone
- * or redone. A step that no longer changes anything (its pane's thread is gone, say) is
- * dropped and the next one taken. Null when there is nothing to step through.
- */
 export function stepInfinityHistory(
   history: InfinityHistory,
   state: InfinityLayoutState,
@@ -228,7 +223,9 @@ export function stepInfinityHistory(
     const paneTop = readStack(current, desktopKey)[from].at(-1);
     const desktopTop = readStack(current, desktopsKey)[from].at(-1);
     const pick =
-      paneTop && (!desktopTop || paneTop.id > desktopTop.id)
+      paneTop &&
+      (!desktopTop ||
+        (direction === "undo" ? paneTop.id > desktopTop.id : paneTop.id < desktopTop.id))
         ? { key: desktopKey, entry: paneTop }
         : desktopTop
           ? { key: desktopsKey, entry: desktopTop }
