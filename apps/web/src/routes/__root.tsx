@@ -3555,22 +3555,52 @@ function EventRouter() {
   return null;
 }
 
+let lastRecoveryHydrated = false;
+let lastRecoveryProjects: AppState["projects"] | undefined;
+let lastRecoveryThreadIds: AppState["threadIds"] | undefined;
+let lastRecoveryThreadShellById: AppState["threadShellById"] | undefined;
+let lastRecoveryResult = false;
+
 function selectNeedsDesktopProjectRecovery(state: AppState): boolean {
-  if (!state.threadsHydrated) return false;
-  if (state.projects.length === 0) return true;
+  if (!state.threadsHydrated) {
+    lastRecoveryHydrated = false;
+    lastRecoveryResult = false;
+    return false;
+  }
+  if (
+    lastRecoveryHydrated &&
+    state.projects === lastRecoveryProjects &&
+    state.threadIds === lastRecoveryThreadIds &&
+    state.threadShellById === lastRecoveryThreadShellById
+  ) {
+    return lastRecoveryResult;
+  }
+  lastRecoveryHydrated = true;
+  lastRecoveryProjects = state.projects;
+  lastRecoveryThreadIds = state.threadIds;
+  lastRecoveryThreadShellById = state.threadShellById;
+  if (state.projects.length === 0) {
+    lastRecoveryResult = true;
+    return true;
+  }
   const projectIds = new Set<string>();
   for (let i = 0; i < state.projects.length; i += 1) {
     projectIds.add(state.projects[i]!.id);
   }
   const threadIds = state.threadIds ?? [];
   const threadShellById = state.threadShellById;
-  if (!threadShellById) return false;
+  if (!threadShellById) {
+    lastRecoveryResult = false;
+    return false;
+  }
   for (let i = 0; i < threadIds.length; i += 1) {
     const shell = threadShellById[threadIds[i]!];
     if (shell && !projectIds.has(shell.projectId)) {
+      lastRecoveryResult = true;
       return true;
     }
   }
+  lastRecoveryResult = false;
   return false;
 }
 

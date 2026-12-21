@@ -109,6 +109,33 @@ describe("threadVisitedPersistence", () => {
     expect(storage.get(THREAD_VISITED_STORAGE_KEY)).not.toBe("sentinel");
   });
 
+  it("persists unread changes even when projects and hydration stay unchanged", async () => {
+    const storage = new Map<string, string>();
+    await importThreadVisitedPersistence(storage);
+    const { useStore } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ threadsHydrated: true });
+      await vi.advanceTimersByTimeAsync(501);
+      const unread = stateWithVisits([
+        {
+          id: "updated",
+          updatedAt: "2026-09-30T10:00:00.000Z",
+          completedAt: "2026-09-30T10:00:00.000Z",
+          lastVisitedAt: "2026-09-30T08:00:00.000Z",
+        },
+      ]);
+      useStore.setState({ sidebarThreadSummaryById: unread.sidebarThreadSummaryById });
+      await vi.advanceTimersByTimeAsync(501);
+      expect(JSON.parse(storage.get(THREAD_VISITED_STORAGE_KEY) ?? "{}").byThreadId).toEqual({
+        updated: "2026-09-30T08:00:00.000Z",
+      });
+    } finally {
+      useStore.setState(useStore.getInitialState(), true);
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the most recently updated unread threads when over the cap", async () => {
     const storage = new Map<string, string>();
     const { MAX_PERSISTED_VISITED_THREADS, persistThreadVisitedState } =

@@ -2556,11 +2556,8 @@ export class WsTransport {
       channel,
       data,
     } as WsPush;
-    if (
-      channel !== ORCHESTRATION_WS_CHANNELS.shellEvent &&
-      channel !== ORCHESTRATION_WS_CHANNELS.threadEvent &&
-      channel !== ORCHESTRATION_WS_CHANNELS.domainEvent
-    ) {
+    // Only replay-state server.* channels use getLatestPush; skip caching high-volume transient streams.
+    if (channel.startsWith("server.")) {
       this.latestPushByChannel.set(channel, message);
     }
     const listeners = this.listeners.get(channel);

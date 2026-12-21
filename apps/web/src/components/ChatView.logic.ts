@@ -2,6 +2,8 @@ import {
   resolveComputerControlMode,
   type ComposerComputerControlMode,
 } from "../computerControlMode";
+import { registerIdleCacheReclaimer } from "../lib/rendererIdleCacheRegistry";
+import { subscribeThreadDetailEvictions } from "../threadDetailSubscriptionRetention";
 import {
   CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND,
   PROVIDER_HANDOFF_ACTIVITY_KIND,
@@ -784,6 +786,13 @@ export interface RevertTurnCountIndex {
 
 const revertTurnCountIndexByThreadId = new Map<ThreadIdType, RevertTurnCountIndex>();
 const MAX_CACHED_REVERT_TURN_COUNT_INDEXES = 8;
+
+subscribeThreadDetailEvictions((threadId) => {
+  revertTurnCountIndexByThreadId.delete(threadId);
+});
+registerIdleCacheReclaimer(() => {
+  revertTurnCountIndexByThreadId.clear();
+});
 
 function rememberRevertTurnCountIndex(
   threadId: ThreadIdType,
