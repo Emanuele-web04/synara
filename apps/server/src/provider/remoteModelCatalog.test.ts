@@ -85,9 +85,11 @@ describe("makeRemoteModelCatalog", () => {
         claudeAgent: [{ slug: `claude-opus-5-${6 + fetches++}`, name: "Claude Opus" }],
       }),
     });
-    await expect
-      .poll(() => Effect.runPromise(catalog.modelsFor("claudeAgent", { refresh: false })))
-      .toEqual([{ slug: "claude-opus-5-6", name: "Claude Opus" }]);
+    // Joins the startup fetch and waits for its disk write, so the next refresh starts a new one.
+    await Effect.runPromise(catalog.modelsFor("claudeAgent", { refresh: true }));
+    expect(await Effect.runPromise(catalog.modelsFor("claudeAgent", { refresh: false }))).toEqual([
+      { slug: "claude-opus-5-6", name: "Claude Opus" },
+    ]);
     expect(await Effect.runPromise(catalog.modelsFor("cursor", { refresh: false }))).toEqual([]);
 
     nowMs += 60_000;
