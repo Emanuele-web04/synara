@@ -2531,11 +2531,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     );
                   };
                   return (
-                    <div className="mt-2 mb-1 overflow-hidden rounded-[0.65rem] border border-[color:var(--color-border-light)] dark:border-[color:color-mix(in_srgb,var(--color-border-light)_55%,transparent)]">
-                      <div className="flex items-center justify-between gap-3 border-b border-[color:var(--color-border-light)] p-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="flex size-10 shrink-0 items-center justify-center rounded-[0.6rem] bg-muted">
-                            <ChangesIcon className="size-4.5 text-muted-foreground" />
+                    <div className="my-3 overflow-hidden rounded-xl border border-[color:var(--color-border-light)] dark:border-[color:color-mix(in_srgb,var(--color-border-light)_55%,transparent)]">
+                      <div className="flex items-center justify-between gap-3 border-b border-[color:var(--color-border-light)] px-2.5 py-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+                            <ChangesIcon className="size-4 text-muted-foreground" />
                           </span>
                           <div className="min-w-0">
                             <div
@@ -2557,7 +2557,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             ) : null}
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-4">
+                        <div className="flex shrink-0 items-center gap-3">
                           {canUndo && (
                             <button
                               type="button"
@@ -2586,7 +2586,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       {overflowCheckpointFiles.length > 0 ? (
                         <button
                           type="button"
-                          className="flex w-full items-center justify-start gap-1.5 bg-transparent px-3 py-2 font-system-ui font-normal text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)]"
+                          className="flex w-full items-center justify-start gap-1.5 bg-transparent px-2.5 py-1.5 font-system-ui font-normal text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)]"
                           style={{ fontSize: chatTypographyStyle.fontSize }}
                           aria-expanded={fileListExpanded}
                           onClick={() => toggleFileListExpanded(turnSummary.turnId)}

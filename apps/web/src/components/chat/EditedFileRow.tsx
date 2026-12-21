@@ -54,7 +54,7 @@ export function EditedFileRow(props: EditedFileRowProps) {
       <button
         type="button"
         aria-label={t("chat:reviewChangesTo", { value0: props.filePath })}
-        className="group/file-row flex min-w-0 flex-1 items-center self-stretch bg-transparent py-2 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+        className="group/file-row flex min-w-0 flex-1 items-center self-stretch bg-transparent py-1.5 pl-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
         onClick={props.onReview}
       >
         <span
@@ -73,7 +73,7 @@ export function EditedFileRow(props: EditedFileRowProps) {
         </span>
       </button>
 
-      <div className="grid shrink-0 items-center justify-items-end px-3 [&:focus-within_[data-edited-file-stat]]:opacity-0 [&:has([data-popup-open])_[data-edited-file-stat]]:opacity-0">
+      <div className="grid shrink-0 items-center justify-items-end px-2.5 [&:focus-within_[data-edited-file-stat]]:opacity-0 [&:has([data-popup-open])_[data-edited-file-stat]]:opacity-0">
         {hasDiffStat ? (
           <span
             data-edited-file-stat="true"
