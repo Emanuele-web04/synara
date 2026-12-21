@@ -2,6 +2,7 @@ import { archivedFeature, archivedRelease } from "@synara/shared/releaseHistory"
 import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
+  archivedRelease("2.5.0"),
   archivedRelease("2.4.2"),
   archivedRelease("2.4.1"),
   archivedRelease("2.4.0"),

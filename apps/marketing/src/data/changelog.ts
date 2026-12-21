@@ -7,6 +7,7 @@ import {
 export type { ChangelogEntry, ChangelogFeature } from "@synara/shared/releaseHistory";
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  archivedRelease("2.5.0"),
   archivedRelease("2.4.2"),
   archivedRelease("2.4.1"),
   archivedRelease("2.4.0"),

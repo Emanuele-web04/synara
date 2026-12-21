@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+## 2.5.0 — 2026-12-21
+
+**Switch between long chats with less memory pressure, review edited files at a glance and pick up queued work after a reconnect. Agents using the same local MCP connector now share one server process.** This Stable release covers [14 pull requests](https://github.com/Emanuele-web04/synara/compare/v2.4.2...v2.5.0).
+
+### Working with large projects
+
+- **Free up memory as you switch chats.** Synara can release inactive transcripts even when a notification or a composer shortcut still needs to work. Nearby chats stay warm for ten seconds after a sidebar preview. Open chats and running work keep their own protections. ([#2772](https://github.com/Emanuele-web04/synara/pull/2772), [#2773](https://github.com/Emanuele-web04/synara/pull/2773))
+- **Close a diff and free its resources.** Closing a review pane can now stop its background diff workers. When the app goes idle, it also trims cached previews and accounts for more of the data held by each conversation. ([#2776](https://github.com/Emanuele-web04/synara/pull/2776))
+- **Get to the workspace sooner.** Mini Chat, workspace search and several other panels load when you need them. Desktop also waits until first use to load browser vault tools, and the server defers its first usage snapshot. ([#2777](https://github.com/Emanuele-web04/synara/pull/2777))
+- **Do less work as replies stream in.** Synara avoids copying the same conversation data as it moves from the server to the chat. The renderer also does less bookkeeping on each batch of text and each scroll. ([#2774](https://github.com/Emanuele-web04/synara/pull/2774), [#2776](https://github.com/Emanuele-web04/synara/pull/2776))
+- **Keep large histories from filling up memory.** The server uses smaller SQLite caches and lets the operating system manage database pages. It also trims idle memory and limits how much usage and terminal data it keeps ready for reuse. ([#2774](https://github.com/Emanuele-web04/synara/pull/2774))
+- **Cut background activity.** Visible timestamps share a clock, hidden views skip unnecessary updates and desktop helpers wake less often. Synara also reclaims memory after the app moves into the background. ([#2775](https://github.com/Emanuele-web04/synara/pull/2775), [#2777](https://github.com/Emanuele-web04/synara/pull/2777))
+- **Limit memory spikes during browser work.** Desktop bounds the data it keeps from browser automation and screenshot capture. Restoring browser sessions and opening protected storage no longer require large fixed buffers for small files. ([#2775](https://github.com/Emanuele-web04/synara/pull/2775))
+
+### Reviewing changes
+
+- **See the first three edited files.** The card below a reply keeps the first three files visible alongside the total lines added and removed. Expand the list to reveal the rest, or View changes to open the full diff. ([#2779](https://github.com/Emanuele-web04/synara/pull/2779))
+- **Find a file by name.** File names stand out from their folders. Hover over a row or focus it with the keyboard to open the file in your editor or copy its path. Undo stays in the card header. ([#2779](https://github.com/Emanuele-web04/synara/pull/2779))
+
+### Recovery and control
+
+- **Recover queued messages after an interruption.** Synara records when a queued message becomes active together with its start receipt. It can recover older receipts and retry work that was waiting on a failed checkpoint restore. ([#2766](https://github.com/Emanuele-web04/synara/pull/2766))
+- **Reconnect after the server restarts.** A replacement server can send a fresh snapshot even if its sequence number is lower. Late replies from an earlier replay can no longer move the chat back to a discarded position. ([#2766](https://github.com/Emanuele-web04/synara/pull/2766))
+- **Stop the right Codex turn.** When two starts overlap, Stop stays attached to the active Codex turn. Continuing a native Codex review also carries forward the previous turn ID. ([#2766](https://github.com/Emanuele-web04/synara/pull/2766))
+- **Keep desktop actions in order.** Cancelling a waiting action leaves earlier work on the same target in place. Synara waits for cleanup during shutdown and stops starting queued turns as shutdown begins. ([#2766](https://github.com/Emanuele-web04/synara/pull/2766))
+- **Keep update checks from getting stuck.** Overlapping checks share one timeout. An error from an earlier download can no longer cancel the timeout for a newer check. ([#2766](https://github.com/Emanuele-web04/synara/pull/2766))
+- **Handle different date and language settings.** Synara compares timestamps with different levels of precision and falls back to default formatting when a locale is invalid. Profile lookups keep their ordering separately for each user. ([#2766](https://github.com/Emanuele-web04/synara/pull/2766))
+
+### Connectors and remote machines
+
+- **Run one local MCP server per connector.** When several agents use the same local stdio connector, Synara starts one process and keeps their logical sessions separate. This helps with tools that can only open one instance. Changing the launch configuration retires the old process. ([#2769](https://github.com/Emanuele-web04/synara/pull/2769))
+- **Recover from a failed connector launch.** If a local MCP server fails to connect, an error while closing it can no longer bring down the backend through an unhandled rejection. Synara keeps track of unfinished cleanup so it can try again. ([#2764](https://github.com/Emanuele-web04/synara/pull/2764))
+- **Approve a headless machine from the desktop app.** Sign in to Synara and open Settings → Connections → Devices → SSH → Enter a code. Enter the short code printed by the CLI and choose Approve before pairing. The CLI now shows these steps instead of sending you to an API page. ([#2771](https://github.com/Emanuele-web04/synara/pull/2771))
+
+### Diagnostics and documentation
+
+- **Capture stalls near the two-second threshold.** The server measures event-loop delays more precisely so a pause just over two seconds is less likely to go missing from diagnostics. ([#2765](https://github.com/Emanuele-web04/synara/pull/2765))
+- **Check connector support and reconnect errors.** The connector guide now lists Antigravity among supported providers. The transport reference distinguishes a protocol mismatch from a server replacement so client developers can choose the right recovery step. ([#2770](https://github.com/Emanuele-web04/synara/pull/2770), [#2778](https://github.com/Emanuele-web04/synara/pull/2778))
+
+### Verification
+
+- [Release workflow](https://github.com/Emanuele-web04/synara/actions/workflows/release.yml) and [versioned downloads](https://github.com/Emanuele-web04/synara/releases/tag/v2.5.0). The Windows x64 installer for 2.5.0 is unsigned.
+
 ## 2.4.2 — 2026-12-18
 
 **Find large worktrees, free up space by project and import long Codex conversations. Large workspaces also do less background work while you browse chats.** This Stable release covers [18 pull requests and three direct commits](https://github.com/Emanuele-web04/synara/compare/v2.4.1...v2.4.2).
