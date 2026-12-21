@@ -26,8 +26,11 @@ import { AppRailSlotProvider } from "../components/AppRail";
 import { AppShellTopStrip } from "../components/AppShellTopStrip";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
-import { RecentViewSwitcher } from "../components/RecentViewSwitcher";
-
+const RecentViewSwitcher = lazy(() =>
+  import("../components/RecentViewSwitcher").then((module) => ({
+    default: module.RecentViewSwitcher,
+  })),
+);
 const ShortcutsDialog = lazy(() => import("../components/ShortcutsDialog"));
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import ThreadSidebar from "../components/Sidebar";
@@ -602,10 +605,12 @@ function ChatRouteGlobalShortcuts() {
         </Suspense>
       ) : null}
       {recentSwitcherState ? (
-        <RecentViewSwitcher
-          entries={recentViewEntries}
-          selectedIndex={recentSwitcherState.selectedIndex}
-        />
+        <Suspense fallback={null}>
+          <RecentViewSwitcher
+            entries={recentViewEntries}
+            selectedIndex={recentSwitcherState.selectedIndex}
+          />
+        </Suspense>
       ) : null}
     </>
   );

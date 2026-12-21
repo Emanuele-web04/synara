@@ -102,4 +102,44 @@ describe("startVisibleInterval", () => {
     expect(tick).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("keeps the other subscribers running when a tick throws", () => {
+    const report = vi.fn();
+    vi.stubGlobal("reportError", report);
+    const error = new Error("tick failed");
+    const stopA = startVisibleInterval(() => {
+      throw error;
+    }, 1_000);
+    const tick = vi.fn();
+    const stopB = startVisibleInterval(tick, 1_000);
+    try {
+      vi.advanceTimersByTime(1_000);
+      expect(report).toHaveBeenCalledWith(error);
+      expect(tick).toHaveBeenCalledTimes(2);
+    } finally {
+      stopA();
+      stopB();
+    }
+  });
+
+  it("shares a single interval timer across subscribers with the same cadence", () => {
+    const tickA = vi.fn();
+    const tickB = vi.fn();
+    const stopA = startVisibleInterval(tickA, 1_000);
+    const stopB = startVisibleInterval(tickB, 1_000);
+    vi.advanceTimersByTime(0);
+    expect(tickA).toHaveBeenCalledTimes(1);
+    expect(tickB).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    expect(tickA).toHaveBeenCalledTimes(2);
+    expect(tickB).toHaveBeenCalledTimes(2);
+    stopA();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    expect(tickA).toHaveBeenCalledTimes(2);
+    expect(tickB).toHaveBeenCalledTimes(3);
+    stopB();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

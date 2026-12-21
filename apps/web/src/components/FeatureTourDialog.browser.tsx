@@ -173,9 +173,9 @@ it("restores manual replay focus after keyboard navigation and Escape", async ()
     </>,
   );
   await page.getByRole("button", { name: "Replay highlights" }).click();
-  await expect
-    .element(page.getByRole("dialog", { name: "Start a chat with any agent" }))
-    .toBeVisible();
+  const tour = page.getByRole("dialog", { name: "Start a chat with any agent" });
+  await expect.element(tour).toBeVisible();
+  await expect.poll(() => tour.element().contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("{ArrowRight}");
   await expect
     .element(page.getByRole("dialog", { name: "See what your agents are doing" }))

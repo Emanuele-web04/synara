@@ -39,18 +39,34 @@ type ActivityThreadInputs = readonly [
   mateProjectIds: MateProjectIds,
 ];
 
+type ActivityThreadRestInputs = readonly [
+  coordinatorThreadIds: ReadonlySet<string>,
+  summariesByProjectId: ReadonlyMap<ProjectId, ProjectAgentSummary>,
+  projects: AppState["projects"],
+  homeDir: string | null,
+  chatWorkspaceRoot: string | null,
+  studioWorkspaceRoot: string | null,
+  groupsWorkspaceRoot: string | null,
+  hideAutomationRunThreads: boolean,
+  mateProjectIds: MateProjectIds,
+];
+
 const selectSidebarThreads = createSidebarThreadSummariesSelector();
-let lastDerived: {
-  readonly inputs: ActivityThreadInputs;
-  readonly result: ActivityThreads;
-} | null = null;
+const derivedBySidebarThreads = new WeakMap<
+  readonly SidebarThreadSummary[],
+  {
+    readonly restInputs: ActivityThreadRestInputs;
+    readonly result: ActivityThreads;
+  }
+>();
 
 function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
-  if (lastDerived && inputs.every((input, index) => input === lastDerived?.inputs[index])) {
-    return lastDerived.result;
+  const [sidebarThreads, ...restInputs] = inputs;
+  const cached = derivedBySidebarThreads.get(sidebarThreads);
+  if (cached && restInputs.every((input, index) => input === cached.restInputs[index])) {
+    return cached.result;
   }
   const [
-    sidebarThreads,
     coordinatorThreadIds,
     summariesByProjectId,
     projects,
@@ -60,7 +76,7 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     groupsWorkspaceRoot,
     hideAutomationRunThreads,
     mateProjectIds,
-  ] = inputs;
+  ] = restInputs;
   const displaySidebarThreads = excludeHiddenProjectAgentCoordinatorThreads(
     sidebarThreads,
     coordinatorThreadIds,
@@ -91,7 +107,7 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
       isSidebarThreadVisible(thread, { hideAutomationRunThreads, includeSnoozed: true }),
     ),
   };
-  lastDerived = { inputs, result };
+  derivedBySidebarThreads.set(sidebarThreads, { restInputs, result });
   return result;
 }
 

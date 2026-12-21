@@ -33,19 +33,39 @@ interface GitStatusChange {
   readonly event: GitStatusStreamEvent;
 }
 
-function normalizeCwd(cwd: string): string {
-  try {
-    return realpathSync.native(cwd);
-  } catch {
-    return cwd;
-  }
-}
+const REALPATH_CACHE_TTL_MS = 5_000;
+const REALPATH_CACHE_MAX_ENTRIES = 128;
 
 export const GitStatusBroadcasterLive = Layer.effect(
   GitStatusBroadcaster,
   Effect.gen(function* () {
     const gitCore = yield* GitCore;
     const gitManager = yield* GitManager;
+    const realpathCache = new Map<
+      string,
+      { readonly resolved: string; readonly expiresAt: number }
+    >();
+    const normalizeCwd = (cwd: string): string => {
+      const now = Date.now();
+      const cached = realpathCache.get(cwd);
+      if (cached && cached.expiresAt > now) {
+        return cached.resolved;
+      }
+      let resolved: string;
+      try {
+        resolved = realpathSync.native(cwd);
+      } catch {
+        resolved = cwd;
+      }
+      realpathCache.delete(cwd);
+      realpathCache.set(cwd, { resolved, expiresAt: now + REALPATH_CACHE_TTL_MS });
+      while (realpathCache.size > REALPATH_CACHE_MAX_ENTRIES) {
+        const oldest = realpathCache.keys().next().value;
+        if (oldest === undefined) break;
+        realpathCache.delete(oldest);
+      }
+      return resolved;
+    };
     const changesPubSub = yield* Effect.acquireRelease(
       PubSub.unbounded<GitStatusChange>(),
       (pubsub) => PubSub.shutdown(pubsub),

@@ -6,13 +6,14 @@
 // Depends on: desktopBridge.miniChat (absent in browsers and older desktops).
 
 import type { DesktopMiniChatOpenRequest, ThreadId } from "@synara/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStore } from "../store";
-import { MiniChat } from "./MiniChat";
 import { onMiniChatRequest } from "./miniChatRequests";
 import { startQuickDraftThread } from "./quickDraft";
+
+const MiniChat = lazy(() => import("./MiniChat").then((module) => ({ default: module.MiniChat })));
 
 /** Whether a quick chat draft is still waiting for its first message. */
 function isUnsentDraft(threadId: ThreadId): boolean {
@@ -55,5 +56,9 @@ export function MiniChatHost() {
     };
   }, []);
 
-  return threadId ? <MiniChat threadId={threadId} onClosed={close} /> : null;
+  return threadId ? (
+    <Suspense fallback={null}>
+      <MiniChat threadId={threadId} onClosed={close} />
+    </Suspense>
+  ) : null;
 }

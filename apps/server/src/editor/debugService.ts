@@ -61,12 +61,15 @@ export class EditorDebugService {
   private starting = new Map<string, Promise<unknown>>();
   private disposed = false;
   private shutdown = new AbortController();
-  private sweep: ReturnType<typeof setInterval>;
+  private sweep: ReturnType<typeof setInterval> | null = null;
   constructor(
     stateDir: string,
     private readonly adapter: (signal: AbortSignal) => Promise<string> = (signal) =>
       ensureDebugAdapter(stateDir, signal),
-  ) {
+  ) {}
+
+  private ensureSweep() {
+    if (this.sweep !== null || this.disposed) return;
     this.sweep = setInterval(() => {
       for (const session of this.sessions.values()) {
         if (Date.now() - session.touched <= 120_000) continue;
@@ -81,7 +84,15 @@ export class EditorDebugService {
             ),
           );
       }
-    }, 30_000).unref();
+      if (this.sessions.size === 0) this.stopSweep();
+    }, 30_000);
+    this.sweep.unref();
+  }
+
+  private stopSweep() {
+    if (this.sweep === null) return;
+    clearInterval(this.sweep);
+    this.sweep = null;
   }
   private emit(
     session: DebugSession,
@@ -240,6 +251,7 @@ export class EditorDebugService {
       terminated: false,
     };
     this.sessions.set(session.id, session);
+    this.ensureSweep();
     const abort = () => {
       void this.stop(session).catch((error: unknown) =>
         this.emit(session, "root", "error", String(error)),
@@ -636,7 +648,7 @@ export class EditorDebugService {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.shutdown.abort();
-    clearInterval(this.sweep);
+    this.stopSweep();
     await Promise.allSettled(this.starting.values());
     const results = await Promise.allSettled(
       [...this.sessions.values()].map((session) => this.stop(session)),
