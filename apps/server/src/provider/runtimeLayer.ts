@@ -24,6 +24,7 @@ import { makePiAdapterLive } from "./Layers/PiAdapter";
 import { makeOmpAdapterLive } from "./Layers/OmpAdapter";
 import { ProviderAdapterRegistryLive } from "./Layers/ProviderAdapterRegistry";
 import { ProviderDiscoveryServiceLive } from "./Layers/ProviderDiscoveryService";
+import { makeRemoteModelCatalog, RemoteModelCatalog } from "./remoteModelCatalog";
 import { ProviderHealthLive } from "./Layers/ProviderHealth";
 import { makeDurableProviderServiceLive } from "./Layers/ProviderService";
 import { ProviderSessionDirectoryLive } from "./Layers/ProviderSessionDirectory";
@@ -110,7 +111,14 @@ export function makeServerProviderLayer(
       ),
     );
     const providerDiscoveryLayer = ProviderDiscoveryServiceLive.pipe(
-      Layer.provide(Layer.mergeAll(adapterRegistryLayer, providerHealthLayer, settingsLayer)),
+      Layer.provide(
+        Layer.mergeAll(
+          adapterRegistryLayer,
+          providerHealthLayer,
+          settingsLayer,
+          Layer.succeed(RemoteModelCatalog, makeRemoteModelCatalog({ stateDir })),
+        ),
+      ),
     );
     return Layer.mergeAll(
       providerServiceLayer,

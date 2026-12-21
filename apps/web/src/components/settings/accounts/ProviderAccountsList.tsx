@@ -50,6 +50,7 @@ import {
   type AddProviderAccountConfigField,
   type AddProviderAccountInput,
 } from "./AddProviderAccountDialog";
+import { RefreshProviderModelsButton } from "./RefreshProviderModelsButton";
 import {
   ACCOUNT_STATUS_DOT_CLASS_NAME,
   DefaultAccountBadge,
@@ -271,6 +272,13 @@ export function ProviderAccountsList(props: {
       translateTitle={false}
       action={
         <div className="flex shrink-0 items-center gap-2">
+          {provider === "claudeAgent" ? (
+            <RefreshProviderModelsButton
+              provider={provider}
+              accounts={accounts}
+              settings={props.settings}
+            />
+          ) : null}
           <Button
             type="button"
             size="xs"

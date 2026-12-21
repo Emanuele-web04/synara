@@ -5,7 +5,13 @@ import type {
   ProviderListModelsResult,
   ProviderModelDescriptor,
 } from "@synara/contracts";
-import { hashKey, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  type QueryClient,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useEffectEvent, useMemo } from "react";
 
 import {
@@ -106,6 +112,37 @@ export function modelQueryOptionsForProviderInstance(input: {
   });
 }
 
+export async function refreshProviderInstanceModels(input: {
+  readonly queryClient: QueryClient;
+  readonly settings: Parameters<typeof getProviderStartOptions>[0];
+  readonly provider: ProviderKind;
+  readonly instanceId: ProviderInstanceId;
+  readonly cwd: string | null;
+  readonly refresh: "if-stale" | "now";
+}): Promise<void> {
+  const { queryClient } = input;
+  const options = modelQueryOptionsForProviderInstance({ ...input, enabled: true });
+  const releasePriority = prioritizeProviderModelDiscovery(options.queryKey);
+  await settleAfter(
+    async () => {
+      const wasFetching = queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
+      if (wasFetching) {
+        await queryClient.fetchQuery({ ...options, retry: false }).catch(() => undefined);
+      }
+      const result = await queryClient.fetchQuery({
+        ...options,
+        // A recent client snapshot may be stale on the server; explicit reads must reach its freshness/single-flight gate.
+        staleTime: 0,
+        retry: false,
+      });
+      if (result.error) throw new Error(result.error);
+    },
+    () => {
+      releasePriority?.();
+    },
+  );
+}
+
 function modelDiscoveryError(
   resultError: string | undefined,
   queryError: unknown,
@@ -135,36 +172,15 @@ export function useProviderModelCatalog(input: {
   const { settings, serverSettings } = useAppSettings();
   const queryClient = useQueryClient();
   const refreshModels = useCallback<ProviderModelCatalog["refreshModels"]>(
-    async (provider, instanceId, refresh) => {
-      const options = modelQueryOptionsForProviderInstance({
+    (provider, instanceId, refresh) =>
+      refreshProviderInstanceModels({
+        queryClient,
         settings,
         provider,
         instanceId,
         cwd: discoveryCwd,
-        enabled: true,
         refresh,
-      });
-      const releasePriority = prioritizeProviderModelDiscovery(options.queryKey);
-      await settleAfter(
-        async () => {
-          const wasFetching =
-            queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
-          if (wasFetching) {
-            await queryClient.fetchQuery({ ...options, retry: false }).catch(() => undefined);
-          }
-          const result = await queryClient.fetchQuery({
-            ...options,
-            // A recent client snapshot may be stale on the server; explicit reads must reach its freshness/single-flight gate.
-            staleTime: 0,
-            retry: false,
-          });
-          if (result.error) throw new Error(result.error);
-        },
-        () => {
-          releasePriority?.();
-        },
-      );
-    },
+      }),
     [queryClient, settings, discoveryCwd],
   );
   const customModelsByProvider = useMemo(() => getCustomModelsByProvider(settings), [settings]);

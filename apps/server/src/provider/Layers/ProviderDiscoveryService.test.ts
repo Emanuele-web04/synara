@@ -33,6 +33,7 @@ import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
 import { ProviderDiscoveryService } from "../Services/ProviderDiscoveryService.ts";
 import { ProviderHealth } from "../Services/ProviderHealth.ts";
+import { RemoteModelCatalog, type RemoteModelCatalogShape } from "../remoteModelCatalog.ts";
 import { clearSkillsCatalogCacheForTests } from "../skillsCatalog.ts";
 import { ProviderDiscoveryServiceLive } from "./ProviderDiscoveryService.ts";
 
@@ -141,12 +142,16 @@ const runListModels = (input: {
 const runDiscovery = <A>(input: {
   adapter: Partial<ProviderAdapterShape<ProviderAdapterError>>;
   settings?: Partial<ServerSettings>;
+  remoteModelCatalog?: RemoteModelCatalogShape;
   effect: Effect.Effect<A, unknown, ProviderDiscoveryService>;
 }) => {
   const baseLayer = Layer.mergeAll(
     makeConfigLayer(),
     ServerSettingsService.layerTest(input.settings),
     makeRegistryLayer(input.adapter),
+    input.remoteModelCatalog
+      ? Layer.succeed(RemoteModelCatalog, input.remoteModelCatalog)
+      : Layer.empty,
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const testLayer = ProviderDiscoveryServiceLive.pipe(Layer.provideMerge(baseLayer));
   return Effect.runPromise(input.effect.pipe(Effect.provide(testLayer)) as Effect.Effect<A, never>);
@@ -228,6 +233,40 @@ describe("ProviderDiscoveryService.listSkills", () => {
     });
 
     expect(result.skills.map((skill) => skill.name)).toEqual(["portable"]);
+  });
+});
+
+describe("ProviderDiscoveryService remote model catalog", () => {
+  it("adds remote Claude entries discovery missed and refreshes the catalog on demand", async () => {
+    const refreshes: boolean[] = [];
+    const result = await runDiscovery({
+      adapter: {
+        listModels: () =>
+          Effect.succeed({
+            models: [{ slug: "opus", resolvedModel: "claude-opus-5-5", name: "Opus 5.5" }],
+            source: "sdk",
+          } satisfies ProviderListModelsResult),
+      },
+      remoteModelCatalog: {
+        modelsFor: (provider, { refresh }) =>
+          Effect.sync(() => {
+            refreshes.push(refresh);
+            return provider === "claudeAgent"
+              ? [
+                  { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
+                  { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
+                ]
+              : [];
+          }),
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        return yield* discovery.listModels({ provider: "claudeAgent", refresh: "now" });
+      }),
+    });
+
+    expect(result.models.map((model) => model.slug)).toEqual(["opus", "claude-opus-5-6"]);
+    expect(refreshes).toEqual([true]);
   });
 });
 
