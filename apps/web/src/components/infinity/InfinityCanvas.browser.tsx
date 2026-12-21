@@ -167,7 +167,7 @@ const KEYBINDINGS: ResolvedKeybindingsConfig = [
 ];
 
 const threadId = (id: string) => ThreadIdSchema.makeUnsafe(id);
-const THREADS = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"].map(threadId);
+const THREADS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"].map(threadId);
 
 function seedThreads(ids: readonly ThreadId[]) {
   useStore.setState({
@@ -676,7 +676,7 @@ describe("InfinityCanvas", () => {
     store.addThreadPane(THREADS[1]!);
     store.addThreadPane(THREADS[2]!);
     const desktop = activeDesktop();
-    // Row 0: t1 t2 (t3 below t1). Focus t3: the new pane joins row 1, right of it.
+    // The third pane starts a second row, so its neighbor belongs on that row.
     store.movePane(desktop.id, desktop.panes[2]!.id, { col: 0, row: 1 });
     store.setFocusedPane(desktop.id, desktop.panes[2]!.id);
     store.setDesktopCamera(desktop.id, { x: 0, y: 0, zoom: 0.25 });
@@ -939,7 +939,6 @@ describe("InfinityCanvas", () => {
 
   it("shows the focused pane's own dock in the inspector and follows the selection", async () => {
     const desktopId = seedDesktop(3);
-    // Each thread has its own tabs; t3 has none yet.
     useRightDockStore.getState().openPane(THREADS[0]!, { kind: "subagents" });
     useRightDockStore.getState().openPane(THREADS[1]!, { kind: "backgroundTasks" });
     useRightDockStore.getState().setDockOpen(THREADS[0]!, false);
@@ -1100,7 +1099,7 @@ describe("InfinityCanvas", () => {
 
   it("never changes a thread's own dock flag, with the inspector open or closed", async () => {
     const desktopId = seedDesktop(3);
-    // How each chat's dock opens in a normal chat: t1 open, t2 closed, t3 never touched.
+    // The third chat has no saved dock preference.
     useRightDockStore.getState().openPane(THREADS[0]!, { kind: "subagents" });
     useRightDockStore.getState().openPane(THREADS[1]!, { kind: "backgroundTasks" });
     useRightDockStore.getState().setDockOpen(THREADS[1]!, false);
@@ -1274,7 +1273,7 @@ describe("InfinityCanvas", () => {
 
   it("removes panes whose chat is gone, and lets a static pane be closed", async () => {
     seedDesktop(6, { x: 8, y: 8, zoom: 0.5 });
-    // t6 no longer exists: no saved thread, no draft.
+    // The sixth chat has neither a saved thread nor a draft.
     const shells = { ...useStore.getState().threadShellById };
     delete shells[THREADS[5]!];
     useStore.setState({ threadShellById: shells, threadsHydrated: true } as never);
