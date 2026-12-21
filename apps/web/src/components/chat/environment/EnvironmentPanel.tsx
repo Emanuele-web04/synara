@@ -25,7 +25,15 @@ import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 import { basenameOfPath } from "~/file-icons";
 import type { RepoDiffTotals } from "~/hooks/useRepoDiffTotals";
-import { ChangesIcon, ExternalLinkIcon, GitHubIcon, SettingsIcon, FolderIcon } from "~/lib/icons";
+import { shortcutLabelForCommand } from "~/keybindings";
+import {
+  ChangesIcon,
+  ExternalLinkIcon,
+  FolderIcon,
+  GitCommitIcon,
+  GitHubIcon,
+  SettingsIcon,
+} from "~/lib/icons";
 import { readNativeApi } from "~/nativeApi";
 import { revealFolderInShell } from "~/lib/revealFolder";
 import { deleteActiveThreadFromClient } from "~/lib/activeThreadDelete";
@@ -138,6 +146,7 @@ export interface EnvironmentPanelProps {
     readonly onDeleteScript: (scriptId: string) => Promise<void> | void;
   };
   onToggleDiff: () => void;
+  onOpenGitHistory: () => void;
   onOpenAutomation: (definition: AutomationDefinition) => void;
   onOpenGithubRepository?: (url: string) => void;
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
@@ -219,6 +228,7 @@ export function EnvironmentPanel({
   onCopyProjectInstructionsToNotes,
   projectActions,
   onToggleDiff,
+  onOpenGitHistory,
   onOpenAutomation,
   onOpenGithubRepository,
   onOpenThread,
@@ -250,6 +260,7 @@ export function EnvironmentPanel({
   const { additions, deletions, hasChanges } = diffTotals;
 
   const changesDisabled = diffDisabledReason !== null && !diffOpen;
+  const gitHistoryShortcutLabel = shortcutLabelForCommand(keybindings, "git.history");
   const showRecap = Boolean(recap?.text) || recap?.status === "pending";
   const markdownCwd = openInTarget ?? gitCwd ?? undefined;
   const showGroupFolderRow = shouldShowGroupFolderRow({
@@ -307,25 +318,42 @@ export function EnvironmentPanel({
       ) : null}
 
       {isGitRepo ? (
-        <EnvironmentRow
-          icon={<ChangesIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
-          label={
-            <span className="flex flex-col">
-              <span>{t("git:panel_changes")}</span>
-              {checkpointBaselineUnavailable ? (
-                <span className="whitespace-normal text-ui-xs text-muted-foreground">
-                  {t("chat:checkpointBaselineUnavailable")}
+        <>
+          <EnvironmentRow
+            icon={<ChangesIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
+            label={
+              <span className="flex flex-col">
+                <span>{t("git:panel_changes")}</span>
+                {checkpointBaselineUnavailable ? (
+                  <span className="whitespace-normal text-ui-xs text-muted-foreground">
+                    {t("chat:checkpointBaselineUnavailable")}
+                  </span>
+                ) : null}
+              </span>
+            }
+            trailing={hasChanges ? <DiffStat insertions={additions} deletions={deletions} /> : null}
+            disabled={changesDisabled}
+            onClick={() => {
+              onToggleDiff();
+              onClose();
+            }}
+          />
+          <EnvironmentRow
+            icon={<GitCommitIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
+            label={<span className="truncate">{t("git:historyTabHistory")}</span>}
+            trailing={
+              gitHistoryShortcutLabel ? (
+                <span className="shrink-0 text-ui-xs font-medium tracking-wide text-muted-foreground">
+                  {gitHistoryShortcutLabel}
                 </span>
-              ) : null}
-            </span>
-          }
-          trailing={hasChanges ? <DiffStat insertions={additions} deletions={deletions} /> : null}
-          disabled={changesDisabled}
-          onClick={() => {
-            onToggleDiff();
-            onClose();
-          }}
-        />
+              ) : null
+            }
+            onClick={() => {
+              onOpenGitHistory();
+              onClose();
+            }}
+          />
+        </>
       ) : null}
 
       {isGitRepo && branchToolbar ? <BranchToolbar {...branchToolbar} variant="panel" /> : null}
