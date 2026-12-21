@@ -43,6 +43,7 @@ import {
   writeProviderModelCatalogCache,
 } from "../providerModelCatalogCache.ts";
 import { openCodeCompatibleConfigFingerprint } from "../openCodeConfigPaths.ts";
+import { RemoteModelCatalog, withRemoteCatalogModels } from "../remoteModelCatalog.ts";
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { OPENCODE_CLI_SPEC } from "../opencodeRuntime.ts";
 import {
@@ -132,6 +133,7 @@ const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig;
   const serverSettings = yield* ServerSettingsService;
   const providerHealth = yield* ProviderHealth;
+  const remoteModelCatalog = Option.getOrUndefined(yield* Effect.serviceOption(RemoteModelCatalog));
   const catalogCachePath = resolveProviderModelCatalogCachePath({
     stateDir: serverConfig.stateDir,
   });
@@ -496,7 +498,7 @@ const make = Effect.gen(function* () {
               }),
             ).pipe(Effect.orElseSucceed(() => null))
           : undefined;
-      return yield* modelDiscoveryCache.lookup(
+      const discovered = yield* modelDiscoveryCache.lookup(
         {
           ...cacheKey,
           ...(runtimeVersion !== undefined ? { runtimeVersion } : {}),
@@ -509,6 +511,11 @@ const make = Effect.gen(function* () {
         ),
         parsed.refresh,
       );
+      if (!remoteModelCatalog) return discovered;
+      const remoteModels = yield* remoteModelCatalog.modelsFor(resolved.provider, {
+        refresh: parsed.refresh === "now",
+      });
+      return withRemoteCatalogModels(discovered, remoteModels);
     });
 
   const listAgents: ProviderDiscoveryServiceShape["listAgents"] = (input) =>

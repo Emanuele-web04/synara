@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "claudeAgent": [
+    { "slug": "claude-opus-5-6", "name": "Claude Opus 5.6" },
+    { "slug": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6" }
+  ]
+}
