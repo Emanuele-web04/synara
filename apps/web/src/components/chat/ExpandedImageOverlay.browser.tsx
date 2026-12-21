@@ -14,6 +14,7 @@ import { toAttachmentPreviewUrl } from "~/lib/wsHttpUrl";
 import { NATIVE_SURFACE_OCCLUSION_SYNC_EVENT } from "~/lib/nativeSurfaceOcclusion";
 import { ExpandedImageOverlay } from "./ExpandedImageOverlay";
 import { useExpandedImagePreview } from "./useExpandedImagePreview";
+import { PortalContainerProvider } from "../ui/portalContainer";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 vi.mock("~/lib/hosts/executionContext", async (importOriginal) => ({
@@ -167,6 +168,56 @@ describe("ExpandedImageOverlay", () => {
       expect(box.height).toBe(window.innerHeight);
     } finally {
       await screen.unmount();
+    }
+  });
+
+  it("keeps a mini chat preview and its keyboard shortcuts in the owning window", async () => {
+    function Preview() {
+      const preview = useExpandedImagePreview();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              preview.setExpandedImage({
+                images: [
+                  { src: inlineImage, name: "First" },
+                  { src: inlineImage, name: "Second" },
+                ],
+                index: 0,
+              })
+            }
+          >
+            Show preview
+          </button>
+          <ExpandedImageOverlay
+            expandedImage={preview.expandedImage}
+            onClose={preview.closeExpandedImage}
+            onNavigate={preview.navigateExpandedImage}
+            portalToBody
+          />
+        </>
+      );
+    }
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const child = frame.contentWindow!;
+    const body = child.document.body;
+    const screen = await render(
+      <PortalContainerProvider container={body}>
+        <Preview />
+      </PortalContainerProvider>,
+    );
+    try {
+      await page.getByRole("button", { name: "Show preview" }).click();
+      expect(body.querySelector('[role="dialog"]')?.parentElement).toBe(body);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      child.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      await expect.poll(() => body.querySelector("img")?.alt).toBe("Second");
+      child.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await expect.poll(() => body.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await screen.unmount();
+      frame.remove();
     }
   });
 

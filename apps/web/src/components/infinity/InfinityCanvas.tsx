@@ -1143,12 +1143,13 @@ export function InfinityCanvas({
    */
   const actFromDock = useCallback((paneId: string, threadId: ThreadId, text?: string) => {
     const { desktop: current, livePaneIds: live } = latest.current;
-    requestComposerAction({
+    const accepted = requestComposerAction({
       threadId,
       paneScopeId: infinityPaneScopeId(current.id, paneId),
       action: text === undefined ? { kind: "interrupt" } : { kind: "send", text },
     });
     if (!live.has(paneId)) useInfinityStore.getState().requestReveal(current.id, paneId, "show");
+    return accepted;
   }, []);
 
   const [spaceHeld, setSpaceHeld] = useState(false);

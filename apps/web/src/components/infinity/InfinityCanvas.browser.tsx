@@ -9,7 +9,10 @@ import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { useComposerActionRequestStore } from "~/composerActionRequestStore";
+import {
+  takeComposerActionRequest,
+  useComposerActionRequestStore,
+} from "~/composerActionRequestStore";
 import { useComposerFocusRequestStore } from "~/composerFocusRequestStore";
 import {
   INFINITY_CELL_HEIGHT,
@@ -2743,9 +2746,18 @@ describe("InfinityCanvas panes and dock (polish)", () => {
       const field = page.getByRole("textbox", { name: /^Reply in / });
       await field.fill("hello");
       key(field.element(), { key: "Enter", code: "Enter" });
-      expect(
-        useComposerActionRequestStore.getState().requestsByThreadId[last.threadId]?.action,
-      ).toEqual({ kind: "send", text: "hello" });
+      const pending = () =>
+        useComposerActionRequestStore.getState().requestsByThreadId[last.threadId];
+      const first = pending()!;
+      expect(first.action).toEqual({ kind: "send", text: "hello" });
+      await field.fill("second");
+      key(field.element(), { key: "Enter", code: "Enter" });
+      expect(pending()).toBe(first);
+      await expect.element(field).toHaveValue("second");
+      expect(takeComposerActionRequest(first, first.paneScopeId)).toBe(true);
+      key(field.element(), { key: "Enter", code: "Enter" });
+      expect(pending()?.action).toEqual({ kind: "send", text: "second" });
+      await expect.element(field).toHaveValue("");
       await expect
         .poll(() => infinityCellVisibleShare(activeCamera(), METRICS, last))
         .toBeGreaterThan(0);

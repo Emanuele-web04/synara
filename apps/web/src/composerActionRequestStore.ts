@@ -13,10 +13,13 @@ export const useComposerActionRequestStore = create<{
   requestsByThreadId: Record<string, ComposerActionRequest>;
 }>(() => ({ requestsByThreadId: {} }));
 
-export function requestComposerAction(request: ComposerActionRequest): void {
-  useComposerActionRequestStore.setState((state) => ({
-    requestsByThreadId: { ...state.requestsByThreadId, [request.threadId]: request },
-  }));
+export function requestComposerAction(request: ComposerActionRequest): boolean {
+  const { requestsByThreadId } = useComposerActionRequestStore.getState();
+  if (requestsByThreadId[request.threadId]) return false;
+  useComposerActionRequestStore.setState({
+    requestsByThreadId: { ...requestsByThreadId, [request.threadId]: request },
+  });
+  return true;
 }
 
 export function takeComposerActionRequest(

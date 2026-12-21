@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { LocalImageErrorCard, useLocalImageDownloadClick } from "~/components/LocalImagePreview";
+import { usePortalWindow } from "../ui/portalContainer";
 import { Button } from "~/components/ui/button";
 import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "~/lib/icons";
@@ -71,6 +72,7 @@ export function ExpandedImageOverlay({
   portalToBody = false,
 }: ExpandedImageOverlayProps) {
   const { t } = useTranslation();
+  const ownerWindow = usePortalWindow();
 
   const expandedImageItem = expandedImage ? expandedImage.images[expandedImage.index] : null;
   const [retryRevision, setRetryRevision] = useState(0);
@@ -155,5 +157,5 @@ export function ExpandedImageOverlay({
       ) : null}
     </div>
   );
-  return portalToBody ? createPortal(overlay, document.body) : overlay;
+  return portalToBody ? createPortal(overlay, ownerWindow.document.body) : overlay;
 }

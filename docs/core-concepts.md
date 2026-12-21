@@ -101,7 +101,8 @@ decoration pauses while its chat is hidden.
   chat too, unless what is under the pointer scrolls sideways. Each scroll gesture keeps the
   target it started on until the wheel goes quiet. Space + drag or the middle button pans from
   anywhere. Clicking a pane selects it without moving the view or the caret, and the selected
-  pane wears an accent border. An expanded image covers the whole window, not just its pane. On the canvas (no text field focused) the arrows, N/⇧N and 1–9 select
+  pane wears an accent border. An expanded image covers the window containing the chat.
+  On the canvas (no text field focused) the arrows, N/⇧N and 1–9 select
   and centre a pane, C centres the selected one, F toggles full screen and Enter puts the caret
   in its composer; Esc leaves the composer for the canvas. Full screen maximizes the pane over
   the canvas (Esc or its button returns to the same view), and its close button only takes it
@@ -117,7 +118,9 @@ decoration pauses while its chat is hidden.
   inspector; a compact field named after the selected pane's chat ("Reply in …"), which sends
   through that chat's own composer and brings the pane into view if it is off screen (on an
   empty desktop it starts a new chat with that first message; Esc goes back to the canvas); and
-  the zoom (− 100% ▾ +, with the zoom menu). With five or more panes a minimap in the bottom-right
+  the zoom (− 100% ▾ +, with the zoom menu). If you press Enter again before the pane's composer
+  receives the first message, the second message stays in the field. Press Enter again once
+  the pane is ready. With five or more panes a minimap in the bottom-right
   corner shows the desktop while the view moves, when zoomed out, or under the pointer (above
   the dock when the canvas is too narrow for both); click or drag it to move. ⌘⌥←/→ (Ctrl+Alt
   elsewhere, the Space shortcuts)

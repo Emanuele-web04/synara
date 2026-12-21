@@ -14,16 +14,18 @@ describe("composerActionRequestStore", () => {
     useComposerActionRequestStore.setState(useComposerActionRequestStore.getInitialState(), true);
   });
 
-  it("keeps the newest request per thread, taken once", () => {
+  it("keeps the first request until its owning pane takes it once", () => {
     const send = {
       threadId: thread,
       paneScopeId: "pane",
       action: { kind: "send", text: "first" },
     } as const;
     const stop = { ...send, action: { kind: "interrupt" } } as const;
-    requestComposerAction(send);
+    expect(requestComposerAction(send)).toBe(true);
     expect(takeComposerActionRequest(send, "single")).toBe(false);
-    requestComposerAction(stop);
+    expect(requestComposerAction(stop)).toBe(false);
+    expect(takeComposerActionRequest(send, "pane")).toBe(true);
+    expect(requestComposerAction(stop)).toBe(true);
     expect(takeComposerActionRequest(send, "pane")).toBe(false);
     expect(takeComposerActionRequest(stop, "single")).toBe(false);
     expect(takeComposerActionRequest(stop, "pane")).toBe(true);

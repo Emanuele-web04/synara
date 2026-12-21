@@ -90,7 +90,7 @@ function DockField({
 }: {
   /** The selected pane's thread; null on an empty desktop. */
   threadId: ThreadId | null;
-  onSend: (text: string) => void;
+  onSend: (text: string) => boolean;
   onStop: () => void;
   pending: boolean;
   onNewChat: (text: string) => void;
@@ -114,8 +114,7 @@ function DockField({
     if (!canSend) return;
     // A successful creation replaces the field. Keep the text for retry if it fails.
     if (threadId === null) return onNewChat(text.trim());
-    onSend(text.trim());
-    setText("");
+    if (onSend(text.trim())) setText("");
   };
   return (
     <div
@@ -203,7 +202,7 @@ export const InfinityDock = memo(function InfinityDock({
   /** A new pane; with `firstMessage` (the empty desktop's field), that chat's first message. */
   onNewChat: (firstMessage?: string) => void;
   onStop: (paneId: string, threadId: ThreadId) => void;
-  onSend: (paneId: string, threadId: ThreadId, text: string) => void;
+  onSend: (paneId: string, threadId: ThreadId, text: string) => boolean;
   /** Esc in the field: back to the canvas. */
   onLeave: () => void;
   inspectorOpen: boolean;
@@ -264,9 +263,7 @@ export const InfinityDock = memo(function InfinityDock({
             if (focused) onStop(focused.id, focused.threadId);
           }}
           threadId={focused?.threadId ?? null}
-          onSend={(text) => {
-            if (focused) onSend(focused.id, focused.threadId, text);
-          }}
+          onSend={(text) => !!focused && onSend(focused.id, focused.threadId, text)}
           onNewChat={(text) => onNewChat(text)}
           onLeave={onLeave}
         />
