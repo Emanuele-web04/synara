@@ -80,7 +80,10 @@ export function makeEventLoopMonitor(
   let discardedIdleGapMs = 0;
   let lastIdleLog = -Infinity;
   let stopped = false;
+  let aggregatePaused = false;
   let consecutiveIdleSamples = 0;
+  let lastLoggedStallWindowCount = 0;
+  let lastLoggedDiscardedIdleGapCount = 0;
   let completed = {
     sampleWindowMs: 0,
     sampleCount: 0,
@@ -160,6 +163,19 @@ export function makeEventLoopMonitor(
       }
       const quiet = loop.utilization < IDLE_UTILIZATION_THRESHOLD && maxMs < 100;
       consecutiveIdleSamples = quiet ? consecutiveIdleSamples + 1 : 0;
+      if (backOffWhenIdle) {
+        // Keep the stall histogram armed during idle so 2s stalls inside a 5s tick are still caught,
+        // but pause the redundant summary histogram to halve native libuv timer wakeups.
+        const shouldPauseAggregate = consecutiveIdleSamples >= IDLE_BACKOFF_AFTER_SAMPLES;
+        if (shouldPauseAggregate && !aggregatePaused) {
+          aggregate.disable();
+          aggregatePaused = true;
+        } else if (!shouldPauseAggregate && aggregatePaused) {
+          aggregate.reset();
+          aggregate.enable();
+          aggregatePaused = false;
+        }
+      }
       const toleranceMs = Math.max(resolutionMs, maxMs * 0.002);
       const borrowed = loop.activeMs + toleranceMs < maxMs;
       const activeDelay =
@@ -229,16 +245,24 @@ export function makeEventLoopMonitor(
       }
       completed = windowStats(sampledAt - windowStart);
       if (sampledAt - windowStart >= SUMMARY_MS) {
-        logger.info("[server-event-loop] summary", {
-          ...completed,
-          utilization,
-          stallWindowCount,
-          maxStallMs,
-          discardedIdleGapCount,
-          discardedIdleGapMs,
-          suppressedStallWindows,
-          suppressedMaxMs,
-        });
+        const hasNewEvents =
+          stallWindowCount !== lastLoggedStallWindowCount ||
+          discardedIdleGapCount !== lastLoggedDiscardedIdleGapCount ||
+          suppressedStallWindows > 0;
+        if (!aggregatePaused || hasNewEvents) {
+          logger.info("[server-event-loop] summary", {
+            ...completed,
+            utilization,
+            stallWindowCount,
+            maxStallMs,
+            discardedIdleGapCount,
+            discardedIdleGapMs,
+            suppressedStallWindows,
+            suppressedMaxMs,
+          });
+          lastLoggedStallWindowCount = stallWindowCount;
+          lastLoggedDiscardedIdleGapCount = discardedIdleGapCount;
+        }
         aggregate.reset();
         windowMaxMs = 0;
         windowStart = sampledAt;
@@ -248,7 +272,10 @@ export function makeEventLoopMonitor(
       if (stopped) return;
       stopped = true;
       histogram.disable();
-      aggregate.disable();
+      if (!aggregatePaused) {
+        aggregate.disable();
+      }
+      aggregatePaused = true;
     },
   };
 }

@@ -2091,9 +2091,16 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     SELECT 1
     FROM orchestration_events AS appended
     WHERE appended.sequence = activity.sequence
-      AND appended.event_type = 'thread.activity-appended'
-      AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
-      AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
+      AND appended.event_type IN ('thread.activity-appended', 'thread.turn-interrupt-requested')
+      AND json_valid(appended.payload_json)
+      AND (
+        (appended.event_type = 'thread.activity-appended'
+          AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
+          AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL)
+        OR (appended.event_type = 'thread.turn-interrupt-requested'
+          AND appended.event_id = activity.activity_id
+          AND json_extract(appended.payload_json, '$.requestedBy') = 'user')
+      )
   )`);
   const taskLifecyclePredicate = sql`
     kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
@@ -2432,29 +2439,31 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     execute: ({ threadId, maxActivities }) =>
       sql`
         SELECT
-          activity_id AS "activityId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          tone,
-          kind,
-          summary,
-          payload_json AS "payload",
-          sequence,
+          activity.activity_id AS "activityId",
+          activity.thread_id AS "threadId",
+          activity.turn_id AS "turnId",
+          activity.tone,
+          activity.kind,
+          activity.summary,
+          activity.payload_json AS "payload",
+          activity.sequence,
           CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
             THEN 'orchestration' END AS "sequenceSource",
-          created_at AS "createdAt"
+          activity.created_at AS "createdAt"
         FROM (
-          SELECT *
+          SELECT rowid
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
           ORDER BY ${activityWindowOrderDesc}
           LIMIT ${Math.max(1, Math.floor(maxActivities))}
-        ) AS activity
+        ) AS latest
+        JOIN projection_thread_activities AS activity
+          ON activity.rowid = latest.rowid
         ORDER BY
-          created_at ASC,
-          CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
-          sequence ASC,
-          activity_id ASC
+          activity.created_at ASC,
+          CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+          activity.sequence ASC,
+          activity.activity_id ASC
       `,
   });
 

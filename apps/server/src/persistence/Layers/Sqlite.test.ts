@@ -283,7 +283,7 @@ describe("SQLite persistence", () => {
         expect(cacheSize?.cache_size).toBe(
           resolveSqliteMemoryBudget(os.totalmem()).cacheSizePragma,
         );
-        expect(mmapSize?.mmap_size).toBeGreaterThan(0);
+        expect(mmapSize?.mmap_size).toBe(resolveSqliteMemoryBudget(os.totalmem()).mmapSizeBytes);
 
         yield* sql`CREATE TABLE ownership_probe(value TEXT NOT NULL)`;
         yield* sql`INSERT INTO ownership_probe(value) VALUES ('owned-by-synara')`;

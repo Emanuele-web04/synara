@@ -526,11 +526,20 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         kind: "task.completed",
         payload: { taskId: "other" },
       });
+      yield* insertActivity(sql, {
+        threadId,
+        id: "stop-event",
+        sequence: 3001,
+        kind: "turn.stop-requested",
+        at: now,
+      });
       yield* sql`INSERT INTO orchestration_events
         (sequence, event_id, aggregate_kind, stream_id, stream_version, event_type,
          occurred_at, actor_kind, payload_json, metadata_json)
         VALUES (3000, 'event', 'thread', ${threadId}, 1, 'thread.activity-appended',
-          ${now}, 'server', '{"activity":{"id":"server-task"}}', '{}')`;
+          ${now}, 'server', '{"activity":{"id":"server-task"}}', '{}'),
+          (3001, 'stop-event', 'thread', ${threadId}, 2, 'thread.turn-interrupt-requested',
+          ${now}, 'server', '{"requestedBy":"user"}', '{}')`;
 
       const restart = Option.getOrThrow(yield* query.getThreadRestartContextById(threadId));
       assert.deepEqual(
@@ -551,6 +560,10 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         { taskId: "old", turnId: null },
       ]);
       const detail = Option.getOrThrow(yield* query.getThreadDetailById(threadId));
+      assert.equal(
+        detail.activities.find((row) => row.id === "stop-event")?.sequenceSource,
+        "orchestration",
+      );
       assert.equal(detail.messages.length, 3);
       assert.equal(
         detail.activities.find((row) => row.id === "server-task")?.sequenceSource,

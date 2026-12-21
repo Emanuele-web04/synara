@@ -93,6 +93,14 @@ describe("TerminalHistoryBuffer", () => {
     expect(buffer.toString()).toBe("seed\ntext\n");
   });
 
+  it("releases discarded scrollback even before the next snapshot", () => {
+    const buffer = new TerminalHistoryBuffer({ maxBytes: 16, maxLines: 5 });
+    for (let i = 0; i < 64; i++) buffer.append("discarded-".repeat(10));
+    buffer.append("0123456789abcdef");
+    expect(JSON.stringify(buffer)).not.toContain("discarded-");
+    expect(buffer.toString()).toBe("0123456789abcdef");
+  });
+
   it("reset() clears all content", () => {
     const buffer = TerminalHistoryBuffer.fromString("data", { maxLines: 10, maxBytes: 100 });
     buffer.reset();

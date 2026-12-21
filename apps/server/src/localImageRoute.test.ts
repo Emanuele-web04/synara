@@ -465,7 +465,8 @@ describe("localImageEffectRouteLayer", () => {
     try {
       const first = await stream.next();
       expect(first.done).toBe(false);
-      writeFileSync(videoPath, Buffer.alloc(size, 2));
+      // Truncating first lets a concurrent read observe EOF instead of a same-size rewrite.
+      writeFileSync(videoPath, Buffer.alloc(size, 2), { flag: "r+" });
       await expect(async () => {
         for await (const _chunk of stream) {
           // Drain the range to exercise its final descriptor check.

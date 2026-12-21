@@ -23,7 +23,20 @@ const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
 const GUARD_BYTES = 64;
-const MAX_CACHED_RECORDS = 400_000;
+const MAX_CACHED_RECORDS = 100_000;
+const IDLE_CACHE_TTL_MS = 5 * 60_000;
+const registeredCacheClearers = new Set<WeakRef<() => void>>();
+
+export function clearIdleTranscriptUsageCaches(): void {
+  for (const ref of registeredCacheClearers) {
+    const clear = ref.deref();
+    if (!clear) {
+      registeredCacheClearers.delete(ref);
+      continue;
+    }
+    clear();
+  }
+}
 
 export interface TranscriptRoot {
   readonly provider: TranscriptProvider;
@@ -324,6 +337,24 @@ export function makeTranscriptUsageReader(
   const cache = new Map<string, CachedTranscript>();
   const conversations = new Map<string, CachedConversation>();
   const strings = new Map<string, string>();
+  let idleEvictTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearCaches = () => {
+    if (idleEvictTimer !== null) {
+      clearTimeout(idleEvictTimer);
+      idleEvictTimer = null;
+    }
+    cache.clear();
+    conversations.clear();
+    strings.clear();
+  };
+  registeredCacheClearers.add(new WeakRef(clearCaches));
+
+  const scheduleIdleEviction = () => {
+    if (idleEvictTimer !== null) clearTimeout(idleEvictTimer);
+    idleEvictTimer = setTimeout(clearCaches, IDLE_CACHE_TTL_MS);
+    idleEvictTimer.unref();
+  };
 
   const listFiles = async (providers?: ReadonlySet<TranscriptProvider>) => {
     const paths: Array<{ provider: TranscriptProvider; path: string }> = [];
@@ -437,6 +468,7 @@ export function makeTranscriptUsageReader(
       const inWindow = files.filter((file) => file.mtimeMs >= sinceMs);
       const perFile = await mapWithConcurrency(inWindow, FILE_READ_CONCURRENCY, readCached);
       prune(files);
+      scheduleIdleEviction();
       return {
         files: perFile,
         sessionIds: inWindow.map((file) =>
