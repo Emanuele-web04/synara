@@ -94,6 +94,15 @@ describe("stageCodexImportRollout", () => {
     expect(snapshot.lineage.map((rollout) => rollout.threadId)).toEqual([ROOT_ID, LEAF_ID]);
   });
 
+  it("stages a rollout whose own file name has an uppercase UUID", async () => {
+    const home = await temporaryDirectory("codex-import-source-");
+    const rolloutPath = await writeRollout(home, LEAF_ID.toUpperCase(), {});
+
+    const snapshot = await stage(home, rolloutPath, LEAF_ID);
+
+    expect(snapshot.lineage).toEqual([]);
+  });
+
   it("does not follow the fork source of a legacy ancestor, which holds its history in full", async () => {
     const home = await temporaryDirectory("codex-import-source-");
     await writeRollout(home, MIDDLE_ID, { forked_from_id: ROOT_ID });
@@ -125,6 +134,18 @@ describe("stageCodexImportRollout", () => {
     const rolloutPath = await writeRollout(home, LEAF_ID, {
       history_mode: "paginated",
       forked_from_id: ROOT_ID,
+    });
+
+    await expect(stageCodexImportRollout({ home, rolloutPath }, LEAF_ID)).rejects.toThrow(
+      "invalid fork history",
+    );
+  });
+
+  it("refuses a fork history that loops back to the same conversation in a different case", async () => {
+    const home = await temporaryDirectory("codex-import-source-");
+    const rolloutPath = await writeRollout(home, LEAF_ID, {
+      history_mode: "paginated",
+      forked_from_id: LEAF_ID.toUpperCase(),
     });
 
     await expect(stageCodexImportRollout({ home, rolloutPath }, LEAF_ID)).rejects.toThrow(
