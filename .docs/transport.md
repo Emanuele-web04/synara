@@ -21,16 +21,17 @@ sequenceDiagram
     Server-->>Transport: 101 + permessage-deflate
 ```
 
-`/ws/negotiate` returns the protocol epoch, the negotiated revision, the server's **instance id**, and the capability list. The socket request must echo all of it back.
+`/ws/negotiate` returns the protocol epoch, the negotiated revision, the server's **instance id**, and the capability list. The socket request includes the client build, protocol epoch, negotiated revision, and server instance ID.
 
-`validateWsFeatureCompatibility` ([`wsCompatibility.ts`][2]) rejects a mismatch with **HTTP 426** and a typed reason:
+`validateWsFeatureCompatibility` ([`wsCompatibility.ts`][2]) rejects a mismatch with **HTTP 426** and a typed reason. The first matching row applies. A missing or blank revision is read as zero.
 
-| Condition                            | Reason                         | Client action   |
-| ------------------------------------ | ------------------------------ | --------------- |
-| Epoch differs, or parameters missing | `WS_NEGOTIATION_REQUIRED`      | `reload`        |
-| Revision below the server's minimum  | `WS_PROTOCOL_INCOMPATIBLE`     | `update-client` |
-| Revision above the server's maximum  | `WS_PROTOCOL_INCOMPATIBLE`     | `update-server` |
-| `serverInstanceId` does not match    | `WS_SERVER_GENERATION_CHANGED` | `reload`        |
+| Condition                                            | Reason                         | Client action   |
+| ---------------------------------------------------- | ------------------------------ | --------------- |
+| Epoch missing or mismatched                          | `WS_NEGOTIATION_REQUIRED`      | `reload`        |
+| Revision below the server's minimum                  | `WS_PROTOCOL_INCOMPATIBLE`     | `update-client` |
+| Other invalid revision or revision above the maximum | `WS_PROTOCOL_INCOMPATIBLE`     | `update-server` |
+| Client build missing or blank                        | `WS_NEGOTIATION_REQUIRED`      | `reload`        |
+| `serverInstanceId` missing or mismatched             | `WS_SERVER_GENERATION_CHANGED` | `reload`        |
 
 The instance id is a fresh UUID per server boot. That is what makes a restart mid-negotiation detectable: a client holding credentials from a previous server generation is told to reload rather than silently talking a stale protocol against a new process. A 426 on `/ws` is therefore **expected behaviour** for any client that has not negotiated — not a fault.
 
