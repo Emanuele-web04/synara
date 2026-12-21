@@ -1,6 +1,16 @@
 export const APP_TOUR_ANCHOR_ATTRIBUTE = "data-app-tour";
 
-export type AppTourStepId = "newThread" | "activity" | "tasks" | "inbox" | "pullRequests";
+export type AppTourId = "highlights" | "infinity";
+
+export type AppTourStepId =
+  | "newThread"
+  | "activity"
+  | "tasks"
+  | "inbox"
+  | "pullRequests"
+  | "infinityOpen"
+  | "infinityAdd"
+  | "infinityMove";
 
 export interface AppTourStep {
   readonly id: AppTourStepId;
@@ -10,7 +20,7 @@ export interface AppTourStep {
   readonly descriptionKey: string;
 }
 
-export const APP_TOUR_STEPS: readonly AppTourStep[] = [
+const HIGHLIGHT_STEPS: readonly AppTourStep[] = [
   {
     id: "newThread",
     anchor: "newThread",
@@ -47,3 +57,32 @@ export const APP_TOUR_STEPS: readonly AppTourStep[] = [
     descriptionKey: "onboarding:appTourReviewDescription",
   },
 ];
+
+const INFINITY_STEPS: readonly AppTourStep[] = [
+  {
+    id: "infinityOpen",
+    anchor: "infinity",
+    placeKey: "workspace:infinityTitle",
+    titleKey: "onboarding:infinityTourOpenTitle",
+    descriptionKey: "onboarding:infinityTourOpenDescription",
+  },
+  {
+    id: "infinityAdd",
+    anchor: "infinity",
+    placeKey: "workspace:infinityTitle",
+    titleKey: "onboarding:infinityTourAddTitle",
+    descriptionKey: "onboarding:infinityTourAddDescription",
+  },
+  {
+    id: "infinityMove",
+    anchor: "infinity",
+    placeKey: "workspace:infinityTitle",
+    titleKey: "onboarding:infinityTourMoveTitle",
+    descriptionKey: "onboarding:infinityTourMoveDescription",
+  },
+];
+
+export const APP_TOURS: Readonly<Record<AppTourId, readonly AppTourStep[]>> = {
+  highlights: HIGHLIGHT_STEPS,
+  infinity: INFINITY_STEPS,
+};

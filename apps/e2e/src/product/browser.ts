@@ -38,6 +38,7 @@ export async function openPage(
       ).localStorage;
       storage.setItem("synara:project-import-announcement:v1", JSON.stringify([installation]));
       storage.setItem("synara:app-tour:v1", JSON.stringify([installation]));
+      storage.setItem("synara:infinity-announcement:v1", JSON.stringify({ acknowledged: true }));
     }, options.worktreesDir);
   }
   const page = await context.newPage();
