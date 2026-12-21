@@ -47,7 +47,7 @@ export function useChatTranscriptScroll({
 }: ChatTranscriptScrollInput) {
   const ownerWindow = usePortalWindow();
   const reading = useContext(TranscriptReadingContext);
-  const pendingReading = reading?.pending;
+  const readingRestore = reading?.restore;
   const detachedOnMount = reading?.initial !== undefined;
   const [showScrollToBottom, setShowScrollToBottom] = useState(detachedOnMount);
 
@@ -96,11 +96,11 @@ export function useChatTranscriptScroll({
   const isUserScrollDetachedRef = useRef(isUserScrollDetached);
   const setTranscriptScrollDetached = useCallback(
     (detached: boolean) => {
-      if (!detached && pendingReading) pendingReading.current = false;
+      if (!detached) readingRestore?.finish();
       isUserScrollDetachedRef.current = detached;
       detachedStore.set(detached);
     },
-    [detachedStore, pendingReading],
+    [detachedStore, readingRestore],
   );
   const pendingScrollGestureRef = useRef<{
     container: HTMLElement;
@@ -146,7 +146,7 @@ export function useChatTranscriptScroll({
     [cancelPendingScrollGesture, cancelPendingFollowCorrection, setTranscriptScrollDetached],
   );
   const clearTranscriptAutoFollow = useCallback(() => {
-    if (pendingReading) pendingReading.current = false;
+    readingRestore?.finish();
     cancelPendingScrollGesture();
     cancelPendingFollowCorrection();
     const scrollTarget = settledScrollInFlightRef.current ? legendListRef.current : null;
@@ -166,7 +166,7 @@ export function useChatTranscriptScroll({
     }
   }, [
     legendListRef,
-    pendingReading,
+    readingRestore,
     cancelPendingScrollGesture,
     cancelPendingFollowCorrection,
     setTranscriptScrollDetached,
@@ -195,7 +195,7 @@ export function useChatTranscriptScroll({
   });
   const onIsAtEndChange = useCallback(
     (isAtEnd: boolean) => {
-      if (pendingReading?.current) return;
+      if (readingRestore?.isPending()) return;
       const container = getScrollContainer(legendListRef);
       const pending = pendingScrollGestureRef.current;
       if (pending?.keyboard && container === pending.container) {
@@ -270,7 +270,7 @@ export function useChatTranscriptScroll({
     },
     [
       legendListRef,
-      pendingReading,
+      readingRestore,
       hasStreamingAssistantText,
       scrollToEnd,
       setTranscriptScrollDetached,

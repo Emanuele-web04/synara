@@ -170,17 +170,26 @@ function InfinityLivePane({
   const paneScopeId = infinityPaneScopeId(desktopId, pane.id);
   const [initial] = useState(() => readingPositions.get(pane));
   const pending = useRef(initial !== undefined);
+  const restore = useMemo(
+    () => ({
+      isPending: () => pending.current,
+      finish: () => {
+        pending.current = false;
+      },
+    }),
+    [],
+  );
   const reading = useMemo(
     () => ({
       initial,
-      pending,
+      restore,
       save: (position: TranscriptReadingPosition | null) => {
         if (pending.current) return;
         if (position) readingPositions.set(pane, position);
         else readingPositions.delete(pane);
       },
     }),
-    [initial, pane],
+    [initial, pane, restore],
   );
   const threadId = pane.threadId;
   const hasDeviceSupport = useDeviceSupport();

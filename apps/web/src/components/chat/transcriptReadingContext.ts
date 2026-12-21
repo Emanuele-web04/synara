@@ -1,4 +1,4 @@
-import { createContext, type RefObject } from "react";
+import { createContext } from "react";
 
 export interface TranscriptReadingPosition {
   readonly rowId: string;
@@ -7,6 +7,9 @@ export interface TranscriptReadingPosition {
 
 export const TranscriptReadingContext = createContext<{
   initial: TranscriptReadingPosition | undefined;
-  pending: RefObject<boolean>;
+  restore: {
+    isPending: () => boolean;
+    finish: () => void;
+  };
   save: (position: TranscriptReadingPosition | null) => void;
 } | null>(null);

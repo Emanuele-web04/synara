@@ -1184,17 +1184,17 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const latestEditableUserMessageId = editableUserMessageId ?? null;
   const previousRowCountRef = useRef(readingTarget ? 0 : rows.length);
   useLayoutEffect(() => {
-    if (!readingTarget || !reading?.pending.current || readingIndex < 0) return;
+    if (!readingTarget || !reading?.restore.isPending() || readingIndex < 0) return;
     if (!previousRowCountRef.current) {
-      reading.pending.current = false;
+      reading.restore.finish();
       return;
     }
     // A prepend can remeasure rows above the target while LegendList is scrolling to an estimated position.
     const params = { index: readingIndex, viewOffset: readingTarget.viewOffset, animated: false };
     let cancelled = false;
     void scrollLegendListToIndex(resolvedListRef, params)?.then(() => {
-      if (cancelled || !reading.pending.current) return;
-      reading.pending.current = false;
+      if (cancelled || !reading.restore.isPending()) return;
+      reading.restore.finish();
       const state = readLegendListState(resolvedListRef);
       if (
         state &&
