@@ -13,6 +13,21 @@ import {
   resolveActivePane,
 } from "../../rightDockStore.logic";
 
+/** A dock shown open or closed by its host rather than by the thread's own flag. */
+export interface RightDockVisibility {
+  /** As rendered. */
+  readonly open: boolean;
+  /** Now, for event handlers. */
+  readonly readOpen: () => boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
+// The dock host owns the shortcut: the single-chat surface for its thread's sidechats, the
+// GitHub inbox for the selected item's. Embedded ChatViews must not each create or toggle a
+// sidechat in response to the same key event.
+//
+// Returns `focusSidechat`, which focuses a sidechat's composer once the dock shows it, for
+// hosts that open one outside the shortcut (the inbox's Ask button).
 export function useSidechatShortcut({
   threadId,
   enabled,
@@ -21,6 +36,7 @@ export function useSidechatShortcut({
   createSidechat,
   revealSidechat,
   onHidden,
+  visibility,
 }: {
   threadId: RightDockHostId;
   enabled: boolean;
@@ -29,8 +45,24 @@ export function useSidechatShortcut({
   createSidechat: () => Promise<void>;
   revealSidechat: () => void;
   onHidden: () => void;
+  /**
+   * A host that shows the dock on its own terms (Synara Infinity's inspector): the dock reads
+   * as open or closed from it, the shortcut opens and hides it through it, and the thread's
+   * own open flag is left alone.
+   */
+  visibility?: RightDockVisibility | null;
 }) {
-  const dockState = useRightDockStore(useMemo(() => selectRightDockState(threadId), [threadId]));
+  const storedDockState = useRightDockStore(
+    useMemo(() => selectRightDockState(threadId), [threadId]),
+  );
+  const visibleOpen = visibility ? visibility.open : null;
+  const dockState = useMemo(
+    () =>
+      visibleOpen === null || visibleOpen === storedDockState.open
+        ? storedDockState
+        : { ...storedDockState, open: visibleOpen },
+    [storedDockState, visibleOpen],
+  );
   const [focusRequest, setFocusRequest] = useState<{
     sourceId: RightDockHostId;
     targetId: ThreadId;
@@ -57,14 +89,21 @@ export function useSidechatShortcut({
 
   useEffect(() => {
     if (!enabled) return;
+    /** The dock as shown: the host's visibility over the thread's tabs. */
+    const shownState = () => {
+      const state = selectRightDockState(threadId)(useRightDockStore.getState());
+      return visibility ? { ...state, open: visibility.readOpen() } : state;
+    };
+    const tabOptions = visibility ? { preserveOpen: true } : undefined;
     const hideSidechat = () => {
-      useRightDockStore.getState().setDockOpen(threadId, false);
+      if (visibility) visibility.setOpen(false);
+      else useRightDockStore.getState().setDockOpen(threadId, false);
       setFocusRequest(null);
       onHidden();
     };
     const toggleSidechat = () => {
       const store = useRightDockStore.getState();
-      const state = selectRightDockState(threadId)(store);
+      const state = shownState();
       const activePane = resolveActivePane(state);
       if (state.open && activePane?.kind === "sidechat") {
         hideSidechat();
@@ -86,8 +125,9 @@ export function useSidechatShortcut({
         state.panes.findLast(isReusablePane);
       const targetId = existingPane?.threadId ?? latestLiveSidechatId;
       if (targetId) {
-        if (existingPane) store.setActivePane(threadId, existingPane.id);
-        else store.openPane(threadId, { kind: "sidechat", threadId: targetId });
+        if (existingPane) store.setActivePane(threadId, existingPane.id, tabOptions);
+        else store.openPane(threadId, { kind: "sidechat", threadId: targetId }, tabOptions);
+        visibility?.setOpen(true);
         setFocusRequest({ sourceId: threadId, targetId });
         return;
       }
@@ -95,9 +135,7 @@ export function useSidechatShortcut({
       void createSidechat().finally(() => {
         creatingFor.current.delete(threadId);
         if (currentSource.current !== threadId) return;
-        const nextPane = resolveActivePane(
-          selectRightDockState(threadId)(useRightDockStore.getState()),
-        );
+        const nextPane = resolveActivePane(shownState());
         if (nextPane?.kind === "sidechat" && nextPane.threadId) {
           setFocusRequest({ sourceId: threadId, targetId: nextPane.threadId });
         }
@@ -120,7 +158,7 @@ export function useSidechatShortcut({
         !event.shiftKey &&
         !isTerminalFocused()
       ) {
-        const state = selectRightDockState(threadId)(useRightDockStore.getState());
+        const state = shownState();
         if (state.open && resolveActivePane(state)?.kind === "sidechat") {
           event.preventDefault();
           event.stopPropagation();
@@ -140,7 +178,16 @@ export function useSidechatShortcut({
     };
     window.addEventListener("keydown", capture, { capture: true });
     return () => window.removeEventListener("keydown", capture, { capture: true });
-  }, [enabled, threadId, keybindings, sidechats, createSidechat, revealSidechat, onHidden]);
+  }, [
+    enabled,
+    threadId,
+    keybindings,
+    sidechats,
+    createSidechat,
+    revealSidechat,
+    onHidden,
+    visibility,
+  ]);
 
   return {
     focusSidechat: (targetId: ThreadId) => setFocusRequest({ sourceId: threadId, targetId }),

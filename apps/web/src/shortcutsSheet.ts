@@ -10,6 +10,7 @@ import {
 import { NATIVE_EDITOR_ON } from "./betaFeatures";
 import { canvasShortcutSheetRows } from "./components/canvas/editor/canvasShortcuts";
 import { t } from "./i18n";
+import { infinityGestureSheetRows, infinityShortcutSheetRows } from "./infinityShortcuts";
 import { isMacPlatform } from "./lib/utils";
 import { formatShortcutLabel, resolveKeybindingForCommand } from "./keybindings";
 import { commandForProjectScript } from "./projectScripts";
@@ -29,6 +30,8 @@ export interface ShortcutSheetEntry {
   label: string;
   description: string;
   shortcutLabel: string;
+  /** One line under the label (what a gesture needs to work). */
+  note?: string;
 }
 
 export interface ShortcutSheetSection {
@@ -45,6 +48,8 @@ interface BuildShortcutSheetSectionsOptions {
   platform: string;
   context: ShortcutSheetContext;
   canvas?: boolean;
+  /** List Synara Infinity's keys: only where Infinity is on. */
+  infinity?: boolean;
 }
 
 interface ShortcutDefinition {
@@ -52,6 +57,14 @@ interface ShortcutDefinition {
   label: string;
   description: string;
 }
+
+/** App commands that mean something of their own on the Infinity canvas, and what. */
+const INFINITY_APP_COMMANDS: readonly (readonly [KeybindingCommand, string])[] = [
+  ["chat.attention.next", "workspace:infinityShortcutNextAttention"],
+  ["chat.new", "workspace:infinityShortcutNewPane"],
+  ["space.next", "workspace:infinityShortcutNextDesktop"],
+  ["space.previous", "workspace:infinityShortcutPreviousDesktop"],
+];
 
 const EFFORT_CYCLE_DEFINITION: ShortcutDefinition = {
   command: "model.effort.next",
@@ -769,6 +782,48 @@ export function buildShortcutSheetSections(
     });
   }
 
+  // Infinity's canvas keys (its own rules, so the sheet cannot drift from them), then the app
+  // commands the canvas gives a meaning of its own while it is open.
+  if (options.infinity === true) {
+    const appEntries = INFINITY_APP_COMMANDS.map(([command, label]) =>
+      definitionToEntry(
+        { command, label: t(label), description: "" },
+        options.keybindings,
+        options.platform,
+        options.context,
+      ),
+    ).flatMap((entry) => (entry ? [{ ...entry, id: `infinity:${entry.id}` }] : []));
+    sections.push({
+      id: "infinity",
+      title: t("workspace:infinityShortcutsSection"),
+      description: t("workspace:infinityShortcutsSectionDescription"),
+      tone: "muted",
+      entries: [
+        ...infinityShortcutSheetRows(options.platform).map((row) => ({
+          id: row.id,
+          command: null,
+          binding: null,
+          label: t(row.label),
+          description: "",
+          shortcutLabel: row.shortcutLabel,
+        })),
+        ...appEntries,
+        ...infinityGestureSheetRows(options.platform).map((row): ShortcutSheetEntry => {
+          const entry: ShortcutSheetEntry = {
+            id: row.id,
+            command: null,
+            binding: null,
+            label: t(row.label),
+            description: "",
+            shortcutLabel: t(row.gesture),
+          };
+          if (row.note) entry.note = t(row.note);
+          return entry;
+        }),
+      ],
+    });
+  }
+
   return sections;
 }
 
@@ -776,6 +831,7 @@ function shortcutSheetEntryMatchesQuery(entry: ShortcutSheetEntry, needle: strin
   return (
     entry.label.toLowerCase().includes(needle) ||
     entry.description.toLowerCase().includes(needle) ||
+    (entry.note?.toLowerCase().includes(needle) ?? false) ||
     entry.shortcutLabel.toLowerCase().includes(needle)
   );
 }

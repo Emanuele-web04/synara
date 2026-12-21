@@ -24,6 +24,7 @@ export type RailItemId = RailPanelItemId | RailRouteItemId;
 
 export const RAIL_ORDERABLE_ITEM_IDS = [
   "home",
+  "infinity",
   "inbox",
   "canvas",
   "spaces",
@@ -56,7 +57,10 @@ export function railItemCanHide(id: RailOrderableItemId): boolean {
 export function normalizeRailItemOrder(order: readonly string[]): RailOrderableItemId[] {
   const normalized = normalizeIdOrder(order, RAIL_ORDERABLE_ITEM_IDS, isRailOrderableItemId);
   const withInbox = placeNewIdAfter(normalized, order, "inbox", "home");
-  return placeNewIdAfter(withInbox, order, "mates", "home");
+  // Infinity joins next to Home too, ahead of Inbox as in the default order.
+  const withInfinity = placeNewIdAfter(withInbox, order, "infinity", "home");
+  // SynMate joins right after Home in orders saved before it existed.
+  return placeNewIdAfter(withInfinity, order, "mates", "home");
 }
 
 export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderableItemId[] {
@@ -67,12 +71,15 @@ export interface RailAvailability {
   readonly studioAvailable: boolean;
   readonly inboxAvailable: boolean;
   readonly matesAvailable: boolean;
+  /** Whether this host offers Synara Infinity (all builds, see INFINITY_ON). */
+  readonly infinityAvailable: boolean;
 }
 
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
   if (id === "studio") return availability.studioAvailable;
   if (id === "mates") return availability.matesAvailable;
   if (id === "inbox") return availability.inboxAvailable;
+  if (id === "infinity") return availability.infinityAvailable;
   return true;
 }
 
@@ -157,9 +164,20 @@ export function resolveActiveRailShortcutKey(input: {
   return null;
 }
 
+/**
+ * Whether the panel column shows next to the rail for the active item. Every section either
+ * owns a panel (Home/Spaces: projects and threads; Automations, Studio, Settings: their own
+ * lists) or takes the full width: Canvas, Infinity, Kanban, Tasks, Pull requests, and Inbox
+ * each own their page layout.
+ */
 export function railItemShowsPanel(id: RailItemId): boolean {
   return (
-    id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests" && id !== "inbox"
+    id !== "canvas" &&
+    id !== "infinity" &&
+    id !== "kanban" &&
+    id !== "tasks" &&
+    id !== "pullRequests" &&
+    id !== "inbox"
   );
 }
 
@@ -169,6 +187,7 @@ function matchesRoute(pathname: string, route: string): boolean {
 
 export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/canvas")) return "canvas";
+  if (matchesRoute(pathname, "/infinity")) return "infinity";
   if (matchesRoute(pathname, "/inbox")) return "inbox";
   if (matchesRoute(pathname, "/kanban")) return "kanban";
   if (matchesRoute(pathname, "/tasks")) return "tasks";

@@ -2881,6 +2881,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     scrollbarElementRef.current = scroller;
     let hoveringEdge = false;
     let cachedRightEdge: number | null = null;
+    const insideTransformedCanvas = scroller.closest("[data-infinity-world]") !== null;
     const measureRightEdge = () => {
       cachedRightEdge = scroller.getBoundingClientRect().right;
     };
@@ -2896,22 +2897,28 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         scroller.removeAttribute("data-chat-scrollbar-edge");
       }
     };
+    const handlePointerEnter = () => {
+      measureRightEdge();
+    };
     const handlePointerMove = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
-      if (cachedRightEdge === null) {
+      if (cachedRightEdge === null || insideTransformedCanvas) {
         measureRightEdge();
       }
       setEdgeHover(event.clientX >= (cachedRightEdge ?? 0) - 20);
     };
     const handlePointerLeave = () => {
+      cachedRightEdge = null;
       setEdgeHover(false);
     };
     window.addEventListener("resize", measureRightEdge, { passive: true });
+    scroller.addEventListener("pointerenter", handlePointerEnter, { passive: true });
     scroller.addEventListener("pointermove", handlePointerMove, { passive: true });
     scroller.addEventListener("pointerleave", handlePointerLeave, { passive: true });
     return () => {
       resizeObserver?.disconnect();
       window.removeEventListener("resize", measureRightEdge);
+      scroller.removeEventListener("pointerenter", handlePointerEnter);
       scroller.removeEventListener("pointermove", handlePointerMove);
       scroller.removeEventListener("pointerleave", handlePointerLeave);
       scroller.removeAttribute("data-chat-scrollbar-edge");

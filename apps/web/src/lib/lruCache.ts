@@ -34,8 +34,19 @@ export class LRUCache<T> {
     this.totalSize += approximateSize;
   }
 
+  delete(key: string): void {
+    const existing = this.cache.get(key);
+    if (!existing) return;
+    this.totalSize -= existing.approximateSize;
+    this.cache.delete(key);
+  }
+
   get size(): number {
     return this.cache.size;
+  }
+
+  keys(): IterableIterator<string> {
+    return this.cache.keys();
   }
 
   clear(): void {

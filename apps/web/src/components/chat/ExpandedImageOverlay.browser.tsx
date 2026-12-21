@@ -138,6 +138,38 @@ describe("ExpandedImageOverlay", () => {
     document.body.innerHTML = "";
   });
 
+  it("covers the whole window from inside a clipped, scaled pane when portaled to the body", async () => {
+    const screen = await render(
+      <div
+        data-testid="scaled-pane"
+        style={{
+          width: 200,
+          height: 150,
+          overflow: "hidden",
+          transform: "scale(0.5)",
+          contain: "paint",
+        }}
+      >
+        <ExpandedImageOverlay
+          expandedImage={{ images: [{ src: inlineImage, name: "Pane image" }], index: 0 }}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          portalToBody
+        />
+      </div>,
+    );
+    try {
+      const overlay = await page.getByRole("dialog", { name: "Expanded image preview" }).element();
+      expect(overlay.closest('[data-testid="scaled-pane"]')).toBeNull();
+      expect(overlay.parentElement).toBe(document.body);
+      const box = overlay.getBoundingClientRect();
+      expect(box.width).toBe(window.innerWidth);
+      expect(box.height).toBe(window.innerHeight);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("signals native surfaces when the overlay opens and closes", async () => {
     const onOcclusionChange = vi.fn();
     window.addEventListener(NATIVE_SURFACE_OCCLUSION_SYNC_EVENT, onOcclusionChange);

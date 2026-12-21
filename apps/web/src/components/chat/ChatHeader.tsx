@@ -21,6 +21,7 @@ import {
   MessageCircleIcon,
   LayoutAlignRightIcon,
   LayoutRightIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   TerminalIcon,
   WorkflowIcon,
@@ -41,6 +42,7 @@ import { IconButton } from "../ui/icon-button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import { OpenInPicker } from "./OpenInPicker";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarHeaderNavigationControls } from "../SidebarHeaderNavigationControls";
 import ProjectScriptsControl, { type NewProjectScriptInput } from "../ProjectScriptsControl";
@@ -72,17 +74,73 @@ import { ProjectSidebarIcon } from "../ProjectSidebarIcon";
 
 const HEADER_COMPACT_BREAKPOINT = 700;
 
+/**
+ * Controls a host surface adds to a chat pane's own header (Synara Infinity's move handle and
+ * full-screen button). A header with pane chrome sits inside a canvas, not at the window's
+ * edge, so it is no window drag region.
+ */
+export interface ChatPaneChrome {
+  /** Before the title. */
+  readonly leading?: React.ReactNode;
+  /** Before the pane's close button. */
+  readonly trailing?: React.ReactNode;
+  /** Right after the title (an Infinity pane's status). */
+  readonly titleTrailing?: React.ReactNode;
+  /**
+   * The title an empty chat shows (a draft on its landing), whose header otherwise drops the
+   * title row: a pane among others still says what it is.
+   */
+  readonly emptyTitle?: string;
+  /**
+   * A narrow pane: the actions other than the side panel, the pane's own controls and close
+   * sit behind one "…" button, so the title keeps its room.
+   */
+  readonly collapseActions?: boolean;
+}
+
+/** The project a chat works in, named before its title ("synara / Fix reconnect backoff"). */
+export interface ChatHeaderProjectCrumbData {
+  readonly name: string;
+  readonly cwd: string;
+  readonly appearance: ProjectAppearance | null;
+}
+
+/** The project's icon and name, then a slash before the title. Shared by Infinity's panes. */
+export function ChatHeaderProjectCrumb({ crumb }: { crumb: ChatHeaderProjectCrumbData }) {
+  return (
+    <>
+      <span
+        // ps-px leaves room for the logo's 1px outer ring, which the header's
+        // overflow-hidden row would otherwise clip on the left edge. It keeps its own width
+        // (up to 40% of the row): in a narrow row the title gives way first, so a short
+        // project name never shrinks to "sy…".
+        className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 ps-px text-muted-foreground"
+        title={crumb.name}
+      >
+        <ProjectSidebarIcon
+          cwd={crumb.cwd}
+          expanded={false}
+          appearance={crumb.appearance}
+          glyphClassName="size-3.5 shrink-0"
+        />
+        <span className="truncate font-system-ui text-ui">{crumb.name}</span>
+      </span>
+      <span aria-hidden className="shrink-0 text-ui text-[var(--color-text-foreground-tertiary)]">
+        /
+      </span>
+    </>
+  );
+}
+
 interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadEntryPoint: ThreadPrimarySurface;
   activeProvider: ProviderKind;
   activeProjectName: string | undefined;
-  projectCrumb?: {
-    name: string;
-    cwd: string;
-    appearance: ProjectAppearance | null;
-  } | null;
+  // The project the chat belongs to, shown ahead of the title ("project / chat") when the
+  // row has no tabs. Null for chats outside a project (home chats, groups).
+  projectCrumb?: ChatHeaderProjectCrumbData | null;
   threadBreadcrumbs: ReadonlyArray<{
     threadId: ThreadId;
     title: string;
@@ -139,6 +197,7 @@ interface ChatHeaderProps {
   onNavigateToThread: (threadId: ThreadId) => void;
   onRenameThread: () => void;
   onCloseThreadPane?: () => void;
+  paneChrome?: ChatPaneChrome | null;
 }
 
 const EDITOR_CHAT_HISTORY_LIMIT = 30;
@@ -455,8 +514,10 @@ export function ChatHeader({
   onNavigateToThread,
   onRenameThread,
   onCloseThreadPane,
+  paneChrome: paneChromeProp,
 }: ChatHeaderProps) {
   const { t } = useTranslation();
+  const paneChrome = paneChromeProp ?? null;
 
   const hideSidebarControls = hideSidebarControlsProp ?? false;
   const hideHandoffControls = hideHandoffControlsProp ?? false;
@@ -487,6 +548,9 @@ export function ChatHeader({
   const showDiffTotals = hasChanges && !isSplitPane;
   const threadIconKind = resolveChatHeaderThreadIconKind(activeThreadEntryPoint, activeThreadTitle);
   const showSidechatTitleChip = isSidechat && compact;
+  // A pane names an empty chat (its landing has no title row in a single chat).
+  const emptyPaneTitle = minimalChrome ? (paneChrome?.emptyTitle ?? null) : null;
+  const shownTitle = emptyPaneTitle ?? activeThreadTitle;
 
   useEffect(() => {
     const el = headerRef.current;
@@ -578,12 +642,159 @@ export function ChatHeader({
         </button>
       </React.Fragment>
     ));
+  // Everything on the right but the side panel, the pane's own controls and close.
+  const secondaryActions = (
+    <>
+      {!minimalChrome && !hideHandoffControls && !environment ? (
+        <ProviderUsageMenuControl provider={activeProvider} />
+      ) : null}
+      {!minimalChrome && !hideHandoffControls && showHandoffAction ? (
+        <Menu modal={false}>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <ChatHeaderIconButton
+                      type="button"
+                      tone="surface"
+                      label={handoffActionLabel}
+                      disabled={handoffDisabled || handoffActionTargets.length === 0}
+                    />
+                  }
+                >
+                  <HandoffIcon className="size-4 shrink-0" />
+                </MenuTrigger>
+              }
+            />
+            <TooltipPopup side="bottom">{handoffActionLabel}</TooltipPopup>
+          </Tooltip>
+          <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
+            <MenuGroup>
+              <MenuGroupLabel>{t("chat:continueInThisThread")}</MenuGroupLabel>
+              {handoffActionTargets.map((target) => (
+                <MenuItem
+                  key={target.instanceId}
+                  data-handoff-destination="this-thread"
+                  onClick={() => onContinueHandoff(target)}
+                >
+                  {/* opacity-100 opts brand icons out of the option row's 80% icon dim. */}
+                  {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
+                  <span>{target.label}</span>
+                </MenuItem>
+              ))}
+            </MenuGroup>
+            <MenuSeparator />
+            <MenuGroup>
+              <MenuGroupLabel>{t("chat:continueInANewThread")}</MenuGroupLabel>
+              {handoffActionTargets.map((target) => (
+                <MenuItem
+                  key={target.instanceId}
+                  data-handoff-destination="new-thread"
+                  onClick={() => onCreateHandoff(target)}
+                >
+                  {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
+                  <span>{target.label}</span>
+                </MenuItem>
+              ))}
+            </MenuGroup>
+          </ComposerPickerMenuPopup>
+        </Menu>
+      ) : null}
+      {!minimalChrome &&
+      showHeaderActions &&
+      activeProjectScripts &&
+      activeProjectScripts.length > 0 ? (
+        <ProjectScriptsControl
+          scripts={activeProjectScripts}
+          keybindings={keybindings}
+          preferredScriptId={preferredScriptId}
+          onRunScript={onRunProjectScript}
+          onAddScript={onAddProjectScript}
+          onUpdateScript={onUpdateProjectScript}
+          onDeleteScript={onDeleteProjectScript}
+        />
+      ) : null}
+
+      {!minimalChrome && environment && activeProjectName && showGitActions ? (
+        <GitActionsControl
+          gitCwd={gitCwd}
+          activeThreadId={activeThreadId}
+          hideQuickActionLabel
+          visibleWhen="pull-available"
+        />
+      ) : null}
+
+      {/* Environment: one button consolidating Open-in-editor and most git actions into
+            the Environment panel. Pull still appears in this action cluster when the
+            branch is behind. The right-side panel control stays beside it, acting as the
+            multi-pane dock toggle on single chats and the legacy diff toggle in split hosts.
+            Falls back to the legacy controls when no environment is resolved. */}
+      {environment ? (
+        <>
+          {/* Actions on the left, panel toggles on the right. */}
+          {hasActionControls ? <ChatHeaderGroupDivider /> : null}
+          <EnvironmentToggle environment={environment} />
+          {projectPanel ? (
+            <SurfacePanelToggle
+              state={projectPanel}
+              icon={WorkflowIcon}
+              ariaLabel={t("chat:toggleHubPanel")}
+              tooltip={t("workspace:hub")}
+            />
+          ) : null}
+          {libraryPanel ? (
+            <SurfacePanelToggle
+              state={libraryPanel}
+              icon={FoldersIcon}
+              ariaLabel={t("chat:toggleLibraryPanel")}
+              tooltip={t("chat:library")}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          {/* Open in editor: dedicated split-button with an editor switcher; the project
+                action control sits beside it as its own project command surface. */}
+          {!minimalChrome && activeProjectName ? (
+            <OpenInPicker
+              keybindings={keybindings}
+              availableEditors={availableEditors}
+              openInTarget={openInTarget}
+            />
+          ) : null}
+
+          {!minimalChrome && activeProjectName && showGitActions ? (
+            <GitActionsControl
+              gitCwd={gitCwd}
+              activeThreadId={activeThreadId}
+              hideQuickActionLabel={compact}
+              onRegisterCommitAndPushTrigger={onRegisterCommitAndPushTrigger}
+            />
+          ) : null}
+        </>
+      )}
+    </>
+  );
+  const collapseActions = paneChrome?.collapseActions === true;
+  const hasSecondaryActions =
+    !minimalChrome &&
+    ((!hideHandoffControls && (!environment || showHandoffAction)) ||
+      (showHeaderActions && (activeProjectScripts?.length ?? 0) > 0) ||
+      environment !== null ||
+      Boolean(activeProjectName));
   return (
     <div ref={headerRef} className={cn("flex min-w-0 flex-1 items-center gap-2", className)}>
       <div
         className={cn(
-          // Draggable on the frameless Electron window; interactive descendants are excluded by `.drag-region` and explicit no-drag controls.
-          "drag-region flex min-w-0 flex-1 items-center",
+          // Keep the whole leading/header surface draggable when the chat pane
+          // is mounted inside the frameless Electron window. Interactive
+          // descendants are excluded by the shared `.drag-region` rules and
+          // their explicit no-drag controls, while the empty space between
+          // them remains a reliable caption target. A pane on a canvas (pane chrome)
+          // is not at the window's edge, so it is no caption target.
+          paneChrome === null && "drag-region",
+          "flex min-w-0 flex-1 items-center",
           editorChatControls ? "h-full overflow-visible" : "overflow-hidden",
           "gap-2 sm:gap-3",
         )}
@@ -594,6 +805,7 @@ export function ChatHeader({
             collapsedGapClassName="-me-2 sm:-me-3"
           />
         )}
+        {paneChrome?.leading ?? null}
         {threadTabs ? (
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {!minimalChrome && inlineThreadBreadcrumbs.length > 0 ? (
@@ -610,7 +822,7 @@ export function ChatHeader({
             className={cn(
               "flex min-w-0 flex-1 items-center gap-2",
               editorChatControls && "h-full",
-              minimalChrome && "hidden",
+              minimalChrome && emptyPaneTitle === null && "hidden",
             )}
           >
             <div
@@ -627,30 +839,7 @@ export function ChatHeader({
               <div
                 className={cn("flex min-w-0 items-center gap-2", editorChatControls && "h-full")}
               >
-                {projectCrumb ? (
-                  <>
-                    <span
-                      // ps-px leaves room for the logo's 1px outer ring, which the header's
-                      // overflow-hidden row would otherwise clip on the left edge.
-                      className="flex min-w-0 max-w-[40%] items-center gap-1.5 ps-px text-muted-foreground"
-                      title={projectCrumb.name}
-                    >
-                      <ProjectSidebarIcon
-                        cwd={projectCrumb.cwd}
-                        expanded={false}
-                        appearance={projectCrumb.appearance}
-                        glyphClassName="size-3.5 shrink-0"
-                      />
-                      <span className="truncate font-system-ui text-ui">{projectCrumb.name}</span>
-                    </span>
-                    <span
-                      aria-hidden
-                      className="shrink-0 text-ui text-[var(--color-text-foreground-tertiary)]"
-                    >
-                      /
-                    </span>
-                  </>
-                ) : null}
+                {projectCrumb ? <ChatHeaderProjectCrumb crumb={projectCrumb} /> : null}
                 <div
                   className={cn(
                     "flex min-w-0 items-center gap-2",
@@ -676,12 +865,13 @@ export function ChatHeader({
                   )}
                   <h2
                     className="max-w-[clamp(12rem,42vw,36rem)] truncate font-system-ui text-ui font-normal text-foreground [-webkit-app-region:no-drag]"
-                    title={activeThreadTitle}
+                    title={shownTitle}
                     onDoubleClick={() => onRenameThread()}
                   >
-                    {activeThreadTitle}
+                    {shownTitle}
                   </h2>
                   <ChatComputerLabel />
+                  {paneChrome?.titleTrailing ?? null}
                   {showSidechatTitleChip && !isSplitPane && onCloseThreadPane ? (
                     <IconButton
                       variant="chrome"
@@ -719,128 +909,17 @@ export function ChatHeader({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
-        {!minimalChrome && !hideHandoffControls && !environment ? (
-          <ProviderUsageMenuControl provider={activeProvider} />
-        ) : null}
-        {!minimalChrome && !hideHandoffControls && showHandoffAction ? (
-          <Menu modal={false}>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <MenuTrigger
-                    render={
-                      <ChatHeaderIconButton
-                        type="button"
-                        tone="surface"
-                        label={handoffActionLabel}
-                        disabled={handoffDisabled || handoffActionTargets.length === 0}
-                      />
-                    }
-                  >
-                    <HandoffIcon className="size-4 shrink-0" />
-                  </MenuTrigger>
-                }
-              />
-              <TooltipPopup side="bottom">{handoffActionLabel}</TooltipPopup>
-            </Tooltip>
-            <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
-              <MenuGroup>
-                <MenuGroupLabel>{t("chat:continueInThisThread")}</MenuGroupLabel>
-                {handoffActionTargets.map((target) => (
-                  <MenuItem
-                    key={target.instanceId}
-                    data-handoff-destination="this-thread"
-                    onClick={() => onContinueHandoff(target)}
-                  >
-                    {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
-                    <span>{target.label}</span>
-                  </MenuItem>
-                ))}
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuGroup>
-                <MenuGroupLabel>{t("chat:continueInANewThread")}</MenuGroupLabel>
-                {handoffActionTargets.map((target) => (
-                  <MenuItem
-                    key={target.instanceId}
-                    data-handoff-destination="new-thread"
-                    onClick={() => onCreateHandoff(target)}
-                  >
-                    {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
-                    <span>{target.label}</span>
-                  </MenuItem>
-                ))}
-              </MenuGroup>
-            </ComposerPickerMenuPopup>
-          </Menu>
-        ) : null}
-        {!minimalChrome &&
-        showHeaderActions &&
-        activeProjectScripts &&
-        activeProjectScripts.length > 0 ? (
-          <ProjectScriptsControl
-            scripts={activeProjectScripts}
-            keybindings={keybindings}
-            preferredScriptId={preferredScriptId}
-            onRunScript={onRunProjectScript}
-            onAddScript={onAddProjectScript}
-            onUpdateScript={onUpdateProjectScript}
-            onDeleteScript={onDeleteProjectScript}
-          />
-        ) : null}
-
-        {!minimalChrome && environment && activeProjectName && showGitActions ? (
-          <GitActionsControl
-            gitCwd={gitCwd}
-            activeThreadId={activeThreadId}
-            hideQuickActionLabel
-            visibleWhen="pull-available"
-          />
-        ) : null}
-
-        {environment ? (
-          <>
-            {hasActionControls ? <ChatHeaderGroupDivider /> : null}
-            <EnvironmentToggle environment={environment} />
-            {projectPanel ? (
-              <SurfacePanelToggle
-                state={projectPanel}
-                icon={WorkflowIcon}
-                ariaLabel={t("chat:toggleHubPanel")}
-                tooltip={t("workspace:hub")}
-              />
-            ) : null}
-            {libraryPanel ? (
-              <SurfacePanelToggle
-                state={libraryPanel}
-                icon={FoldersIcon}
-                ariaLabel={t("chat:toggleLibraryPanel")}
-                tooltip={t("chat:library")}
-              />
-            ) : null}
-            {rightPanelToggleControl}
-          </>
+        {collapseActions ? (
+          hasSecondaryActions ? (
+            <ChatHeaderOverflowActions label={t("common:moreOptions")}>
+              {secondaryActions}
+            </ChatHeaderOverflowActions>
+          ) : null
         ) : (
-          <>
-            {!minimalChrome && activeProjectName ? (
-              <OpenInPicker
-                keybindings={keybindings}
-                availableEditors={availableEditors}
-                openInTarget={openInTarget}
-              />
-            ) : null}
-
-            {!minimalChrome && activeProjectName && showGitActions ? (
-              <GitActionsControl
-                gitCwd={gitCwd}
-                activeThreadId={activeThreadId}
-                hideQuickActionLabel={compact}
-                onRegisterCommitAndPushTrigger={onRegisterCommitAndPushTrigger}
-              />
-            ) : null}
-            {rightPanelToggleControl}
-          </>
+          secondaryActions
         )}
+        {rightPanelToggleControl}
+        {paneChrome?.trailing ?? null}
         {isSplitPane && onCloseThreadPane ? (
           <Tooltip>
             <TooltipTrigger
@@ -864,5 +943,47 @@ export function ChatHeader({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** A narrow pane's "…": the header's other actions in a small floating row. */
+function ChatHeaderOverflowActions({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <ChatHeaderIconButton
+                  type="button"
+                  tone="surface"
+                  label={label}
+                  data-chat-header-overflow=""
+                />
+              }
+            >
+              <MoreHorizontalIcon className="size-4" />
+            </PopoverTrigger>
+          }
+        />
+        <TooltipPopup side="bottom">{label}</TooltipPopup>
+      </Tooltip>
+      <PopoverPopup
+        side="bottom"
+        align="end"
+        className="[--viewport-inline-padding:--spacing(1.5)]"
+      >
+        <div data-chat-header-overflow-actions="" className="-my-2.5 flex items-center gap-2">
+          {children}
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }

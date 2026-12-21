@@ -64,7 +64,12 @@ const COMMENT_TOOL = tool("comment", "c", CommentIcon, "workspace:canvasToolComm
 
 const TOOLBAR_SEPARATOR = <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />;
 
-const FLOATING_TOOLBAR_CLASS_NAME = cn(
+/**
+ * The toolbar's surface: the opaque popover panel of the app's floating menus, at the radius of
+ * the canvas's own menus. It fades out while a gesture drags (the viewport carries
+ * `data-canvas-dragging`, see canvasGestureHidesChrome) and takes no pointer events meanwhile.
+ */
+export const FLOATING_TOOLBAR_CLASS_NAME = cn(
   COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME,
   COMPOSER_PICKER_RADIUS_CLASS_NAME,
   DISCLOSURE_FADE_MOTION_CLASS,
@@ -251,15 +256,23 @@ const zoomMenuItem = (command: ZoomCommand) => (
   </MenuItem>
 );
 
-function ZoomPercent({ camera, zoom }: { camera: CanvasLiveCamera; zoom: number }) {
+/** The zoom percentage, following a wheel zoom before it is committed. */
+export function ZoomPercent({
+  camera,
+  zoom,
+}: {
+  camera: Pick<CanvasLiveCamera, "subscribe">;
+  zoom: number;
+}) {
   const text = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(
-    () =>
-      camera.subscribe((view) => {
-        if (text.current) text.current.textContent = formatZoomPercent(view.zoom);
-      }),
-    [camera],
-  );
+  useLayoutEffect(() => {
+    return camera.subscribe((view) => {
+      const next = formatZoomPercent(view.zoom);
+      if (text.current && text.current.textContent !== next) {
+        text.current.textContent = next;
+      }
+    });
+  }, [camera]);
   return <span ref={text}>{formatZoomPercent(zoom)}</span>;
 }
 

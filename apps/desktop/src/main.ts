@@ -373,6 +373,7 @@ import {
   resolveSynaraStorageSnapshotPath,
 } from "./desktopStorageMigration";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
+import { attachWindowSwipeForwarding } from "./windowSwipe";
 import { DesktopAppSnapManager } from "./appSnapManager";
 import { notifyBackendComputerEmergencyStop } from "./computerEmergencyStopNotice";
 import { EscapeKillSwitchMonitor } from "./escapeKillSwitchMonitor";
@@ -6622,6 +6623,8 @@ function createWindow(): BrowserWindow {
   window.on("unmaximize", () => emitDesktopWindowState(window));
   window.on("enter-full-screen", () => emitDesktopWindowState(window));
   window.on("leave-full-screen", () => emitDesktopWindowState(window));
+  // macOS three-finger swipes sideways reach the renderer (Synara Infinity's desktops).
+  attachWindowSwipeForwarding(window);
   if (hyprlandWindowControls) {
     // Hyprland sends no maximize events, but every maximize toggle resizes the window.
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;

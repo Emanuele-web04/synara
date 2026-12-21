@@ -81,6 +81,71 @@ decoration pauses while its chat is hidden.
   ordinary project; local composer drafts remain client-only. Gateway draft creation uses
   the local checkout; isolated worktree callers can create a task instead. These tools do
   not change the Tasks to-do records; the `synara_*_todo` tools do.
+- **Synara Infinity** (Beta label) — the rail's Infinity item shows chats as panes on a zoomable,
+  pannable canvas, grouped into desktops you switch between like macOS Spaces. Panes snap to a grid
+  of 451×772 cells; drag a pane by its header (or the move handle) to the nearest free cell. The
+  handle in the gutter right of a pane (its grip shows on the selected pane) sets every pane's
+  width, from 360 to 960 px, keeping that pane's left edge in place; a double click restores 451.
+  In a short window, new panes and panes centered as the window shrinks fit above the dock
+  at up to 100% zoom. Explicit magnification above 100% is preserved.
+  Zoom is one uniform scale from 10% to 200%, like a design canvas: a pane keeps its 100% layout and
+  only gets smaller or larger, and 100% is its real size at the Settings font size. Pinch or
+  Cmd/Ctrl+scroll zooms about the pointer; −/+ and ⌘−/⌘+ step through 10, 25, 50, 75, 100, 150
+  and 200% around the focused pane, and the zoom menu adds 100% (⇧0), Zoom to fit all (⇧1) and
+  Zoom to pane (⇧2). At most four panes run a live chat. The selected chat loads first, even during a desktop
+  slide. Nearby chats load one at a time after the slide. Other panes show a static copy of their
+  chat (lines instead of text when far out), and below 60% a title chip
+  names each pane. Infinity keeps up to four plain-text previews of 600 characters each per chat
+  in memory for up to 200 chats. These previews stay out of the saved layout. Scrolling up and down over a live chat scrolls it, selected or not (below 60%
+  only the selected one), and pans the canvas elsewhere; a clearly sideways scroll pans over a
+  chat too, unless what is under the pointer scrolls sideways. Each scroll gesture keeps the
+  target it started on until the wheel goes quiet. Space + drag or the middle button pans from
+  anywhere. Clicking a pane selects it without moving the view or the caret, and the selected
+  pane wears an accent border. An expanded image covers the whole window, not just its pane. On the canvas (no text field focused) the arrows, N/⇧N and 1–9 select
+  and centre a pane, C centres the selected one, F toggles full screen and Enter puts the caret
+  in its composer; Esc leaves the composer for the canvas. Full screen maximizes the pane over
+  the canvas (Esc or its button returns to the same view), and its close button only takes it
+  off the desktop. The inspector, docked right of the canvas at 100%, is the selected pane's side
+  panel: the same tabs (browser, diff, files, terminal, …) its chat has, following the selection
+  while it stays open. A pane's side-panel buttons and the usual shortcuts (⌘D, ⌘⇧B, …) open it
+  on that pane; the canvas shrinks beside it, keeping the selected pane in view, and its width
+  is resizable. Each desktop remembers whether its inspector is open. The middle of the top bar
+  holds a scrollable row of desktops, like macOS Spaces (switch, add, and a desktop's menu to rename, tidy up or
+  delete it; deleting removes the layout only), each with a dot for work in flight or work that
+  needs you. A small dock floats at the bottom centre of the canvas, like the macOS Dock: New chat
+  (⌘N while the canvas is open, a pane right of the selected one), Centered mode and the
+  inspector; a compact field named after the selected pane's chat ("Reply in …"), which sends
+  through that chat's own composer and brings the pane into view if it is off screen (on an
+  empty desktop it starts a new chat with that first message; Esc goes back to the canvas); and
+  the zoom (− 100% ▾ +, with the zoom menu). With five or more panes a minimap in the bottom-right
+  corner shows the desktop while the view moves, when zoomed out, or under the pointer (above
+  the dock when the canvas is too narrow for both); click or drag it to move. ⌘⌥←/→ (Ctrl+Alt
+  elsewhere, the Space shortcuts)
+  switch desktops. A desktop's **Tidy up** (Compact, By status, By recent activity) lays its
+  panes out row by row. On the
+  canvas ⌘Z and ⇧⌘Z undo and redo layout changes this session (moving, closing and adding
+  panes, tidying up, renaming and deleting desktops); closing a pane or deleting a desktop also
+  shows an Undo toast. / opens a picker of every pane on every desktop, ? opens the shortcuts
+  sheet (its Infinity section lists the canvas keys), and ⌘⌥A selects the next pane needing
+  attention, on this desktop first. Panes needing attention that are out of view get a marker at
+  the canvas's edge; click it to go there. A thread an agent creates for a pane's chat joins that
+  desktop below its parent, linked to it by a line, and the parent counts its children still
+  working. **Centered** mode (L or the dock button) keeps the selected pane in the middle
+  even while zooming. A two-finger swipe moves one pane at a time, slowing near the next
+  pane so a long gesture stays within that step. Once a swipe picks a chat, keyboard
+  shortcuts act on it even as it moves into place. Swipe sideways over the canvas or a chat
+  (wide code blocks and tables scroll horizontally first), or vertically outside live chats.
+  At a row's end, a longer sideways swipe moves to the next desktop. Space or middle-button
+  drag, the minimap and fit all turn Centered mode off. In the macOS app a three-finger
+  swipe switches desktops when Trackpad
+  settings send it (Swipe between pages with two or three fingers, full-screen apps with
+  four). Camera moves, desktop slides and dropped panes follow a spring; Reduce Motion
+  crossfades instead. Each pane's header names its project, title and status as the sidebar
+  does, with its secondary actions behind "…"; links to other chats open on the canvas. Enter
+  puts the caret in the selected pane's own composer.
+  **Open in Infinity** in a thread's menu adds it to a desktop and brings it into view;
+  a pane whose chat is deleted leaves the canvas. The layout is stored on this client only; the
+  undo history is not stored.
 - **Inbox** — chats needing attention, running and finished work, review
   requests, and the day’s agent recap, starting at 4am. Inbox also shows today’s due and overdue
   to-dos: add one due today, or select it to edit and delegate through the same card as Tasks.

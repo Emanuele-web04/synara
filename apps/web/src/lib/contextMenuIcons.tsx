@@ -11,6 +11,7 @@ import {
   FolderOpenIcon,
   GitBranchIcon,
   HandoffIcon,
+  InfinityIcon,
   PENCIL_ICON_NAME,
   PICTURE_IN_PICTURE_ICON_NAME,
   PIN_ICON_NAME,
@@ -35,6 +36,8 @@ const getForkWorktreeIcon = lazyIconMarkup(() => <WorktreeIcon />);
 const getGroupIcon = lazyIconMarkup(() => <FolderOpenIcon />);
 const getSnoozeIcon = lazyIconMarkup(() => <ClockIcon />);
 const getOpenInTerminalIcon = lazyIconMarkup(() => <TerminalIcon />);
+// Same glyph as the rail's Infinity item.
+const getInfinityIcon = lazyIconMarkup(() => <InfinityIcon />);
 const getArchiveIcon = lazyIconMarkup(() => <THREAD_ARCHIVE_ICON size={24} />);
 const getDeleteIcon = lazyIconMarkup(() => <Trash2 />);
 
@@ -66,6 +69,9 @@ export const THREAD_CONTEXT_MENU_ICONS = {
     return getOpenInTerminalIcon();
   },
   popOut: PICTURE_IN_PICTURE_ICON_NAME,
+  get infinity(): string {
+    return getInfinityIcon();
+  },
   // Same glyph as the thread row's hover archive button.
   get archive(): string {
     return getArchiveIcon();

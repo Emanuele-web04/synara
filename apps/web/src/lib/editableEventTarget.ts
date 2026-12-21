@@ -10,10 +10,19 @@ export function isEditableEventTarget(event: globalThis.KeyboardEvent): boolean 
   return target instanceof (view?.HTMLElement ?? HTMLElement) && target.isContentEditable;
 }
 
-/** Whether a visible overlay owns keyboard interaction instead of the supplied surface. */
+/** Toasts render as role="dialog" (with actions) inside these viewports, but never take keys. */
+const TOAST_VIEWPORT_SELECTOR =
+  '[data-slot="toast-viewport"], [data-slot="toast-viewport-anchored"]';
+
+/**
+ * Whether a visible overlay owns keyboard interaction instead of the supplied surface.
+ * `ignoreToasts` leaves toasts out: a surface whose keys stay live while notifications
+ * show (Synara Infinity's canvas) passes it.
+ */
 export function hasOpenDismissibleOverlay(
   surface?: Element | null,
   root: ParentNode = document,
+  options?: { readonly ignoreToasts?: boolean },
 ): boolean {
   return Array.from(
     root.querySelectorAll<HTMLElement>(
@@ -23,6 +32,7 @@ export function hasOpenDismissibleOverlay(
     (element) =>
       (!surface || !element.contains(surface)) &&
       !element.closest('[inert], [aria-hidden="true"]') &&
+      !(options?.ignoreToasts && element.closest(TOAST_VIEWPORT_SELECTOR)) &&
       element.getClientRects().length > 0,
   );
 }

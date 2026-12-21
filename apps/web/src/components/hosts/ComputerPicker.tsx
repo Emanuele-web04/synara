@@ -186,6 +186,7 @@ export function ComputerPicker({
   purpose = "Computer",
   triggerClassName,
   triggerIcon = null,
+  triggerLabelClassName,
   hideChevron = false,
 }: {
   computers: readonly ComputerChoice[];
@@ -197,6 +198,8 @@ export function ComputerPicker({
   purpose?: string;
   triggerClassName?: string;
   triggerIcon?: ReactNode;
+  /** Classes for the trigger's label, e.g. folding it to the icon in a narrow strip. */
+  triggerLabelClassName?: string;
   hideChevron?: boolean;
 }) {
   const selected = computers.find((computer) => computer.id === value);
@@ -215,6 +218,7 @@ export function ComputerPicker({
             variant="ghost"
             disabled={disabled}
             {...(triggerClassName ? { className: triggerClassName } : {})}
+            {...(triggerLabelClassName ? { labelClassName: triggerLabelClassName } : {})}
           />
         }
       />
@@ -354,7 +358,11 @@ async function openComputerNewChat(input: {
   return workspaceRoute(environmentId, path);
 }
 
-export function NewChatComputerPicker() {
+/**
+ * Selecting another computer opens its own draft; it never migrates the current one.
+ * `labelClassName` lets the new-chat strip fold the label to the icon where it is narrow.
+ */
+export function NewChatComputerPicker({ labelClassName }: { labelClassName?: string } = {}) {
   const { computers, sessions, localId, currentId, navigate, reconnect } = useWorkspaceComputers();
   const { handleNewChat } = useHandleNewChat();
   const [busy, setBusy] = useState(false);
@@ -396,6 +404,7 @@ export function NewChatComputerPicker() {
       onReconnect={reconnect}
       triggerClassName={COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME}
       triggerIcon={<DeviceComputerIcon className="size-3.5" />}
+      {...(labelClassName ? { triggerLabelClassName: labelClassName } : {})}
       hideChevron
     />
   );

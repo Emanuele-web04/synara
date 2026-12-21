@@ -22,6 +22,7 @@ import { buildTranscriptAutoFollowSignal, buildTranscriptTailKey } from "../Chat
 import {
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
+  transcriptAnchorOffset,
 } from "./transcriptScroll";
 
 interface ChatTranscriptScrollInput {
@@ -166,18 +167,17 @@ export function useChatTranscriptScroll({
     isAtEndRef.current = false;
     showScrollDebouncer.current.maybeExecute();
   }, [clearTranscriptAutoFollow]);
-  const transcriptMessageCount = useMemo(
-    () => timelineEntries.filter((entry) => entry.kind === "message").length,
-    [timelineEntries],
-  );
-  const latestTranscriptMessage = useMemo(() => {
-    for (let index = timelineEntries.length - 1; index >= 0; index -= 1) {
+  const { transcriptMessageCount, latestTranscriptMessage } = useMemo(() => {
+    let count = 0;
+    let latest: Extract<TimelineEntry, { kind: "message" }>["message"] | null = null;
+    for (let index = 0; index < timelineEntries.length; index += 1) {
       const entry = timelineEntries[index];
       if (entry?.kind === "message") {
-        return entry.message;
+        count += 1;
+        latest = entry.message;
       }
     }
-    return null;
+    return { transcriptMessageCount: count, latestTranscriptMessage: latest };
   }, [timelineEntries]);
   const transcriptTailKey = buildTranscriptTailKey(latestTranscriptMessage);
   const transcriptAutoFollowSignal = buildTranscriptAutoFollowSignal({
@@ -279,7 +279,7 @@ export function useChatTranscriptScroll({
 
       pendingInteractionAnchorRef.current = {
         element: trigger,
-        top: trigger.getBoundingClientRect().top,
+        top: transcriptAnchorOffset(scrollContainer, trigger),
       };
 
       cancelPendingInteractionAnchorAdjustment();
@@ -291,8 +291,7 @@ export function useChatTranscriptScroll({
         if (!activeScrollContainer || !anchor) return;
         if (!anchor.element.isConnected || !activeScrollContainer.contains(anchor.element)) return;
 
-        const nextTop = anchor.element.getBoundingClientRect().top;
-        const delta = nextTop - anchor.top;
+        const delta = transcriptAnchorOffset(activeScrollContainer, anchor.element) - anchor.top;
         if (Math.abs(delta) < 0.5) return;
 
         activeScrollContainer.scrollTop += delta;

@@ -4,6 +4,7 @@ import {
   desktopFlavorFromProtocol,
   GROUPS_BETA_FEATURE,
   INBOX_BETA_FEATURE,
+  INFINITY_BETA_FEATURE,
   INLINE_VISUALS_BETA_FEATURE,
   isBetaFeatureEnabled,
   MCP_CONNECTORS_BETA_FEATURE,
@@ -31,6 +32,14 @@ export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
 
 export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
 
+/**
+ * Synara Infinity is available in all builds, with a Beta label. Gated off, every entry point
+ * goes (rail item, route, thread menu row) and the persisted layout is never hydrated, so it
+ * stays untouched.
+ */
+export const INFINITY_ON = isBetaFeatureOn(INFINITY_BETA_FEATURE);
+
+/** Account-saved Inbox history is available in all builds. */
 export const ACCOUNT_INBOX_ON = isBetaFeatureOn(ACCOUNT_INBOX_BETA_FEATURE);
 
 export const PULL_REQUEST_AUTO_FIX_ON = isBetaFeatureOn(PULL_REQUEST_AUTO_FIX_BETA_FEATURE);

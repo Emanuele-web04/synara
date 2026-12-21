@@ -823,6 +823,9 @@ export interface DesktopNotificationInput {
   icon?: string;
 }
 
+/** A sideways three-finger swipe on the desktop window (macOS). */
+export type DesktopWindowSwipeDirection = "left" | "right";
+
 export interface DesktopWindowState {
   isMaximized: boolean;
   isFullscreen: boolean;
@@ -1346,6 +1349,16 @@ export interface DesktopBridge {
     onLevel: (listener: (level: number) => void) => () => void;
   };
   onMenuAction: (listener: (action: string) => void) => () => void;
+  /**
+   * A three-finger swipe sideways on the window: macOS desktop app only (Electron's `swipe`),
+   * and only when Trackpad › "Swipe between pages" uses two or three fingers and full-screen
+   * apps use four. Absent on Windows, Linux, the browser and builds that predate it.
+   */
+  onWindowSwipe?: (listener: (direction: DesktopWindowSwipeDirection) => void) => () => void;
+  /**
+   * Mirrors the user's keybindings onto the native menu accelerators. Absent on
+   * builds that predate it; until a window reports, the menu keeps its defaults.
+   */
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
   setAttentionBadgeCount?: (count: number) => void;
   /**

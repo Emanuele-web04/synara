@@ -9,3 +9,8 @@ export function dockSidechatPaneScopeId(paneId: string): string {
 export function splitViewPaneScopeId(splitViewId: string, paneId: string): string {
   return `${splitViewId}:${paneId}`;
 }
+
+/** A chat pane on a Synara Infinity desktop. */
+export function infinityPaneScopeId(desktopId: string, paneId: string): string {
+  return `infinity:${desktopId}:${paneId}`;
+}

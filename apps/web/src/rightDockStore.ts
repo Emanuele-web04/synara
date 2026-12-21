@@ -26,11 +26,20 @@ import {
 
 const RIGHT_DOCK_STORAGE_KEY = "synara:right-dock-state:v1";
 
+/**
+ * `preserveOpen` changes a thread's tabs without its own open flag: a host that shows the
+ * dock on its own terms (Synara Infinity's inspector) keeps visibility to itself.
+ */
+export interface RightDockTabOptions {
+  readonly preserveOpen?: boolean;
+}
+
 interface RightDockStore {
   dockStateByThreadId: Record<string, RightDockThreadState | undefined>;
   openPane: (
     threadId: RightDockHostId,
     input: Omit<OpenPaneInput, "paneId"> & { paneId?: string },
+    options?: RightDockTabOptions,
   ) => void;
   toggleSingletonPane: (
     threadId: RightDockHostId,
@@ -40,7 +49,7 @@ interface RightDockStore {
   closePane: (threadId: RightDockHostId, paneId: string) => void;
   removePane: (threadId: RightDockHostId, paneId: string) => void;
   movePane: (threadId: RightDockHostId, paneId: string, overPaneId: string) => void;
-  setActivePane: (threadId: RightDockHostId, paneId: string) => void;
+  setActivePane: (threadId: RightDockHostId, paneId: string, options?: RightDockTabOptions) => void;
   setDockOpen: (threadId: RightDockHostId, open: boolean) => void;
   updatePane: (
     threadId: RightDockHostId,
@@ -68,6 +77,17 @@ const DEFAULT_RIGHT_DOCK_STATE = createDefaultRightDockState();
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE);
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE.panes);
 
+/** With `preserveOpen`, a transition keeps the thread's open flag as it was. */
+function keepOpenFlag(
+  previous: RightDockThreadState,
+  next: RightDockThreadState,
+  options: RightDockTabOptions | undefined,
+): RightDockThreadState {
+  return options?.preserveOpen && next !== previous && next.open !== previous.open
+    ? { ...next, open: previous.open }
+    : next;
+}
+
 function commit(
   set: (fn: (store: RightDockStore) => Partial<RightDockStore>) => void,
   get: () => RightDockStore,
@@ -91,9 +111,13 @@ export const useRightDockStore = create<RightDockStore>()(
   persist(
     (set, get) => ({
       dockStateByThreadId: {},
-      openPane: (threadId, input) =>
+      openPane: (threadId, input, options) =>
         commit(set, get, threadId, (state) =>
-          openPaneInState(state, { ...input, paneId: input.paneId ?? randomUUID() }),
+          keepOpenFlag(
+            state,
+            openPaneInState(state, { ...input, paneId: input.paneId ?? randomUUID() }),
+            options,
+          ),
         ),
       toggleSingletonPane: (threadId, input) =>
         commit(set, get, threadId, (state) =>
@@ -109,8 +133,10 @@ export const useRightDockStore = create<RightDockStore>()(
         commit(set, get, threadId, (state) => removePaneFromState(state, paneId)),
       movePane: (threadId, paneId, overPaneId) =>
         commit(set, get, threadId, (state) => movePaneInState(state, paneId, overPaneId)),
-      setActivePane: (threadId, paneId) =>
-        commit(set, get, threadId, (state) => setActivePaneInState(state, paneId)),
+      setActivePane: (threadId, paneId, options) =>
+        commit(set, get, threadId, (state) =>
+          keepOpenFlag(state, setActivePaneInState(state, paneId), options),
+        ),
       setDockOpen: (threadId, open) =>
         commit(set, get, threadId, (state) => setDockOpenInState(state, open)),
       updatePane: (threadId, paneId, patch) =>

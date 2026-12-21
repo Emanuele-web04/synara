@@ -116,6 +116,12 @@ To put a feature behind the list:
 
 Promote a feature to Stable by deleting its entry; every gate resolves itself.
 
+**Synara Infinity** (`infinity`) ships in every build with a Beta label in its top bar: chats
+as panes on a zoomable canvas, grouped into desktops. Version 1 is client-only (no RPCs,
+contracts or migrations), so if it is ever listed its gate is the web one: Stable leaves the
+rail item and the **Open in Infinity** menu row out, sends a `/infinity` link to Home, and
+never hydrates or rewrites the stored layout (`synara:infinity-layout:v1`).
+
 ## Database upgrade safety
 
 Released main builds such as v1.1.0 recorded migrations 1–135 and 141 while

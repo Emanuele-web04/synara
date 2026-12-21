@@ -21,6 +21,7 @@ export const DESKTOP_IPC_CHANNELS = {
   windowClose: "desktop:window-close",
   windowGetState: "desktop:window-get-state",
   windowState: "desktop:window-state",
+  windowSwipe: "desktop:window-swipe",
   customTitleBarGetState: "desktop:custom-title-bar-get-state",
   customTitleBarSetPreference: "desktop:custom-title-bar-set-preference",
   customTitleBarSetRoundedCorners: "desktop:custom-title-bar-set-rounded-corners",
