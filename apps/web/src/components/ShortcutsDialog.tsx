@@ -17,6 +17,7 @@ import {
   type ShortcutSheetContext,
   type ShortcutSheetSection,
 } from "../shortcutsSheet";
+import { INFINITY_ON } from "~/betaFeatures";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import type { ProjectScript } from "../types";
 import { useTranslation } from "~/i18n";
@@ -71,6 +72,7 @@ function ShortcutsDialogContent(props: {
     platform: props.platform,
     context: props.context,
     canvas,
+    infinity: INFINITY_ON,
   });
   const filteredSections = filterShortcutSheetSections(sections, query);
   const hasResults = filteredSections.some((section) => section.entries.length > 0);
@@ -152,9 +154,16 @@ function ShortcutSection({
             key={entry.id}
             className="group flex items-center justify-between gap-4 rounded-md px-3 py-1.5 hover:bg-muted/60"
           >
-            <span className="min-w-0 truncate text-ui leading-snug text-foreground">
-              {entry.label}
-            </span>
+            {entry.note ? (
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-ui leading-snug text-foreground">{entry.label}</span>
+                <span className="text-ui-xs leading-snug text-muted-foreground">{entry.note}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 truncate text-ui leading-snug text-foreground">
+                {entry.label}
+              </span>
+            )}
             <ShortcutKbd shortcutLabel={entry.shortcutLabel} groupClassName="shrink-0" />
           </li>
         ))}

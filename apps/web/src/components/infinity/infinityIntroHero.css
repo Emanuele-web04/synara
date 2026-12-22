@@ -1,0 +1,262 @@
+/* The unanimated values are the reduced-motion still: zoomed out, first pane selected. */
+.infinity-intro {
+  --pane-width: 170px;
+  --pane-height: 206px;
+  --pitch-x: 182px;
+  --pitch-y: 218px;
+  --loop: 14s;
+}
+.infinity-intro__world {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(0, -10px) scale(0.5);
+  transform-origin: 0 0;
+  animation: infinity-intro-camera var(--loop) infinite;
+}
+.infinity-intro__pane {
+  position: absolute;
+  left: calc(var(--column) * var(--pitch-x) - var(--pane-width) / 2);
+  top: calc(var(--row) * var(--pitch-y) - var(--pane-height) / 2);
+  display: flex;
+  flex-direction: column;
+  width: var(--pane-width);
+  height: var(--pane-height);
+  border-radius: 14px;
+  box-shadow: 0 14px 28px -10px rgb(110 35 0 / 0.45);
+}
+.infinity-intro__ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--info);
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 35%, transparent);
+}
+.infinity-intro__on-first {
+  animation: infinity-intro-first var(--loop) linear infinite;
+}
+.infinity-intro__on-second {
+  opacity: 0;
+  animation: infinity-intro-second var(--loop) linear infinite;
+}
+.infinity-intro__zoom-near {
+  opacity: 0;
+  animation: infinity-intro-near var(--loop) linear infinite;
+}
+.infinity-intro__zoom-far {
+  animation: infinity-intro-far var(--loop) linear infinite;
+}
+.infinity-intro__dock-second {
+  opacity: 0;
+  animation: infinity-intro-dock-second var(--loop) linear infinite;
+}
+.infinity-intro__dock-typed {
+  opacity: 0;
+  animation: infinity-intro-dock-typed var(--loop) linear infinite;
+}
+.infinity-intro__reply {
+  opacity: 0;
+  animation: infinity-intro-reply var(--loop) infinite;
+}
+.infinity-intro__waiting {
+  animation: infinity-intro-waiting var(--loop) linear infinite;
+}
+.infinity-intro__working {
+  opacity: 0;
+  animation: infinity-intro-working var(--loop) linear infinite;
+}
+
+@keyframes infinity-intro-camera {
+  0%,
+  12% {
+    transform: translate(0, -21px) scale(1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+  }
+  24%,
+  36% {
+    transform: translate(0, -10px) scale(0.5);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+  }
+  48%,
+  74% {
+    transform: translate(calc(var(--pitch-x) * -2), -21px) scale(1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+  }
+  86%,
+  90% {
+    transform: translate(0, -10px) scale(0.5);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1);
+  }
+  100% {
+    transform: translate(0, -21px) scale(1);
+  }
+}
+@keyframes infinity-intro-first {
+  0%,
+  31% {
+    opacity: 1;
+  }
+  32%,
+  87% {
+    opacity: 0;
+  }
+  88%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes infinity-intro-second {
+  0%,
+  31% {
+    opacity: 0;
+  }
+  32%,
+  87% {
+    opacity: 1;
+  }
+  88%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes infinity-intro-near {
+  0%,
+  16% {
+    opacity: 1;
+  }
+  16.01%,
+  41% {
+    opacity: 0;
+  }
+  41.01%,
+  78% {
+    opacity: 1;
+  }
+  78.01%,
+  94% {
+    opacity: 0;
+  }
+  94.01%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes infinity-intro-far {
+  0%,
+  16% {
+    opacity: 0;
+  }
+  16.01%,
+  41% {
+    opacity: 1;
+  }
+  41.01%,
+  78% {
+    opacity: 0;
+  }
+  78.01%,
+  94% {
+    opacity: 1;
+  }
+  94.01%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes infinity-intro-dock-second {
+  0%,
+  31% {
+    opacity: 0;
+  }
+  32%,
+  51% {
+    opacity: 1;
+  }
+  51.5%,
+  60% {
+    opacity: 0;
+  }
+  61%,
+  87% {
+    opacity: 1;
+  }
+  88%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes infinity-intro-dock-typed {
+  0%,
+  51.5% {
+    opacity: 1;
+    clip-path: inset(0 100% 0 0);
+  }
+  57%,
+  59.5% {
+    opacity: 1;
+    clip-path: inset(0);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    clip-path: inset(0);
+  }
+}
+@keyframes infinity-intro-reply {
+  0%,
+  59.5% {
+    opacity: 0;
+    transform: translateY(10px);
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  62.5%,
+  99.9% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes infinity-intro-waiting {
+  0%,
+  63% {
+    opacity: 1;
+  }
+  64%,
+  99.9% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes infinity-intro-working {
+  0%,
+  63% {
+    opacity: 0;
+  }
+  64%,
+  99.9% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .infinity-intro__world,
+  .infinity-intro__on-first,
+  .infinity-intro__on-second,
+  .infinity-intro__zoom-near,
+  .infinity-intro__zoom-far,
+  .infinity-intro__dock-second,
+  .infinity-intro__dock-typed,
+  .infinity-intro__reply,
+  .infinity-intro__waiting,
+  .infinity-intro__working {
+    animation: none;
+  }
+}

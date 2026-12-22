@@ -35,6 +35,25 @@ function stateWithVisits(visits: ReadonlyArray<Visit>): AppState {
 describe("threadVisitedPersistence", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("saves a previous snapshot again after a newer one was persisted", async () => {
+    const storage = new Map<string, string>();
+    const { persistThreadVisitedState } = await importThreadVisitedPersistence(storage);
+    const unread = stateWithVisits([
+      {
+        id: "restored",
+        updatedAt: "2026-09-30T10:00:00.000Z",
+        completedAt: "2026-09-30T10:00:00.000Z",
+        lastVisitedAt: "2026-09-30T08:00:00.000Z",
+      },
+    ]);
+    persistThreadVisitedState(unread);
+    persistThreadVisitedState(stateWithVisits([]));
+    persistThreadVisitedState(unread);
+    expect(JSON.parse(storage.get(THREAD_VISITED_STORAGE_KEY) ?? "{}").byThreadId).toEqual({
+      restored: "2026-09-30T08:00:00.000Z",
+    });
+  });
+
   it("keeps first-run behavior when nothing was saved", async () => {
     const { resolveInitialLastVisitedAt } = await importThreadVisitedPersistence(new Map());
 
@@ -107,6 +126,33 @@ describe("threadVisitedPersistence", () => {
 
     persistThreadVisitedState(state, { force: true });
     expect(storage.get(THREAD_VISITED_STORAGE_KEY)).not.toBe("sentinel");
+  });
+
+  it("persists unread changes even when projects and hydration stay unchanged", async () => {
+    const storage = new Map<string, string>();
+    await importThreadVisitedPersistence(storage);
+    const { useStore } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ threadsHydrated: true });
+      await vi.advanceTimersByTimeAsync(501);
+      const unread = stateWithVisits([
+        {
+          id: "updated",
+          updatedAt: "2026-09-30T10:00:00.000Z",
+          completedAt: "2026-09-30T10:00:00.000Z",
+          lastVisitedAt: "2026-09-30T08:00:00.000Z",
+        },
+      ]);
+      useStore.setState({ sidebarThreadSummaryById: unread.sidebarThreadSummaryById });
+      await vi.advanceTimersByTimeAsync(501);
+      expect(JSON.parse(storage.get(THREAD_VISITED_STORAGE_KEY) ?? "{}").byThreadId).toEqual({
+        updated: "2026-09-30T08:00:00.000Z",
+      });
+    } finally {
+      useStore.setState(useStore.getInitialState(), true);
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the most recently updated unread threads when over the cap", async () => {

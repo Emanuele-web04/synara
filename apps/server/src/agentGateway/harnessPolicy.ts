@@ -7,7 +7,7 @@ import { computerToolInstructions } from "./computerGuidance.ts";
 
 import { AUTOMATION_AUTHORING_GUIDANCE } from "./automationAuthoringGuidance.ts";
 
-export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-12.2";
+export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-17.1";
 export const SYNARA_HARNESS_POLICY_MARKER = `[Synara harness policy ${SYNARA_HARNESS_POLICY_VERSION}]`;
 
 export interface SynaraHarnessCapabilities {
@@ -56,6 +56,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
     SYNARA_HARNESS_POLICY_MARKER,
     "Synara is the host and harness for this session.",
     "For known local files in user-facing Markdown, use readable labels and absolute file URLs, one file per link, such as [config.ts](file:///absolute/path/config.ts). Relative links are only for the session working directory; otherwise use plain text and never invent a path.",
+    "Mermaid fences render as diagrams in the chat and the Markdown file preview: use a ```mermaid fence for flows, sequences, state machines, or architecture when a diagram is clearer than prose. Keep it under 50,000 characters and 500 edges; invalid or oversized diagrams fall back to their source.",
     'Synara collapses progress and tools under "Worked for...". Final responses must restate every needed scope, plan, decision, result, caveat, instruction, or question. Never request approval using "this", "the above", or another referent available only in collapsed content.',
     "When a structured user-input tool is available for a genuine decision, prefer it and include all decision context in its question or card.",
     ...controlPolicy,

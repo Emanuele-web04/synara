@@ -446,6 +446,8 @@ export class BetaDiagnostics {
       if (!id) return null;
       this.allowError(fingerprint);
       this.issueReports.set(fingerprint, { id, at: now });
+      if (this.issueReports.size > 128)
+        this.issueReports.delete(this.issueReports.keys().next().value!);
       this.reportStatuses.set(id, "queued");
       if (this.reportStatuses.size > 128)
         this.reportStatuses.delete(this.reportStatuses.keys().next().value!);

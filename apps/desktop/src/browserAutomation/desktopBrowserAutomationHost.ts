@@ -57,6 +57,8 @@ import type { BrowserVault } from "./browserVault";
 import type { BrowserVaultCapture } from "./browserVaultCapture";
 
 const MAX_IDEMPOTENCY_ENTRIES = 512;
+const MAX_IDEMPOTENCY_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_IDEMPOTENCY_ENTRY_BYTES = 2 * 1024 * 1024;
 const IDEMPOTENCY_TTL_MS = 15 * 60_000;
 const MAX_IDEMPOTENCY_TOMBSTONES = 4_096;
 const IDEMPOTENCY_TOMBSTONE_TTL_MS = 24 * 60 * 60_000;
@@ -90,8 +92,33 @@ interface IdempotencyEntry {
   readonly result: Promise<unknown>;
   settled: boolean;
   expiresAt: number;
+  estimatedBytes: number;
   readonly effecting: boolean;
 }
+
+const estimateValueBytes = (value: unknown, depth = 0): number => {
+  if (depth > 6 || value === null || value === undefined) return 32;
+  if (typeof value === "string") return value.length * 2;
+  if (typeof value === "number" || typeof value === "boolean") return 16;
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  if (Array.isArray(value)) {
+    let total = 32;
+    for (let index = 0; index < value.length; index += 1) {
+      total += estimateValueBytes(value[index], depth + 1);
+      if (total > MAX_IDEMPOTENCY_ENTRY_BYTES) return total;
+    }
+    return total;
+  }
+  if (typeof value === "object") {
+    let total = 64;
+    for (const [k, v] of Object.entries(value)) {
+      total += k.length * 2 + estimateValueBytes(v, depth + 1);
+      if (total > MAX_IDEMPOTENCY_ENTRY_BYTES) return total;
+    }
+    return total;
+  }
+  return 32;
+};
 
 interface IdempotencyTombstone {
   readonly fingerprint: string;
@@ -291,6 +318,8 @@ export class DesktopBrowserAutomationHost {
   private readonly activeOperations = new Set<Promise<unknown>>();
   private readonly diagnostics = new BrowserDiagnosticsStore();
   private readonly requestOpenPanel: ((threadId: ThreadId) => void | Promise<void>) | undefined;
+  private idempotencyTotalBytes = 0;
+  private idempotencyTrimTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private disposal: Promise<void> | null = null;
 
@@ -304,6 +333,13 @@ export class DesktopBrowserAutomationHost {
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal;
     this.disposed = true;
+    if (this.idempotencyTrimTimer !== null) {
+      clearTimeout(this.idempotencyTrimTimer);
+      this.idempotencyTrimTimer = null;
+    }
+    this.idempotency.clear();
+    this.idempotencyTombstones.clear();
+    this.idempotencyTotalBytes = 0;
     this.disposal = (async () => {
       await Promise.allSettled([...this.activeOperations]);
     })();
@@ -480,13 +516,22 @@ export class DesktopBrowserAutomationHost {
           result: operation,
           settled: false,
           expiresAt: Number.POSITIVE_INFINITY,
+          estimatedBytes: 0,
           effecting: !definition.annotations.readOnlyHint,
         };
         this.idempotency.set(cacheKey, entry);
         void operation.then(
-          () => {
+          (resolvedValue) => {
+            if (this.idempotency.get(cacheKey) !== entry) return;
             entry.settled = true;
             entry.expiresAt = performance.now() + IDEMPOTENCY_TTL_MS;
+            const bytes = estimateValueBytes(resolvedValue);
+            if (bytes > MAX_IDEMPOTENCY_ENTRY_BYTES) {
+              this.evictIdempotencyEntry(cacheKey, entry, performance.now());
+            } else {
+              entry.estimatedBytes = bytes;
+              this.idempotencyTotalBytes += bytes;
+            }
             this.trimIdempotencyCache();
           },
           (error: unknown) => {
@@ -512,18 +557,17 @@ export class DesktopBrowserAutomationHost {
     try {
       const rawOutput = await raceWithAbort(operation, controller.signal, queuedTimeoutError);
       try {
-        let output: unknown;
         if (this.options.vault && request.name === "browser_screenshot") {
-          Schema.decodeUnknownSync(definition.hostOutput as never)(rawOutput);
-          const screenshot = rawOutput as BrowserScreenshotHostOutput;
-          const { data, ...imageMetadata } = screenshot.image;
+          const decoded = Schema.decodeUnknownSync(definition.hostOutput as never)(
+            rawOutput,
+          ) as BrowserScreenshotHostOutput;
+          const { data, ...imageMetadata } = decoded.image;
           // Only native screenshot bytes bypass text redaction: secret matches
           // inside base64 corrupt the image. Metadata and browser_run stay redacted.
-          const redacted = this.options.vault.redact({ ...screenshot, image: imageMetadata });
-          output = { ...redacted, image: { ...redacted.image, data } };
-        } else {
-          output = this.options.vault?.redact(rawOutput) ?? rawOutput;
+          const redacted = this.options.vault.redact({ ...decoded, image: imageMetadata });
+          return { ...redacted, image: { ...redacted.image, data } };
         }
+        let output: unknown = this.options.vault?.redact(rawOutput) ?? rawOutput;
         if (
           request.name === "browser_run" &&
           output &&
@@ -553,13 +597,22 @@ export class DesktopBrowserAutomationHost {
 
   private trimIdempotencyCache(): void {
     const now = performance.now();
+    let earliestExpiry = Number.POSITIVE_INFINITY;
     for (const [key, entry] of this.idempotency) {
-      if (entry.settled && entry.expiresAt <= now) this.evictIdempotencyEntry(key, entry, now);
+      if (entry.settled && entry.expiresAt <= now) {
+        this.evictIdempotencyEntry(key, entry, now);
+      } else if (entry.settled && entry.expiresAt < earliestExpiry) {
+        earliestExpiry = entry.expiresAt;
+      }
     }
     for (const [key, tombstone] of this.idempotencyTombstones) {
       if (tombstone.expiresAt <= now) this.idempotencyTombstones.delete(key);
+      else earliestExpiry = Math.min(earliestExpiry, tombstone.expiresAt);
     }
-    while (this.idempotency.size > MAX_IDEMPOTENCY_ENTRIES) {
+    while (
+      this.idempotency.size > MAX_IDEMPOTENCY_ENTRIES ||
+      this.idempotencyTotalBytes > MAX_IDEMPOTENCY_TOTAL_BYTES
+    ) {
       const settled = [...this.idempotency].find(([, entry]) => entry.settled);
       if (!settled) break;
       this.evictIdempotencyEntry(settled[0], settled[1], now);
@@ -567,10 +620,27 @@ export class DesktopBrowserAutomationHost {
     while (this.idempotencyTombstones.size > MAX_IDEMPOTENCY_TOMBSTONES) {
       this.idempotencyTombstones.delete(this.idempotencyTombstones.keys().next().value as string);
     }
+    this.scheduleIdempotencyTrim(earliestExpiry, now);
+  }
+
+  private scheduleIdempotencyTrim(earliestExpiry: number, now: number): void {
+    if (this.idempotencyTrimTimer !== null) {
+      clearTimeout(this.idempotencyTrimTimer);
+      this.idempotencyTrimTimer = null;
+    }
+    if (this.disposed || !Number.isFinite(earliestExpiry)) return;
+    const delayMs = Math.max(1_000, Math.ceil(earliestExpiry - now));
+    this.idempotencyTrimTimer = setTimeout(() => {
+      this.idempotencyTrimTimer = null;
+      this.trimIdempotencyCache();
+    }, delayMs);
+    this.idempotencyTrimTimer.unref();
   }
 
   private evictIdempotencyEntry(key: string, entry: IdempotencyEntry, now: number): void {
-    this.idempotency.delete(key);
+    if (this.idempotency.delete(key)) {
+      this.idempotencyTotalBytes = Math.max(0, this.idempotencyTotalBytes - entry.estimatedBytes);
+    }
     if (!entry.effecting) return;
     this.idempotencyTombstones.delete(key);
     this.idempotencyTombstones.set(key, {

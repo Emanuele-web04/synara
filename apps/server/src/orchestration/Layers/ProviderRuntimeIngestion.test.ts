@@ -10485,6 +10485,25 @@ describe("ProviderRuntimeIngestion", () => {
       });
     });
 
+    it("follows a review continuation and ignores its predecessor's late completion", async () => {
+      const harness = await createHarness();
+      const first = asTurnId("review-first");
+      const continuation = asTurnId("review-next");
+      await startTurn(harness, first, "streaming");
+      await push(harness, {
+        type: "turn.started",
+        eventId: asEventId("started-review-next"),
+        provider: "codex",
+        createdAt: at,
+        threadId,
+        turnId: continuation,
+        payload: { reviewContinuationOf: first },
+      });
+      await push(harness, turnCompleted(first, "old-review-completed"));
+      await harness.drain();
+      expect((await harness.readProjectedThread())?.session?.activeTurnId).toBe(continuation);
+    });
+
     it("leaves the live turn untouched when a turnless terminal event is ambiguous", async () => {
       const harness = await createHarness();
       const liveTurn = asTurnId("turn-ambiguous-live");

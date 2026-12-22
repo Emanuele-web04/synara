@@ -156,7 +156,17 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
     requiredFunction: "GroupSettingsDialog",
     allowedBailoutReasons: [],
   },
-  { relativePath: "Sidebar.tsx", allowedBailoutReasons: [] },
+  { relativePath: "Sidebar.tsx", requiredFunction: "Sidebar", allowedBailoutReasons: [] },
+  {
+    relativePath: "SidebarProjectList.tsx",
+    requiredFunction: "SidebarProjectList",
+    allowedBailoutReasons: [],
+  },
+  {
+    relativePath: "ProjectSidebarIcon.tsx",
+    requiredFunction: "ProjectSidebarIcon",
+    allowedBailoutReasons: [],
+  },
   { relativePath: "hosts/WorkspaceProjects.tsx", allowedBailoutReasons: [] },
   {
     relativePath: "SidebarGroupsSurface.tsx",

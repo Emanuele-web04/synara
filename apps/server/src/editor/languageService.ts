@@ -20,17 +20,31 @@ export class EditorLanguageService {
   private sessions = new Map<string, Session>();
   private nextId = 0;
   private disposed = false;
-  private sweep = setInterval(() => {
-    for (const [key, session] of this.sessions) {
-      if (!session.pending.size && Date.now() - session.touched > 120_000)
-        this.close(key, new Error("Language service was idle."));
-    }
-  }, 30_000).unref();
+  private sweep: ReturnType<typeof setInterval> | null = null;
+
+  private ensureSweep() {
+    if (this.sweep !== null || this.disposed) return;
+    this.sweep = setInterval(() => {
+      for (const [key, session] of this.sessions) {
+        if (!session.pending.size && Date.now() - session.touched > 120_000)
+          this.close(key, new Error("Language service was idle."));
+      }
+      if (this.sessions.size === 0) this.stopSweep();
+    }, 30_000);
+    this.sweep.unref();
+  }
+
+  private stopSweep() {
+    if (this.sweep === null) return;
+    clearInterval(this.sweep);
+    this.sweep = null;
+  }
 
   private close(key: string, error: Error) {
     const session = this.sessions.get(key);
     if (!session) return;
     this.sessions.delete(key);
+    if (this.sessions.size === 0) this.stopSweep();
     clearTimeout(session.stallTimer);
     for (const pending of session.pending.values()) {
       clearTimeout(pending.timer);
@@ -80,6 +94,7 @@ export class EditorLanguageService {
       );
       session = { worker, pending: new Map(), touched: Date.now() };
       this.sessions.set(key, session);
+      this.ensureSweep();
       const owned = session;
       worker.on(
         "message",
@@ -151,7 +166,7 @@ export class EditorLanguageService {
 
   dispose() {
     this.disposed = true;
-    clearInterval(this.sweep);
+    this.stopSweep();
     for (const key of this.sessions.keys())
       this.close(key, new Error("Language service shut down."));
   }

@@ -9,8 +9,10 @@ const IDLE_SAMPLE_MS = 5000;
 const SUMMARY_MS = 30_000;
 const STALL_MS = 2000;
 const DEFAULT_INJECTED_RESOLUTION_MS = 20;
-// A native histogram timer at 200 ms instead of 20 ms cuts wakeups 10x; detecting 2s stalls does not need 50 Hz.
-const NATIVE_RESOLUTION_MS = 200;
+// A blocked tick's interval includes up to one resolution of healthy head, which the subtraction in
+// sample() removes a second time: the measured stall is short by up to one resolution window, so the
+// native timer stays at the documented 20 ms to keep real 2 s stalls measurable.
+const NATIVE_RESOLUTION_MS = 20;
 const IDLE_UTILIZATION_THRESHOLD = 0.01;
 const IDLE_BACKOFF_AFTER_SAMPLES = 3;
 
@@ -60,6 +62,7 @@ export function makeEventLoopMonitor(
   let lastSample = now();
   let windowStart = lastSample;
   let previousElu = performance.eventLoopUtilization();
+  let eluObservable = previousElu.active + previousElu.idle > 0;
   let previousUsage = process.resourceUsage();
   let firstSample = true;
   let lateActiveMs = 0;
@@ -77,7 +80,10 @@ export function makeEventLoopMonitor(
   let discardedIdleGapMs = 0;
   let lastIdleLog = -Infinity;
   let stopped = false;
+  let aggregatePaused = false;
   let consecutiveIdleSamples = 0;
+  let lastLoggedStallWindowCount = 0;
+  let lastLoggedDiscardedIdleGapCount = 0;
   let completed = {
     sampleWindowMs: 0,
     sampleCount: 0,
@@ -128,6 +134,10 @@ export function makeEventLoopMonitor(
       const elu = performance.eventLoopUtilization();
       const delta = performance.eventLoopUtilization(elu, previousElu);
       const loop = input.readLoop?.() ?? { activeMs: delta.active, utilization: delta.utilization };
+      // Bun does not implement eventLoopUtilization: it reports zeros, so loop activity cannot be
+      // observed there and a blocked interval cannot be told apart from an idle gap.
+      if (elu.active + elu.idle > 0) eluObservable = true;
+      const activityObservable = input.readLoop !== undefined || eluObservable;
       utilization = loop.utilization;
       previousElu = elu;
       const usage = process.resourceUsage();
@@ -153,9 +163,23 @@ export function makeEventLoopMonitor(
       }
       const quiet = loop.utilization < IDLE_UTILIZATION_THRESHOLD && maxMs < 100;
       consecutiveIdleSamples = quiet ? consecutiveIdleSamples + 1 : 0;
+      if (backOffWhenIdle) {
+        // Keep the stall histogram armed during idle so 2s stalls inside a 5s tick are still caught,
+        // but pause the redundant summary histogram to halve native libuv timer wakeups.
+        const shouldPauseAggregate = consecutiveIdleSamples >= IDLE_BACKOFF_AFTER_SAMPLES;
+        if (shouldPauseAggregate && !aggregatePaused) {
+          aggregate.disable();
+          aggregatePaused = true;
+        } else if (!shouldPauseAggregate && aggregatePaused) {
+          aggregate.reset();
+          aggregate.enable();
+          aggregatePaused = false;
+        }
+      }
       const toleranceMs = Math.max(resolutionMs, maxMs * 0.002);
       const borrowed = loop.activeMs + toleranceMs < maxMs;
-      const activeDelay = loop.activeMs + lateActiveMs + toleranceMs >= maxMs ? maxMs : 0;
+      const activeDelay =
+        !activityObservable || loop.activeMs + lateActiveMs + toleranceMs >= maxMs ? maxMs : 0;
       const corroboration = borrowed && countedDrift && activeDelay >= STALL_MS;
       lateActiveMs = driftMs > resolutionMs ? loop.activeMs : 0;
       countedDrift = !corroboration && activeDelay >= STALL_MS && histogramMs < STALL_MS;
@@ -221,16 +245,24 @@ export function makeEventLoopMonitor(
       }
       completed = windowStats(sampledAt - windowStart);
       if (sampledAt - windowStart >= SUMMARY_MS) {
-        logger.info("[server-event-loop] summary", {
-          ...completed,
-          utilization,
-          stallWindowCount,
-          maxStallMs,
-          discardedIdleGapCount,
-          discardedIdleGapMs,
-          suppressedStallWindows,
-          suppressedMaxMs,
-        });
+        const hasNewEvents =
+          stallWindowCount !== lastLoggedStallWindowCount ||
+          discardedIdleGapCount !== lastLoggedDiscardedIdleGapCount ||
+          suppressedStallWindows > 0;
+        if (!aggregatePaused || hasNewEvents) {
+          logger.info("[server-event-loop] summary", {
+            ...completed,
+            utilization,
+            stallWindowCount,
+            maxStallMs,
+            discardedIdleGapCount,
+            discardedIdleGapMs,
+            suppressedStallWindows,
+            suppressedMaxMs,
+          });
+          lastLoggedStallWindowCount = stallWindowCount;
+          lastLoggedDiscardedIdleGapCount = discardedIdleGapCount;
+        }
         aggregate.reset();
         windowMaxMs = 0;
         windowStart = sampledAt;
@@ -240,7 +272,10 @@ export function makeEventLoopMonitor(
       if (stopped) return;
       stopped = true;
       histogram.disable();
-      aggregate.disable();
+      if (!aggregatePaused) {
+        aggregate.disable();
+      }
+      aggregatePaused = true;
     },
   };
 }

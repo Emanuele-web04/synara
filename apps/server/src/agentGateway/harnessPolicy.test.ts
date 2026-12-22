@@ -64,6 +64,15 @@ describe("Synara harness policy", () => {
     }
   });
 
+  it("tells every session that Mermaid fences render as diagrams", () => {
+    for (const gatewayControlAvailable of [true, false] as const) {
+      const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable });
+      assert.include(policy, "Mermaid fences render as diagrams");
+      assert.include(policy, "50,000 characters");
+      assert.include(policy, "invalid or oversized diagrams fall back to their source");
+    }
+  });
+
   it("keeps the gateway policy below its prompt budget", () => {
     assert.isAtMost(renderSynaraHarnessPolicy({ gatewayControlAvailable: true }).length, 6_250);
     assert.isAtMost(

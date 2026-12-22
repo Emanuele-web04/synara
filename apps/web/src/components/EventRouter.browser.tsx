@@ -27,6 +27,8 @@ import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
+import { gitQueryKeys } from "../lib/gitReactQuery";
+import * as sidebarUiState from "./Sidebar.uiState";
 
 const threadSnapshotFailureListeners = vi.hoisted(
   () =>
@@ -39,6 +41,7 @@ const threadSnapshotFailureListeners = vi.hoisted(
     >(),
 );
 
+const executionGenerationListeners = vi.hoisted(() => new Set<() => void>());
 const shellStreamFailureListeners = vi.hoisted(
   () => new Set<(failure: { readonly code: string | null; readonly error: Error }) => void>(),
 );
@@ -47,6 +50,10 @@ vi.mock("../wsNativeApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../wsNativeApi")>();
   return {
     ...actual,
+    onExecutionGenerationChanged: (listener: () => void) => {
+      executionGenerationListeners.add(listener);
+      return () => executionGenerationListeners.delete(listener);
+    },
     onShellStreamFailure: (
       listener: (failure: { readonly code: string | null; readonly error: Error }) => void,
     ) => {
@@ -63,6 +70,7 @@ vi.mock("../wsNativeApi", async (importOriginal) => {
 });
 
 import { useComposerDraftStore } from "../composerDraftStore";
+import { INFINITY_ANNOUNCEMENT_STORAGE_KEY } from "./infinity/InfinityAnnouncement";
 import { getRouter } from "../router";
 import { useStore } from "../store";
 import {
@@ -79,6 +87,7 @@ import {
   createFullscreenTestHost,
 } from "../test/browserHarness";
 import { getThreadFromState } from "../threadDerivation";
+import { THREAD_DETAIL_PREWARM_RELEASE_MS } from "../threadDetailPrewarm";
 import {
   buildThreadSubscribeInput,
   resetThreadDetailResumeCursorsForTests,
@@ -86,8 +95,10 @@ import {
 } from "../threadDetailResumeCursors";
 import {
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+  isThreadDetailVisible,
   resetRetainedThreadDetailSubscriptionsForTests,
   retainThreadDetailSubscription,
+  setRetainedThreadDetailByteBudgetForTests,
 } from "../threadDetailSubscriptionRetention";
 import { retryThreadDetailSync } from "../threadDetailSyncRetry";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -353,6 +364,7 @@ function resolveWsRpc(tag: string, body?: unknown): unknown {
       pr: null,
     };
   }
+  if (tag === WS_METHODS.projectsDiscoverScripts) return { targets: [] };
   if (tag === WS_METHODS.projectsSearchEntries) {
     return { entries: [], truncated: false };
   }
@@ -624,11 +636,13 @@ function sendPendingThreadDetailSnapshotResponse() {
   sendEffectRpcExit(pending.client, pending.requestId, pending.result);
 }
 
-function sendShellEventPush(event: OrchestrationShellStreamItem) {
+function sendShellEventPush(
+  ...items: [OrchestrationShellStreamItem, ...OrchestrationShellStreamItem[]]
+) {
   if (!shellStreamRequestId || !shellStreamClient) {
     throw new Error("Shell stream is not connected");
   }
-  sendEffectRpcChunk(shellStreamClient, shellStreamRequestId, event);
+  sendEffectRpcChunk(shellStreamClient, shellStreamRequestId, ...items);
 }
 
 function sendServerWelcomePush() {
@@ -639,6 +653,37 @@ function sendServerWelcomePush() {
     type: "welcome",
     payload: fixture.welcome,
   });
+}
+
+function seedImportedProjects(count: number) {
+  const projects = Array.from({ length: count }, (_, index) =>
+    index === 0
+      ? fixture.snapshot.projects[0]!
+      : {
+          ...fixture.snapshot.projects[0]!,
+          id: ProjectId.makeUnsafe(`imported-${index}`),
+          workspaceRoot: `/fixture/${index}`,
+          title: `Workspace ${index}`,
+        },
+  );
+  const threads = projects.flatMap((project, index) =>
+    Array.from({ length: index % 3 === 2 ? 2 : 1 }, (_, row) =>
+      index === 0
+        ? fixture.snapshot.threads[0]!
+        : {
+            ...fixture.snapshot.threads[0]!,
+            id: ThreadId.makeUnsafe(`imported-${index}-${row}`),
+            projectId: project.id,
+            title: `Thread ${index}-${row}`,
+            messages: [],
+            session: null,
+            envMode: "worktree" as const,
+            worktreePath: `/checkout/${index}`,
+          },
+    ),
+  );
+  fixture.snapshot = { ...fixture.snapshot, projects, threads };
+  return projects;
 }
 
 describe("EventRouter scoped orchestration sync", () => {
@@ -659,6 +704,7 @@ describe("EventRouter scoped orchestration sync", () => {
   beforeEach(async () => {
     await resetWsNativeApiForTest();
     threadSnapshotFailureListeners.clear();
+    executionGenerationListeners.clear();
     shellStreamFailureListeners.clear();
     fixture = buildFixture();
     document.body.innerHTML = "";
@@ -672,6 +718,7 @@ describe("EventRouter scoped orchestration sync", () => {
     threadStreamClientByThreadId.clear();
     delayNextThreadSnapshot = false;
     localStorage.clear();
+    localStorage.setItem(INFINITY_ANNOUNCEMENT_STORAGE_KEY, JSON.stringify({ acknowledged: true }));
     toastManager.close();
     useComposerDraftStore.setState({
       draftsByThreadId: {},
@@ -680,6 +727,7 @@ describe("EventRouter scoped orchestration sync", () => {
     });
     useStore.setState({
       shellSnapshotSequence: 0,
+      awaitingNewServerSnapshot: false,
       projects: [],
       threadIds: [],
       threadShellById: {},
@@ -719,8 +767,249 @@ describe("EventRouter scoped orchestration sync", () => {
   });
 
   afterEach(() => {
+    resetRetainedThreadDetailSubscriptionsForTests();
     vi.useRealTimers();
     document.body.innerHTML = "";
+  });
+
+  it("keeps a large imported project list scrollable without mounting or polling every checkout", async () => {
+    const viewportSize = [window.innerWidth, window.innerHeight] as const;
+    await page.viewport(1280, 820);
+    const projects = seedImportedProjects(936);
+    const mounted = await mountApp();
+    try {
+      const list = await vi.waitFor(() => {
+        const element = document.querySelector<HTMLElement>(
+          '[data-testid="workspace-project-list"]',
+        );
+        if (!element?.querySelector("[data-project-hover-anchor]"))
+          throw new Error("Waiting for project list");
+        return element;
+      });
+      const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      const cache = mounted.router.options.context.queryClient.getQueryCache();
+      const polling = (index: number) =>
+        cache.find({ queryKey: gitQueryKeys.status(`/checkout/${index}`) })?.isActive() ?? false;
+      const header = (index: number) =>
+        list.querySelector<HTMLButtonElement>(
+          `[data-project-hover-anchor="imported-${index}"] [data-sidebar="menu-button"]`,
+        );
+      await vi.waitFor(() => expect(polling(1)).toBe(true));
+      expect(polling(935)).toBe(false);
+      expect(useStore.getState().projects.filter((project) => project.expanded)).toHaveLength(936);
+      expect(list.querySelectorAll("[data-project-hover-anchor]").length).toBeLessThan(40);
+      expect(list.querySelectorAll("[data-thread-hover-anchor]").length).toBeLessThan(60);
+      expect(header(935)).toBeNull();
+      const listHeight = list.offsetHeight;
+      const focused = header(2)!;
+      focused.focus();
+      viewport.scrollTop = viewport.scrollHeight;
+      await vi.waitFor(() => {
+        expect(header(935)).toBeTruthy();
+        expect(polling(935)).toBe(true);
+        expect(polling(1)).toBe(false);
+      });
+      expect(list.offsetHeight).toBe(listHeight);
+      expect(document.activeElement).toBe(focused);
+      expect(header(1)).toBeNull();
+      focused.blur();
+      await vi.waitFor(() => expect(header(2)).toBeNull());
+      const source = header(934)!;
+      const from = source.getBoundingClientRect();
+      const to = header(933)!.getBoundingClientRect();
+      const pointer = (type: string, clientY: number) =>
+        source.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            isPrimary: true,
+            pointerType: "mouse",
+            button: 0,
+            buttons: type === "pointerup" ? 0 : 1,
+            clientX: from.left + 30,
+            clientY,
+          }),
+        );
+      pointer("pointerdown", from.top + 12);
+      pointer("pointermove", from.top + 2);
+      await vi.waitFor(() => expect(source.getAttribute("aria-pressed")).toBe("true"));
+      pointer("pointermove", to.top + 12);
+      await vi.waitFor(() =>
+        expect(header(933)!.closest("[data-project-key]")?.querySelector(".ring-1")).toBeTruthy(),
+      );
+      pointer("pointerup", to.top + 12);
+      await vi.waitFor(() => expect(useStore.getState().projects[933]?.id).toBe(projects[934]!.id));
+      const activeScripts = () =>
+        cache
+          .findAll({ queryKey: ["projects", "discover-scripts"], type: "active" })
+          .map((query) => query.queryKey[2]);
+      expect(activeScripts()).toEqual([]);
+      header(935)!.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 50,
+          clientY: 300,
+          button: 2,
+        }),
+      );
+      await vi.waitFor(() => expect(activeScripts()).toEqual(["/fixture/935"]));
+    } finally {
+      await mounted.cleanup();
+      useStore.setState(useStore.getInitialState(), true);
+      await page.viewport(...viewportSize);
+    }
+  });
+
+  it.each(["project", "kanban"] as const)(
+    "limits %s rendering and Git polling across a large scroll jump",
+    async (mode) => {
+      const viewportSize = [window.innerWidth, window.innerHeight] as const;
+      await page.viewport(1280, 820);
+      const activity = mode === "project";
+      sidebarUiState.persistSidebarUiState({
+        ...sidebarUiState.readSidebarUiState(),
+        activityViewEnabled: activity,
+        activityGroupMode: "project",
+      });
+      const projects = seedImportedProjects(160);
+      const project = projects[80]!;
+      const seed = fixture.snapshot.threads.find((thread) => thread.projectId === project.id)!;
+      const extraCards = activity
+        ? []
+        : Array.from({ length: 24 }, (_, index) => ({
+            ...seed,
+            id: ThreadId.makeUnsafe("card-" + index),
+          }));
+      fixture.snapshot = {
+        ...fixture.snapshot,
+        threads: [...fixture.snapshot.threads, ...extraCards].map((thread) => ({
+          ...thread,
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("turn-" + thread.id),
+            state: "completed",
+            requestedAt: NOW_ISO,
+            startedAt: NOW_ISO,
+            completedAt: NOW_ISO,
+            assistantMessageId: null,
+          },
+        })),
+      };
+      const mounted = await mountApp(
+        activity ? {} : { initialPath: "/kanban", waitForThreadId: null },
+      );
+      try {
+        const cache = mounted.router.options.context.queryClient.getQueryCache();
+        const slots = () =>
+          Array.from(
+            document.querySelectorAll<HTMLElement>(
+              activity
+                ? 'div[data-window-key^="imported-"]'
+                : 'section[data-window-key^="imported-"]',
+            ),
+          );
+        const row = activity ? '[data-testid^="activity-thread-"]' : "h2";
+        await vi.waitFor(() => expect(slots().length).toBeGreaterThan(150));
+        const target = slots().find(
+          (slot) => slot.dataset.windowKey === (activity ? seed.id : project.id),
+        )!;
+        const polling = () =>
+          cache.find({ queryKey: gitQueryKeys.status(seed.worktreePath!) })?.isActive() ?? false;
+        const viewport = activity
+          ? target.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+          : target.parentElement!;
+        const span = () => (activity ? viewport.scrollHeight : viewport.scrollWidth);
+        if (activity) {
+          // The initial selection reveal scrolls the viewport on the next animation frame.
+          await vi.waitFor(() => {
+            const selected = viewport.querySelector(
+              `[data-testid="activity-thread-${THREAD_ID}"]`,
+            )!;
+            const bounds = selected.getBoundingClientRect();
+            const frame = viewport.getBoundingClientRect();
+            expect(bounds.top).toBeGreaterThanOrEqual(frame.top - 1);
+            expect(bounds.bottom).toBeLessThanOrEqual(frame.bottom + 1);
+          });
+        }
+        const total = span();
+        expect(target.querySelector(row)).toBeNull();
+        expect(polling()).toBe(false);
+        const bounds = target.getBoundingClientRect();
+        const frame = viewport.getBoundingClientRect();
+        if (activity) viewport.scrollTop += bounds.top - frame.top;
+        else viewport.scrollLeft += bounds.left - frame.left;
+        await vi.waitFor(() => {
+          expect(target.querySelector(row)).toBeTruthy();
+          expect(polling()).toBe(true);
+        });
+        expect(slots().filter((slot) => slot.querySelector(row)).length).toBeLessThan(
+          activity ? 40 : 12,
+        );
+        expect(cache.findAll({ queryKey: ["git", "status"], type: "active" }).length).toBeLessThan(
+          55,
+        );
+        expect(span()).toBe(total);
+        if (!activity) {
+          const cards = target.querySelector("ul")!;
+          cards.scrollTop = 60;
+          expect(cards.scrollTop).toBe(60);
+        }
+        viewport.scrollTo(0, 0);
+        await vi.waitFor(() => {
+          expect(target.querySelector(row)).toBeNull();
+          expect(polling()).toBe(false);
+        });
+        if (!activity) {
+          viewport.scrollLeft += target.getBoundingClientRect().left - frame.left;
+          await vi.waitFor(() => expect(target.querySelector("ul")?.scrollTop).toBe(60));
+        }
+      } finally {
+        await mounted.cleanup();
+        useStore.setState(useStore.getInitialState(), true);
+        await page.viewport(...viewportSize);
+      }
+    },
+  );
+
+  it("publishes a shell replay once and respects sequence fences across live updates and removal", async () => {
+    const second = {
+      ...fixture.snapshot.threads[0]!,
+      id: OTHER_THREAD_ID,
+      session: null,
+      messages: [],
+    };
+    fixture.snapshot = { ...fixture.snapshot, threads: [...fixture.snapshot.threads, second] };
+    const mounted = await mountApp();
+    const shell = createShellSnapshotFromReadModel(fixture.snapshot).threads[1]!;
+    const update = (sequence: number) => ({
+      kind: "thread-upserted" as const,
+      sequence,
+      thread: { ...shell, title: `Title ${sequence}` },
+    });
+    const changes: (string | undefined)[] = [];
+    const unsubscribe = useStore.subscribe((state, previous) => {
+      const next = state.sidebarThreadSummaryById[OTHER_THREAD_ID];
+      if (next !== previous.sidebarThreadSummaryById[OTHER_THREAD_ID]) changes.push(next?.title);
+    });
+    try {
+      sendShellEventPush({
+        kind: "replay",
+        events: [update(2), update(4), update(3)],
+        highWaterSequence: 5,
+      });
+      await vi.waitFor(() => expect(changes).toEqual(["Title 4"]));
+      sendShellEventPush(update(5), update(6), update(7), {
+        kind: "thread-removed",
+        sequence: 8,
+        threadId: OTHER_THREAD_ID,
+      });
+      await vi.waitFor(() => expect(changes.at(-1)).toBeUndefined());
+      expect(changes).toEqual(["Title 4", "Title 7", undefined]);
+      expect(useStore.getState().threadIds).not.toContain(OTHER_THREAD_ID);
+    } finally {
+      unsubscribe();
+      await mounted.cleanup();
+      useStore.setState(useStore.getInitialState(), true);
+    }
   });
 
   it("shows a warning toast when keybinding config has issues", async () => {
@@ -1028,6 +1317,56 @@ describe("EventRouter scoped orchestration sync", () => {
       }
     },
   );
+
+  it("keeps the same-server fence while releasing live events after an older reconnect snapshot", async () => {
+    const mounted = await mountApp();
+    try {
+      const shell = createShellSnapshotFromReadModel(fixture.snapshot);
+      const project = shell.projects[0]!;
+      sendShellEventPush({
+        kind: "project-upserted",
+        sequence: 3,
+        project: { ...project, title: "Current" },
+      });
+      await vi.waitFor(() => expect(useStore.getState().projects[0]?.name).toBe("Current"));
+      suppressNextShellSnapshot = true;
+      sendServerWelcomePush();
+      await vi.waitFor(() => expect(subscribeShellRequestCount).toBe(2));
+      sendShellEventPush({ kind: "snapshot", snapshot: shell });
+      sendShellEventPush({
+        kind: "project-upserted",
+        sequence: 2,
+        project: { ...project, title: "Stale" },
+      });
+      sendShellEventPush({ kind: "thread-removed", sequence: 4, threadId: THREAD_ID });
+      await vi.waitFor(() => expect(useStore.getState().threadIds).not.toContain(THREAD_ID));
+      expect(useStore.getState().projects[0]?.name).toBe("Current");
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("replaces a newer sidebar with the first snapshot from a restored server", async () => {
+    const mounted = await mountApp();
+    try {
+      const shell = createShellSnapshotFromReadModel(fixture.snapshot);
+      const oldThread = { ...shell.threads[0]!, id: OTHER_THREAD_ID };
+      sendShellEventPush({
+        kind: "snapshot",
+        snapshot: { ...shell, snapshotSequence: 2, threads: [...shell.threads, oldThread] },
+      });
+      await vi.waitFor(() => expect(useStore.getState().threadIds).toContain(OTHER_THREAD_ID));
+      for (const listener of executionGenerationListeners) listener();
+      sendShellEventPush({ kind: "snapshot", snapshot: shell });
+      await vi.waitFor(() => expect(useStore.getState().shellSnapshotSequence).toBe(1));
+      expect(useStore.getState().threadIds).toEqual([THREAD_ID]);
+      await vi.waitFor(() =>
+        expect(useStore.getState().threadDetailSyncById?.[THREAD_ID]).toBe("synced"),
+      );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
 
   it("retains terminal runtimes when a buffered unarchive is newer than the reconnect snapshot", async () => {
     const mounted = await mountApp();
@@ -1440,6 +1779,35 @@ describe("EventRouter scoped orchestration sync", () => {
         { timeout: 4_000, interval: 16 },
       );
       expect(replayRequestCursors).toContain(1);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("keeps a snapshot retry cursorless when an older catch-up completes after a fault", async () => {
+    const mounted = await mountApp();
+    try {
+      delayedReplayResponseCount = 1;
+      replayEvents = [resumedThreadEvent()];
+      sendShellEventPush({
+        kind: "thread-upserted",
+        sequence: 2,
+        thread: createShellSnapshotFromReadModel(fixture.snapshot).threads[0]!,
+      });
+      await vi.waitFor(() => expect(pendingReplayResponses).toHaveLength(1));
+      expect(buildThreadSubscribeInput(THREAD_ID).afterSequence).toBe(1);
+      for (const listener of threadSnapshotFailureListeners) {
+        listener({
+          threadId: THREAD_ID,
+          code: "ORCHESTRATION_PROJECTION_STATE_INCOMPLETE",
+          error: new Error("Missing projection cursor"),
+        });
+      }
+      const stale = pendingReplayResponses.shift()!;
+      sendEffectRpcExit(stale.client, stale.requestId, stale.result);
+      await createWsNativeApi().orchestration.getThreadDetailSnapshot({ threadId: THREAD_ID });
+      expect(buildThreadSubscribeInput(THREAD_ID)).toEqual({ threadId: THREAD_ID });
+      expect(useStore.getState().threadDetailSyncById?.[THREAD_ID]).toBe("failed");
     } finally {
       await mounted.cleanup();
     }
@@ -2648,6 +3016,53 @@ describe("EventRouter scoped orchestration sync", () => {
       expect(observedMessageStates).toEqual([{ text: "Working done.", streaming: false }]);
     } finally {
       unsubscribe();
+      await mounted.cleanup();
+    }
+  });
+
+  it("releases idle sidebar neighbors under cache pressure", async ({ onTestFinished }) => {
+    const neighbor = ThreadId.makeUnsafe("thread-sidebar-neighbor");
+    fixture.snapshot = {
+      ...fixture.snapshot,
+      threads: [
+        ...fixture.snapshot.threads,
+        { ...fixture.snapshot.threads[0]!, id: neighbor, title: "Neighbor", session: null },
+      ],
+    };
+    const viewportSize = [window.innerWidth, window.innerHeight] as const;
+    onTestFinished(() => {
+      resetThreadDetailResumeCursorsForTests();
+      useStore.setState(useStore.getInitialState(), true);
+      return page.viewport(...viewportSize);
+    });
+    await page.viewport(1280, 820);
+    const mounted = await mountApp({ routeThreadId: neighbor, waitForThreadId: neighbor });
+    try {
+      await vi.waitFor(() =>
+        expect(document.querySelectorAll("[data-thread-item]")).toHaveLength(2),
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
+      await vi.waitFor(() => {
+        expect(isThreadDetailVisible(THREAD_ID)).toBe(true);
+        expect(useStore.getState().messageIdsByThreadId?.[THREAD_ID]).toHaveLength(1);
+      });
+      expect(useStore.getState().messageIdsByThreadId?.[neighbor]).toHaveLength(1);
+      expect(buildThreadSubscribeInput(neighbor).afterSequence).toBeDefined();
+      setRetainedThreadDetailByteBudgetForTests(1);
+      await vi.advanceTimersByTimeAsync(THREAD_DETAIL_PREWARM_RELEASE_MS);
+      expect(useStore.getState().messageIdsByThreadId?.[neighbor]).toBeUndefined();
+      expect(buildThreadSubscribeInput(neighbor).afterSequence).toBeUndefined();
+      expect(useStore.getState().messageIdsByThreadId?.[THREAD_ID]).toHaveLength(1);
+      expect(subscribeThreadRequestCountById.get(neighbor)).toBe(1);
+
+      await mounted.router.navigate({ to: "/$threadId", params: { threadId: neighbor } });
+      await vi.waitFor(() => {
+        expect(subscribeThreadRequestCountById.get(neighbor)).toBe(2);
+        expect(useStore.getState().messageIdsByThreadId?.[neighbor]).toHaveLength(1);
+      });
+    } finally {
+      vi.useRealTimers();
       await mounted.cleanup();
     }
   });

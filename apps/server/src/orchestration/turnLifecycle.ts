@@ -29,7 +29,4 @@ export function settleTurnStateFromSession(
   }
 }
 
-/** Late events can carry earlier timestamps; keep advancement monotonic or a regressed updatedAt re-marks read chats unread after restart. */
-export function maxIso(left: string | null, right: string): string {
-  return left === null || right > left ? right : left;
-}
+export { maxIso } from "@synara/shared/threadSummary";

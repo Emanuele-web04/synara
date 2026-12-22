@@ -373,4 +373,37 @@ describe("listShortcutEditorDefinitions", () => {
     expect(windowsLabels.get("Strikethrough")).toBe("Ctrl+Shift+X");
     expect(windowsLabels.has("Distribute horizontally")).toBe(false);
   });
+
+  it("adds an Infinity section with its canvas keys and the app keys it gives a meaning", () => {
+    const build = (infinity: boolean) =>
+      buildShortcutSheetSections({
+        keybindings: [],
+        projectScripts: [],
+        platform: "MacIntel",
+        context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
+        infinity,
+      });
+    expect(build(false).some((section) => section.id === "infinity")).toBe(false);
+    const section = build(true).find((entry) => entry.id === "infinity")!;
+    expect(section).toMatchObject({ title: "Synara Infinity", tone: "muted" });
+    const labels = new Map(section.entries.map((entry) => [entry.label, entry.shortcutLabel]));
+    expect(labels.get("Undo a layout change")).toBe("⌘Z");
+    expect(labels.get("Redo a layout change")).toBe("⇧⌘Z");
+    expect(labels.get("Jump to a pane")).toBe("/");
+    expect(labels.get("Show keyboard shortcuts")).toBe("?");
+    expect(labels.get("Leave the composer for the canvas")).toBe("Esc");
+    // ⌘⌥A as the keybindings have it, under its canvas meaning.
+    expect(labels.get("Next pane needing attention")).toBe("⌥⌘A");
+    expect(labels.get("Centered mode (the focused pane stays in the middle)")).toBe("L");
+    // The three-finger swipe says what macOS needs for it, on one line of its own.
+    const threeFinger = section.entries.find(
+      (entry) => entry.id === "infinity:gesture:three-finger",
+    );
+    expect(threeFinger).toMatchObject({
+      label: "Next or previous desktop",
+      shortcutLabel: "Three-finger swipe",
+      note: expect.stringContaining("Swipe between pages"),
+    });
+    expect(new Set(section.entries.map((entry) => entry.id)).size).toBe(section.entries.length);
+  });
 });

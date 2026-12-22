@@ -132,11 +132,21 @@ export const flushBrowserViewport = async (
   );
 };
 
+const base64DecodedByteLength = (base64: string): number => {
+  const len = base64.length;
+  if (len === 0) return 0;
+  let padding = 0;
+  if (base64.endsWith("==")) padding = 2;
+  else if (base64.endsWith("=")) padding = 1;
+  return Math.max(0, Math.floor((len * 3) / 4) - padding);
+};
+
 const captureFullPage = async (
   runtime: BrowserAutomationVisibleRuntime,
   signal?: AbortSignal,
 ): Promise<{
-  readonly png: Buffer;
+  readonly pngBase64: string;
+  readonly byteLength: number;
   readonly width: number;
   readonly height: number;
   readonly clipped: boolean;
@@ -165,14 +175,16 @@ const captureFullPage = async (
         },
         signal,
       );
-      const data =
-        typeof response.data === "string" ? Buffer.from(response.data, "base64") : Buffer.alloc(0);
-      if (data.byteLength < 24) continue;
-      const dimensions = pngDimensions(runtime, data);
+      const rawBase64 = typeof response.data === "string" ? response.data : "";
+      const byteLength = base64DecodedByteLength(rawBase64);
+      if (byteLength < 24) continue;
+      // Decode only the 24-byte PNG header instead of allocating an 8 MiB Buffer only to re-encode it.
+      const header = Buffer.from(rawBase64.slice(0, 32), "base64");
+      const dimensions = pngDimensions(runtime, header);
       if (dimensions.width > MAX_SCREENSHOT_WIDTH || dimensions.height > MAX_FULL_PAGE_HEIGHT)
         break;
-      if (data.byteLength <= MAX_SCREENSHOT_BYTES) {
-        return { png: data, ...dimensions, clipped };
+      if (byteLength <= MAX_SCREENSHOT_BYTES) {
+        return { pngBase64: rawBase64, byteLength, ...dimensions, clipped };
       }
       break;
     }
@@ -200,12 +212,27 @@ export const captureBrowserScreenshot = async (
       subscribed = true;
       signal?.addEventListener("abort", stopFrames, { once: true });
     }
-    let captured;
+    let captured: {
+      readonly pngBase64: string;
+      readonly byteLength: number;
+      readonly width: number;
+      readonly height: number;
+      readonly clipped: boolean;
+    };
     try {
       throwIfAborted(signal);
-      captured = input.fullPage
-        ? await captureFullPage(runtime, signal)
-        : { ...(await captureViewport(runtime, signal)), clipped: false };
+      if (input.fullPage) {
+        captured = await captureFullPage(runtime, signal);
+      } else {
+        const viewport = await captureViewport(runtime, signal);
+        captured = {
+          pngBase64: viewport.png.toString("base64"),
+          byteLength: viewport.png.byteLength,
+          width: viewport.width,
+          height: viewport.height,
+          clipped: false,
+        };
+      }
     } finally {
       signal?.removeEventListener("abort", stopFrames);
       stopFrames();
@@ -215,7 +242,7 @@ export const captureBrowserScreenshot = async (
       mimeType: "image/png" as const,
       width: captured.width,
       height: captured.height,
-      byteLength: captured.png.byteLength,
+      byteLength: captured.byteLength,
     };
     return {
       structuredContent: {
@@ -227,6 +254,6 @@ export const captureBrowserScreenshot = async (
         clipped: captured.clipped,
         image: metadata,
       },
-      image: { ...metadata, data: captured.png.toString("base64") },
+      image: { ...metadata, data: captured.pngBase64 },
     };
   });

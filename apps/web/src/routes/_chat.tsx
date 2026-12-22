@@ -26,8 +26,11 @@ import { AppRailSlotProvider } from "../components/AppRail";
 import { AppShellTopStrip } from "../components/AppShellTopStrip";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
-import { RecentViewSwitcher } from "../components/RecentViewSwitcher";
-
+const RecentViewSwitcher = lazy(() =>
+  import("../components/RecentViewSwitcher").then((module) => ({
+    default: module.RecentViewSwitcher,
+  })),
+);
 const ShortcutsDialog = lazy(() => import("../components/ShortcutsDialog"));
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import ThreadSidebar from "../components/Sidebar";
@@ -84,6 +87,7 @@ import type { SidebarResizableOptions } from "~/components/ui/sidebar";
 import { cn, getNavigatorPlatform } from "~/lib/utils";
 import { t } from "~/i18n";
 import { useMateProjectIds, withoutMateHubs } from "~/mates/mateHubs";
+import { subscribeShortcutsDialogRequests } from "~/shortcutsDialogRequest";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
@@ -230,6 +234,8 @@ function ChatRouteGlobalShortcuts() {
   useEffect(() => {
     if (shortcutsDialogOpen) setHasOpenedShortcutsDialog(true);
   }, [shortcutsDialogOpen]);
+  // Surfaces that open the sheet with a key of their own (Infinity's "?").
+  useEffect(() => subscribeShortcutsDialogRequests(() => setShortcutsDialogOpen(true)), []);
   const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
   const selectedThreadIdsSize = useThreadSelectionStore((state) => state.selectedThreadIds.size);
   const terminalStateByThreadId = useTerminalStateStore((state) => state.terminalStateByThreadId);
@@ -602,10 +608,12 @@ function ChatRouteGlobalShortcuts() {
         </Suspense>
       ) : null}
       {recentSwitcherState ? (
-        <RecentViewSwitcher
-          entries={recentViewEntries}
-          selectedIndex={recentSwitcherState.selectedIndex}
-        />
+        <Suspense fallback={null}>
+          <RecentViewSwitcher
+            entries={recentViewEntries}
+            selectedIndex={recentSwitcherState.selectedIndex}
+          />
+        </Suspense>
       ) : null}
     </>
   );

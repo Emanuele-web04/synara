@@ -57,6 +57,15 @@ export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
  */
 export const QUICK_CHAT_BETA_FEATURE = "quick-chat";
 
+/**
+ * Synara Infinity (all builds, with a Beta label): chat threads as panes on a zoomable canvas,
+ * grouped into desktops. Client-only in version 1 (no RPCs and no server state), so its web
+ * gate (INFINITY_ON) is the whole gate if it is ever listed below: the rail entry, the
+ * `/infinity` route and the "Open in Infinity" menu row go, and the persisted layout is left
+ * untouched (never read, never rewritten).
+ */
+export const INFINITY_BETA_FEATURE = "infinity";
+
 export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
 
 export function isBetaFeatureEnabled(

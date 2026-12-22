@@ -107,7 +107,7 @@ it("ends each row with its model and effort, keeps row controls reachable, and n
   await expect.element(screen.getByText("+1 nested")).toBeVisible();
   const row = screen.getByTestId("subagent-run-row").first().element();
   const model = row.querySelector<HTMLElement>("[data-subagent-run-model]");
-  expect(model?.textContent).toBe("Opus 5.5 · High");
+  expect(model?.textContent).toBe("Opus 5.6 · High");
   expect(model?.querySelector("svg")).not.toBeNull();
   expect(row.textContent).not.toContain("general-purpose");
   const stop = screen.getByRole("button", { name: "Stop Survey calc.py" });

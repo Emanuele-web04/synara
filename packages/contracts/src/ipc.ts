@@ -521,6 +521,13 @@ import type {
   StatsGetUsageAnalyticsInput,
   StatsGetUsageAnalyticsResult,
 } from "./stats";
+import type {
+  ServerCleanStorageInput,
+  ServerGetStorageUsageInput,
+  ServerGetWorktreeFoldersInput,
+  ServerStorageUsage,
+  ServerWorktreeFolders,
+} from "./storage";
 import type { BrowserAnnotationMethods } from "./browserAnnotations";
 import {
   type KeybindingCommand,
@@ -815,6 +822,9 @@ export interface DesktopNotificationInput {
   /** Replaces the app's notification icon on Windows and Linux; macOS shows it as the image attachment next to the app icon. */
   icon?: string;
 }
+
+/** A sideways three-finger swipe on the desktop window (macOS). */
+export type DesktopWindowSwipeDirection = "left" | "right";
 
 export interface DesktopWindowState {
   isMaximized: boolean;
@@ -1339,6 +1349,16 @@ export interface DesktopBridge {
     onLevel: (listener: (level: number) => void) => () => void;
   };
   onMenuAction: (listener: (action: string) => void) => () => void;
+  /**
+   * A three-finger swipe sideways on the window: macOS desktop app only (Electron's `swipe`),
+   * and only when Trackpad › "Swipe between pages" uses two or three fingers and full-screen
+   * apps use four. Absent on Windows, Linux, the browser and builds that predate it.
+   */
+  onWindowSwipe?: (listener: (direction: DesktopWindowSwipeDirection) => void) => () => void;
+  /**
+   * Mirrors the user's keybindings onto the native menu accelerators. Absent on
+   * builds that predate it; until a window reports, the menu keeps its defaults.
+   */
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
   setAttentionBadgeCount?: (count: number) => void;
   /**
@@ -1620,6 +1640,9 @@ export interface NativeApi {
     refreshProviders: () => Promise<ServerRefreshProvidersResult>;
     updateProvider: (input: ServerProviderUpdateInput) => Promise<ServerProviderUpdateResult>;
     listWorktrees: () => Promise<ServerListWorktreesResult>;
+    getStorageUsage: (input: ServerGetStorageUsageInput) => Promise<ServerStorageUsage>;
+    getWorktreeFolders: (input: ServerGetWorktreeFoldersInput) => Promise<ServerWorktreeFolders>;
+    cleanStorage: (input: ServerCleanStorageInput) => Promise<ServerStorageUsage>;
     listLocalServers: () => Promise<ServerListLocalServersResult>;
     stopLocalServer: (input: ServerStopLocalServerInput) => Promise<ServerStopLocalServerResult>;
     getProviderUsageSnapshot: (

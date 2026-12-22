@@ -44,10 +44,25 @@ const emptyPlainRecord = (value: unknown) => {
   );
 };
 
+const BATCHABLE_STREAM_KINDS = new Set([
+  "assistant_text",
+  "reasoning_text",
+  "reasoning_summary_text",
+  "command_output",
+  "file_change_output",
+]);
+
+const STRIP_RAW_PAYLOAD_STREAM_KINDS = new Set([
+  "assistant_text",
+  "reasoning_summary_text",
+  "command_output",
+  "file_change_output",
+]);
+
 export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is TextEvent {
   return (
     event.type === "content.delta" &&
-    event.payload.streamKind === "assistant_text" &&
+    BATCHABLE_STREAM_KINDS.has(event.payload.streamKind) &&
     event.turnId !== undefined &&
     knownKeys(event, EVENT_KEYS) &&
     knownKeys(event.payload, PAYLOAD_KEYS) &&
@@ -66,7 +81,7 @@ export function freshMappedRuntimeEvents(
     streamEvents: Stream.map(stream, (event) => {
       if (
         event.type !== "content.delta" ||
-        event.payload.streamKind !== "assistant_text" ||
+        !STRIP_RAW_PAYLOAD_STREAM_KINDS.has(event.payload.streamKind) ||
         event.raw?.source !== diagnosticSource
       )
         return event;

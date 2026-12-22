@@ -10,12 +10,31 @@ export interface MessageTrailItem {
 }
 
 const MAX_PREVIEW_LENGTH = 280;
+const PREVIEW_WORD_RE = /\S+/g;
 
 function normalizePreview(text: string): string {
-  const collapsed = text.replace(/\s+/g, " ").trim();
-  return collapsed.length > MAX_PREVIEW_LENGTH
-    ? `${collapsed.slice(0, MAX_PREVIEW_LENGTH).trimEnd()}…`
-    : collapsed;
+  PREVIEW_WORD_RE.lastIndex = 0;
+  let out = "";
+  let match: RegExpExecArray | null;
+  while ((match = PREVIEW_WORD_RE.exec(text)) !== null) {
+    const word = match[0];
+    if (out.length === 0) {
+      if (word.length > MAX_PREVIEW_LENGTH) {
+        return `${word.slice(0, MAX_PREVIEW_LENGTH).trimEnd()}…`;
+      }
+      out = word;
+      continue;
+    }
+    const remaining = MAX_PREVIEW_LENGTH - out.length;
+    if (remaining === 0) {
+      return `${out.trimEnd()}…`;
+    }
+    if (1 + word.length > remaining) {
+      return `${out} ${word.slice(0, remaining - 1)}`.trimEnd() + "…";
+    }
+    out += ` ${word}`;
+  }
+  return out;
 }
 
 const previewByMessage = new WeakMap<object, string>();

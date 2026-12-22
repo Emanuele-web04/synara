@@ -24,6 +24,19 @@ const origin = "https://login.example.test";
 const page = (url = origin) => ({ getURL: () => url, isDestroyed: () => false });
 
 describe("browser vault", { timeout: VAULT_TEST_TIMEOUT_MS }, () => {
+  it("enforces redaction capacity even before the first vault operation", async () => {
+    const home = await mkdtemp(join(tmpdir(), "synara-empty-vault-"));
+    homes.push(home);
+    const vault = new BrowserVault(home);
+    try {
+      for (let i = 0; i < 256; i++) vault.trackSecret(`synthetic-${i}`);
+      expect(() => vault.trackSecret("one-too-many")).toThrow(/redaction capacity/i);
+      expect(vault.redact("synthetic-255")).toBe("[REDACTED_PASSWORD]");
+    } finally {
+      vault.dispose();
+    }
+  });
+
   it("defers OS key access for an empty vault until password saving is enabled", async () => {
     const home = await mkdtemp(join(tmpdir(), "synara-empty-vault-"));
     homes.push(home);

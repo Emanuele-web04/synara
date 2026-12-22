@@ -38,6 +38,7 @@ import {
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_STORAGE_USAGE_CAPABILITY,
   WS_SHELL_RESUME_CAPABILITY,
   WS_COMPACT_WIRE_CAPABILITY,
   WsRpcError,
@@ -696,6 +697,26 @@ export function inboxRecapsRefusalForHost(
   if (capabilities?.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return null;
   return new WsRpcError({
     message: INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE,
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const STORAGE_METHODS: ReadonlySet<string> = new Set([
+  WS_METHODS.serverGetStorageUsage,
+  WS_METHODS.serverGetWorktreeFolders,
+  WS_METHODS.serverCleanStorage,
+]);
+const STORAGE_HOST_UNAVAILABLE_MESSAGE = "Update Synara on that computer to see its storage.";
+
+export function storageRefusalForHost(
+  method: string,
+  capabilities: ReadonlyArray<string> | undefined,
+): WsRpcError | null {
+  if (!STORAGE_METHODS.has(method)) return null;
+  if (capabilities?.includes(WS_STORAGE_USAGE_CAPABILITY)) return null;
+  return new WsRpcError({
+    message: STORAGE_HOST_UNAVAILABLE_MESSAGE,
     code: "FEATURE_UNAVAILABLE",
     retryable: false,
   });
@@ -1452,6 +1473,8 @@ export class WsTransport {
           this.compatibility?.capabilities,
         );
         if (inboxRecapsRefusal) throw inboxRecapsRefusal;
+        const storageRefusal = storageRefusalForHost(method, this.compatibility?.capabilities);
+        if (storageRefusal) throw storageRefusal;
         if (
           method === ORCHESTRATION_WS_METHODS.settleTurnDispatch &&
           !this.compatibility?.capabilities.includes(WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY)
@@ -2533,11 +2556,8 @@ export class WsTransport {
       channel,
       data,
     } as WsPush;
-    if (
-      channel !== ORCHESTRATION_WS_CHANNELS.shellEvent &&
-      channel !== ORCHESTRATION_WS_CHANNELS.threadEvent &&
-      channel !== ORCHESTRATION_WS_CHANNELS.domainEvent
-    ) {
+    // Only replay-state server.* channels use getLatestPush; skip caching high-volume transient streams.
+    if (channel.startsWith("server.")) {
       this.latestPushByChannel.set(channel, message);
     }
     const listeners = this.listeners.get(channel);

@@ -7,14 +7,15 @@ export interface SqliteMemoryBudget {
   readonly mmapSizeBytes: number;
 }
 
-/** A short mmap window forces reads beyond it into SQLite's heap cache; the OS can reclaim clean mapped pages. */
+// Keep mmap_size at 0 so reads use the OS page cache via pread without pinning
+// hundreds of MiB of mapped database pages inside the server process RSS.
 export function resolveSqliteMemoryBudget(totalMemoryBytes: number): SqliteMemoryBudget {
   const total = Number.isFinite(totalMemoryBytes) && totalMemoryBytes > 0 ? totalMemoryBytes : 0;
   if (total >= 24 * GIB) {
-    return { cacheSizePragma: -(64 * MIB) / 1024, mmapSizeBytes: GIB };
+    return { cacheSizePragma: -(16 * MIB) / 1024, mmapSizeBytes: 0 };
   }
   if (total >= 12 * GIB) {
-    return { cacheSizePragma: -(48 * MIB) / 1024, mmapSizeBytes: 512 * MIB };
+    return { cacheSizePragma: -(12 * MIB) / 1024, mmapSizeBytes: 0 };
   }
-  return { cacheSizePragma: -(24 * MIB) / 1024, mmapSizeBytes: 256 * MIB };
+  return { cacheSizePragma: -(8 * MIB) / 1024, mmapSizeBytes: 0 };
 }

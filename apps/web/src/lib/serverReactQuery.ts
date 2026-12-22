@@ -38,7 +38,8 @@ export const serverQueryKeys = {
   authSession: () => ["server", "auth", "session"] as const,
   environment: () => ["server", "environment"] as const,
   settings: () => ["server", "settings"] as const,
-  worktrees: () => ["server", "worktrees"] as const,
+  storageUsage: () => ["server", "storageUsage"] as const,
+  worktreeFolders: (path: string) => ["server", "worktreeFolders", path] as const,
   localServers: () => ["server", "localServers"] as const,
   providerUsage: (provider: ProviderKind | null | undefined, homePath?: string | null) =>
     ["server", "providerUsage", provider ?? null, homePath ?? null] as const,
@@ -366,16 +367,29 @@ export function serverSettingsQueryOptions() {
   });
 }
 
-export function serverWorktreesQueryOptions() {
+const STORAGE_PROGRESS_REFETCH_INTERVAL_MS = 1_000;
+const WORKTREE_FOLDERS_STALE_TIME_MS = 60_000;
+
+export function serverStorageUsageQueryOptions() {
   return queryOptions({
-    queryKey: serverQueryKeys.worktrees(),
-    queryFn: async () => {
-      const api = ensureNativeApi();
-      return api.server.listWorktrees();
-    },
-    staleTime: 30_000,
+    queryKey: serverQueryKeys.storageUsage(),
+    queryFn: () => ensureNativeApi().server.getStorageUsage({}),
+    staleTime: 0,
+    refetchInterval: ({ state }) =>
+      state.data?.scan || state.data?.cleanup?.running
+        ? STORAGE_PROGRESS_REFETCH_INTERVAL_MS
+        : false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
+  });
+}
+
+export function serverWorktreeFoldersQueryOptions(path: string) {
+  return queryOptions({
+    queryKey: serverQueryKeys.worktreeFolders(path),
+    queryFn: () => ensureNativeApi().server.getWorktreeFolders({ path }),
+    staleTime: WORKTREE_FOLDERS_STALE_TIME_MS,
+    retry: false,
   });
 }
 

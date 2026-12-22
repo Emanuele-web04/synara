@@ -28,8 +28,9 @@ vi.mock("../betaFeatures", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../betaFeatures")>()),
   isBetaFeatureOn: (feature: string) => isBetaFeatureEnabled(feature, flavor),
 }));
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
   useParams: () => null,
   useSearch: () => ({}),
 }));
@@ -42,13 +43,14 @@ beforeEach(async () => {
   await page.viewport(1280, 900);
   installation = "/first/worktrees";
   flavor = "production";
+  navigate.mockReset();
   useOnboardingDialogStore.setState({
     isOpen: false,
     startupGateSettled: true,
   });
   useProjectImportDialogStore.setState({ isOpen: false });
   useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
-  useFeatureTourStore.setState({ replay: false });
+  useFeatureTourStore.setState(useFeatureTourStore.getInitialState(), true);
 });
 afterEach(async () => {
   for (const screen of screens.splice(0)) await screen.unmount();
@@ -133,6 +135,44 @@ it("skips controls in a collapsed sidebar or under the rail and rings the visibl
   await expect.element(page.getByRole("dialog", { name: "Start the day in Inbox" })).toBeVisible();
 });
 
+const infinityRail = () => (
+  <>
+    <div style={{ position: "fixed", left: 8, top: 120 }}>{tourAnchorButton("infinity")}</div>
+    <FeatureTourDialog />
+  </>
+);
+
+it("keeps the Infinity button ringed through its tour and opens Infinity at the end", async () => {
+  useAnnouncementSheetSlotStore.setState({ handedOff: true });
+  await show(infinityRail());
+  useFeatureTourStore.getState().open("infinity");
+  for (const name of ["Infinity lives here", "Add your chats"]) {
+    await expect.element(page.getByRole("dialog", { name })).toBeVisible();
+    const ring = document.querySelector("[data-tour-spotlight]")!.getBoundingClientRect();
+    expect([Math.round(ring.left), Math.round(ring.top)]).toEqual([3, 115]);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Open Infinity" }).click();
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/infinity" });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("opens Infinity from a press on the ringed button, but not from the backdrop", async () => {
+  await show(infinityRail());
+  const tour = page.getByRole("dialog", { name: "Infinity lives here" });
+  useFeatureTourStore.getState().open("infinity");
+  await expect.element(tour).toBeVisible();
+  await userEvent.click(document.body, { position: { x: 1000, y: 700 }, force: true });
+  await expect.element(tour).not.toBeInTheDocument();
+  expect(navigate).not.toHaveBeenCalled();
+
+  useFeatureTourStore.getState().open("infinity");
+  await expect.element(tour).toBeVisible();
+  await userEvent.click(document.body, { position: { x: 28, y: 140 }, force: true });
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/infinity" });
+  await expect.element(tour).not.toBeInTheDocument();
+});
+
 function ExistingSetupFlow() {
   const [open, setOpen] = useState(true);
   return (
@@ -173,9 +213,9 @@ it("restores manual replay focus after keyboard navigation and Escape", async ()
     </>,
   );
   await page.getByRole("button", { name: "Replay highlights" }).click();
-  const dialog = page.getByRole("dialog", { name: "Start a chat with any agent" });
-  await expect.element(dialog).toBeVisible();
-  await vi.waitFor(() => expect(dialog.element().contains(document.activeElement)).toBe(true));
+  const tour = page.getByRole("dialog", { name: "Start a chat with any agent" });
+  await expect.element(tour).toBeVisible();
+  await expect.poll(() => tour.element().contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("{ArrowRight}");
   await expect
     .element(page.getByRole("dialog", { name: "See what your agents are doing" }))

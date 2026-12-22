@@ -5,6 +5,7 @@ import { basenameOfPath } from "../file-icons";
 import { resolveLanguageFromFileName } from "./fileLanguageMap";
 import { fnv1a32, resolveDiffThemeName, type DiffThemeName } from "./diffTheme";
 import { LRUCache } from "./lruCache";
+import { registerIdleCacheReclaimer } from "./rendererIdleCacheRegistry";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 350;
 const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 20 * 1024 * 1024;
@@ -16,6 +17,11 @@ const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
 );
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
+
+registerIdleCacheReclaimer(() => {
+  highlightedCodeCache.clear();
+  highlighterPromiseCache.clear();
+});
 
 export function getSyntaxLanguageForPath(pathValue: string): string {
   return resolveLanguageFromFileName(basenameOfPath(pathValue));

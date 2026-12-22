@@ -120,6 +120,7 @@ import {
   resolveAcpTurnInteractionMode,
   scopeAcpRuntimeItemIdForTurn,
   scopeAcpToolCallStateForTurn,
+  setAcpDiscoveryCacheEntry,
   settleAcpPendingApprovalsAsCancelled,
   settleAcpPendingUserInputsAsEmptyAnswers,
   waitForAcpQueuedTurnEventsDrained,
@@ -332,6 +333,7 @@ const DEVIN_MODEL_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEVIN_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const DEVIN_COMMAND_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEVIN_COMMAND_DISCOVERY_CACHE_MS = 5 * 60_000;
+const DEVIN_COMMAND_DISCOVERY_CACHE_MAX_ENTRIES = 16;
 const DEVIN_ACP_TRANSPORT_DEBUG_MARKER = "devin-acp-meta-stripper-v2";
 const DEVIN_ACP_LOG_PAYLOAD_LIMIT = 4_000;
 const DEVIN_ACP_DEBUG_ENV = "SYNARA_DEVIN_ACP_DEBUG";
@@ -1064,15 +1066,10 @@ export function makeCachedDevinModelDiscovery<E, R>(
               Effect.suspend(() => discover(resolvedBinaryPath, options?.environment)),
             );
             if (result.error === undefined) {
-              cache.delete(key);
-              cache.set(key, {
+              setAcpDiscoveryCacheEntry(cache, key, {
                 expiresAt: Date.now() + DEVIN_MODEL_DISCOVERY_CACHE_MS,
                 result,
               });
-              if (cache.size > DEVIN_DISCOVERY_CACHE_MAX_ENTRIES) {
-                const oldestKey = cache.keys().next().value;
-                if (oldestKey !== undefined) cache.delete(oldestKey);
-              }
             }
             return result;
           }),
@@ -2207,7 +2204,7 @@ export function makeDevinAdapter(
       ProviderListCommandsResult,
       ProviderAdapterError | ProviderListCommandsResult
     >({
-      maxEntries: DEVIN_DISCOVERY_CACHE_MAX_ENTRIES,
+      maxEntries: DEVIN_COMMAND_DISCOVERY_CACHE_MAX_ENTRIES,
       ttlMs: DEVIN_COMMAND_DISCOVERY_CACHE_MS,
     });
     const commandProbeSlots = yield* Semaphore.make(3);

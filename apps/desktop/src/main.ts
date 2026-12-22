@@ -80,7 +80,7 @@ import type {
   DesktopWindowTranslucency,
 } from "@synara/contracts";
 import { DESKTOP_MINI_CHAT_WINDOW_NAME } from "@synara/contracts";
-import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
+import type { CancellationToken, UpdateDownloadedEvent, UpdateInfo } from "electron-updater";
 
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
 import {
@@ -274,6 +274,7 @@ import {
   sameDesktopMenuAccelerators,
   shouldUseNativeZoomMenuRoles,
 } from "./menuShortcuts";
+import { makeDesktopUpdateChecks } from "./desktopUpdateChecks";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -372,6 +373,7 @@ import {
   resolveSynaraStorageSnapshotPath,
 } from "./desktopStorageMigration";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
+import { attachWindowSwipeForwarding } from "./windowSwipe";
 import { DesktopAppSnapManager } from "./appSnapManager";
 import { notifyBackendComputerEmergencyStop } from "./computerEmergencyStopNotice";
 import { EscapeKillSwitchMonitor } from "./escapeKillSwitchMonitor";
@@ -1114,11 +1116,13 @@ function writeDesktopStreamChunk(
   const buffer = Buffer.isBuffer(chunk)
     ? chunk
     : Buffer.from(String(chunk), typeof chunk === "string" ? encoding : undefined);
-  desktopLogSink.write(`[${logTimestamp()}] [${logScope(streamName)}] `);
-  desktopLogSink.write(buffer);
-  if (buffer.length === 0 || buffer[buffer.length - 1] !== 0x0a) {
-    desktopLogSink.write("\n");
-  }
+  const prefix = Buffer.from(`[${logTimestamp()}] [${logScope(streamName)}] `, "utf8");
+  const needsNewline = buffer.length === 0 || buffer[buffer.length - 1] !== 0x0a;
+  desktopLogSink.write(
+    needsNewline
+      ? Buffer.concat([prefix, buffer, Buffer.from("\n")])
+      : Buffer.concat([prefix, buffer]),
+  );
 }
 
 function installStdIoCapture(): void {
@@ -1182,7 +1186,9 @@ function initializePackagedLogging(): void {
   }
 }
 
-initializePackagedLogging();
+if (hasSingleInstanceLock) {
+  initializePackagedLogging();
+}
 
 function getDestructiveMenuIcon(): Electron.NativeImage | undefined {
   if (process.platform !== "darwin") return undefined;
@@ -1276,16 +1282,13 @@ function resolveContextMenuIcon(
 }
 let updatePollTimer: ReturnType<typeof setInterval> | null = null;
 let updateStartupTimer: ReturnType<typeof setTimeout> | null = null;
-let updateCheckInFlight = false;
+let updateChecks: ReturnType<typeof makeDesktopUpdateChecks> | null = null;
 let updateDownloadInFlight = false;
-let activeUpdateCheck: Promise<void> | null = null;
-let settleActiveUpdateCheck: (() => void) | null = null;
 let activeUpdatePreparation: Promise<void> | null = null;
 let updaterConfigured = false;
 let updateState: DesktopUpdateState = initialUpdateState();
 let updateBackgroundedAtMs: number | null = null;
 let updateBackgroundBlurTimer: ReturnType<typeof setTimeout> | null = null;
-let updateCheckTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let updateDownloadStallTimer: ReturnType<typeof setTimeout> | null = null;
 let updateInstallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let automaticUpdateActivitySuppressed = false;
@@ -1315,7 +1318,7 @@ function getUpdaterInstallBlockedReason(): string | null {
 function resolveUpdaterErrorContext(): DesktopUpdateErrorContext {
   if (isUpdaterInstallPreparing || isUpdaterQuitAndInstallInFlight) return "install";
   if (updateDownloadInFlight) return "download";
-  if (updateCheckInFlight) return "check";
+  if (updateChecks?.active) return "check";
   return updateState.errorContext;
 }
 
@@ -3074,6 +3077,14 @@ function readBundleSignature(bundlePath: string): BundleSignature | null {
   }
 }
 
+async function readBundleSignatureAsync(bundlePath: string): Promise<BundleSignature | null> {
+  try {
+    return bundleSignatureFromStats(await OriginalFS.promises.stat(bundlePath));
+  } catch {
+    return null;
+  }
+}
+
 function captureStartupBundleIdentity(): BundleIdentity | null {
   if (!app.isPackaged) {
     return null;
@@ -3126,38 +3137,53 @@ function startBundleSwapWatcher(): void {
     return;
   }
 
+  let bundleSwapCheckInFlight = false;
   const checkBundleSwap = () => {
-    if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
+    if (
+      isQuitting ||
+      isUpdaterInstallPreparing ||
+      bundleSwapPromptOpen ||
+      bundleSwapCheckInFlight
+    ) {
       return;
     }
-    const current = readBundleSignature(bundlePath);
-    if (!baseline || !isBundleSwapped(baseline, current)) {
-      return;
-    }
-    writeDesktopLogHeader(
-      `bundle swap detected path=${bundlePath} size=${baseline.size}->${current?.size ?? "unknown"}`,
-    );
-    baseline = current;
-    bundleSwapPromptOpen = true;
-    void dialog
-      .showMessageBox({
-        type: "warning",
-        title: t("desktop:synaraWasReplacedOnDisk"),
-        message: t("desktop:theInstalledSynaraAppChangedWhileItWasRunning"),
-        detail: t("desktop:theInterfaceKeepsRunningFromASafeguardedCopyBut"),
-        buttons: [t("desktop:restartNow"), t("desktop:later")],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then(({ response }) => {
-        bundleSwapPromptOpen = false;
-        if (response === 0) {
-          app.relaunch();
-          requestGracefulAppQuit("bundle-swap-restart");
+    bundleSwapCheckInFlight = true;
+    void readBundleSignatureAsync(bundlePath)
+      .then((current) => {
+        if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
+          return;
         }
+        if (!baseline || !isBundleSwapped(baseline, current)) {
+          return;
+        }
+        writeDesktopLogHeader(
+          `bundle swap detected path=${bundlePath} size=${baseline.size}->${current?.size ?? "unknown"}`,
+        );
+        baseline = current;
+        bundleSwapPromptOpen = true;
+        void dialog
+          .showMessageBox({
+            type: "warning",
+            title: t("desktop:synaraWasReplacedOnDisk"),
+            message: t("desktop:theInstalledSynaraAppChangedWhileItWasRunning"),
+            detail: t("desktop:theInterfaceKeepsRunningFromASafeguardedCopyBut"),
+            buttons: [t("desktop:restartNow"), t("desktop:later")],
+            defaultId: 0,
+            cancelId: 1,
+          })
+          .then(({ response }) => {
+            bundleSwapPromptOpen = false;
+            if (response === 0) {
+              app.relaunch();
+              requestGracefulAppQuit("bundle-swap-restart");
+            }
+          })
+          .catch(() => {
+            bundleSwapPromptOpen = false;
+          });
       })
-      .catch(() => {
-        bundleSwapPromptOpen = false;
+      .finally(() => {
+        bundleSwapCheckInFlight = false;
       });
   };
 
@@ -3401,35 +3427,6 @@ function clearUpdateBackgroundBlurTimer(): void {
   }
 }
 
-function clearUpdateCheckTimeoutTimer(): void {
-  if (updateCheckTimeoutTimer) {
-    clearTimeout(updateCheckTimeoutTimer);
-    updateCheckTimeoutTimer = null;
-  }
-}
-
-function armUpdateCheckTimeout(reason: string): void {
-  clearUpdateCheckTimeoutTimer();
-  updateCheckTimeoutTimer = setTimeout(() => {
-    updateCheckTimeoutTimer = null;
-    if (updateState.status !== "checking") {
-      return;
-    }
-    updateCheckInFlight = false;
-    // electron-updater may never settle its own promise, so this is where anyone awaiting the check is released.
-    settleActiveUpdateCheck?.();
-    setUpdateState(
-      reduceDesktopUpdateStateOnCheckFailure(
-        updateState,
-        "Timed out while checking for updates. Try again.",
-        new Date().toISOString(),
-      ),
-    );
-    console.error(`[desktop-updater] Update check timed out (${reason}).`);
-  }, AUTO_UPDATE_CHECK_TIMEOUT_MS);
-  updateCheckTimeoutTimer.unref();
-}
-
 function clearUpdateDownloadStallTimer(): void {
   if (updateDownloadStallTimer) {
     clearTimeout(updateDownloadStallTimer);
@@ -3536,31 +3533,14 @@ function handleDesktopAppForegrounded(): void {
   void checkForUpdates("foreground");
 }
 
-function beginActiveUpdateCheck(): () => void {
-  let settle!: () => void;
-  const check = new Promise<void>((resolve) => {
-    settle = resolve;
-  });
-  const finish = (): void => {
-    settle();
-    if (activeUpdateCheck === check) {
-      activeUpdateCheck = null;
-      settleActiveUpdateCheck = null;
-    }
-  };
-  activeUpdateCheck = check;
-  settleActiveUpdateCheck = finish;
-  return finish;
-}
-
 async function checkForUpdates(reason: string): Promise<void> {
   await ensureAutoUpdaterConfigured();
   if (
     isQuitting ||
     isUpdaterInstallPreparing ||
     !updaterConfigured ||
-    !loadedElectronUpdater ||
-    updateCheckInFlight ||
+    !updateChecks ||
+    updateChecks.active ||
     updateDownloadInFlight
   )
     return;
@@ -3583,25 +3563,14 @@ async function checkForUpdates(reason: string): Promise<void> {
     );
     return;
   }
-  updateCheckInFlight = true;
-  const finishCheck = beginActiveUpdateCheck();
   setUpdateState(reduceDesktopUpdateStateOnCheckStart(updateState, new Date().toISOString()));
-  armUpdateCheckTimeout(reason);
   console.info(`[desktop-updater] Checking for updates (${reason})...`);
-
-  try {
-    await loadedElectronUpdater.autoUpdater.checkForUpdates();
-  } catch (error: unknown) {
-    clearUpdateCheckTimeoutTimer();
-    const message = error instanceof Error ? error.message : String(error);
+  await updateChecks.run(AUTO_UPDATE_CHECK_TIMEOUT_MS, (message) => {
     setUpdateState(
       reduceDesktopUpdateStateOnCheckFailure(updateState, message, new Date().toISOString()),
     );
     console.error(`[desktop-updater] Failed to check for updates: ${message}`);
-  } finally {
-    updateCheckInFlight = false;
-    finishCheck();
-  }
+  });
 }
 
 async function downloadAvailableUpdate(): Promise<{
@@ -3742,7 +3711,7 @@ async function installLatestUpdateForMigrationRecovery(): Promise<string | null>
 
   if (updateState.status !== "downloaded") {
     // Starting a second check while one runs does nothing and leaves status "checking", which reads as a download failure; join the running one.
-    const inFlightCheck = activeUpdateCheck;
+    const inFlightCheck = updateChecks?.active ?? null;
     if (inFlightCheck === null) {
       await checkForUpdates(UPDATE_CHECK_REASON_MIGRATION_RECOVERY);
     } else {
@@ -3923,7 +3892,7 @@ async function installDownloadedUpdate(source: UpdateInstallSource = "desktop"):
   if (
     isQuitting ||
     !updaterConfigured ||
-    updateCheckInFlight ||
+    updateChecks?.active ||
     updateDownloadInFlight ||
     updateState.status !== "downloaded"
   ) {
@@ -4058,9 +4027,8 @@ async function configureAutoUpdater(): Promise<void> {
   autoUpdater.on("checking-for-update", () => {
     console.info("[desktop-updater] Looking for updates...");
   });
-  autoUpdater.on("update-available", (info) => {
+  function onUpdateAvailable(info: UpdateInfo) {
     if (isQuitting || isUpdaterInstallPreparing || updateDownloadInFlight) return;
-    clearUpdateCheckTimeoutTimer();
     const accepted = shouldAcceptAvailableUpdate({
       currentVersion: app.getVersion(),
       version: info.version,
@@ -4099,10 +4067,9 @@ async function configureAutoUpdater(): Promise<void> {
     lastLoggedDownloadMilestone = -1;
     console.info(`[desktop-updater] Update available: ${info.version}`);
     prepareAvailableUpdateInBackground(`available ${info.version}`);
-  });
-  autoUpdater.on("update-not-available", () => {
+  }
+  function onUpdateUnavailable() {
     if (isQuitting || isUpdaterInstallPreparing || updateDownloadInFlight) return;
-    clearUpdateCheckTimeoutTimer();
     const nextState = reduceDesktopUpdateStateOnNoUpdate(updateState, new Date().toISOString());
     if (nextState.downloadedVersion === null) {
       downloadedUpdateArtifact = null;
@@ -4111,9 +4078,8 @@ async function configureAutoUpdater(): Promise<void> {
     setUpdateState(nextState);
     lastLoggedDownloadMilestone = -1;
     console.info("[desktop-updater] No updates available.");
-  });
-  autoUpdater.on("error", (error) => {
-    clearUpdateCheckTimeoutTimer();
+  }
+  function onUpdaterError(error: Error) {
     const message = formatErrorMessage(error);
     const errorContext = resolveUpdaterErrorContext();
     if (
@@ -4139,7 +4105,7 @@ async function configureAutoUpdater(): Promise<void> {
       errorContext === "install"
         ? recordInstallMarkerFailure(new Date().toISOString(), failedHandoff)
         : updateState.installFailureCount;
-    if (!updateCheckInFlight && !updateDownloadInFlight) {
+    if (!updateDownloadInFlight) {
       setUpdateState({
         status: "error",
         message,
@@ -4154,6 +4120,11 @@ async function configureAutoUpdater(): Promise<void> {
     if (errorContext === "install" && !installPreparationPending) {
       recoverDesktopAfterUpdaterInstallFailure();
     }
+  }
+  updateChecks = makeDesktopUpdateChecks(autoUpdater, {
+    available: onUpdateAvailable,
+    unavailable: onUpdateUnavailable,
+    error: onUpdaterError,
   });
   autoUpdater.on("download-progress", (progress) => {
     if (
@@ -5310,7 +5281,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
     auxiliaryTimeoutMs: DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS,
     disposeDesktop: async () => {
       clearUpdateBackgroundBlurTimer();
-      clearUpdateCheckTimeoutTimer();
+      updateChecks?.dispose();
       clearUpdatePollTimer();
       cancelBackendReadinessWait();
       appSnapManager?.dispose();
@@ -6652,6 +6623,8 @@ function createWindow(): BrowserWindow {
   window.on("unmaximize", () => emitDesktopWindowState(window));
   window.on("enter-full-screen", () => emitDesktopWindowState(window));
   window.on("leave-full-screen", () => emitDesktopWindowState(window));
+  // macOS three-finger swipes sideways reach the renderer (Synara Infinity's desktops).
+  attachWindowSwipeForwarding(window);
   if (hyprlandWindowControls) {
     // Hyprland sends no maximize events, but every maximize toggle resizes the window.
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;

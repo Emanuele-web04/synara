@@ -6427,6 +6427,54 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("targets the review continuation after a late abort of its predecessor", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-review-continuation");
+      const continuation = asTurnId("turn-review-next");
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* routing.codex.waitForRuntimeSubscribers();
+      const first = yield* provider.startReview({
+        threadId,
+        target: { type: "uncommittedChanges" },
+      });
+      const abortId = asEventId("review-abort-old");
+      const abortPublished = yield* provider.streamEvents.pipe(
+        Stream.filter((event) => event.eventId === abortId),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      routing.codex.emit({
+        type: "turn.started",
+        eventId: asEventId("review-start-next"),
+        provider: "codex",
+        createdAt: "2026-07-21T09:00:00.000Z",
+        threadId,
+        turnId: continuation,
+        payload: { reviewContinuationOf: first.turnId },
+      });
+      routing.codex.emit({
+        type: "turn.aborted",
+        eventId: abortId,
+        provider: "codex",
+        createdAt: "2026-07-21T09:00:01.000Z",
+        threadId,
+        turnId: first.turnId,
+        payload: { reason: "previous review ended" },
+      });
+      yield* Fiber.join(abortPublished);
+      routing.codex.interruptTurn.mockClear();
+      yield* provider.interruptTurn({ threadId, turnId: first.turnId });
+      assert.deepEqual(routing.codex.interruptTurn.mock.calls, [
+        [threadId, continuation, undefined],
+      ]);
+    }),
+  );
+
   it.effect("rotates the shared gateway credential after a targeted child interrupt", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;

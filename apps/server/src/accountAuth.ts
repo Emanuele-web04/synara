@@ -1095,7 +1095,11 @@ export async function runDeviceCodeHostLink(options: AccountFlowOptions): Promis
   if (!platform)
     throw new Error(`Unsupported host platform: ${options.platform ?? process.platform}`);
   const code = await client.startDeviceHostLink();
-  stdout(`Open ${code.verificationUri} and enter code ${code.userCode}.\nWaiting for approval…\n`);
+  stdout(
+    "On another computer, sign in to the Synara desktop app.\n" +
+      "Go to Settings → Connections → Devices → SSH → Enter a code.\n" +
+      `Enter ${code.userCode} and select Approve.\nWaiting for approval…\n`,
+  );
   const expiresAt = new Date(code.expiresAt).getTime();
   let challenge: Awaited<ReturnType<AccountClient["exchangeDeviceHostLink"]>>;
   while (true) {

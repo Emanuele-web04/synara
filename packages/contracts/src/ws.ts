@@ -289,6 +289,11 @@ import {
   StatsGetUsageAnalyticsInput,
 } from "./stats";
 import {
+  ServerCleanStorageInput,
+  ServerGetStorageUsageInput,
+  ServerGetWorktreeFoldersInput,
+} from "./storage";
+import {
   ProviderListCommandsInput,
   ProviderGetComposerCapabilitiesInput,
   ProviderListPluginsInput,
@@ -458,6 +463,9 @@ export const WS_METHODS = {
   serverDisconnectMcpConnector: "server.disconnectMcpConnector",
   serverGetMcpConnectorSetup: "server.getMcpConnectorSetup",
   serverListWorktrees: "server.listWorktrees",
+  serverGetStorageUsage: "server.getStorageUsage",
+  serverGetWorktreeFolders: "server.getWorktreeFolders",
+  serverCleanStorage: "server.cleanStorage",
   serverPreviewWebsite: "server.previewWebsite",
   serverListLocalServers: "server.listLocalServers",
   serverStopLocalServer: "server.stopLocalServer",
@@ -850,6 +858,9 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverDisconnectMcpConnector, McpConnectorDisconnectInput),
   tagRequestBody(WS_METHODS.serverGetMcpConnectorSetup, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverListWorktrees, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.serverGetStorageUsage, ServerGetStorageUsageInput),
+  tagRequestBody(WS_METHODS.serverGetWorktreeFolders, ServerGetWorktreeFoldersInput),
+  tagRequestBody(WS_METHODS.serverCleanStorage, ServerCleanStorageInput),
   tagRequestBody(WS_METHODS.serverPreviewWebsite, ServerPreviewWebsiteInput),
   tagRequestBody(WS_METHODS.serverListLocalServers, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverStopLocalServer, ServerStopLocalServerInput),

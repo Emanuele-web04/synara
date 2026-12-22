@@ -398,6 +398,7 @@ const ThreadRealtimeClosedPayload = Schema.Struct({
 export type ThreadRealtimeClosedPayload = typeof ThreadRealtimeClosedPayload.Type;
 
 const TurnStartedPayload = Schema.Struct({
+  reviewContinuationOf: Schema.optional(TurnId),
   model: Schema.optional(TrimmedNonEmptyStringSchema),
   effort: Schema.optional(TrimmedNonEmptyStringSchema),
   supportsNativeTurnSteering: Schema.optional(Schema.Boolean),

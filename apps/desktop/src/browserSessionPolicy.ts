@@ -186,6 +186,7 @@ export class BrowserSessionPolicy {
       if (listener) {
         partitionSession.removeListener("will-download", listener);
       }
+      partitionSession.webRequest.onBeforeSendHeaders(null);
       partitionSession.webRequest.onHeadersReceived(null);
       partitionSession.protocol.unhandle(LOCAL_HTML_PREVIEW_SCHEME);
     } catch {}

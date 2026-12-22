@@ -524,7 +524,17 @@ resolves it to the model Claude Code reports for that alias in discovery (`resol
 model picker names and sends the model that runs, including a release newer than Synara's catalog.
 Before discovery answers, and on other surfaces such as hover cards, the alias reads through
 Synara's alias table, which follows the CLI's aliases at release time: `fable` is Fable 5.2,
-`opus` is Opus 5.5, `sonnet` is Sonnet 5.5 and `haiku` is Haiku 5.5.
+`opus` is Opus 5.6, `sonnet` is Sonnet 5.6 and `haiku` is Haiku 5.5.
+
+Synara also reads a small remote model catalog, [`catalog/models.json`](../catalog/models.json) on
+`main`, so a new Claude release becomes selectable before an app release or a CLI update lists it.
+The server downloads it at startup and every six hours, keeps the last valid copy in its state
+directory and falls back to it offline. The catalog can only add Claude model IDs and names; it
+cannot remove models, move aliases, change the default or set capabilities, which come from the
+newest known model of the same family. A model the runtime already reports keeps its discovered
+entry. Auto permission mode still requires the model in Claude Code's own discovery. **Refresh
+models** in Settings → Claude re-runs discovery for every enabled Claude account and re-downloads
+the catalog, so a newly rolled-out model shows up without signing out and back in.
 
 Claude model discovery caches catalogs by the detected CLI version as well as the executable
 path. A detected CLI update refreshes the picker even when the path stays the same, including

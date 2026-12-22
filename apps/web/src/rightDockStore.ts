@@ -68,6 +68,21 @@ const DEFAULT_RIGHT_DOCK_STATE = createDefaultRightDockState();
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE);
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE.panes);
 
+export interface RightDockVisibility {
+  readonly open: boolean;
+  readonly readOpen: () => boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
+const hostedDocks = new Map<RightDockHostId, RightDockVisibility>();
+
+export function registerDockVisibility(threadId: RightDockHostId, visibility: RightDockVisibility) {
+  hostedDocks.set(threadId, visibility);
+  return () => {
+    if (hostedDocks.get(threadId) === visibility) hostedDocks.delete(threadId);
+  };
+}
+
 function commit(
   set: (fn: (store: RightDockStore) => Partial<RightDockStore>) => void,
   get: () => RightDockStore,
@@ -75,14 +90,17 @@ function commit(
   transform: (state: RightDockThreadState) => RightDockThreadState,
 ): void {
   const previous = get().dockStateByThreadId[threadId] ?? DEFAULT_RIGHT_DOCK_STATE;
-  const next = transform(previous);
-  if (next === previous) {
-    return;
-  }
+  // Slash commands and links can open a tab even when the regular chat already has its dock open.
+  const host = hostedDocks.get(threadId);
+  const open = host?.readOpen() ?? previous.open;
+  const shown = open === previous.open ? previous : { ...previous, open };
+  const next = transform(shown);
+  if (next === shown) return;
+  if (host && next.open !== open) host.setOpen(next.open);
   set((store) => ({
     dockStateByThreadId: {
       ...store.dockStateByThreadId,
-      [threadId]: next,
+      [threadId]: host && next.open !== previous.open ? { ...next, open: previous.open } : next,
     },
   }));
 }

@@ -1,10 +1,7 @@
-import fs from "node:fs/promises";
 import nodePath from "node:path";
 
 import type { StatsUsageAnalyticsPricingStatus } from "@synara/contracts";
-import { Effect } from "effect";
-
-import { writeFileStringAtomically } from "./atomicWrite";
+import { downloadJsonDocument, makeRemoteJsonDocumentSource } from "./remoteJsonDocument";
 import { type TranscriptUsageRecord, transcriptPromptTokens } from "./transcriptUsageParsers";
 
 export const LITELLM_PRICES_URL =
@@ -192,25 +189,9 @@ export interface UsagePricingSource {
   readonly load: () => Promise<PriceTable>;
 }
 
-interface StoredPrices {
-  readonly fetchedAt: string;
-  readonly document: unknown;
-}
-
-const UNAVAILABLE: PriceTable = { table: new Map(), status: "unavailable", fetchedAt: null };
-
-async function downloadPrices(): Promise<unknown> {
-  const response = await fetch(LITELLM_PRICES_URL, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`Price table request failed: ${response.status}`);
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_DOCUMENT_BYTES) {
-    await response.body?.cancel();
-    throw new Error("Price table is too large.");
-  }
-  const body = await response.text();
-  if (body.length > MAX_DOCUMENT_BYTES) throw new Error("Price table is too large.");
-  return JSON.parse(body) as unknown;
+function parseUsableRateTable(document: unknown): RateTable | null {
+  const table = parseRateTable(document);
+  return table.size < MIN_PRICED_MODELS ? null : table;
 }
 
 export function makeUsagePricingSource(options: {
@@ -218,73 +199,29 @@ export function makeUsagePricingSource(options: {
   readonly fetchDocument?: () => Promise<unknown>;
   readonly now?: () => number;
 }): UsagePricingSource {
-  const filePath = nodePath.join(options.stateDir, "usage-pricing", "litellm-prices.json");
-  const now = options.now ?? Date.now;
-  const fetchDocument = options.fetchDocument ?? downloadPrices;
-
-  let current: PriceTable | null = null;
-  let currentFetchedMs = 0;
-  let lastAttemptMs = Number.NEGATIVE_INFINITY;
-  let storedRead = false;
-  let inFlight: Promise<PriceTable> | null = null;
-
-  const readStored = async (): Promise<void> => {
-    storedRead = true;
-    try {
-      const stored = JSON.parse(await fs.readFile(filePath, "utf8")) as Partial<StoredPrices>;
-      if (typeof stored.fetchedAt !== "string") return;
-      const table = parseRateTable(stored.document);
-      if (table.size < MIN_PRICED_MODELS) return;
-      current = { table, status: "cached", fetchedAt: stored.fetchedAt };
-      currentFetchedMs = Date.parse(stored.fetchedAt) || 0;
-    } catch {}
-  };
-
-  const refresh = async (): Promise<PriceTable> => {
-    if (!storedRead) await readStored();
-    const nowMs = now();
-    const stale = current === null || nowMs - currentFetchedMs >= REFRESH_AFTER_MS;
-    if (!stale || nowMs - lastAttemptMs < RETRY_AFTER_MS) return current ?? UNAVAILABLE;
-    lastAttemptMs = nowMs;
-    try {
-      const document = await fetchDocument();
-      const table = parseRateTable(document);
-      if (table.size < MIN_PRICED_MODELS) throw new Error("Price table has too few models.");
-      const fetchedAt = new Date(nowMs).toISOString();
-      current = { table, status: "fresh", fetchedAt };
-      currentFetchedMs = nowMs;
-      await fs
-        .mkdir(nodePath.dirname(filePath), { recursive: true })
-        .then(() =>
-          Effect.runPromise(
-            writeFileStringAtomically({
-              filePath,
-              contents: JSON.stringify({ fetchedAt, document } satisfies StoredPrices),
-            }),
-          ),
-        )
-        .catch(() => undefined);
-    } catch {
-      if (current) current = { ...current, status: "cached" };
-    }
-    return current ?? UNAVAILABLE;
-  };
-
-  const startRefresh = () => {
-    inFlight ??= refresh().finally(() => {
-      inFlight = null;
-    });
-    return inFlight;
-  };
-
+  const source = makeRemoteJsonDocumentSource({
+    filePath: nodePath.join(options.stateDir, "usage-pricing", "litellm-prices.json"),
+    fetchDocument:
+      options.fetchDocument ??
+      (() =>
+        downloadJsonDocument({
+          url: LITELLM_PRICES_URL,
+          timeoutMs: FETCH_TIMEOUT_MS,
+          maxBytes: MAX_DOCUMENT_BYTES,
+        })),
+    parse: parseUsableRateTable,
+    refreshAfterMs: REFRESH_AFTER_MS,
+    retryAfterMs: RETRY_AFTER_MS,
+    ...(options.now ? { now: options.now } : {}),
+  });
   return {
     load: async () => {
-      if (!storedRead) await readStored();
-      if (current) {
-        void startRefresh();
-        return current;
-      }
-      return startRefresh();
+      const document = await source.load();
+      return {
+        table: document.value ?? new Map(),
+        status: document.status,
+        fetchedAt: document.fetchedAt,
+      };
     },
   };
 }

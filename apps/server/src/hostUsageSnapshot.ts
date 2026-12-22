@@ -291,12 +291,16 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
     }
   });
 
+const HOST_USAGE_SNAPSHOT_INITIAL_DELAY_MS = 30_000;
+const HOST_USAGE_SNAPSHOT_INTERVAL_MS = 60_000;
+
 export const startHostUsageSnapshotJob = (homeDir: string) =>
   Effect.gen(function* () {
+    yield* Effect.sleep(HOST_USAGE_SNAPSHOT_INITIAL_DELAY_MS);
     while (true) {
       yield* writeHostUsageSnapshots(homeDir).pipe(
         Effect.catch(() => Effect.logWarning("host usage snapshot unavailable")),
       );
-      yield* Effect.sleep(60_000);
+      yield* Effect.sleep(HOST_USAGE_SNAPSHOT_INTERVAL_MS);
     }
   }).pipe(Effect.forkScoped);

@@ -1,5 +1,5 @@
 import { NetworkPolicy } from "betterwright/policy";
-import { createGuardProxy } from "betterwright/guard-proxy";
+import type { createGuardProxy } from "betterwright/guard-proxy";
 import type { Session } from "electron";
 
 export interface BetterwrightNetworkGuardLease {
@@ -13,10 +13,7 @@ export const NETWORK_GUARD_CALL_ATTEMPTS = 5;
 
 export class BetterwrightNetworkGuard {
   readonly policy = new NetworkPolicy({ allowLoopback: true });
-  private readonly proxy = createGuardProxy({
-    guardUrl: async (url, details) => this.policy.check(url, details),
-    executeId: () => "browser-session",
-  });
+  private proxy: ReturnType<typeof createGuardProxy> | undefined;
   private initializing: Promise<void> | undefined;
   private nextTurn = Promise.resolve();
   private disposed = false;
@@ -26,6 +23,13 @@ export class BetterwrightNetworkGuard {
   initialize(): Promise<void> {
     if (this.disposed) return Promise.reject(new Error("Browser network guard is closed."));
     this.initializing ??= (async () => {
+      if (!this.proxy) {
+        const { createGuardProxy } = await import("betterwright/guard-proxy");
+        this.proxy = createGuardProxy({
+          guardUrl: async (url, details) => this.policy.check(url, details),
+          executeId: () => "browser-session",
+        });
+      }
       const port = await this.proxy.ensure();
       await this.answered("install the session proxy", () =>
         this.browserSession.setProxy({
@@ -99,7 +103,7 @@ export class BetterwrightNetworkGuard {
   async dispose(): Promise<void> {
     this.disposed = true;
     await this.initializing?.catch(() => {});
-    await this.proxy.close();
+    await this.proxy?.close();
   }
 }
 

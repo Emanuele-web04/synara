@@ -59,12 +59,6 @@ export function NotchIslandPublisher() {
 }
 
 function NotchIslandPublisherRuntime() {
-  const { settings } = useAppSettings();
-  const projects = useStore((store) => store.projects);
-  const dismissedStatusKeys = useDismissedThreadStatusKeys();
-  const { visibleNonGroupThreads } = useActivityThreads({
-    hideAutomationRunThreads: !settings.showAutomationRunThreads,
-  });
   const client = useQueryClient();
   const altoAccess = useNotchIslandAltoAccess(true);
 
@@ -75,6 +69,21 @@ function NotchIslandPublisherRuntime() {
       .then(() => client.invalidateQueries({ queryKey: islandKey }))
       .catch(() => {});
   }, [altoAccess, client]);
+
+  if (altoAccess !== true) {
+    return null;
+  }
+
+  return <NotchIslandEntitledPublisher />;
+}
+
+function NotchIslandEntitledPublisher() {
+  const { settings } = useAppSettings();
+  const projects = useStore((store) => store.projects);
+  const dismissedStatusKeys = useDismissedThreadStatusKeys();
+  const { visibleNonGroupThreads } = useActivityThreads({
+    hideAutomationRunThreads: !settings.showAutomationRunThreads,
+  });
 
   const snapshot = useMemo<DesktopNotchIslandSnapshot>(() => {
     const projectById = new Map(projects.map((project) => [project.id as string, project]));

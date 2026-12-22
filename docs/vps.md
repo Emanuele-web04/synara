@@ -32,10 +32,15 @@ npm install -g @synara/cli
 synara auth --device-code
 ```
 
-The command prints a web address and a code. Open the address on any device, sign in with the
-account your iPhone uses, and enter the code. `synara status` then shows the signed-in account
-and lists this server among your hosts. `synara auth logout` signs the server out and
-deregisters it.
+Leave the command running. On another computer, sign in to the Synara desktop app with the
+account your iPhone uses. Go to **Settings → Connections → Devices → SSH → Enter a code**.
+Enter the eight characters printed by the server and select **Approve**. Only approve a code
+you requested on a machine you control.
+
+Wait for `Linked this host` in the terminal before pairing a remote device. This links the
+host without requiring a browser or an authorized remote session on the VPS. If an older CLI
+also prints an account API URL ending in `/link`, use the desktop app instead.
+`synara auth logout` deregisters the host.
 
 ## 3. Start the server
 

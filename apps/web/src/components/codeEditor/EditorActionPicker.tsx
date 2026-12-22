@@ -1,5 +1,7 @@
 import { useTranslation } from "~/i18n";
 
+import type { ReactNode } from "react";
+
 import {
   Command,
   CommandDialog,
@@ -16,6 +18,10 @@ export interface EditorActionRow {
   label: string;
   detail?: string | undefined;
   shortcut?: string | undefined;
+  /** Before the label (a status dot). */
+  leading?: ReactNode;
+  /** After the detail (a status). */
+  trailing?: ReactNode;
   run: () => void | Promise<void>;
 }
 
@@ -59,12 +65,14 @@ export function EditorActionPicker(props: {
                 value={row.id}
                 onClick={() => props.onChoose(row)}
               >
+                {row.leading}
                 <span className="min-w-0 flex-1 truncate text-ui">{row.label}</span>
                 {row.detail ? (
                   <span className="max-w-[55%] truncate text-ui-sm text-muted-foreground">
                     {row.detail}
                   </span>
                 ) : null}
+                {row.trailing}
                 {row.shortcut ? <CommandShortcut>{row.shortcut}</CommandShortcut> : null}
               </CommandItem>
             ))}

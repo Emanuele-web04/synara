@@ -16,6 +16,345 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.6.0": {
+    date: "Dec 21",
+    features: [
+      {
+        id: "put-your-chats-on-one-canvas",
+        title: "Put your chats on one canvas",
+        description:
+          "Open Infinity from the navigation rail, or choose Open in Infinity from a chat menu. Put a plan, an implementation and a review side by side. Each pane opens the original conversation, so you can keep working from either view.",
+      },
+      {
+        id: "give-each-project-its-own-desktop",
+        title: "Give each project its own desktop",
+        description:
+          "Add a desktop from the top bar and name it for a project or task. Dots show where agents are working or waiting for you. Layouts stay on this device. Closing a pane or deleting a desktop leaves the chats intact.",
+      },
+      {
+        id: "find-the-next-chat-that-needs-you",
+        title: "Find the next chat that needs you",
+        description:
+          "Click a marker at the edge of the canvas to jump to a waiting chat. Press Command+Option+A on Mac or Ctrl+Alt+A elsewhere to visit the next one, starting on this desktop. Press / on the canvas to search across desktops.",
+      },
+      {
+        id: "reply-without-leaving-the-overview",
+        title: "Reply without leaving the overview",
+        description:
+          "The floating dock names the chat that will receive your message. Send a reply there to bring that pane into view, or press Enter on the canvas to use its full composer. On an empty desktop, your first message starts a chat.",
+      },
+      {
+        id: "follow-work-an-agent-delegates",
+        title: "Follow work an agent delegates",
+        description:
+          "When an agent opens a child thread, it appears beneath its parent with a line connecting the two. The parent shows how many children are still working.",
+      },
+      {
+        id: "keep-the-inspector-open-as-you-switch-chats",
+        title: "Keep the inspector open as you switch chats",
+        description:
+          "Open a diff, file, terminal or browser beside the canvas. The inspector follows your selection and stays at normal size while you zoom. Each desktop remembers whether you left it open.",
+      },
+      {
+        id: "move-between-the-big-picture-and-one-reply",
+        title: "Move between the big picture and one reply",
+        description:
+          "Pinch or hold Command or Ctrl while scrolling to zoom from 10% to 200%. Shift+1 fits the whole desktop, Shift+2 fits the selected pane and Shift+0 restores actual size. Drag the minimap to travel across a large layout.",
+      },
+      {
+        id: "read-a-conversation-in-place",
+        title: "Read a conversation in place",
+        description:
+          "Scroll over a live pane to read it. Below 60% zoom, only the selected chat scrolls. Infinity restores your place when you return to a desktop, even if earlier messages arrive later. Scroll yourself to take control.",
+      },
+      {
+        id: "focus-on-one-pane-at-a-time",
+        title: "Focus on one pane at a time",
+        description:
+          "Press L for Centered mode and swipe sideways with two fingers to move between panes. Press F for full screen and Escape to return to the same view. On macOS, three-finger desktop switching depends on your trackpad settings.",
+      },
+      {
+        id: "arrange-panes-and-undo-layout-changes",
+        title: "Arrange panes and undo layout changes",
+        description:
+          "Drag a header to move a pane. Drag its right edge to resize all panes, or double-click the handle to reset their width. Tidy up groups panes by status or recent activity. Undo and redo apply to layout changes in the current session.",
+      },
+      {
+        id: "keep-larger-desktops-responsive",
+        title: "Keep larger desktops responsive",
+        description:
+          "Infinity displays up to four live chats at once. The selected pane loads first, followed by nearby chats. Other panes show previews. Zoom out further to see titles and simplified outlines.",
+      },
+      {
+        id: "take-the-three-step-infinity-tour",
+        title: "Take the three-step Infinity tour",
+        description:
+          "When Meet Synara Infinity appears after an update, choose Show me how. The tour highlights the rail button and ends with Open Infinity. New installations and phone-width windows skip the announcement. You can still open Infinity directly from the rail.",
+      },
+      {
+        id: "choose-claude-opus-and-sonnet-5.6",
+        title: "Choose Claude Opus and Sonnet 5.6",
+        description:
+          "New Claude chats default to the floating Opus alias, which follows the version your account reports. Opus 5.6 and Sonnet 5.6 are available in the picker with medium effort by default. You can still select 5.5 explicitly.",
+      },
+      {
+        id: "refresh-every-enabled-claude-account",
+        title: "Refresh every enabled Claude account",
+        description:
+          "Open Settings → Claude → Refresh models to check all enabled accounts without signing out. Synara can list new models between app updates. Auto permission mode still requires Claude Code to report the model for your account.",
+      },
+      {
+        id: "keep-the-last-valid-model-list-offline",
+        title: "Keep the last valid model list offline",
+        description:
+          "Synara checks its Claude catalog at startup and every six hours. If the download fails, it keeps the last valid copy. Catalog updates can add names and IDs, while existing models, aliases and defaults stay under app control.",
+      },
+      {
+        id: "recognize-mates-across-devices",
+        title: "Recognize Mates across devices",
+        description:
+          "The Mates button now uses the same outline as the iOS app. The navigation rail still highlights it when selected.",
+      },
+    ],
+  },
+  "2.5.0": {
+    date: "Dec 21",
+    features: [
+      {
+        id: "free-up-memory-as-you-switch-chats",
+        title: "Free up memory as you switch chats",
+        description:
+          "Synara can release inactive transcripts even when a notification or a composer shortcut still needs to work. Nearby chats stay warm for ten seconds after a sidebar preview. Open chats and running work keep their own protections.",
+      },
+      {
+        id: "close-a-diff-and-free-its-resources",
+        title: "Close a diff and free its resources",
+        description:
+          "Closing a review pane can now stop its background diff workers. When the app goes idle, it also trims cached previews and accounts for more of the data held by each conversation.",
+      },
+      {
+        id: "get-to-the-workspace-sooner",
+        title: "Get to the workspace sooner",
+        description:
+          "Mini Chat, workspace search and several other panels load when you need them. Desktop also waits until first use to load browser vault tools, and the server defers its first usage snapshot.",
+      },
+      {
+        id: "do-less-work-as-replies-stream-in",
+        title: "Do less work as replies stream in",
+        description:
+          "Synara avoids copying the same conversation data as it moves from the server to the chat. The renderer also does less bookkeeping on each batch of text and each scroll.",
+      },
+      {
+        id: "keep-large-histories-from-filling-up-memory",
+        title: "Keep large histories from filling up memory",
+        description:
+          "The server uses smaller SQLite caches and lets the operating system manage database pages. It also trims idle memory and limits how much usage and terminal data it keeps ready for reuse.",
+      },
+      {
+        id: "cut-background-activity",
+        title: "Cut background activity",
+        description:
+          "Visible timestamps share a clock, hidden views skip unnecessary updates and desktop helpers wake less often. Synara also reclaims memory after the app moves into the background.",
+      },
+      {
+        id: "limit-memory-spikes-during-browser-work",
+        title: "Limit memory spikes during browser work",
+        description:
+          "Desktop bounds the data it keeps from browser automation and screenshot capture. Restoring browser sessions and opening protected storage no longer require large fixed buffers for small files.",
+      },
+      {
+        id: "see-the-first-three-edited-files",
+        title: "See the first three edited files",
+        description:
+          "The card below a reply keeps the first three files visible alongside the total lines added and removed. Expand the list to reveal the rest, or View changes to open the full diff.",
+      },
+      {
+        id: "find-a-file-by-name",
+        title: "Find a file by name",
+        description:
+          "File names stand out from their folders. Hover over a row or focus it with the keyboard to open the file in your editor or copy its path. Undo stays in the card header.",
+      },
+      {
+        id: "recover-queued-messages-after-an-interruption",
+        title: "Recover queued messages after an interruption",
+        description:
+          "Synara records when a queued message becomes active together with its start receipt. It can recover older receipts and retry work that was waiting on a failed checkpoint restore.",
+      },
+      {
+        id: "reconnect-after-the-server-restarts",
+        title: "Reconnect after the server restarts",
+        description:
+          "A replacement server can send a fresh snapshot even if its sequence number is lower. Late replies from an earlier replay can no longer move the chat back to a discarded position.",
+      },
+      {
+        id: "stop-the-right-codex-turn",
+        title: "Stop the right Codex turn",
+        description:
+          "When two starts overlap, Stop stays attached to the active Codex turn. Continuing a native Codex review also carries forward the previous turn ID.",
+      },
+      {
+        id: "keep-desktop-actions-in-order",
+        title: "Keep desktop actions in order",
+        description:
+          "Cancelling a waiting action leaves earlier work on the same target in place. Synara waits for cleanup during shutdown and stops starting queued turns as shutdown begins.",
+      },
+      {
+        id: "keep-update-checks-from-getting-stuck",
+        title: "Keep update checks from getting stuck",
+        description:
+          "Overlapping checks share one timeout. An error from an earlier download can no longer cancel the timeout for a newer check.",
+      },
+      {
+        id: "handle-different-date-and-language-settings",
+        title: "Handle different date and language settings",
+        description:
+          "Synara compares timestamps with different levels of precision and falls back to default formatting when a locale is invalid. Profile lookups keep their ordering separately for each user.",
+      },
+      {
+        id: "run-one-local-mcp-server-per-connector",
+        title: "Run one local MCP server per connector",
+        description:
+          "When several agents use the same local stdio connector, Synara starts one process and keeps their logical sessions separate. This helps with tools that can only open one instance. Changing the launch configuration retires the old process.",
+      },
+      {
+        id: "recover-from-a-failed-connector-launch",
+        title: "Recover from a failed connector launch",
+        description:
+          "If a local MCP server fails to connect, an error while closing it can no longer bring down the backend through an unhandled rejection. Synara keeps track of unfinished cleanup so it can try again.",
+      },
+      {
+        id: "approve-a-headless-machine-from-the-desktop-app",
+        title: "Approve a headless machine from the desktop app",
+        description:
+          "Sign in to Synara and open Settings → Connections → Devices → SSH → Enter a code. Enter the short code printed by the CLI and choose Approve before pairing. The CLI now shows these steps instead of sending you to an API page.",
+      },
+      {
+        id: "capture-stalls-near-the-two-second-threshold",
+        title: "Capture stalls near the two-second threshold",
+        description:
+          "The server measures event-loop delays more precisely so a pause just over two seconds is less likely to go missing from diagnostics.",
+      },
+      {
+        id: "check-connector-support-and-reconnect-errors",
+        title: "Check connector support and reconnect errors",
+        description:
+          "The connector guide now lists Antigravity among supported providers. The transport reference distinguishes a protocol mismatch from a server replacement so client developers can choose the right recovery step.",
+      },
+    ],
+  },
+  "2.4.2": {
+    date: "Dec 18",
+    features: [
+      {
+        id: "see-where-your-disk-space-goes",
+        title: "See where your disk space goes",
+        description:
+          "Open Settings → Storage, formerly Worktrees. Pick a project to see its checkouts, then open a worktree to find its largest folders and linked chats. Select Other files for databases, backups, agent accounts, attachments and logs. Sizes are estimates.",
+      },
+      {
+        id: "clean-up-one-project-at-a-time",
+        title: "Clean up one project at a time",
+        description:
+          "Zoom into a project before choosing Free up to limit cleanup to that view. Synara checks Git and chat ownership again before removing a checkout. Branches and conversations stay available. Copy any ignored files you need, such as a local .env, before confirming.",
+      },
+      {
+        id: "switch-between-the-graph-and-a-list",
+        title: "Switch between the graph and a list",
+        description:
+          "Select a status in the legend to highlight matching worktrees. Press Escape to step back out of a group, or choose List to scan rows instead. Narrow windows switch to the list automatically. Existing Worktrees links open Storage.",
+      },
+      {
+        id: "bring-over-longer-codex-conversations",
+        title: "Bring over longer Codex conversations",
+        description:
+          "Synara can now import chats that Codex stores in pages. It follows the conversation back through earlier forks and stages the history in a private import store so you can continue the conversation in Synara.",
+      },
+      {
+        id: "import-up-to-four-chats-at-once",
+        title: "Import up to four chats at once",
+        description:
+          "Large Codex and Claude Code imports can copy four conversations in parallel. Stop after current lets copies already in progress finish and leaves the rest in the queue unstarted. Use Retry failed to revisit only the items that need attention.",
+      },
+      {
+        id: "keep-the-sidebar-responsive-during-busy-runs",
+        title: "Keep the sidebar responsive during busy runs",
+        description:
+          "In large workspaces, Synara loads controls and Git status near the visible projects. It groups bursts of background updates while keeping the open chat and requests for your input on the immediate path.",
+      },
+      {
+        id: "browse-large-activity-and-kanban-views",
+        title: "Browse large Activity and Kanban views",
+        description:
+          "Synara spends less time rendering distant rows and columns and checking Git for offscreen projects. Keyboard navigation still follows the complete Activity list, and a card stays mounted while you drag it.",
+      },
+      {
+        id: "spend-less-time-rebuilding-the-archive",
+        title: "Spend less time rebuilding the archive",
+        description:
+          "Settings skips work for hidden panels. The archive now builds a shared index of related chats once per update, so changing one title no longer rebuilds that index for every archived conversation.",
+      },
+      {
+        id: "look-up-run-scripts-when-you-need-them",
+        title: "Look up run scripts when you need them",
+        description:
+          "Open a project’s Run menu or dialog to discover scripts for that checkout. Saved commands keep priority. If a nested package appears while you type, your command keeps its original working directory.",
+      },
+      {
+        id: "ask-an-agent-to-explain-a-flow",
+        title: "Ask an agent to explain a flow",
+        description:
+          "Synara now tells agents that chat and Markdown previews can display Mermaid diagrams. Try asking for a sequence diagram of a sign-in flow. If a diagram is invalid or too large, you can still read its source.",
+      },
+      {
+        id: "keep-alto-access-tied-to-the-right-account",
+        title: "Keep Alto access tied to the right account",
+        description:
+          "Switching plans in an open checkout requires the matching verified account. Complimentary Alto access expires separately for each eligible account and stays separate from paid subscription billing.",
+      },
+      {
+        id: "create-a-mate-on-the-selected-computer",
+        title: "Create a Mate on the selected computer",
+        description:
+          "The + button beside Mates now names the selected SSH computer on hover and opens the editor there, even for its first Mate. Choose This computer to create locally again. Mates are in Beta and require Synara Alto.",
+      },
+      {
+        id: "get-a-reply-when-a-subagent-finishes-late",
+        title: "Get a reply when a subagent finishes late",
+        description:
+          "If a subagent reports after the parent turn ends, the report can now start a follow-up response. Results that arrive while the agent is still working stay in the current turn.",
+      },
+      {
+        id: "recover-fork-history-across-letter-case-differences",
+        title: "Recover fork history across letter-case differences",
+        description:
+          "Codex imports can find an earlier conversation even when the identifier in its filename uses uppercase letters and the fork refers to it in lowercase.",
+      },
+      {
+        id: "keep-the-last-successful-git-refresh",
+        title: "Keep the last successful Git refresh",
+        description:
+          "When two status checks overlap and the newer one fails, Synara can still display the successful result. A late response cannot overwrite a newer successful check.",
+      },
+      {
+        id: "open-workspace-paths-copied-from-windows",
+        title: "Open workspace paths copied from Windows",
+        description:
+          "Synara handles backslashes as separators before resolving a relative workspace path. The same project boundary checks apply on macOS and Linux.",
+      },
+      {
+        id: "reconnect-to-the-account-service",
+        title: "Reconnect to the account service",
+        description:
+          "Installations using the built-in account address now contact the live service. An explicitly configured account address still takes precedence.",
+      },
+      {
+        id: "clarify-auto-mode-requirements-and-release-checks",
+        title: "Clarify Auto mode requirements and release checks",
+        description:
+          "The runtime guide now lists the existing Auto minimums of Codex 0.124.0 and Claude Code 2.1.111. Contributor docs explain the parallel CI checks, and browser tests wait for draft recovery before retrying a send during deletion.",
+      },
+    ],
+  },
   "2.4.1": {
     date: "Dec 16",
     features: [

@@ -1206,6 +1206,10 @@ export class DesktopAppSnapManager {
   }
   #tombstoneCaptureRequest(requestId: string): void {
     this.#timedOutCaptureRequestIds.add(requestId);
+    if (this.#timedOutCaptureRequestIds.size > 256) {
+      const oldest = this.#timedOutCaptureRequestIds.values().next().value;
+      if (oldest !== undefined) this.#timedOutCaptureRequestIds.delete(oldest);
+    }
   }
 
   async #dropLateRequestCapture(
@@ -1435,7 +1439,10 @@ export class DesktopAppSnapManager {
             name: stored.name,
             mimeType: stored.mimeType,
             sizeBytes: bytes.byteLength,
-            bytes: new Uint8Array(bytes),
+            bytes:
+              bytes.byteOffset === 0 && bytes.buffer.byteLength === bytes.byteLength
+                ? new Uint8Array(bytes.buffer, 0, bytes.byteLength)
+                : new Uint8Array(bytes),
             sourceAppName: stored.sourceAppName,
             sourceBundleIdentifier: stored.sourceBundleIdentifier,
             sourceAppIconDataUrl: stored.sourceAppIconDataUrl,

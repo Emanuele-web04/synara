@@ -13,7 +13,7 @@ interface PersistedThreadVisitedState {
 }
 
 let persisted: PersistedThreadVisitedState | null = null;
-let lastSavedSummaries: AppState["sidebarThreadSummaryById"] | null = null;
+let lastSavedSummaries: WeakRef<AppState["sidebarThreadSummaryById"]> | undefined;
 
 function isTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
@@ -89,8 +89,7 @@ export function persistThreadVisitedState(
 ): void {
   if (typeof window === "undefined" || !state.threadsHydrated) return;
   const summaries = state.sidebarThreadSummaryById;
-  if (!options.force && summaries === lastSavedSummaries) return;
-  lastSavedSummaries = summaries;
+  if (!options.force && lastSavedSummaries?.deref() === summaries) return;
 
   let watermarkMs = 0;
   let unread: SidebarThreadSummary[] = [];
@@ -121,12 +120,14 @@ export function persistThreadVisitedState(
     previous.watermarkAt === watermarkAt &&
     sameVisits(previous.byThreadId, byThreadId)
   ) {
+    lastSavedSummaries = new WeakRef(summaries);
     return;
   }
   const next = { watermarkAt, byThreadId };
   try {
     window.localStorage.setItem(THREAD_VISITED_STORAGE_KEY, JSON.stringify(next));
     persisted = next;
+    lastSavedSummaries = new WeakRef(summaries);
   } catch (error) {
     // Quota/private-mode failures only cost unread state after a reload.
     console.debug("Failed to persist thread visits", error);

@@ -1,4 +1,5 @@
 import { getScrollContainer } from "./useTailAnchorScroll";
+import { TranscriptReadingContext } from "./transcriptReadingContext";
 import { usePortalWindow } from "../ui/portalContainer";
 import type { LegendListRef } from "@legendapp/list/react";
 import { ThreadId } from "@synara/contracts";
@@ -6,6 +7,7 @@ import { Debouncer } from "@tanstack/react-pacer";
 import type { RefObject } from "react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -20,8 +22,10 @@ import { isEditableEventTarget } from "../../lib/editableEventTarget";
 import type { TimelineEntry } from "../../session-logic";
 import { buildTranscriptAutoFollowSignal, buildTranscriptTailKey } from "../ChatView.logic";
 import {
+  readLegendListState,
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
+  transcriptAnchorOffset,
 } from "./transcriptScroll";
 
 interface ChatTranscriptScrollInput {
@@ -42,9 +46,12 @@ export function useChatTranscriptScroll({
   isInactiveSplitPane,
 }: ChatTranscriptScrollInput) {
   const ownerWindow = usePortalWindow();
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const reading = useContext(TranscriptReadingContext);
+  const readingRestore = reading?.restore;
+  const detachedOnMount = reading?.initial !== undefined;
+  const [showScrollToBottom, setShowScrollToBottom] = useState(detachedOnMount);
 
-  const isAtEndRef = useRef(true);
+  const isAtEndRef = useRef(!detachedOnMount);
   const autoFollowThreadIdRef = useRef<ThreadId | null>(null);
   const pendingInteractionAnchorRef = useRef<{
     element: HTMLElement;
@@ -80,7 +87,7 @@ export function useChatTranscriptScroll({
 
   const programmaticScrollUntilRef = useRef(0);
   // React renders external-store changes before the next frame, and flushSync is rejected when a gesture lands inside a commit.
-  const [detachedStore] = useState(createTranscriptDetachedStore);
+  const [detachedStore] = useState(() => createTranscriptDetachedStore(detachedOnMount));
   const isUserScrollDetached = useSyncExternalStore(
     detachedStore.subscribe,
     detachedStore.get,
@@ -89,10 +96,11 @@ export function useChatTranscriptScroll({
   const isUserScrollDetachedRef = useRef(isUserScrollDetached);
   const setTranscriptScrollDetached = useCallback(
     (detached: boolean) => {
+      if (!detached) readingRestore?.finish();
       isUserScrollDetachedRef.current = detached;
       detachedStore.set(detached);
     },
-    [detachedStore],
+    [detachedStore, readingRestore],
   );
   const pendingScrollGestureRef = useRef<{
     container: HTMLElement;
@@ -100,8 +108,14 @@ export function useChatTranscriptScroll({
     wasFollowing: boolean;
     keyboard?: boolean;
   } | null>(null);
+  const pendingPressRef = useRef<{
+    container: HTMLElement;
+    scrollTop: number;
+    scrollHeight: number;
+  } | null>(null);
   const pendingScrollGestureFrameRef = useRef<number | null>(null);
   const cancelPendingScrollGesture = useCallback(() => {
+    pendingPressRef.current = null;
     const frameId = pendingScrollGestureFrameRef.current;
     if (frameId !== null) window.cancelAnimationFrame(frameId);
     pendingScrollGestureFrameRef.current = null;
@@ -132,6 +146,7 @@ export function useChatTranscriptScroll({
     [cancelPendingScrollGesture, cancelPendingFollowCorrection, setTranscriptScrollDetached],
   );
   const clearTranscriptAutoFollow = useCallback(() => {
+    readingRestore?.finish();
     cancelPendingScrollGesture();
     cancelPendingFollowCorrection();
     const scrollTarget = settledScrollInFlightRef.current ? legendListRef.current : null;
@@ -151,6 +166,7 @@ export function useChatTranscriptScroll({
     }
   }, [
     legendListRef,
+    readingRestore,
     cancelPendingScrollGesture,
     cancelPendingFollowCorrection,
     setTranscriptScrollDetached,
@@ -160,18 +176,17 @@ export function useChatTranscriptScroll({
     isAtEndRef.current = false;
     showScrollDebouncer.current.maybeExecute();
   }, [clearTranscriptAutoFollow]);
-  const transcriptMessageCount = useMemo(
-    () => timelineEntries.filter((entry) => entry.kind === "message").length,
-    [timelineEntries],
-  );
-  const latestTranscriptMessage = useMemo(() => {
-    for (let index = timelineEntries.length - 1; index >= 0; index -= 1) {
+  const { transcriptMessageCount, latestTranscriptMessage } = useMemo(() => {
+    let count = 0;
+    let latest: Extract<TimelineEntry, { kind: "message" }>["message"] | null = null;
+    for (let index = 0; index < timelineEntries.length; index += 1) {
       const entry = timelineEntries[index];
       if (entry?.kind === "message") {
-        return entry.message;
+        count += 1;
+        latest = entry.message;
       }
     }
-    return null;
+    return { transcriptMessageCount: count, latestTranscriptMessage: latest };
   }, [timelineEntries]);
   const transcriptTailKey = buildTranscriptTailKey(latestTranscriptMessage);
   const transcriptAutoFollowSignal = buildTranscriptAutoFollowSignal({
@@ -180,6 +195,7 @@ export function useChatTranscriptScroll({
   });
   const onIsAtEndChange = useCallback(
     (isAtEnd: boolean) => {
+      if (readingRestore?.isPending()) return;
       const container = getScrollContainer(legendListRef);
       const pending = pendingScrollGestureRef.current;
       if (pending?.keyboard && container === pending.container) {
@@ -252,7 +268,13 @@ export function useChatTranscriptScroll({
       }
       isAtEndRef.current = atEnd;
     },
-    [legendListRef, hasStreamingAssistantText, scrollToEnd, setTranscriptScrollDetached],
+    [
+      legendListRef,
+      readingRestore,
+      hasStreamingAssistantText,
+      scrollToEnd,
+      setTranscriptScrollDetached,
+    ],
   );
   const cancelPendingInteractionAnchorAdjustment = useCallback(() => {
     const pendingFrame = pendingInteractionAnchorFrameRef.current;
@@ -273,7 +295,7 @@ export function useChatTranscriptScroll({
 
       pendingInteractionAnchorRef.current = {
         element: trigger,
-        top: trigger.getBoundingClientRect().top,
+        top: transcriptAnchorOffset(scrollContainer, trigger),
       };
 
       cancelPendingInteractionAnchorAdjustment();
@@ -285,8 +307,7 @@ export function useChatTranscriptScroll({
         if (!activeScrollContainer || !anchor) return;
         if (!anchor.element.isConnected || !activeScrollContainer.contains(anchor.element)) return;
 
-        const nextTop = anchor.element.getBoundingClientRect().top;
-        const delta = nextTop - anchor.top;
+        const delta = transcriptAnchorOffset(activeScrollContainer, anchor.element) - anchor.top;
         if (Math.abs(delta) < 0.5) return;
 
         activeScrollContainer.scrollTop += delta;
@@ -294,23 +315,66 @@ export function useChatTranscriptScroll({
     },
     [ownerWindow, legendListRef, cancelPendingInteractionAnchorAdjustment],
   );
-  const onMessagesPointerDownBase = useCallback(() => {
-    clearTranscriptAutoFollow();
-  }, [clearTranscriptAutoFollow]);
+  const beginPress = useCallback(
+    (event?: { type: string; target: EventTarget }) => {
+      const container = getScrollContainer(legendListRef);
+      // A single tap can dispatch both pointerdown and touchstart.
+      if (event?.type === "touchstart" && pendingPressRef.current?.container === container) return;
+      const wasFollowing =
+        container &&
+        isAtEndRef.current &&
+        !isUserScrollDetachedRef.current &&
+        isScrollContainerNearBottom(container, 1) &&
+        !(
+          event?.target instanceof ownerWindow.Element &&
+          event.target.closest(
+            "button, summary, a, input, textarea, select, [role='button'], [contenteditable='true'], [data-scroll-anchor-target]",
+          )
+        );
+      clearTranscriptAutoFollow();
+      if (wasFollowing) {
+        pendingPressRef.current = {
+          container,
+          scrollTop: container.scrollTop,
+          scrollHeight: container.scrollHeight,
+        };
+      }
+    },
+    [legendListRef, ownerWindow, clearTranscriptAutoFollow],
+  );
   const releaseTranscriptScrollGesture = useCallback(() => {
-    const state = legendListRef.current?.getState();
+    const state = readLegendListState(legendListRef);
     if (state) onIsAtEndChange(state.isAtEnd);
   }, [legendListRef, onIsAtEndChange]);
-  const onMessagesPointerCancelBase = releaseTranscriptScrollGesture;
-  const onMessagesPointerUpBase = releaseTranscriptScrollGesture;
-  const onMessagesScrollBase = useCallback(() => {}, []);
-  const onMessagesTouchEndBase = releaseTranscriptScrollGesture;
-  const onMessagesTouchMoveBase = useCallback(() => {
-    clearTranscriptAutoFollow();
-  }, [clearTranscriptAutoFollow]);
-  const onMessagesTouchStartBase = useCallback(() => {
-    clearTranscriptAutoFollow();
-  }, [clearTranscriptAutoFollow]);
+  const resumeStationaryFollow = useCallback(() => {
+    setTranscriptScrollDetached(false);
+    onIsAtEndChange(true);
+    scrollToEnd();
+  }, [setTranscriptScrollDetached, onIsAtEndChange, scrollToEnd]);
+  const endPress = useCallback(() => {
+    const origin = pendingPressRef.current;
+    pendingPressRef.current = null;
+    if (
+      origin &&
+      origin.container === getScrollContainer(legendListRef) &&
+      origin.container.scrollTop === origin.scrollTop &&
+      origin.container.scrollHeight > origin.scrollHeight &&
+      !isScrollContainerNearBottom(origin.container, 1) &&
+      origin.container.ownerDocument.getSelection()?.isCollapsed !== false
+    ) {
+      resumeStationaryFollow();
+      return;
+    }
+    releaseTranscriptScrollGesture();
+  }, [legendListRef, resumeStationaryFollow, releaseTranscriptScrollGesture]);
+  const onMessagesPointerCancelBase = useCallback(() => {
+    pendingPressRef.current = null;
+    releaseTranscriptScrollGesture();
+  }, [releaseTranscriptScrollGesture]);
+  const onMessagesScrollBase = useCallback(() => {
+    const origin = pendingPressRef.current;
+    if (origin && origin.container.scrollTop !== origin.scrollTop) pendingPressRef.current = null;
+  }, []);
   // A gesture starting over a viewport above the end is reading and must not snap back; layout can move a follower without a gesture.
   const isFollowingFromViewport = useCallback(
     (container: HTMLElement) =>
@@ -343,9 +407,7 @@ export function useChatTranscriptScroll({
           pendingScrollGestureRef.current = null;
           if (origin.wasFollowing && container.scrollTop >= origin.scrollTop) {
             // A nested or no-op wheel must not strand follow, even if new text increased the distance from the bottom.
-            setTranscriptScrollDetached(false);
-            onIsAtEndChange(true);
-            scrollToEnd();
+            resumeStationaryFollow();
           } else {
             releaseTranscriptScrollGesture();
           }
@@ -356,10 +418,8 @@ export function useChatTranscriptScroll({
       legendListRef,
       clearTranscriptAutoFollow,
       isFollowingFromViewport,
-      onIsAtEndChange,
       releaseTranscriptScrollGesture,
-      scrollToEnd,
-      setTranscriptScrollDetached,
+      resumeStationaryFollow,
     ],
   );
   const onMessagesWheelBase = useCallback(
@@ -427,9 +487,7 @@ export function useChatTranscriptScroll({
         }
         pendingScrollGestureRef.current = null;
         if (origin.wasFollowing && !movedUp) {
-          setTranscriptScrollDetached(false);
-          onIsAtEndChange(true);
-          scrollToEnd();
+          resumeStationaryFollow();
         } else {
           releaseTranscriptScrollGesture();
         }
@@ -449,24 +507,38 @@ export function useChatTranscriptScroll({
     legendListRef,
     clearTranscriptAutoFollow,
     isFollowingFromViewport,
-    onIsAtEndChange,
     onMessagesScrollGesture,
     releaseTranscriptScrollGesture,
-    scrollToEnd,
-    setTranscriptScrollDetached,
+    resumeStationaryFollow,
   ]);
   // Layout effect declared before the auto-follow effect, which reads the detached ref in the same commit; a passive reset runs too late.
   useLayoutEffect(() => {
     cancelPendingFollowCorrection();
-    isAtEndRef.current = true;
+    isAtEndRef.current = !detachedOnMount;
     settledScrollRequestRef.current += 1;
     settledScrollInFlightRef.current = false;
     programmaticScrollUntilRef.current = 0;
-    setTranscriptScrollDetached(false);
+    setTranscriptScrollDetached(detachedOnMount);
     showScrollDebouncer.current.cancel();
-    const settle = window.setTimeout(() => setShowScrollToBottom(false), 0);
+    const settle = window.setTimeout(() => setShowScrollToBottom(detachedOnMount), 0);
     return () => window.clearTimeout(settle);
-  }, [activeThreadId, cancelPendingFollowCorrection, setTranscriptScrollDetached]);
+  }, [activeThreadId, cancelPendingFollowCorrection, setTranscriptScrollDetached, detachedOnMount]);
+
+  useLayoutEffect(() => {
+    if (!reading) return;
+    return () => {
+      if (!isUserScrollDetachedRef.current) {
+        reading.save(null);
+        return;
+      }
+      const state = readLegendListState(legendListRef);
+      if (!state) return;
+      const rowId: unknown = state.data[state.start]?.id;
+      if (typeof rowId === "string") {
+        reading.save({ rowId, viewOffset: state.positionAtIndex(state.start) - state.scroll });
+      }
+    };
+  }, [reading, legendListRef]);
   useLayoutEffect(() => {
     const shouldFollowPendingTurn =
       activeThreadId !== null && autoFollowThreadIdRef.current === activeThreadId;
@@ -625,13 +697,13 @@ export function useChatTranscriptScroll({
     onIsAtEndChange,
     onScrollToBottom,
     onMessagesClickCaptureBase,
-    onMessagesPointerDownBase,
-    onMessagesPointerUpBase,
+    onMessagesPointerDownBase: beginPress,
+    onMessagesPointerUpBase: endPress,
     onMessagesPointerCancelBase,
     onMessagesScrollBase,
-    onMessagesTouchEndBase,
-    onMessagesTouchMoveBase,
-    onMessagesTouchStartBase,
+    onMessagesTouchEndBase: endPress,
+    onMessagesTouchMoveBase: clearTranscriptAutoFollow,
+    onMessagesTouchStartBase: beginPress,
     onMessagesWheelBase,
     onEmbeddedScrollIntent: onMessagesScrollGesture,
   };
@@ -643,8 +715,8 @@ interface TranscriptDetachedStore {
   subscribe: (listener: () => void) => () => void;
 }
 
-function createTranscriptDetachedStore(): TranscriptDetachedStore {
-  let detached = false;
+function createTranscriptDetachedStore(initial: boolean): TranscriptDetachedStore {
+  let detached = initial;
   const listeners = new Set<() => void>();
   return {
     get: () => detached,

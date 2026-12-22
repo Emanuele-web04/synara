@@ -1295,9 +1295,40 @@ export const OrchestrationShellStreamItem = Schema.Union([
 ]);
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
 
+function isCompactJson(value: unknown, ancestors: object[]): value is Schema.Json {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
+  if (typeof value !== "object") return typeof value === "number" && Number.isFinite(value);
+  if (ancestors.includes(value)) return false;
+  ancestors.push(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (!isCompactJson(value[i], ancestors)) return false;
+    }
+  } else {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype) return false;
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (!isCompactJson(record[key], ancestors)) return false;
+    }
+  }
+  ancestors.pop();
+  return true;
+}
+
+// Schema.Json rebuilds the entire tree on both sides of each compact snapshot.
+const CompactJson: Schema.Codec<Schema.Json, Schema.Json> = Schema.declare(
+  (input): input is Schema.Json => isCompactJson(input, []),
+  {
+    identifier: "CompactJson",
+    toCodecJson: () => Schema.link<Schema.Json>()(Schema.Any, SchemaTransformation.passthrough()),
+    toJsonSchema: () => ({}),
+  },
+);
+
 export const OrchestrationCompactWireItem = Schema.Struct({
   kind: Schema.Literal("c"),
-  d: Schema.Json,
+  d: CompactJson,
 });
 export type OrchestrationCompactWireItem = typeof OrchestrationCompactWireItem.Type;
 

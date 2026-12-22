@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -132,6 +134,99 @@ describe("DesktopOperationQueue", () => {
     await firstB;
     await queue.close();
   });
+
+  it("keeps same-target work ordered when an intervening admission is cancelled", async () => {
+    const queue = new DesktopOperationQueue();
+    const entered = deferred();
+    const held = deferred();
+    const events: string[] = [];
+    const first = queue.runScoped("window", async () => {
+      entered.resolve();
+      await held.promise;
+      events.push("first finished");
+    });
+    await entered.promise;
+
+    const controller = new AbortController();
+    const second = queue.runScoped(
+      "window",
+      async () => {
+        events.push("cancelled");
+      },
+      controller.signal,
+    );
+    controller.abort(new Error("cancelled before admission"));
+    await expect(second).rejects.toThrow("cancelled before admission");
+    const third = queue.runScoped("window", async () => {
+      events.push("third started");
+    });
+
+    await setImmediate();
+    held.resolve();
+    await Promise.all([first, third]);
+    await queue.close();
+    expect(events).toEqual(["first finished", "third started"]);
+  });
+
+  it("waits for scoped cleanup when shutdown rejects a pending same-target admission", async () => {
+    const queue = new DesktopOperationQueue();
+    const entered = deferred();
+    const held = deferred();
+    const events: string[] = [];
+    const first = queue.runScoped("window", async () => {
+      const signal = desktopOperationSignal();
+      entered.resolve();
+      await held.promise;
+      expect(signal?.aborted).toBe(true);
+      events.push("cleanup finished");
+    });
+    await entered.promise;
+
+    const second = queue.runScoped("window", async () => {
+      events.push("second started");
+    });
+    const closing = queue.close().then(() => {
+      events.push("closed");
+    });
+    await expect(second).rejects.toThrow("closed");
+    await setImmediate();
+    held.resolve();
+    await Promise.all([first, closing]);
+    expect(events).toEqual(["cleanup finished", "closed"]);
+  });
+
+  it.each(["scoped", "exclusive"])(
+    "queues detached %s work after the originating scope ends",
+    async (kind) => {
+      const queue = new DesktopOperationQueue();
+      const resume = deferred();
+      const entered = deferred();
+      const held = deferred();
+      const events: string[] = [];
+      let detached!: Promise<void>;
+      await queue.runScoped("window", async () => {
+        detached = resume.promise.then(() => {
+          const action = async () => {
+            events.push("detached");
+          };
+          return kind === "scoped" ? queue.runScoped("window", action) : queue.run(action);
+        });
+      });
+
+      const exclusive = queue.run(async () => {
+        entered.resolve();
+        await held.promise;
+        events.push("exclusive finished");
+      });
+      await entered.promise;
+      resume.resolve();
+      await setImmediate();
+      held.resolve();
+      await Promise.all([exclusive, detached]);
+      await queue.close();
+      expect(events).toEqual(["exclusive finished", "detached"]);
+    },
+  );
 
   it("keeps exclusive work ahead of later scoped admissions", async () => {
     const queue = new DesktopOperationQueue();

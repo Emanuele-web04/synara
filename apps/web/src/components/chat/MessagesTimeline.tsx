@@ -16,6 +16,7 @@ import {
   lazy,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -136,7 +137,6 @@ import {
   type CollapsedTurnItem,
   type CollapsedTurnLine,
   collapsedTurnLines,
-  collapsibleHiddenRowCount,
   collectAbsoluteFilePathsFromWorkEntries,
   collectInlineVisualEmbedOwners,
   collectInlineVisuals,
@@ -165,6 +165,8 @@ import { useTimelineRows } from "./useTimelineRows";
 import { rewriteThreadIdsAsMarkdownLinks } from "./project/projectPanel.logic";
 import { LiveToolCallLine, ToolCallGroupSummaryRow } from "./ToolCallGroupSummaryRow";
 import { TurnHeaderLine } from "./TurnHeaderLine";
+import { readLegendListState } from "./transcriptScroll";
+import { TranscriptReadingContext } from "./transcriptReadingContext";
 import { getScrollContainer, useTailAnchorScroll } from "./useTailAnchorScroll";
 import { useTimelineRowOverlapGuard } from "./useTimelineRowOverlapGuard";
 import { useTimelineRowHeightHints } from "./useTimelineRowHeightHints";
@@ -228,7 +230,7 @@ import { useTranslation } from "~/i18n";
 
 const EMPTY_EDITOR_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const EMPTY_AVAILABLE_EDITORS: ReadonlyArray<EditorId> = [];
-const MAX_VISIBLE_CHANGED_FILES = 5;
+const MAX_VISIBLE_CHANGED_FILES = 3;
 const BOTTOM_CONTENT_INSET_PX = 64;
 const MESSAGE_HOVER_REVEAL_CLASS_NAME =
   "opacity-0 transition-opacity pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto";
@@ -250,14 +252,8 @@ function scrollLegendListToEnd(listRef: RefObject<LegendListRef | null>): void {
 function scrollLegendListToIndex(
   listRef: RefObject<LegendListRef | null>,
   params: Parameters<LegendListRef["scrollToIndex"]>[0],
-): void {
-  void listRef.current?.scrollToIndex(params);
-}
-
-function readLegendListState(
-  listRef: RefObject<LegendListRef | null>,
-): ReturnType<NonNullable<LegendListRef["getState"]>> | undefined {
-  return listRef.current?.getState?.();
+): Promise<void> | undefined {
+  return listRef.current?.scrollToIndex(params);
 }
 
 export interface MessagesTimelineController {
@@ -711,9 +707,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       [groupKey]: open,
     }));
   }, []);
-  const [expandedFileChangesByTurnId, setExpandedFileChangesByTurnId] = useState<
-    Record<string, boolean>
-  >({});
   const [expandedFileListByTurnId, setExpandedFileListByTurnId] = useState<Record<string, boolean>>(
     {},
   );
@@ -827,7 +820,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     ],
   );
   const rows = useTimelineRows(rowsInput, heightCacheScope);
+  const reading = useContext(TranscriptReadingContext);
   const structuralRows = useStableValue(rows, sameTimelineStructure);
+  const readingTarget = reading?.initial;
+  const readingIndex = useMemo(
+    () =>
+      readingTarget && !followLiveOutput
+        ? structuralRows.findIndex((row) => row.id === readingTarget.rowId)
+        : -1,
+    [structuralRows, readingTarget, followLiveOutput],
+  );
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -1013,7 +1015,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         }
         return changed ? next : previous;
       });
-      scrollLegendListToIndex(resolvedListRef, {
+      void scrollLegendListToIndex(resolvedListRef, {
         index: target.rowIndex,
         animated: true,
         viewPosition: 0.2,
@@ -1124,7 +1126,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           mounted.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
           return;
         }
-        scrollLegendListToIndex(resolvedListRef, {
+        void scrollLegendListToIndex(resolvedListRef, {
           index: target.rowIndex,
           animated: true,
           viewPosition: 0.3,
@@ -1180,11 +1182,35 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   useEffect(() => clearTailExpansionScrollTimers, [clearTailExpansionScrollTimers]);
   const ignoreTimelineImageLoad = useCallback(() => {}, []);
   const latestEditableUserMessageId = editableUserMessageId ?? null;
-  const previousRowCountRef = useRef(rows.length);
+  const previousRowCountRef = useRef(readingTarget ? 0 : rows.length);
+  useLayoutEffect(() => {
+    if (!readingTarget || !reading?.restore.isPending() || readingIndex < 0) return;
+    if (!previousRowCountRef.current) {
+      reading.restore.finish();
+      return;
+    }
+    // A prepend can remeasure rows above the target while LegendList is scrolling to an estimated position.
+    const params = { index: readingIndex, viewOffset: readingTarget.viewOffset, animated: false };
+    let cancelled = false;
+    void scrollLegendListToIndex(resolvedListRef, params)?.then(() => {
+      if (cancelled || !reading.restore.isPending()) return;
+      reading.restore.finish();
+      const state = readLegendListState(resolvedListRef);
+      if (
+        state &&
+        Math.abs(state.positionAtIndex(readingIndex) - state.scroll - params.viewOffset) > 1
+      ) {
+        void scrollLegendListToIndex(resolvedListRef, params);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reading, readingTarget, readingIndex, resolvedListRef]);
   useEffect(() => {
     const previousRowCount = previousRowCountRef.current;
     previousRowCountRef.current = rows.length;
-    if (previousRowCount > 0 || rows.length === 0) {
+    if (previousRowCount > 0 || rows.length === 0 || reading?.initial) {
       return;
     }
     onIsAtEndChange?.(true);
@@ -1194,7 +1220,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [onIsAtEndChange, resolvedListRef, rows.length]);
+  }, [onIsAtEndChange, resolvedListRef, rows.length, reading]);
   const userMessageAnchors = useMemo<MessageTrailAnchor[]>(() => {
     const anchors: MessageTrailAnchor[] = [];
     structuralRows.forEach((row, index) => {
@@ -1413,12 +1439,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       window.cancelAnimationFrame(frameId);
     };
   }, [emitTrailHighlightsForViewport, onTrailHighlightsChange, resolvedListRef, rows.length]);
-  const toggleFileChangesExpanded = useCallback((turnId: TurnId) => {
-    setExpandedFileChangesByTurnId((current) => ({
-      ...current,
-      [turnId]: !(current[turnId] ?? true),
-    }));
-  }, []);
   const toggleFileListExpanded = useCallback((turnId: TurnId) => {
     setExpandedFileListByTurnId((current) => ({
       ...current,
@@ -2320,7 +2340,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           ];
           const hasCollapsedWork =
             foldedTurnItems(row.collapsedTurnItems, liveSubagentRunEntryIds).length > 0;
-          const isTailContentRow = row.id === tailContentRowId;
           const renderInlineWork = (
             entries: WorkLogEntry[],
             workGroupId: string | null,
@@ -2491,8 +2510,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   if (conversationOnly || !turnSummary || row.assistantTurnInProgress) return null;
                   const checkpointFiles = turnSummary.files;
                   if (checkpointFiles.length === 0) return null;
-                  const fileChangesExpanded =
-                    expandedFileChangesByTurnId[turnSummary.turnId] ?? true;
                   const fileListExpanded = expandedFileListByTurnId[turnSummary.turnId] ?? false;
                   const fileListHasMounted = Object.hasOwn(
                     expandedFileListByTurnId,
@@ -2521,16 +2538,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     value0: checkpointFiles.length,
                     value1: pluralize(checkpointFiles.length, "file"),
                   });
-                  const visibleCheckpointFileCount =
-                    collapsibleHiddenRowCount(checkpointFiles.length, MAX_VISIBLE_CHANGED_FILES) > 0
-                      ? MAX_VISIBLE_CHANGED_FILES
-                      : checkpointFiles.length;
-                  const firstCheckpointFiles = checkpointFiles.slice(0, visibleCheckpointFileCount);
-                  const overflowCheckpointFiles = checkpointFiles.slice(visibleCheckpointFileCount);
-                  const renderCheckpointFileRow = (
-                    file: (typeof checkpointFiles)[number],
-                    withFirstReset: boolean,
-                  ) => {
+                  const firstCheckpointFiles = checkpointFiles.slice(0, MAX_VISIBLE_CHANGED_FILES);
+                  const overflowCheckpointFiles = checkpointFiles.slice(MAX_VISIBLE_CHANGED_FILES);
+                  const renderCheckpointFileRow = (file: (typeof checkpointFiles)[number]) => {
                     // Hoisted out of JSX: a `??` inside an `&&` test makes React Compiler bail out ("Unexpected terminal kind `logical`").
                     const additions = file.additions ?? 0;
                     const deletions = file.deletions ?? 0;
@@ -2545,27 +2555,21 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         workspaceRoot={workspaceRoot}
                         keybindings={editorKeybindings}
                         availableEditors={installedEditors}
-                        resolvedTheme={resolvedTheme}
                         fontSize={chatTypographyStyle.fontSize}
-                        withFirstReset={withFirstReset}
                         onReview={() => onOpenTurnDiff(turnSummary.turnId, file.path)}
                       />
                     );
                   };
                   return (
-                    <div className="mt-2 mb-1 overflow-hidden rounded-[0.65rem] border border-[color:var(--color-border-light)] dark:border-[color:color-mix(in_srgb,var(--color-border-light)_55%,transparent)]">
-                      <div
-                        className={cn(
-                          "flex items-center justify-between gap-3 bg-[color:color-mix(in_srgb,var(--app-user-message-background)_40%,transparent)] px-3 py-1.5",
-                          fileChangesExpanded &&
-                            "border-b border-[color:var(--color-border-light)]",
-                        )}
-                      >
+                    <div className="my-3 overflow-hidden rounded-xl border border-[color:var(--color-border-light)] dark:border-[color:color-mix(in_srgb,var(--color-border-light)_55%,transparent)]">
+                      <div className="flex items-center justify-between gap-3 border-b border-[color:var(--color-border-light)] px-2.5 py-2">
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <ChangesIcon className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+                            <ChangesIcon className="size-4 text-muted-foreground" />
+                          </span>
                           <div className="min-w-0">
                             <div
-                              className="truncate font-normal text-foreground"
+                              className="truncate font-medium text-foreground"
                               style={{ fontSize: chatTypographyStyle.fontSize }}
                             >
                               {editedFilesLabel}
@@ -2583,77 +2587,55 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             ) : null}
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-3">
                           {canUndo && (
                             <button
                               type="button"
-                              className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+                              className="flex items-center gap-1 text-foreground transition-colors hover:text-muted-foreground"
                               style={{ fontSize: chatTypographyStyle.fontSize }}
                               onClick={() => onUndoTurnFiles(checkpointTurnCounts)}
                             >
                               {t("workspace:toast_undo")}
-                              <Undo2Icon className="size-3" />
+                              <Undo2Icon className="size-3.5" />
                             </button>
                           )}
                           <ReviewChangesButton
+                            label={t("chat:viewChanges")}
+                            className="py-1"
                             style={{ fontSize: chatTypographyStyle.fontSize }}
                             onClick={() => onOpenTurnDiff(turnSummary.turnId)}
                           />
-                          <button
-                            type="button"
-                            className="inline-flex items-center justify-center rounded-md p-1 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-muted-foreground"
-                            aria-expanded={fileChangesExpanded}
-                            aria-label={
-                              fileChangesExpanded
-                                ? t("chat:timeline_collapseChangedFilesList")
-                                : t("chat:timeline_expandChangedFilesList")
-                            }
-                            onClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              if (!fileChangesExpanded && isTailContentRow) {
-                                scrollTailExpansionToEnd();
-                              }
-                              toggleFileChangesExpanded(turnSummary.turnId);
-                            }}
-                            data-scroll-anchor-ignore={isTailContentRow ? true : undefined}
-                          >
-                            <DisclosureChevron
-                              open={fileChangesExpanded}
-                              className="dark:text-[var(--color-text-foreground-tertiary)]"
-                            />
-                          </button>
                         </div>
                       </div>
-                      <DisclosureRegion open={fileChangesExpanded}>
-                        {firstCheckpointFiles.map((file) => renderCheckpointFileRow(file, true))}
-                        {overflowCheckpointFiles.length > 0 && fileListHasMounted ? (
-                          <DisclosureRegion open={fileListExpanded}>
-                            {overflowCheckpointFiles.map((file) =>
-                              renderCheckpointFileRow(file, false),
-                            )}
-                          </DisclosureRegion>
-                        ) : null}
-                        {overflowCheckpointFiles.length > 0 ? (
-                          <button
-                            type="button"
-                            className="flex w-full items-center justify-start gap-1.5 border-t border-[color:var(--color-border-light)] bg-transparent px-3 py-2 font-system-ui font-normal text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground"
-                            style={{ fontSize: chatTypographyStyle.fontSize }}
-                            aria-expanded={fileListExpanded}
-                            onClick={() => toggleFileListExpanded(turnSummary.turnId)}
-                          >
-                            <DisclosureChevron open={fileListExpanded} />
-                            <span>
-                              {fileListExpanded
-                                ? t("workspace:timeline_showLess")
-                                : t("chat:showMore2", {
-                                    value0: overflowCheckpointFiles.length,
-                                    value1: pluralize(overflowCheckpointFiles.length, "file"),
-                                  })}
-                            </span>
-                          </button>
-                        ) : null}
-                      </DisclosureRegion>
+                      {firstCheckpointFiles.map(renderCheckpointFileRow)}
+                      {overflowCheckpointFiles.length > 0 && fileListHasMounted ? (
+                        <DisclosureRegion open={fileListExpanded}>
+                          {overflowCheckpointFiles.map(renderCheckpointFileRow)}
+                        </DisclosureRegion>
+                      ) : null}
+                      {overflowCheckpointFiles.length > 0 ? (
+                        <button
+                          type="button"
+                          className="flex w-full items-center justify-start gap-1.5 bg-transparent px-2.5 py-1.5 font-system-ui font-normal text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)]"
+                          style={{ fontSize: chatTypographyStyle.fontSize }}
+                          aria-expanded={fileListExpanded}
+                          onClick={() => toggleFileListExpanded(turnSummary.turnId)}
+                        >
+                          <span>
+                            {fileListExpanded
+                              ? t("workspace:timeline_showLess")
+                              : t("chat:showMore2", {
+                                  value0: overflowCheckpointFiles.length,
+                                  value1: pluralize(overflowCheckpointFiles.length, "file"),
+                                })}
+                          </span>
+                          <DisclosureChevron
+                            direction="down"
+                            open={fileListExpanded}
+                            className="text-foreground"
+                          />
+                        </button>
+                      ) : null}
                     </div>
                   );
                 })()}
@@ -2880,7 +2862,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       editingUserMessageId,
       enteringMessageRowIds,
       expandedCollapsedWork,
-      expandedFileChangesByTurnId,
       expandedFileListByTurnId,
       expandedUserMessagesById,
       expandedWorkGroupsState,
@@ -2904,7 +2885,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       editingUserMessageId,
       enteringMessageRowIds,
       expandedCollapsedWork,
-      expandedFileChangesByTurnId,
       expandedFileListByTurnId,
       expandedUserMessagesById,
       expandedWorkGroupsState,
@@ -2931,6 +2911,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     scrollbarElementRef.current = scroller;
     let hoveringEdge = false;
     let cachedRightEdge: number | null = null;
+    const insideTransformedCanvas = scroller.closest("[data-infinity-world]") !== null;
     const measureRightEdge = () => {
       cachedRightEdge = scroller.getBoundingClientRect().right;
     };
@@ -2946,22 +2927,28 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         scroller.removeAttribute("data-chat-scrollbar-edge");
       }
     };
+    const handlePointerEnter = () => {
+      measureRightEdge();
+    };
     const handlePointerMove = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
-      if (cachedRightEdge === null) {
+      if (cachedRightEdge === null || insideTransformedCanvas) {
         measureRightEdge();
       }
       setEdgeHover(event.clientX >= (cachedRightEdge ?? 0) - 20);
     };
     const handlePointerLeave = () => {
+      cachedRightEdge = null;
       setEdgeHover(false);
     };
     window.addEventListener("resize", measureRightEdge, { passive: true });
+    scroller.addEventListener("pointerenter", handlePointerEnter, { passive: true });
     scroller.addEventListener("pointermove", handlePointerMove, { passive: true });
     scroller.addEventListener("pointerleave", handlePointerLeave, { passive: true });
     return () => {
       resizeObserver?.disconnect();
       window.removeEventListener("resize", measureRightEdge);
+      scroller.removeEventListener("pointerenter", handlePointerEnter);
       scroller.removeEventListener("pointermove", handlePointerMove);
       scroller.removeEventListener("pointerleave", handlePointerLeave);
       scroller.removeAttribute("data-chat-scrollbar-edge");
@@ -2996,7 +2983,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           // LegendList caches rendered rows, so every local expansion map that changes row content must go through extraData.
           extraData={timelineExtraData}
           // Keyed off the inherited anchor, not `tailAnchorSlideInFlight`: LegendList re-targets the end on each data change while that is true.
-          initialScrollAtEnd={tailAnchorMessageId === null || hasInheritedTailAnchor}
+          {...(readingTarget && readingIndex >= 0
+            ? {
+                initialScrollIndex: {
+                  index: readingIndex,
+                  viewOffset: readingTarget.viewOffset,
+                },
+              }
+            : { initialScrollAtEnd: tailAnchorMessageId === null || hasInheritedTailAnchor })}
           {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
           maintainScrollAtEnd={followLiveOutput && !tailAnchorSlideInFlight}
           maintainScrollAtEndThreshold={

@@ -147,6 +147,8 @@ export function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
 export function AnnouncementSheet(
   props: AnnouncementSheetContent & {
     open: boolean;
+    /** False holds the announcement slot without showing the sheet yet. */
+    ready?: boolean;
     presentation?: "sheet" | "feature";
     handOffOnConfirm?: boolean;
     allowAfterHandOff?: boolean;
@@ -155,6 +157,7 @@ export function AnnouncementSheet(
 ) {
   const {
     open: wantsOpen,
+    ready = true,
     presentation,
     handOffOnConfirm,
     allowAfterHandOff,
@@ -169,7 +172,7 @@ export function AnnouncementSheet(
   const Popup = presentation === "feature" ? FeatureAnnouncementPopup : AnnouncementSheetPopup;
   return (
     <Dialog
-      open={open}
+      open={open && ready}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) props.onDismiss();
       }}

@@ -9,13 +9,10 @@ import { MessagesTimeline } from "./MessagesTimeline";
 
 const ASSISTANT_MESSAGE_ID = MessageId.makeUnsafe("changed-files-assistant");
 const VISIBLE_FILE_PATHS = Array.from(
-  { length: 5 },
+  { length: 3 },
   (_, index) => `apps/web/src/visible-${index + 1}.tsx`,
 );
-const OVERFLOW_FILE_PATHS = Array.from(
-  { length: 3 },
-  (_, index) => `apps/web/src/overflow-${index + 1}.tsx`,
-);
+const OVERFLOW_FILE_PATHS = ["apps/web/src/overflow-1.tsx"];
 
 const TIMELINE_ENTRIES: TimelineEntry[] = [
   {
@@ -105,7 +102,7 @@ describe("MessagesTimeline changed files", () => {
       }
 
       const expandButton = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-        (button) => (button.textContent ?? "").includes("Show 3 more files"),
+        (button) => (button.textContent ?? "").includes("Show 1 more file"),
       );
       expect(expandButton).toBeDefined();
       expect(expandButton?.getAttribute("aria-expanded")).toBe("false");
@@ -124,23 +121,19 @@ describe("MessagesTimeline changed files", () => {
     }
   });
 
-  it("keeps two overflow rows mounted without a trivial expansion", async () => {
+  it("shows up to three files without an expansion control", async () => {
     const host = createTimelineHost();
-    const overflowFilePaths = OVERFLOW_FILE_PATHS.slice(0, 2);
-    const screen = await render(<ChangedFilesTimeline overflowFilePaths={overflowFilePaths} />, {
+    const screen = await render(<ChangedFilesTimeline overflowFilePaths={[]} />, {
       container: host,
     });
 
     try {
       await expect
         .poll(() => document.querySelectorAll('[data-edited-file-row="true"]').length)
-        .toBe(VISIBLE_FILE_PATHS.length + overflowFilePaths.length);
-      for (const path of overflowFilePaths) {
-        expect(document.body.textContent ?? "").toContain(path);
-      }
+        .toBe(VISIBLE_FILE_PATHS.length);
       expect(
         [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-          (button.textContent ?? "").includes("more files"),
+          (button.textContent ?? "").includes("more file"),
         ),
       ).toBeUndefined();
     } finally {

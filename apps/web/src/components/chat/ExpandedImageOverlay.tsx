@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { LocalImageErrorCard, useLocalImageDownloadClick } from "~/components/LocalImagePreview";
+import { usePortalWindow } from "../ui/portalContainer";
 import { Button } from "~/components/ui/button";
 import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "~/lib/icons";
@@ -12,6 +14,12 @@ interface ExpandedImageOverlayProps {
   readonly expandedImage: ExpandedImagePreview | null;
   readonly onClose: () => void;
   readonly onNavigate: (direction: -1 | 1) => void;
+  /**
+   * Renders into `document.body`, so a host's clipping, paint containment or transform (a
+   * dock pane, an Infinity canvas pane) cannot trap the fixed overlay inside it. Off inside a
+   * modal dialog, whose outside is not interactive.
+   */
+  readonly portalToBody?: boolean;
 }
 
 function ExpandedImageContent({
@@ -61,8 +69,10 @@ export function ExpandedImageOverlay({
   expandedImage,
   onClose,
   onNavigate,
+  portalToBody = false,
 }: ExpandedImageOverlayProps) {
   const { t } = useTranslation();
+  const ownerWindow = usePortalWindow();
 
   const expandedImageItem = expandedImage ? expandedImage.images[expandedImage.index] : null;
   const [retryRevision, setRetryRevision] = useState(0);
@@ -81,7 +91,7 @@ export function ExpandedImageOverlay({
     return null;
   }
 
-  return (
+  const overlay = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4 py-6 [-webkit-app-region:no-drag]"
       role="dialog"
@@ -147,4 +157,5 @@ export function ExpandedImageOverlay({
       ) : null}
     </div>
   );
+  return portalToBody ? createPortal(overlay, ownerWindow.document.body) : overlay;
 }

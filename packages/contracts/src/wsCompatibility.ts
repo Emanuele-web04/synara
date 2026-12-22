@@ -57,6 +57,8 @@ export const WS_HUB_WORKSPACE_CAPABILITY = "projectAgent.hubs-v1";
 export const WS_MATES_CAPABILITY = "mates.synmate";
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
+// A host without storage usage answers the unknown method with a connection-wide RPC defect, so the client checks this first.
+export const WS_STORAGE_USAGE_CAPABILITY = "server.storage-usage";
 export const WS_SHELL_RESUME_CAPABILITY = "orchestration.shell-resume";
 export const WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY =
   "orchestration.thread-progressive-snapshot";
@@ -91,6 +93,7 @@ export const WS_SERVER_CAPABILITIES = [
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
+  WS_STORAGE_USAGE_CAPABILITY,
   WS_SHELL_RESUME_CAPABILITY,
   WS_THREAD_PROGRESSIVE_SNAPSHOT_CAPABILITY,
   WS_COMPACT_WIRE_CAPABILITY,

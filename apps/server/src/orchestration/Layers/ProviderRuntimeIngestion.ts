@@ -2653,7 +2653,11 @@ const make = Effect.gen(function* () {
       const shouldApplyThreadLifecycle =
         event.type === "turn.started"
           ? !STRICT_PROVIDER_LIFECYCLE_GUARD ||
-            isStartedTurnApplicable({ activeTurnId, eventTurnId })
+            isStartedTurnApplicable({
+              activeTurnId,
+              eventTurnId,
+              reviewContinuationOf: event.payload.reviewContinuationOf,
+            })
           : event.type === "session.exited" && thread.id !== parentThread.id
             ? rawEventTurnId === undefined ||
               activeTurnId === null ||
@@ -2692,6 +2696,9 @@ const make = Effect.gen(function* () {
           .pipe(Effect.catchCause(() => Effect.void));
       }
       if (event.type === "turn.started" && eventTurnId && shouldApplyThreadLifecycle) {
+        if (event.payload.reviewContinuationOf) {
+          yield* forgetOutstandingTurn(thread.id, event.payload.reviewContinuationOf);
+        }
         yield* projectionThreadSessionRepository
           .clearActiveTools({
             threadId: thread.id,

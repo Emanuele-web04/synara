@@ -104,13 +104,13 @@ export function sendEffectRpcExit(
 export function sendEffectRpcChunk(
   client: EffectRpcWebSocketClient,
   requestId: string,
-  value: unknown,
+  ...values: [unknown, ...unknown[]]
 ): void {
   client.send(
     JSON.stringify({
       _tag: "Chunk",
       requestId,
-      values: [value],
+      values,
     }),
   );
 }

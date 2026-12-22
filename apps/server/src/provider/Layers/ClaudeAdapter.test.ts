@@ -201,6 +201,15 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
   readonly supportedModels = async (): Promise<Array<ModelInfo>> => {
     return [
       {
+        value: "opus",
+        displayName: "Opus 5.6",
+        description: "Default supported test model alias",
+        supportsEffort: true,
+        supportsAdaptiveThinking: true,
+        supportsFastMode: false,
+        supportsAutoMode: true,
+      },
+      {
         value: "claude-sonnet-5",
         displayName: "Claude Sonnet 5",
         description: "Default supported test model",

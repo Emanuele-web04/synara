@@ -71,6 +71,9 @@ import * as SqlitePersistence from "./persistence/Layers/Sqlite";
 import { makeServerApplicationLayers } from "./serverLayers";
 import { threadHasInFlightTurn } from "./orchestration/commandInvariants";
 import { startIdleHeapCompaction } from "./idleHeapCompaction";
+import { clearIdleProviderUsageCaches } from "./providerUsageSnapshot";
+import { clearIdleTranscriptUsageCaches } from "./transcriptUsage";
+import { shrinkSqliteMemory } from "./persistence/SqliteReclamation";
 import { startServerMemoryDiagnostics } from "./memoryDiagnostics";
 import { resumeProviderUsageScans, stopProviderUsageScans } from "./providerUsageSnapshot";
 import { resumeProviderUsageReads, stopProviderUsageReads } from "./providerUsage/http";
@@ -582,6 +585,7 @@ const makeServerProgram = (input: CliInput) =>
           )
         : undefined;
 
+    const sql = yield* SqlClient.SqlClient;
     const orchestrationEngine = yield* OrchestrationEngineService;
     yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -593,6 +597,11 @@ const makeServerProgram = (input: CliInput) =>
               threads.some(threadHasInFlightTurn) ||
               threads.some((thread) => thread.messages.some((message) => message.streaming))
             );
+          },
+          onBeforeCompact: () => {
+            clearIdleTranscriptUsageCaches();
+            clearIdleProviderUsageCaches();
+            Effect.runFork(shrinkSqliteMemory(sql).pipe(Effect.ignore));
           },
         }),
       ),
@@ -936,7 +945,7 @@ const requireAccountUrl = (flag: Option.Option<string>) =>
 const baseAuthCommand = Command.make("auth", {
   accountUrl: accountUrlFlag,
   deviceCode: Flag.boolean("device-code").pipe(
-    Flag.withDescription("Link a headless host using a browser approval code."),
+    Flag.withDescription("Link a headless host using a code approved in the Synara desktop app."),
   ),
 }).pipe(Command.withDescription("Link this machine as an account host."));
 

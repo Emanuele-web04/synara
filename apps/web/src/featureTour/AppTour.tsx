@@ -16,7 +16,7 @@ import { useTranslation } from "~/i18n";
 import { XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { AppTourPreview } from "./AppTourPreview";
-import { APP_TOUR_ANCHOR_ATTRIBUTE, APP_TOUR_STEPS, type AppTourStep } from "./content";
+import { APP_TOUR_ANCHOR_ATTRIBUTE, type AppTourStep } from "./content";
 import { placeTourCard, resolveTourSteps, type TourRect } from "./logic";
 
 const CARD_WIDTH = 340;
@@ -98,9 +98,17 @@ function useViewport() {
   return viewport;
 }
 
-export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () => void }) {
+interface AppTourProps {
+  open: boolean;
+  steps: readonly AppTourStep[];
+  onDismiss: () => void;
+  /** Runs instead of `onDismiss` for the last step's button and for a press on the ringed control. */
+  finish?: { readonly label: string; readonly run: () => void };
+}
+
+export function AppTour({ open: wantsOpen, steps, onDismiss, finish }: AppTourProps) {
   const { t } = useTranslation();
-  const { open } = useAnnouncementSheetSlot(props.open, props.replay);
+  const { open } = useAnnouncementSheetSlot(wantsOpen, true);
   const [entries, setEntries] = useState<ReadonlyArray<{ step: AppTourStep; anchored: boolean }>>(
     [],
   );
@@ -112,12 +120,12 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
     let frame = window.requestAnimationFrame(() => {
       frame = window.requestAnimationFrame(() => {
         const found = new Map<string, HTMLElement>();
-        for (const step of APP_TOUR_STEPS) {
+        for (const step of steps) {
           const element = findVisibleAnchor(step.anchor);
           if (element) found.set(step.anchor, element);
         }
         setAnchors(found);
-        setEntries(resolveTourSteps(APP_TOUR_STEPS, (anchor) => found.has(anchor)));
+        setEntries(resolveTourSteps(steps, (anchor) => found.has(anchor)));
         setIndex(0);
         setResolved(true);
       });
@@ -126,7 +134,7 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
       window.cancelAnimationFrame(frame);
       setResolved(false);
     };
-  }, [open]);
+  }, [open, steps]);
 
   const entry = entries[Math.min(index, entries.length - 1)];
   const showing = open && resolved && entry !== undefined;
@@ -176,7 +184,7 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
   const total = entries.length;
   const last = index >= total - 1;
   const go = (next: number) => setIndex(Math.max(0, Math.min(total - 1, next)));
-  const advance = () => (last ? props.onDismiss() : go(index + 1));
+  const advance = () => (last ? (finish?.run ?? onDismiss)() : go(index + 1));
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
@@ -191,15 +199,18 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
     <Dialog
       open={showing}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) props.onDismiss();
+        if (!nextOpen) onDismiss();
       }}
     >
       <DialogPortal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none">
           {spotlight ? (
             <span
+              onClick={finish?.run}
+              data-tour-spotlight=""
               className={cn(
                 "absolute rounded-[12px] motion-reduce:transition-none",
+                finish && "cursor-pointer",
                 glide && cn("transition-[left,top,width,height]", GLIDE_CLASS_NAME),
               )}
               style={{
@@ -302,7 +313,9 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
                   </Button>
                 ) : null}
                 <Button size="sm" onClick={advance}>
-                  {last ? t("onboarding:appTourDone") : t("onboarding:common_next")}
+                  {last
+                    ? (finish?.label ?? t("onboarding:appTourDone"))
+                    : t("onboarding:common_next")}
                 </Button>
               </div>
             </div>

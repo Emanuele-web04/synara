@@ -381,8 +381,8 @@ describe("deriveSubagentRunCard", () => {
         row.model ? formatSubagentRunModelLabel(row.model) : undefined,
       ]),
     ).toEqual([
-      ["claudeAgent", "Opus 5.5 · High"],
-      ["claudeAgent", "Sonnet 5.5 · Low"],
+      ["claudeAgent", "Opus 5.6 · High"],
+      ["claudeAgent", "Sonnet 5.6 · Low"],
       ["claudeAgent", "Opus 5.5 · Max"],
     ]);
   });

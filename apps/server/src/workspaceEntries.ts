@@ -45,7 +45,7 @@ import { normalizeWorkspaceEntrySearchQuery } from "@synara/shared/searchQuery";
 import { isContainedPath, resolveRealPathWithinRoot } from "./workspace/realPathContainment";
 
 const WORKSPACE_CACHE_TTL_MS = 15_000;
-const WORKSPACE_CACHE_MAX_KEYS = 4;
+const WORKSPACE_CACHE_MAX_KEYS = 2;
 const WORKSPACE_INDEX_MAX_ENTRIES = 25_000;
 const WORKSPACE_SCAN_READDIR_CONCURRENCY = 32;
 const PROJECT_SCRIPT_DISCOVERY_DEFAULT_DEPTH = 2;
@@ -90,6 +90,34 @@ interface RankedWorkspaceEntry {
 
 const workspaceIndexCache = new Map<string, WorkspaceIndex>();
 const inFlightWorkspaceIndexBuilds = new Map<string, Promise<WorkspaceIndex>>();
+let workspaceCacheEvictionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopWorkspaceCacheEvictionTimer(): void {
+  if (workspaceCacheEvictionTimer !== null) {
+    clearTimeout(workspaceCacheEvictionTimer);
+    workspaceCacheEvictionTimer = null;
+  }
+}
+
+function evictExpiredWorkspaceIndexes(now = Date.now()): void {
+  stopWorkspaceCacheEvictionTimer();
+  let earliestExpiryMs = Number.POSITIVE_INFINITY;
+  for (const [cwd, entry] of workspaceIndexCache) {
+    const expiresAt = entry.scannedAt + WORKSPACE_CACHE_TTL_MS;
+    if (expiresAt <= now) {
+      workspaceIndexCache.delete(cwd);
+    } else if (expiresAt < earliestExpiryMs) {
+      earliestExpiryMs = expiresAt;
+    }
+  }
+  if (Number.isFinite(earliestExpiryMs)) {
+    const delayMs = Math.max(1, earliestExpiryMs - now);
+    workspaceCacheEvictionTimer = setTimeout(() => {
+      evictExpiredWorkspaceIndexes();
+    }, delayMs);
+    workspaceCacheEvictionTimer.unref?.();
+  }
+}
 
 function toPosixPath(input: string): string {
   return input.split(path.sep).join("/");
@@ -776,13 +804,13 @@ async function buildWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
   };
 }
 
-// Bump on every invalidation so a build that started earlier cannot repopulate the cache with a stale snapshot.
-const workspaceIndexGenerations = new Map<string, number>();
-
 async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
   const cached = workspaceIndexCache.get(cwd);
-  if (cached && Date.now() - cached.scannedAt < WORKSPACE_CACHE_TTL_MS) {
-    return cached;
+  if (cached) {
+    if (Date.now() - cached.scannedAt < WORKSPACE_CACHE_TTL_MS) {
+      return cached;
+    }
+    workspaceIndexCache.delete(cwd);
   }
 
   const inFlight = inFlightWorkspaceIndexBuilds.get(cwd);
@@ -790,16 +818,17 @@ async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
     return inFlight;
   }
 
-  const generation = workspaceIndexGenerations.get(cwd) ?? 0;
   const nextPromise = buildWorkspaceIndex(cwd)
     .then((next) => {
-      if ((workspaceIndexGenerations.get(cwd) ?? 0) === generation) {
+      if (inFlightWorkspaceIndexBuilds.get(cwd) === nextPromise) {
+        workspaceIndexCache.delete(cwd);
         workspaceIndexCache.set(cwd, next);
         while (workspaceIndexCache.size > WORKSPACE_CACHE_MAX_KEYS) {
           const oldestKey = workspaceIndexCache.keys().next().value;
           if (!oldestKey) break;
           workspaceIndexCache.delete(oldestKey);
         }
+        evictExpiredWorkspaceIndexes();
       }
       return next;
     })
@@ -815,8 +844,10 @@ async function getWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
 
 export function clearWorkspaceIndexCache(cwd: string): void {
   workspaceIndexCache.delete(cwd);
+  if (workspaceIndexCache.size === 0) {
+    stopWorkspaceCacheEvictionTimer();
+  }
   inFlightWorkspaceIndexBuilds.delete(cwd);
-  workspaceIndexGenerations.set(cwd, (workspaceIndexGenerations.get(cwd) ?? 0) + 1);
 }
 
 export function prewarmWorkspaceSearchIndex(

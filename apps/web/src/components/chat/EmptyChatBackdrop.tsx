@@ -50,6 +50,7 @@ const SCENE_LEVELS = {
   },
 } as const;
 const QUIET_SELECTOR = "[data-empty-chat-backdrop-quiet], [data-empty-landing-controls]";
+const QUIET_IGNORE_SELECTOR = "[data-empty-chat-backdrop-ignore]";
 const QUIET_PADDING_PX = 12;
 const QUIET_FEATHER_PX = 72;
 const RIPPLE_SPEED_PX_PER_MS = 0.5;
@@ -152,9 +153,14 @@ function unionRect(a: CellRect, b: CellRect): CellRect {
   };
 }
 
-function measureQuietZones(host: Element, origin: DOMRect): DOMRect[] {
+// Content boxes of the marked landing elements, in container coordinates. A subtree marked
+// `data-empty-chat-backdrop-ignore` (Synara Infinity's panes, which move over the backdrop)
+// keeps its landings out.
+export function measureQuietZones(host: Element, origin: DOMRect): DOMRect[] {
   const zones: DOMRect[] = [];
   for (const element of host.querySelectorAll(QUIET_SELECTOR)) {
+    if (element.closest(QUIET_IGNORE_SELECTOR)) continue;
+    // Union of the children, so a wide wrapper only clears what it actually shows.
     const parts = element.children.length > 0 ? Array.from(element.children) : [element];
     let left = Infinity;
     let top = Infinity;

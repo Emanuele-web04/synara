@@ -8,6 +8,7 @@ import {
   DEFAULT_RUNTIME_MODE,
   ModelSelection,
   OrchestrationCommand,
+  OrchestrationCompactWireItem,
   OrchestrationGetTurnDiffInput,
   OrchestrationReadModel,
   OrchestrationShellSnapshot,
@@ -74,6 +75,34 @@ it.effect(
       const { requestedBy: _actor, ...legacy } = input;
       assert.deepStrictEqual(yield* decodeClientOrchestrationCommand(legacy), legacy);
     }),
+);
+
+it.effect("validates compact stream JSON without rebuilding the payload", () =>
+  Effect.sync(() => {
+    const codec = Schema.toCodecJson(OrchestrationCompactWireItem);
+    const encode = Schema.encodeUnknownSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+    const shared = Object.freeze({ text: "hello", amount: 0, flags: [true, null] });
+    const data = Object.freeze({ t: "sn", v: [shared, shared] });
+    const encoded = encode({ kind: "c", d: data });
+    assert.strictEqual(decode(encoded).d, data);
+  }),
+);
+
+it.effect("rejects nested non-JSON values in compact stream data", () =>
+  Effect.sync(() => {
+    const codec = Schema.toCodecJson(OrchestrationCompactWireItem);
+    const cycle: unknown[] = [];
+    cycle.push(cycle);
+    const sparse: unknown[] = [];
+    sparse.length = 1;
+    for (const invalid of [undefined, 1n, Infinity, NaN, new Date(), sparse, cycle]) {
+      const item = { kind: "c", d: { t: "sn", v: [invalid] } };
+      assert.equal(Schema.is(OrchestrationCompactWireItem)(item), false);
+      assert.throws(() => Schema.encodeUnknownSync(codec)(item));
+      assert.throws(() => Schema.decodeUnknownSync(codec)(item));
+    }
+  }),
 );
 
 it.effect("preserves account-scoped model selections through the JSON codec", () =>
