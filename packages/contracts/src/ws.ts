@@ -3,6 +3,7 @@ import {
   CanvasBindChatInput,
   CanvasCreateInput,
   CanvasDuplicateInput,
+  CanvasLibraryItemsInput,
   CanvasListInput,
   CanvasPageChangeInput,
   CanvasPageLayoutInput,
@@ -560,6 +561,7 @@ export const WS_METHODS = {
 
   subscribeCanvasEvents: "canvas.subscribe",
   canvasList: "canvas.list",
+  canvasLibraryItems: "canvas.libraryItems",
   canvasGet: "canvas.get",
   canvasGetAsset: "canvas.getAsset",
   canvasCopyAssets: "canvas.copyAssets",
@@ -956,6 +958,7 @@ const WebSocketRequestBody = Schema.Union([
 
   tagRequestBody(WS_METHODS.subscribeCanvasEvents, Schema.Struct({})),
   tagRequestBody(WS_METHODS.canvasList, CanvasListInput),
+  tagRequestBody(WS_METHODS.canvasLibraryItems, CanvasLibraryItemsInput),
   tagRequestBody(WS_METHODS.canvasGet, CanvasWorkInput),
   tagRequestBody(WS_METHODS.canvasGetAsset, CanvasAssetInput),
   tagRequestBody(WS_METHODS.canvasCopyAssets, CanvasCopyAssetsInput),

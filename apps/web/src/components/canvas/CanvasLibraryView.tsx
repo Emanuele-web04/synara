@@ -1,6 +1,11 @@
 import type {
+  CanvasAttachmentItem,
   CanvasFolder,
+  CanvasLibraryItem,
+  CanvasLibraryItemsInput,
   CanvasListInput,
+  CanvasMediaItem,
+  CanvasMediaKind,
   CanvasResourceUpdateInput,
   CanvasWorkSummary,
   ProjectId,
@@ -12,11 +17,10 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { getFormatLocale, useTranslation } from "~/i18n";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useTranslation } from "~/i18n";
 import { createClientPointMenuAnchor } from "~/lib/clientPointMenuAnchor";
 import { executionStorage } from "~/lib/hosts/executionStorage";
-import { formatRelativeTime } from "~/lib/relativeTime";
 import {
   CanvasIcon,
   FolderIcon,
@@ -24,12 +28,17 @@ import {
   ListViewIcon,
   MoreHorizontalIcon,
   PlusSignIcon,
+  SearchIcon,
 } from "~/lib/icons";
 import { cn, randomUUID } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { CanvasAgentIndicator } from "./editor/CanvasAgentActivity";
 import { CanvasFramePreview } from "./editor/CanvasFramePreview";
+import { openArtifactPane } from "../artifacts/artifactPane";
+import { buildExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { ExpandedImageOverlay } from "../chat/ExpandedImageOverlay";
+import { useExpandedImagePreview } from "../chat/useExpandedImagePreview";
 import { RenameDialog } from "../RenameDialog";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { RouteSurface, RouteSurfaceHeader } from "../RouteSurface";
@@ -54,7 +63,6 @@ import {
 import { SearchInput } from "../ui/search-input";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CanvasResourceDialog, type CanvasResourceFields } from "./CanvasResourceDialog";
 import { showCanvasArchiveUndo } from "./canvasPane";
 import { useActiveAgentPages } from "./canvasStores";
@@ -62,23 +70,75 @@ import { canvasQueryKey } from "./canvasWorkCache";
 import { useCanvasLibrary } from "./useCanvasLibrary";
 import { useCanvasPreviewContext } from "./canvasAssets";
 import { canvasFolderRowIndent, canvasFolderTree } from "./canvasFolderTree";
+import { CanvasCreateMenu, CanvasCreateTiles } from "./CanvasCreate";
 import { CANVAS_SURFACE_CLASS_NAME } from "./CanvasFrameStrip";
+import { CanvasProLockedState } from "./CanvasProLocked";
+import {
+  LibraryGridCard,
+  LibraryListRow,
+  LibraryUpdatedAt,
+  type LibrarySheet,
+  type LibraryView,
+} from "./CanvasLibraryCard";
+import {
+  attachmentUrl,
+  CanvasMediaPreview,
+  CanvasPdfDialog,
+  mediaSheet,
+  mediaTitle,
+} from "./CanvasMediaPreview";
 
 const PAGE_SIZE = 50;
+const GRID_CLASS_NAME = "grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-x-6 gap-y-9";
 const VIEW_KEY = "synara:canvas-library-view";
+const TYPE_KEY = "synara:canvas-library-type";
 type Section = "recent" | "files" | "archive";
-type View = "grid" | "list";
+type LibraryType = "all" | "designs" | CanvasMediaKind;
 type Resource = CanvasWorkSummary | CanvasFolder;
+type LibraryEntry = Resource | CanvasMediaItem;
 
-function readView(): View {
+const isResource = (entry: LibraryEntry): entry is Resource =>
+  entry.kind === "work" || entry.kind === "folder";
+const entryKey = (entry: LibraryEntry) =>
+  isResource(entry) ? entry.id : `${entry.threadId}:${entry.id}`;
+
+const TYPE_LABELS = {
+  all: "workspace:canvasTypeAll",
+  designs: "workspace:canvasTypeDesigns",
+  artifact: "workspace:canvasTypeArtifacts",
+  image: "workspace:canvasTypeImages",
+  pdf: "workspace:canvasTypePdfs",
+} as const satisfies Record<LibraryType, string>;
+const LIBRARY_TYPES = Object.keys(TYPE_LABELS) as LibraryType[];
+const ITEM_LABELS = {
+  work: "workspace:canvasItemDesign",
+  artifact: "workspace:canvasItemArtifact",
+  image: "workspace:canvasItemImage",
+  pdf: "workspace:canvasItemPdf",
+} as const satisfies Record<CanvasLibraryItem["kind"], string>;
+const EMPTY_LABELS = {
+  all: ["workspace:canvasEmpty", "workspace:canvasAllEmptyHint"],
+  artifact: ["workspace:canvasArtifactsEmpty", "workspace:canvasArtifactsEmptyHint"],
+  image: ["workspace:canvasImagesEmpty", "workspace:canvasImagesEmptyHint"],
+  pdf: ["workspace:canvasPdfsEmpty", "workspace:canvasPdfsEmptyHint"],
+} as const satisfies Record<Exclude<LibraryType, "designs">, readonly [string, string]>;
+
+function readChoice<T extends string>(key: string, choices: readonly T[], fallback: T): T {
   try {
-    return executionStorage.getItem(VIEW_KEY) === "list" ? "list" : "grid";
+    const saved = executionStorage.getItem(key);
+    return choices.find((choice) => choice === saved) ?? fallback;
   } catch {
-    return "grid";
+    return fallback;
   }
 }
 
-function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: number }) {
+function saveChoice(key: string, value: string) {
+  try {
+    executionStorage.setItem(key, value);
+  } catch {}
+}
+
+function CanvasPreview({ work, view }: { work: CanvasWorkSummary; view: LibraryView }) {
   const context = useCanvasPreviewContext(work.id, work.previewAssets);
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -91,48 +151,46 @@ function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: numb
     return () => observer.disconnect();
   }, []);
   const preview = work.preview;
-  const scale = preview ? Math.min(width / preview.width, height / preview.height) : 1;
   return (
-    <div
-      ref={container}
-      className={cn(
-        "relative flex size-full items-center justify-center overflow-hidden",
-        CANVAS_SURFACE_CLASS_NAME,
-      )}
-      aria-hidden="true"
-    >
+    <div ref={container} className="relative size-full overflow-hidden" aria-hidden="true">
       {preview && width > 0 ? (
-        <div style={{ width: preview.width * scale, height: preview.height * scale }}>
-          <div className="origin-top-left" style={{ transform: `scale(${scale})` }}>
-            <CanvasFramePreview frame={preview} context={context} />
-          </div>
+        <div
+          className="absolute start-0 top-0 origin-top-left"
+          style={{ transform: `scale(${width / preview.width})` }}
+        >
+          <CanvasFramePreview frame={preview} context={context} />
         </div>
       ) : (
-        <CanvasIcon
-          className={cn(
-            "text-[var(--color-text-foreground-tertiary)]",
-            height > 100 ? "size-9" : "size-5",
-          )}
-        />
+        <div className="grid size-full place-items-center">
+          <CanvasIcon
+            className={cn(
+              "text-[var(--color-text-foreground-tertiary)]",
+              view === "grid" ? "size-7" : "size-5",
+            )}
+          />
+        </div>
       )}
     </div>
   );
 }
 
+const workSheet = ({ preview }: CanvasWorkSummary): LibrarySheet =>
+  preview && preview.width >= preview.height ? "wide" : "page";
+
 function WorkAgentIndicator({ workId }: { workId: string }) {
   return <CanvasAgentIndicator active={useActiveAgentPages(workId).size > 0} scope="work" />;
 }
 
-function CanvasLibrarySkeleton({ view, label }: { view: View; label: string }) {
+function CanvasLibrarySkeleton({ view, label }: { view: LibraryView; label: string }) {
   const placeholders = ["1", "2", "3", "4", "5", "6"];
   return (
     <div role="status" aria-label={label} data-canvas-library-loading="">
       {view === "grid" ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-6">
+        <div className={GRID_CLASS_NAME}>
           {placeholders.map((key) => (
-            <div key={key} className="rounded-lg border border-border bg-card p-1">
-              <Skeleton className="aspect-[256/168] w-full rounded-md" />
-              <div className="flex flex-col gap-1.5 ps-2 pe-1.5 pt-2 pb-2">
+            <div key={key}>
+              <Skeleton className="aspect-[16/9] w-full rounded-2xl" />
+              <div className="mt-3 flex flex-col gap-2 ps-2.5">
                 <Skeleton className="h-3 w-2/3" />
                 <Skeleton className="h-2.5 w-1/3" />
               </div>
@@ -184,23 +242,42 @@ const reportFailure = (failedTitle: string, cause: unknown) =>
     description: cause instanceof Error ? cause.message : undefined,
   });
 
-export default function CanvasLibraryView() {
+export default function CanvasLibraryView({
+  initialType,
+}: {
+  initialType?: LibraryType | undefined;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const client = useQueryClient();
   const connection = useCanvasLibrary();
   const projects = useStore((state) => state.projects).filter((project) => project.kind !== "chat");
+  const [savedType, setSavedType] = useState(
+    () => initialType ?? readChoice(TYPE_KEY, LIBRARY_TYPES, "all"),
+  );
+  const designsOnly = connection.capabilitiesKnown && !connection.itemsSupported;
+  const type: LibraryType = designsOnly ? "designs" : savedType;
+  const designs = type === "designs";
+  const locked = designs && connection.locked;
+  const ready = designs ? connection.supported : connection.itemsSupported;
+  const waiting = designs ? connection.negotiating : !connection.capabilitiesKnown;
+  const [pdf, setPdf] = useState<CanvasAttachmentItem | null>(null);
+  const { expandedImage, setExpandedImage, closeExpandedImage, navigateExpandedImage } =
+    useExpandedImagePreview();
   const [section, setSection] = useState<Section>("recent");
-  const [view, setView] = useState<View>(readView);
+  const [view, setView] = useState(() =>
+    readChoice<LibraryView>(VIEW_KEY, ["grid", "list"], "grid"),
+  );
   const [folderId, setFolderId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [offset, setOffset] = useState(0);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [renaming, setRenaming] = useState<Resource | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
-    resource: Resource;
+    entry: LibraryEntry;
     position: { x: number; y: number };
   } | null>(null);
   const contextAnchor = useMemo(
@@ -216,29 +293,44 @@ export default function CanvasLibraryView() {
     return () => clearTimeout(timer);
   }, [search]);
   useEffect(() => {
-    try {
-      executionStorage.setItem(VIEW_KEY, view);
-    } catch {}
+    saveChoice(VIEW_KEY, view);
   }, [view]);
-  const archived = section === "archive";
+  const archived = designs && section === "archive";
   const searching = debouncedSearch !== "";
-  const input: CanvasListInput = {
-    archived,
-    search: debouncedSearch,
-    offset,
-    limit: PAGE_SIZE,
-    ...(section === "files" && !searching ? { folderId } : {}),
-    ...(section === "archive" && folderId ? { folderId } : {}),
-  };
+  // Other types still need the folders for the Move to menu and the New canvas dialog.
+  const input: CanvasListInput = designs
+    ? {
+        archived,
+        search: debouncedSearch,
+        offset,
+        limit: PAGE_SIZE,
+        ...(section === "files" && !searching ? { folderId } : {}),
+        ...(section === "archive" && folderId ? { folderId } : {}),
+      }
+    : { archived: false, limit: 1 };
   const query = useQuery({
     queryKey: [...canvasQueryKey, "list", input],
     queryFn: () => ensureNativeApi().canvas.list(input),
     enabled: connection.supported,
     placeholderData: keepPreviousData,
   });
-  const firstLoad = connection.supported && query.data === undefined && !query.isError;
+  const itemsInput: CanvasLibraryItemsInput = {
+    ...(type === "all" || type === "designs" ? {} : { kind: type }),
+    search: debouncedSearch,
+    offset,
+    limit: PAGE_SIZE,
+  };
+  const itemsQuery = useQuery({
+    queryKey: [...canvasQueryKey, "items", itemsInput],
+    queryFn: () => ensureNativeApi().canvas.libraryItems(itemsInput),
+    enabled: connection.itemsSupported && !designs,
+    placeholderData: keepPreviousData,
+  });
+  const shown = designs ? query : itemsQuery;
+  const firstLoad = ready && shown.data === undefined && !shown.isError;
   const folders = query.data?.folders ?? [];
-  const works = query.data?.works ?? [];
+  const items: readonly CanvasLibraryItem[] =
+    (designs ? query.data?.works : itemsQuery.data?.items) ?? [];
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
   const trail: CanvasFolder[] = [];
   const inTrail = new Set<CanvasFolder>();
@@ -249,7 +341,7 @@ export default function CanvasLibraryView() {
     at = at.folderId ? folderById.get(at.folderId) : undefined;
   }
   const shownFolders =
-    section === "recent" || searching
+    !designs || section === "recent" || searching
       ? []
       : folders.filter((folder) => folder.folderId === folderId || (archived && folderId === null));
   const writable = !archived && connection.supported && !connection.disconnected;
@@ -259,13 +351,37 @@ export default function CanvasLibraryView() {
     setFolderId(folder);
     setOffset(0);
   };
-  const open = (resource: Resource) => {
-    if (resource.kind === "folder") return goTo(null, resource.id);
-    void navigate({
-      to: "/canvas/$workId",
-      params: { workId: resource.id },
-      search: { page: undefined, chat: undefined },
-    });
+  const chooseType = (next: LibraryType) => {
+    setSavedType(next);
+    saveChoice(TYPE_KEY, next);
+    setOffset(0);
+  };
+  const openChat = (item: CanvasMediaItem) =>
+    void navigate({ to: "/$threadId", params: { threadId: item.threadId } });
+  const open = (entry: LibraryEntry) => {
+    switch (entry.kind) {
+      case "folder":
+        return goTo(null, entry.id);
+      case "work":
+        return void navigate({
+          to: "/canvas/$workId",
+          params: { workId: entry.id },
+          search: { page: undefined, chat: undefined },
+        });
+      case "artifact":
+        openArtifactPane(entry.threadId, entry.id);
+        return openChat(entry);
+      case "pdf":
+        return setPdf(entry);
+      case "image": {
+        const images = items.flatMap((item) =>
+          item.kind === "image"
+            ? [{ id: item.id, name: item.title, previewUrl: attachmentUrl(item) }]
+            : [],
+        );
+        return setExpandedImage(buildExpandedImagePreview(images, entry.id));
+      }
+    }
   };
   const action = async (failedTitle: string, run: () => Promise<unknown>) => {
     if (busy) return;
@@ -299,17 +415,20 @@ export default function CanvasLibraryView() {
       });
     });
 
-  const resourceMenu = (
-    resource: Resource,
-    anchor?: ReturnType<typeof createClientPointMenuAnchor>,
-  ) => {
-    const label = t("workspace:canvasActions", { title: resource.title });
-    const moveFailed = t("workspace:canvasMoveFailed", { title: resource.title });
-    const blockedByFolder = archived && !resource.archivedAt;
-    const blocked = resource.kind === "folder" ? descendantsOf(resource.id, folders) : new Set();
-    const destinations = canvasFolderTree(
-      folders.filter((folder) => !folder.archivedAt && !blocked.has(folder.id)),
-    );
+  type MenuAnchor = ReturnType<typeof createClientPointMenuAnchor>;
+  const entryMenu = (entry: LibraryEntry, anchor?: MenuAnchor) =>
+    isResource(entry)
+      ? resourceMenu(entry, anchor)
+      : menuFrame(
+          mediaTitle(entry),
+          <>
+            <MenuItem onClick={() => open(entry)}>{t("workspace:canvasOpen")}</MenuItem>
+            <MenuItem onClick={() => openChat(entry)}>{t("common:openChat")}</MenuItem>
+          </>,
+          anchor,
+        );
+  const menuFrame = (title: string, children: ReactNode, anchor?: MenuAnchor) => {
+    const label = t("workspace:canvasActions", { title });
     return (
       <Menu
         {...(anchor
@@ -328,132 +447,125 @@ export default function CanvasLibraryView() {
         <ComposerPickerMenuPopup
           {...(anchor ? { anchor, align: "start", side: "bottom", sideOffset: 0 } : {})}
         >
-          <MenuItem onClick={() => open(resource)}>{t("workspace:canvasOpen")}</MenuItem>
-          {!archived && (
-            <MenuItem
-              disabled={busy}
-              onClick={() => {
-                setRenaming(resource);
-                setRenameOpen(true);
-              }}
-            >
-              {t("workspace:canvasMenuRename")}
-            </MenuItem>
-          )}
-          {resource.kind === "work" && (
-            <MenuItem
-              disabled={busy}
-              onClick={() =>
-                void action(t("workspace:canvasDuplicateFailed", { title: resource.title }), () =>
-                  ensureNativeApi().canvas.duplicate({
-                    workId: resource.id,
-                    id: randomUUID(),
-                    title: `${resource.title.slice(0, 105)} ${t("workspace:canvasCopySuffix")}`,
-                  }),
-                )
-              }
-            >
-              {t("workspace:canvasDuplicate")}
-            </MenuItem>
-          )}
-          {!archived && (
-            <MenuSub>
-              <MenuSubTrigger disabled={busy}>{t("workspace:canvasMoveTo")}</MenuSubTrigger>
-              <ComposerPickerMenuSubPopup>
-                <MenuItem
-                  disabled={resource.folderId === null}
-                  onClick={() => update(resource, moveFailed, { folderId: null })}
-                >
-                  <CanvasIcon className="size-3.5 shrink-0 opacity-70" />
-                  {t("workspace:canvasFiles")}
-                </MenuItem>
-                {destinations.length > 0 && <MenuSeparator />}
-                {destinations.map(({ folder, depth }) => (
-                  <MenuItem
-                    key={folder.id}
-                    data-folder-depth={depth}
-                    disabled={resource.folderId === folder.id}
-                    style={canvasFolderRowIndent(depth)}
-                    onClick={() => update(resource, moveFailed, { folderId: folder.id })}
-                  >
-                    <FolderIcon className="size-3.5 shrink-0 opacity-70" />
-                    <span className="truncate">{folder.title}</span>
-                  </MenuItem>
-                ))}
-              </ComposerPickerMenuSubPopup>
-            </MenuSub>
-          )}
-          {!archived && resource.kind === "work" && (
-            <MenuSub>
-              <MenuSubTrigger disabled={busy}>{t("workspace:canvasProject")}</MenuSubTrigger>
-              <ComposerPickerMenuSubPopup>
-                <MenuRadioGroup
-                  value={resource.projectId ?? ""}
-                  onValueChange={(value: string) =>
-                    update(
-                      resource,
-                      t("workspace:canvasProjectChangeFailed", { title: resource.title }),
-                      { projectId: (value || null) as ProjectId | null },
-                    )
-                  }
-                >
-                  <MenuRadioItem value="">{t("workspace:canvasStandalone")}</MenuRadioItem>
-                  {projects.map((project) => (
-                    <MenuRadioItem key={project.id} value={project.id}>
-                      <span className="truncate">{project.name}</span>
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-              </ComposerPickerMenuSubPopup>
-            </MenuSub>
-          )}
-          <MenuSeparator />
-          <MenuItem
-            disabled={busy || blockedByFolder}
-            onClick={() =>
-              resource.archivedAt
-                ? update(resource, t("workspace:canvasRestoreFailed", { title: resource.title }), {
-                    archived: false,
-                  })
-                : archive(resource)
-            }
-          >
-            {blockedByFolder
-              ? t("workspace:canvasRestoreFolderFirst")
-              : resource.archivedAt
-                ? t("workspace:canvasRestore")
-                : t("workspace:canvasArchive")}
-          </MenuItem>
+          {children}
         </ComposerPickerMenuPopup>
       </Menu>
     );
   };
-  const openContextMenu = (resource: Resource) => (event: MouseEvent) => {
-    event.preventDefault();
-    setContextMenu({ resource, position: { x: event.clientX, y: event.clientY } });
+  const resourceMenu = (resource: Resource, anchor?: MenuAnchor) => {
+    const moveFailed = t("workspace:canvasMoveFailed", { title: resource.title });
+    const blockedByFolder = archived && !resource.archivedAt;
+    const blocked = resource.kind === "folder" ? descendantsOf(resource.id, folders) : new Set();
+    const destinations = canvasFolderTree(
+      folders.filter((folder) => !folder.archivedAt && !blocked.has(folder.id)),
+    );
+    return menuFrame(
+      resource.title,
+      <>
+        <MenuItem onClick={() => open(resource)}>{t("workspace:canvasOpen")}</MenuItem>
+        {!archived && (
+          <MenuItem
+            disabled={busy}
+            onClick={() => {
+              setRenaming(resource);
+              setRenameOpen(true);
+            }}
+          >
+            {t("workspace:canvasMenuRename")}
+          </MenuItem>
+        )}
+        {resource.kind === "work" && (
+          <MenuItem
+            disabled={busy}
+            onClick={() =>
+              void action(t("workspace:canvasDuplicateFailed", { title: resource.title }), () =>
+                ensureNativeApi().canvas.duplicate({
+                  workId: resource.id,
+                  id: randomUUID(),
+                  title: `${resource.title.slice(0, 105)} ${t("workspace:canvasCopySuffix")}`,
+                }),
+              )
+            }
+          >
+            {t("workspace:canvasDuplicate")}
+          </MenuItem>
+        )}
+        {!archived && (
+          <MenuSub>
+            <MenuSubTrigger disabled={busy}>{t("workspace:canvasMoveTo")}</MenuSubTrigger>
+            <ComposerPickerMenuSubPopup>
+              <MenuItem
+                disabled={resource.folderId === null}
+                onClick={() => update(resource, moveFailed, { folderId: null })}
+              >
+                <CanvasIcon className="size-3.5 shrink-0 opacity-70" />
+                {t("workspace:canvasFiles")}
+              </MenuItem>
+              {destinations.length > 0 && <MenuSeparator />}
+              {destinations.map(({ folder, depth }) => (
+                <MenuItem
+                  key={folder.id}
+                  data-folder-depth={depth}
+                  disabled={resource.folderId === folder.id}
+                  style={canvasFolderRowIndent(depth)}
+                  onClick={() => update(resource, moveFailed, { folderId: folder.id })}
+                >
+                  <FolderIcon className="size-3.5 shrink-0 opacity-70" />
+                  <span className="truncate">{folder.title}</span>
+                </MenuItem>
+              ))}
+            </ComposerPickerMenuSubPopup>
+          </MenuSub>
+        )}
+        {!archived && resource.kind === "work" && (
+          <MenuSub>
+            <MenuSubTrigger disabled={busy}>{t("workspace:canvasProject")}</MenuSubTrigger>
+            <ComposerPickerMenuSubPopup>
+              <MenuRadioGroup
+                value={resource.projectId ?? ""}
+                onValueChange={(value: string) =>
+                  update(
+                    resource,
+                    t("workspace:canvasProjectChangeFailed", { title: resource.title }),
+                    { projectId: (value || null) as ProjectId | null },
+                  )
+                }
+              >
+                <MenuRadioItem value="">{t("workspace:canvasStandalone")}</MenuRadioItem>
+                {projects.map((project) => (
+                  <MenuRadioItem key={project.id} value={project.id}>
+                    <span className="truncate">{project.name}</span>
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </ComposerPickerMenuSubPopup>
+          </MenuSub>
+        )}
+        <MenuSeparator />
+        <MenuItem
+          disabled={busy || blockedByFolder}
+          onClick={() =>
+            resource.archivedAt
+              ? update(resource, t("workspace:canvasRestoreFailed", { title: resource.title }), {
+                  archived: false,
+                })
+              : archive(resource)
+          }
+        >
+          {blockedByFolder
+            ? t("workspace:canvasRestoreFolderFirst")
+            : resource.archivedAt
+              ? t("workspace:canvasRestore")
+              : t("workspace:canvasArchive")}
+        </MenuItem>
+      </>,
+      anchor,
+    );
   };
-  const updatedAt = (work: CanvasWorkSummary) => (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <time
-            dateTime={work.updatedAt}
-            data-canvas-work-updated=""
-            className={cn("tabular-nums", view === "grid" && "relative")}
-            onClick={view === "grid" ? () => open(work) : undefined}
-          />
-        }
-      >
-        {formatRelativeTime(work.updatedAt)}
-      </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        {new Date(work.updatedAt).toLocaleString(getFormatLocale(), {
-          dateStyle: "medium",
-          timeStyle: "short",
-        })}
-      </TooltipPopup>
-    </Tooltip>
-  );
+  const openContextMenu = (entry: LibraryEntry) => (event: MouseEvent) => {
+    event.preventDefault();
+    setContextMenu({ entry, position: { x: event.clientX, y: event.clientY } });
+  };
   const saveResource = async (fields: CanvasResourceFields) => {
     if (!dialog) return;
     const api = ensureNativeApi().canvas;
@@ -469,95 +581,173 @@ export default function CanvasLibraryView() {
     }
     await refreshList(client);
   };
-  const subtitle = (work: CanvasWorkSummary) => (
-    <>
-      {t("workspace:canvasPageCount", { count: work.pageCount })} · {updatedAt(work)}
-    </>
+  const entryProps = (entry: LibraryEntry) => {
+    const shared = {
+      menu: entryMenu(entry),
+      onOpen: () => open(entry),
+      onContextMenu: openContextMenu(entry),
+    };
+    if (entry.kind === "folder")
+      return {
+        ...shared,
+        title: entry.title,
+        preview: <FolderIcon className="size-4 text-muted-foreground" />,
+        "data-canvas-folder": entry.id,
+      };
+    const title = isResource(entry) ? entry.title : mediaTitle(entry);
+    return {
+      ...shared,
+      title,
+      openLabel: t("workspace:canvasOpenWork", { title }),
+      subtitle: (
+        <>
+          {type === "all" && `${t(ITEM_LABELS[entry.kind])} · `}
+          {entry.kind === "work"
+            ? t("workspace:canvasPageCount", { count: entry.pageCount })
+            : entry.threadTitle}
+          {" · "}
+          <LibraryUpdatedAt value={entry.updatedAt} view={view} onOpen={() => open(entry)} />
+        </>
+      ),
+      ...(entry.kind === "work"
+        ? {
+            preview: <CanvasPreview work={entry} view={view} />,
+            sheet: workSheet(entry),
+            indicator: <WorkAgentIndicator workId={entry.id} />,
+            "data-canvas-work": entry.id,
+          }
+        : {
+            preview: <CanvasMediaPreview item={entry} view={view} />,
+            sheet: mediaSheet(entry),
+            "data-canvas-media": entry.id,
+          }),
+    };
+  };
+  const empty = shown.data !== undefined && items.length === 0 && shownFolders.length === 0;
+  const emptyLabels = (): readonly [string, string | null] => {
+    if (searching) return [t("workspace:canvasSearchEmpty", { query: debouncedSearch }), null];
+    if (type !== "designs") {
+      const [title, hint] = EMPTY_LABELS[type];
+      return [t(title), t(hint)];
+    }
+    if (archived) return [t("workspace:canvasArchiveEmpty"), null];
+    if (section === "files" && folderId)
+      return [t("workspace:canvasFolderEmpty"), t("workspace:canvasFolderEmptyHint")];
+    return [t("workspace:canvasEmpty"), t("workspace:canvasEmptyHint")];
+  };
+  const [emptyTitle, emptyHint] = emptyLabels();
+  const searchLabel = t(designs ? "workspace:canvasSearch" : "workspace:canvasLibrarySearch");
+  const sectionPicker = (
+    <SegmentedPicker<Section>
+      variant="buttons"
+      size={designsOnly ? "default" : "sm"}
+      ariaLabel={t("workspace:canvasLibrarySections")}
+      value={section}
+      disabled={!connection.supported}
+      onValueChange={(next) => goTo(next)}
+      options={[
+        { value: "recent", label: t("workspace:canvasRecent") },
+        { value: "files", label: t("workspace:canvasFiles") },
+        { value: "archive", label: t("workspace:canvasArchive") },
+      ]}
+    />
   );
-  const empty = query.data !== undefined && works.length === 0 && shownFolders.length === 0;
-  const emptyTitle = searching
-    ? t("workspace:canvasSearchEmpty", { query: debouncedSearch })
-    : archived
-      ? t("workspace:canvasArchiveEmpty")
-      : section === "files" && folderId
-        ? t("workspace:canvasFolderEmpty")
-        : t("workspace:canvasEmpty");
-  const emptyHint = searching
-    ? null
-    : section === "files" && folderId
-      ? t("workspace:canvasFolderEmptyHint")
-      : archived
-        ? null
-        : t("workspace:canvasEmptyHint");
+  const newDesign = () =>
+    connection.locked ? chooseType("designs") : setDialog({ kind: "work", id: randomUUID() });
+  const createDisabled = connection.disconnected || !connection.capabilitiesKnown;
+  const nextView = view === "grid" ? "list" : "grid";
+  const nextViewLabel = t(
+    nextView === "grid" ? "workspace:canvasGridView" : "workspace:canvasListView",
+  );
   const rootLabel = archived ? t("workspace:canvasArchive") : t("workspace:canvasFiles");
 
   return (
     <RouteInsetSurface>
       <RouteSurface>
         <RouteSurfaceHeader>
-          <div className="no-drag flex min-w-0 flex-1 items-center gap-2">
-            <CanvasIcon className="size-5 shrink-0" />
-            <h1 className="text-ui-lg font-medium">{t("workspace:canvasTitle")}</h1>
-            <WorkspaceSurfaceComputerPicker path="/canvas" />
-            <div className="ms-auto flex items-center gap-2">
-              <Button
-                size="sm"
-                disabled={!connection.supported || connection.disconnected}
-                onClick={() => setDialog({ kind: "work", id: randomUUID() })}
-              >
-                <PlusSignIcon className="size-4" />
-                {t("workspace:canvasNew")}
-              </Button>
-            </div>
-          </div>
+          <WorkspaceSurfaceComputerPicker path="/canvas" />
         </RouteSurfaceHeader>
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-5 text-foreground sm:p-8">
-          <div className="mx-auto w-full max-w-6xl space-y-6">
-            <div className="flex flex-wrap items-center gap-3">
-              <SegmentedPicker<Section>
-                variant="buttons"
-                ariaLabel={t("workspace:canvasLibrarySections")}
-                value={section}
-                disabled={!connection.supported}
-                onValueChange={(next) => goTo(next)}
-                options={[
-                  { value: "recent", label: t("workspace:canvasRecent") },
-                  { value: "files", label: t("workspace:canvasFiles") },
-                  { value: "archive", label: t("workspace:canvasArchive") },
-                ]}
-              />
-              <div className="ms-auto flex min-w-0 items-center gap-2">
-                <div className="w-56 max-w-full">
-                  <SearchInput
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder={t("workspace:canvasSearch")}
-                    aria-label={t("workspace:canvasSearch")}
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto [scrollbar-gutter:stable_both-edges] px-5 pt-6 pb-16 text-foreground sm:px-8 sm:pt-10">
+          <div className="mx-auto w-full max-w-5xl space-y-7">
+            <div className="space-y-4">
+              <h1 className="text-3xl font-medium tracking-tight">{t("workspace:canvasTitle")}</h1>
+              <div className="flex min-h-8 flex-wrap items-center gap-3">
+                {designsOnly ? (
+                  sectionPicker
+                ) : (
+                  <SegmentedPicker<LibraryType>
+                    variant="underline"
+                    ariaLabel={t("workspace:canvasLibraryTypes")}
+                    value={type}
+                    onValueChange={chooseType}
+                    options={LIBRARY_TYPES.map((value) => ({
+                      value,
+                      label: t(TYPE_LABELS[value]),
+                    }))}
                   />
-                </div>
-                <SegmentedPicker<View>
-                  size="sm"
-                  iconOnly
-                  ariaLabel={t("workspace:canvasLibraryLayout")}
-                  value={view}
-                  className="w-auto shrink-0"
-                  onValueChange={setView}
-                  options={[
-                    {
-                      value: "grid",
-                      label: t("workspace:canvasGridView"),
-                      icon: <GridViewIcon className="size-3.5" />,
-                    },
-                    {
-                      value: "list",
-                      label: t("workspace:canvasListView"),
-                      icon: <ListViewIcon className="size-3.5" />,
-                    },
-                  ]}
-                />
+                )}
+                {!locked && (
+                  <div className="ms-auto flex min-w-0 items-center gap-1">
+                    {searchOpen || search ? (
+                      <div className="w-56 max-w-full">
+                        <SearchInput
+                          autoFocus
+                          value={search}
+                          onChange={(event) => setSearch(event.target.value)}
+                          onBlur={() => setSearchOpen(false)}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Escape") return;
+                            setSearch("");
+                            setSearchOpen(false);
+                          }}
+                          placeholder={searchLabel}
+                          aria-label={searchLabel}
+                        />
+                      </div>
+                    ) : (
+                      <IconButton
+                        size="icon-sm"
+                        label={searchLabel}
+                        tooltip={searchLabel}
+                        onClick={() => setSearchOpen(true)}
+                      >
+                        <SearchIcon className="size-4" />
+                      </IconButton>
+                    )}
+                    <IconButton
+                      size="icon-sm"
+                      label={nextViewLabel}
+                      tooltip={nextViewLabel}
+                      onClick={() => setView(nextView)}
+                    >
+                      {nextView === "grid" ? (
+                        <GridViewIcon className="size-4" />
+                      ) : (
+                        <ListViewIcon className="size-4" />
+                      )}
+                    </IconButton>
+                    {designs ? (
+                      <IconButton
+                        size="icon-sm"
+                        label={t("workspace:canvasNew")}
+                        tooltip={t("workspace:canvasNew")}
+                        disabled={!connection.supported || connection.disconnected}
+                        onClick={newDesign}
+                      >
+                        <PlusSignIcon className="size-4" />
+                      </IconButton>
+                    ) : (
+                      <CanvasCreateMenu disabled={createDisabled} onDesign={newDesign} />
+                    )}
+                  </div>
+                )}
               </div>
             </div>
-            {section !== "recent" && !searching && (
+            {type === "all" && !search && !searching && (
+              <CanvasCreateTiles disabled={createDisabled} onDesign={newDesign} />
+            )}
+            {!designsOnly && designs && !locked && sectionPicker}
+            {designs && !locked && section !== "recent" && !searching && (
               <div className="flex flex-wrap items-center gap-1">
                 <nav aria-label={t("workspace:canvasFolder")} className="flex items-center gap-1">
                   {[null, ...trail].map((folder, index) => {
@@ -595,29 +785,28 @@ export default function CanvasLibraryView() {
                 )}
               </div>
             )}
-            {(query.isError || connection.disconnected) && (
+            {(shown.isError || connection.disconnected) && (
               <div className="flex items-center gap-3 text-ui-sm text-destructive" role="alert">
                 {connection.disconnected
                   ? t("workspace:designSyncFailed")
                   : t("workspace:designLoadFailed")}
-                <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+                <Button variant="outline" size="sm" onClick={() => void shown.refetch()}>
                   {t("workspace:designRetry")}
                 </Button>
               </div>
             )}
-            {!connection.supported && (
+            {locked && <CanvasProLockedState />}
+            {!ready && !locked && (
               <p className="py-12 text-center text-ui text-muted-foreground" role="status">
-                {connection.negotiating
-                  ? t("workspace:designLoading")
-                  : t("workspace:canvasHostUnavailable")}
+                {waiting ? t("workspace:designLoading") : t("workspace:canvasHostUnavailable")}
               </p>
             )}
-            {query.data?.unavailableIds.length ? (
+            {ready && shown.data?.unavailableIds.length ? (
               <p className="text-ui-sm text-destructive" role="alert">
-                {t("workspace:canvasUnreadable", { count: query.data.unavailableIds.length })}
+                {t("workspace:canvasUnreadable", { count: shown.data.unavailableIds.length })}
               </p>
             ) : null}
-            {firstLoad ? (
+            {!ready ? null : firstLoad ? (
               <CanvasLibrarySkeleton view={view} label={t("workspace:designLoading")} />
             ) : empty ? (
               <div className="flex flex-col items-center gap-3 py-20 text-center" role="status">
@@ -630,18 +819,21 @@ export default function CanvasLibraryView() {
             ) : view === "grid" ? (
               <>
                 {shownFolders.length > 0 && (
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-6">
+                  <div className={GRID_CLASS_NAME}>
                     {shownFolders.map((folder) => (
                       <div
                         key={folder.id}
                         data-canvas-folder={folder.id}
-                        className="group/folder-card h-12 rounded-lg border border-border bg-card p-1"
+                        className={cn(
+                          "group/folder-card h-12 rounded-xl p-1",
+                          CANVAS_SURFACE_CLASS_NAME,
+                        )}
                         onContextMenu={openContextMenu(folder)}
                       >
-                        <div className="flex h-full items-center gap-1 rounded-md pe-2 transition-colors group-hover/folder-card:bg-[var(--color-background-button-secondary-hover)]">
+                        <div className="flex h-full items-center gap-1 rounded-lg pe-2 transition-colors group-hover/folder-card:bg-[var(--color-background-button-secondary-hover)]">
                           <button
                             type="button"
-                            className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-md px-2 text-start text-ui-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-start text-ui-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring"
                             onClick={() => open(folder)}
                           >
                             <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -653,91 +845,20 @@ export default function CanvasLibraryView() {
                     ))}
                   </div>
                 )}
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-6">
-                  {works.map((work) => (
-                    <article
-                      key={work.id}
-                      className="group/work-card relative overflow-hidden rounded-lg border border-border bg-card p-1"
-                      data-canvas-work={work.id}
-                      onContextMenu={openContextMenu(work)}
-                    >
-                      <button
-                        className="block aspect-[256/168] w-full overflow-hidden rounded-md text-start outline-none after:absolute after:inset-0 focus-visible:ring-1 focus-visible:ring-ring"
-                        onClick={() => open(work)}
-                        aria-label={t("workspace:canvasOpenWork", { title: work.title })}
-                      >
-                        <CanvasPreview work={work} height={168} />
-                      </button>
-                      <div className="mt-1 flex items-center gap-2 rounded-md ps-2 pe-1.5 pt-1 pb-1.5 transition-colors group-hover/work-card:bg-[var(--color-background-button-secondary-hover)]">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <h2 className="min-w-0 truncate text-ui-sm font-medium">
-                              {work.title}
-                            </h2>
-                            <WorkAgentIndicator workId={work.id} />
-                          </div>
-                          <p className="mt-0.5 truncate text-ui-xs text-muted-foreground">
-                            {subtitle(work)}
-                          </p>
-                        </div>
-                        <div className="relative">{resourceMenu(work)}</div>
-                      </div>
-                    </article>
+                <div className={GRID_CLASS_NAME}>
+                  {items.map((item) => (
+                    <LibraryGridCard key={entryKey(item)} {...entryProps(item)} />
                   ))}
                 </div>
               </>
             ) : (
               <ul className="-mx-2 flex flex-col" aria-label={t("workspace:canvasTitle")}>
-                {[...shownFolders, ...works].map((resource) => (
-                  <li
-                    key={resource.id}
-                    {...(resource.kind === "work"
-                      ? { "data-canvas-work": resource.id }
-                      : { "data-canvas-folder": resource.id })}
-                    className="flex items-center gap-4 rounded-md p-2 hover:bg-[var(--color-background-button-secondary-hover)]"
-                    onContextMenu={openContextMenu(resource)}
-                  >
-                    <button
-                      className="flex min-w-0 flex-1 items-center gap-4 rounded-md text-start outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                      onClick={() => open(resource)}
-                      aria-label={
-                        resource.kind === "work"
-                          ? t("workspace:canvasOpenWork", { title: resource.title })
-                          : undefined
-                      }
-                    >
-                      <span
-                        className={cn(
-                          "flex aspect-[256/168] w-24 shrink-0 items-center justify-center overflow-hidden rounded-md",
-                          CANVAS_SURFACE_CLASS_NAME,
-                        )}
-                      >
-                        {resource.kind === "work" ? (
-                          <CanvasPreview work={resource} height={63} />
-                        ) : (
-                          <FolderIcon className="size-4 text-muted-foreground" />
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="min-w-0 truncate text-ui-sm font-medium">
-                            {resource.title}
-                          </span>
-                          {resource.kind === "work" && <WorkAgentIndicator workId={resource.id} />}
-                        </span>
-                        {resource.kind === "work" && (
-                          <span className="block text-ui-xs text-muted-foreground">
-                            {subtitle(resource)}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {resourceMenu(resource)}
-                  </li>
+                {[...shownFolders, ...items].map((entry) => (
+                  <LibraryListRow key={entryKey(entry)} {...entryProps(entry)} />
                 ))}
               </ul>
             )}
-            {query.data && query.data.total > PAGE_SIZE && (
+            {ready && shown.data && shown.data.total > PAGE_SIZE && (
               <div className="flex items-center justify-center gap-3">
                 <Button
                   variant="outline"
@@ -748,12 +869,12 @@ export default function CanvasLibraryView() {
                   {t("workspace:canvasPrevious")}
                 </Button>
                 <span className="text-ui-sm text-muted-foreground">
-                  {offset + 1}–{Math.min(offset + PAGE_SIZE, query.data.total)} / {query.data.total}
+                  {offset + 1}–{Math.min(offset + PAGE_SIZE, shown.data.total)} / {shown.data.total}
                 </span>
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={offset + PAGE_SIZE >= query.data.total}
+                  disabled={offset + PAGE_SIZE >= shown.data.total}
                   onClick={() => setOffset(offset + PAGE_SIZE)}
                 >
                   {t("workspace:canvasNext")}
@@ -770,7 +891,7 @@ export default function CanvasLibraryView() {
             )}
             initial={{
               title: "",
-              folderId: section === "files" && !searching ? folderId : null,
+              folderId: designs && section === "files" && !searching ? folderId : null,
               projectId: null,
             }}
             folders={folders.filter((folder) => !folder.archivedAt)}
@@ -779,7 +900,14 @@ export default function CanvasLibraryView() {
             onSave={saveResource}
           />
         )}
-        {contextMenu && contextAnchor ? resourceMenu(contextMenu.resource, contextAnchor) : null}
+        {contextMenu && contextAnchor ? entryMenu(contextMenu.entry, contextAnchor) : null}
+        {pdf && <CanvasPdfDialog item={pdf} onClose={() => setPdf(null)} />}
+        <ExpandedImageOverlay
+          expandedImage={expandedImage}
+          onClose={closeExpandedImage}
+          onNavigate={navigateExpandedImage}
+          portalToBody
+        />
         <RenameDialog
           open={renameOpen}
           title={t(

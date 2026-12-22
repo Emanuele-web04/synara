@@ -76,7 +76,7 @@ describe("design canvas without Synara Pro", () => {
     useRightDockStore.getState().clearThreadDockState(thread);
   });
 
-  it("shows the locked view on /canvas and deep links, with Upgrade to Alto (Pro) opening the plan in Settings", async () => {
+  it("shows the locked view on a design deep link, with Upgrade to Alto (Pro) opening the plan in Settings", async () => {
     const library = vi.fn(() => <p>library</p>);
     const { screen } = await renderWith(
       "locked",
@@ -85,9 +85,7 @@ describe("design canvas without Synara Pro", () => {
       </CanvasRouteGate>,
     );
     try {
-      await expect
-        .element(page.getByText("Synara Design is part of Synara Alto (Pro)"))
-        .toBeVisible();
+      await expect.element(page.getByText("Designs are part of Synara Alto (Pro)")).toBeVisible();
       expect(document.querySelector("[data-canvas-pro-locked]")).toBeTruthy();
       expect(library).not.toHaveBeenCalled();
       expect(native.canvas.list).not.toHaveBeenCalled();
@@ -161,9 +159,7 @@ describe("design canvas without Synara Pro", () => {
       <CanvasDockPaneLocked hostThreadId={thread} paneId={pane.id} pending={false} />,
     );
     try {
-      await expect
-        .element(page.getByText("Synara Design is part of Synara Alto (Pro)"))
-        .toBeVisible();
+      await expect.element(page.getByText("Designs are part of Synara Alto (Pro)")).toBeVisible();
       await userEvent.click(page.getByRole("button", { name: "Close panel" }));
       expect(
         selectRightDockState(thread)(useRightDockStore.getState()).panes.some(

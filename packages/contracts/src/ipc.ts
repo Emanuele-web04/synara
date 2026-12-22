@@ -5,6 +5,8 @@ import type {
   CanvasDuplicateInput,
   CanvasFolder,
   CanvasListInput,
+  CanvasLibraryItemsInput,
+  CanvasLibraryItemsResult,
   CanvasListResult,
   CanvasPageChangeInput,
   CanvasPageLayoutInput,
@@ -1897,6 +1899,7 @@ export interface NativeApi {
   canvas: {
     onEvent: (listener: (event: CanvasStreamEvent) => void) => () => void;
     list: (input: CanvasListInput) => Promise<CanvasListResult>;
+    libraryItems: (input: CanvasLibraryItemsInput) => Promise<CanvasLibraryItemsResult>;
     get: (input: CanvasWorkInput) => Promise<CanvasWork>;
     getAsset: (input: CanvasAssetInput) => Promise<CanvasAssetData>;
     copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;

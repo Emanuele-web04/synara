@@ -41,7 +41,8 @@ reappear when Pro is confirmed again:
 
 | Surface                                     | Without Synara Alto (Pro)                                                                                              |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `canvas.*` RPCs (`wsCanvasRpc.ts`)          | `WsRpcError` code `PRO_REQUIRED`, message "Synara Design requires Synara Alto (Pro)." (`DESIGN_CANVAS_PRO_REQUIRED_*`) |
+| `canvas.libraryItems`                       | Serves artifacts, images and PDFs to everyone; the designs are left out                                                |
+| Other `canvas.*` RPCs (`wsCanvasRpc.ts`)    | `WsRpcError` code `PRO_REQUIRED`, message "Synara Design requires Synara Alto (Pro)." (`DESIGN_CANVAS_PRO_REQUIRED_*`) |
 | `canvas.subscribe`                          | Refused; an open subscription goes quiet when Pro lapses and sends a full `changed` when it returns                    |
 | Library store writes (`canvasLibraryStore`) | Every queued write refuses with the same error                                                                         |
 | Agent tools (`canvasLibraryTools.ts`)       | Left out of `tools/list` (`ToolEntry.unavailable`); a call by name answers `pro_required` with the message             |
@@ -49,10 +50,11 @@ reappear when Pro is confirmed again:
 
 The web reads `designCanvas.access` from `server.getConfig` (additive; a server without it reads
 as locked) and refetches it when the server pushes a `configUpdated` on an access change. While
-locked: the Synara Design rail entry stays, unmarked; `/canvas`, a deep link and a canvas dock pane show the
-explanation ("Synara Design is part of Synara Alto (Pro)") and **Upgrade to Alto (Pro)** (the plan section of
+locked: the Synara Design rail entry stays, unmarked, and `/canvas` lists chat media as usual; its
+Designs tab, a deep link to a work and a canvas dock pane show the
+explanation ("Designs are part of Synara Alto (Pro)") and **Upgrade to Alto (Pro)** (the plan section of
 Settings › Usage & limits, through the same `useOpenSynaraPlan` link the rest of Settings uses);
-`/design` opens that view; a chat card keeps its title, says "Requires
+`/design` opens the Designs tab (`/canvas?type=designs`); a chat card keeps its title, says "Requires
 Synara Alto (Pro)", and its Open shows the locked pane; nothing subscribes, the side pane never opens
 on its own and the shortcuts sheet leaves out the canvas keys. The Billing tab shows
 only in builds with `VITE_SYNARA_BILLING_ENABLED=1` (or the sandbox flag).
@@ -65,7 +67,7 @@ only in builds with `VITE_SYNARA_BILLING_ENABLED=1` (or the sandbox flag).
 | Side pane     | **Open** shows the work in the chat's right dock (`canvas` pane kind), under the dock family's 44 px pane header (title and page, zoom, inspector, **Open full size**, close). An agent's first write, edit or delete on a work in a turn opens it beside the chat that writes it, through the dock's routing rule for agent-opened panes (`dockPaneOpenRequest.ts`, as the browser and simulator panes): focus stays in the composer, a background chat's pane waits on that chat, and a pane closed during the turn stays closed until the next turn. Editable, with the floating toolbar; a pane at least 560 px wide can show a slim inspector, closed until the viewer opens it from the pane header (remembered per viewer), and opening or closing it keeps the middle of the canvas in place. **Open full size** and **Back to chat** keep the work and page. |
 | Full layout   | `/canvas/$workId?page&chat`: the editor inside Synara's content card: the left panel (**Chat**, **Layers**, **Comments**), the canvas with its floating toolbar, and the inspector. The app's top bar holds the zoom menu, **Back to chat** (collapses to the side pane) and the work's menu on its right.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `/design`     | `/design <brief>` sends the brief as a request for a new Synara Design (the agent makes and links the work, and it opens beside the chat). `/design` alone opens the chat's latest linked work in the side pane, or says to add a brief when it has none. Offered once access is known, and not in dock chats. It wins over Claude's artifact `/design` on Claude chats.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Library       | `/canvas`: Recent, Files (folders) and Archive, grid or list, search, native previews of each work's cover frame, and a menu per work or folder. See "Library and pages" below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Library       | `/canvas`: every design, artifact, image and PDF in one place, filtered by type; designs keep Recent, Files (folders) and Archive. Grid or list, search, a preview per item and a menu per item or folder. See "Library and pages" below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Composer chip | The selection on the canvas shown beside a chat appears as a removable chip; its IDs reach the agent in the turn context.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Model
@@ -234,16 +236,30 @@ per frame (inline SVG included; at most 1,000 layers in one SVG), 200 comment th
 
 The library (`CanvasLibraryView.tsx`, `/canvas`):
 
-- **Sections:** Recent (every work that is not archived, from every folder, latest change
-  first), Files (one folder at a time: its folders, then its
-  works, with a trail back up) and Archive (archived works and folders; a work inside an
+- **Types:** All, Designs, Artifacts, Images and PDFs, remembered per viewer. All mixes designs
+  that are not archived with the media of every chat, latest change first. Media comes from
+  `canvas.libraryItems` (`canvasMediaQuery.ts`): the latest revision of each artifact, and the
+  images and PDFs attached to chats. It leaves out archived or deleted chats and deleted
+  projects. Files an agent only wrote to disk, and attachments older than `att_v2` IDs, are not
+  listed. A host without the `canvas.library-items` capability shows designs only.
+- **Make something new:** a row of tiles on All (and the "+" menu on the media tabs). Design opens
+  the New canvas dialog, or the Designs tab without Pro. The others (`CanvasCreate.tsx`) open a
+  new chat with the request typed in the composer for the user to finish. On Designs, "+" is New
+  canvas.
+- **Opening media:** an artifact opens beside its chat, an image in the expanded viewer (arrows
+  move through the listed images) and a PDF in a dialog. The menu on each offers Open and
+  Open chat. Live artifact covers need the desktop app; elsewhere they show an icon.
+- **Design sections** (under Designs): Recent (every work that is not archived, from every
+  folder, latest change first), Files (one folder at a time: its folders, then its works, with a trail back up) and Archive (archived works and folders; a work inside an
   archived folder offers "Restore the parent folder first").
-- **Search** matches titles; in Files it searches every folder. A search, page or section change
-  keeps the works shown until the next list arrives; the first load shows placeholder cards (or
-  rows) with the app's skeleton. **Grid or list**, remembered
-  per viewer: cards with the thumbnail, or rows with a small one. A whole card or row opens its
-  work (the card's title row tints on hover, as the chat's canvas card does, and a folder card
-  tints inside its border the same way); its menu stays its own button, named in the app's
+- **Search** matches titles, and for media the chat's title too; in Files it searches every
+  folder. It opens from its icon and closes on Escape or when left empty. A search, page or
+  section change keeps the works shown until the next list arrives; the first load shows
+  placeholder cards (or rows) with the app's skeleton. **Grid or list**, remembered per viewer:
+  borderless cards whose preview rises from the bottom of a rounded panel, as wide as the panel or
+  as a portrait page (PDFs, portrait frames, items with no preview), or rows with a small
+  thumbnail. A whole card or row opens its work (the preview lifts on hover, a folder card tints);
+  its menu stays its own button, shown on hover or keyboard focus and named in the app's
   tooltip. A work's subtitle gives its page count and its last change as relative time (the
   sidebar's and the Comments panel's `formatRelativeTime`), the full date and time in a tooltip.
   Thumbnails render the work's cover frame through the sanitized renderer, with the fonts and
@@ -998,13 +1014,13 @@ moves; the page and divider menus, icons, Add divider below, rename, delete open
 page; the header switcher and its indicator for an agent on another page, and the app's tooltips
 on its Add page, rename and delete; Use as cover and
 Remove cover; the pages splitter, remembered, and its double-click fit),
-`CanvasLibraryView.browser.tsx` (Recent, Files with its trail, Archive; search across folders
+`CanvasLibraryView.browser.tsx` (the type filter and media previews, viewers and menus; Recent,
+Files with its trail, Archive; search across folders
 and its empty state; grid and list remembered; Move to, folder cycles, the rename dialog; the
 agent indicator on a work's card and row; the whole card opening its work; placeholders on the
 first load and the works kept while a search loads; archive with the Undo toast restoring; the
 same menu from a right-click on a card, a folder card and a list row, and the "…" tooltip;
-relative time with the full date in a tooltip; the folder card's hover tint matching a work
-card's; the dialog's folder field as a tree; failed actions in the error toast naming them, a
+relative time with the full date in a tooltip; the create tiles; Designs alone locked without Pro; the dialog's folder field as a tree; failed actions in the error toast naming them, a
 failed rename keeping its dialog, and the list's failure line with its Retry), `canvasWorkCache.test.ts` (deltas, including the `duplicate` and `replace_html`
 shapes, refetch of one work on a gap, own-write echo, newest-wins), `canvasStores.test.ts`
 (activity kinds, per-layer entries, reads leaving the outline alone, `ended`; the side pane

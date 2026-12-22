@@ -14,6 +14,7 @@ import { useTranslation } from "~/i18n";
 
 export function PdfFilePreview(props: {
   filePath: string;
+  previewUrl?: string | undefined;
   cwd: string | null | undefined;
   previewGrant?: string | null | undefined;
   cacheKey?: string | number | undefined;
@@ -25,12 +26,14 @@ export function PdfFilePreview(props: {
 }) {
   const { t } = useTranslation();
 
-  const previewUrl = buildLocalImageUrl({
-    src: props.filePath,
-    cwd: props.cwd ?? undefined,
-    grant: props.previewGrant,
-    cacheKey: props.cacheKey,
-  });
+  const previewUrl =
+    props.previewUrl ??
+    buildLocalImageUrl({
+      src: props.filePath,
+      cwd: props.cwd ?? undefined,
+      grant: props.previewGrant,
+      cacheKey: props.cacheKey,
+    });
   const fileName = basenameOfPath(props.filePath);
   const doc = usePdfDocument(previewUrl);
 

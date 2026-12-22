@@ -1,5 +1,6 @@
 import { Schema } from "effect";
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
+import { ArtifactId } from "./artifact";
+import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 import {
   DesignFrame,
   DesignFrameHeight,
@@ -14,6 +15,7 @@ import {
   DesignLayerTree,
   DesignViewport,
 } from "./designCanvas";
+import { InlineVisualActivityPayload } from "./inlineVisual";
 
 export const CanvasId = DesignFrameId;
 export const DESIGN_CANVAS_PRO_REQUIRED_CODE = "PRO_REQUIRED";
@@ -249,6 +251,45 @@ export const CanvasListResult = Schema.Struct({
   total: Schema.Int,
 });
 export type CanvasListResult = typeof CanvasListResult.Type;
+const ChatMediaFields = {
+  threadId: ThreadId,
+  threadTitle: Schema.String,
+  updatedAt: IsoDateTime,
+};
+export const CanvasArtifactItem = Schema.Struct({
+  ...ChatMediaFields,
+  kind: Schema.Literal("artifact"),
+  id: ArtifactId,
+  visual: InlineVisualActivityPayload,
+});
+export type CanvasArtifactItem = typeof CanvasArtifactItem.Type;
+export const CanvasAttachmentItem = Schema.Struct({
+  ...ChatMediaFields,
+  kind: Schema.Literals(["image", "pdf"]),
+  id: TrimmedNonEmptyString,
+  title: Schema.String,
+});
+export type CanvasAttachmentItem = typeof CanvasAttachmentItem.Type;
+export const CanvasMediaItem = Schema.Union([CanvasArtifactItem, CanvasAttachmentItem]);
+export type CanvasMediaItem = typeof CanvasMediaItem.Type;
+export const CanvasMediaKind = Schema.Literals(["artifact", "image", "pdf"]);
+export type CanvasMediaKind = typeof CanvasMediaKind.Type;
+/** Without a kind the list also holds canvas works, newest first across every kind. */
+export const CanvasLibraryItemsInput = Schema.Struct({
+  kind: Schema.optional(CanvasMediaKind),
+  search: CanvasListInput.fields.search,
+  offset: CanvasListInput.fields.offset,
+  limit: CanvasListInput.fields.limit,
+});
+export type CanvasLibraryItemsInput = typeof CanvasLibraryItemsInput.Type;
+export const CanvasLibraryItem = Schema.Union([CanvasWorkSummary, CanvasMediaItem]);
+export type CanvasLibraryItem = typeof CanvasLibraryItem.Type;
+export const CanvasLibraryItemsResult = Schema.Struct({
+  items: Schema.Array(CanvasLibraryItem),
+  total: Schema.Int,
+  unavailableIds: Schema.Array(Schema.String),
+});
+export type CanvasLibraryItemsResult = typeof CanvasLibraryItemsResult.Type;
 export const CanvasWorkInput = Schema.Struct({ workId: CanvasId });
 export type CanvasWorkInput = typeof CanvasWorkInput.Type;
 export const CanvasPageInput = Schema.Struct({ workId: CanvasId, pageId: CanvasId });

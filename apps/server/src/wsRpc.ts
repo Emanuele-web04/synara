@@ -276,6 +276,7 @@ import { getProviderUsageSnapshot } from "./providerUsageSnapshot";
 import { ProfileStatsQuery } from "./profileStats";
 import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
+import { CanvasMediaQuery } from "./canvasMediaQuery";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
 import { SecretRequestError, secretRequestGate } from "./secrets/SecretRequestGate.ts";
@@ -697,6 +698,7 @@ const makeWsRpcHandlersLayer = () =>
       const recapStatsQuery = yield* RecapStatsQuery;
       const usageAnalyticsQuery = yield* UsageAnalyticsQuery;
       const threadSearchQuery = yield* ThreadSearchQuery;
+      const canvasMediaQuery = yield* CanvasMediaQuery;
       const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
       const lifecycleEvents = yield* ServerLifecycleEvents;
       const runtimeStartup = yield* ServerRuntimeStartup;
@@ -1467,6 +1469,7 @@ const makeWsRpcHandlersLayer = () =>
               onDroppedEvents: failLiveUiStreamForSnapshotResync,
             }),
           ),
+        listMedia: canvasMediaQuery.list,
         toRpcError: toWsRpcError,
       });
 
