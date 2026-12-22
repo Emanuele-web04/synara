@@ -12,7 +12,7 @@ export const metadata = pageMetadata({
   path: "/privacy",
 });
 
-const LAST_UPDATED = "December 9, 2026";
+const LAST_UPDATED = "December 22, 2026";
 
 const RECEIVED_WHEN_SHARED = [
   "Fixed event names, built-in command categories, connection outcomes and failure categories",
@@ -36,7 +36,7 @@ const PRIVACY_JSONLD = [
     "@id": `${SITE_URL}/privacy#webpage`,
     name: "Synara privacy",
     url: `${SITE_URL}/privacy`,
-    dateModified: "2026-12-09",
+    dateModified: "2026-12-22",
     description:
       "Synara privacy details covering local workspaces, optional account features, product analytics choices and Remote diagnostics.",
   },
@@ -99,6 +99,11 @@ export default function PrivacyPage() {
             tunnels use Cloudflare. Approved devices can access the selected host, including its
             chats and files, through that connection. You can revoke device access. Information you
             choose to publish on your profile is public; saved Inbox recaps are private.
+          </p>
+          <p>
+            If you make your profile public, it can appear in search engines. If you make it private
+            again, the page becomes unavailable at once, but search engines may keep showing it
+            until they update their results.
           </p>
         </Section>
 

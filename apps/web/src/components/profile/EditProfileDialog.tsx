@@ -412,7 +412,7 @@ function EditProfileDialogContent({
               label="Public profile"
               hint={
                 draftPublic
-                  ? `Anyone can see your profile at ${publicProfileDisplayUrl(draftHandle)}.`
+                  ? `Anyone can see your profile at ${publicProfileDisplayUrl(draftHandle)}, and it can appear in search engines.`
                   : "Only you can see your profile."
               }
             >
