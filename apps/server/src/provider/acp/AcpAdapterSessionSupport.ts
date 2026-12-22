@@ -192,6 +192,35 @@ export function finalizeAcpActiveTurnCost(context: { latestSessionCostUsd: numbe
     : {};
 }
 
+// Each wait covers only the updates already enqueued when it starts. New arrivals
+// must not extend a turn's drain or wake a waiter for a later snapshot.
+export function makeAcpSessionUpdateDrain(enqueued: Effect.Effect<number>, maxWaitMs: number) {
+  let processed = 0;
+  const waiters = new Set<{ target: number; resume: (result: Effect.Effect<void>) => void }>();
+  const wait = Effect.flatMap(enqueued, (target) => {
+    if (processed >= target) return Effect.void;
+    return Effect.callback<void>((resume) => {
+      // The consumer can advance while the timeout is being installed.
+      if (processed >= target) return resume(Effect.void);
+      const waiter = { target, resume };
+      waiters.add(waiter);
+      return Effect.sync(() => {
+        waiters.delete(waiter);
+      });
+    }).pipe(Effect.timeoutOption(maxWaitMs), Effect.asVoid);
+  });
+  function markProcessed() {
+    processed++;
+    if (waiters.size === 0) return;
+    for (const waiter of waiters) {
+      if (processed < waiter.target) continue;
+      waiters.delete(waiter);
+      waiter.resume(Effect.void);
+    }
+  }
+  return { wait, markProcessed };
+}
+
 export function waitForAcpQueuedTurnEventsDrained(input: {
   readonly sessionUpdatesEnqueuedCount: Effect.Effect<number>;
   readonly sessionUpdatesProcessed: () => number;

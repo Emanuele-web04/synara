@@ -123,7 +123,7 @@ import {
   setAcpDiscoveryCacheEntry,
   settleAcpPendingApprovalsAsCancelled,
   settleAcpPendingUserInputsAsEmptyAnswers,
-  waitForAcpQueuedTurnEventsDrained,
+  makeAcpSessionUpdateDrain,
   withAcpPlanModePrompt,
   isRenderableAcpAssistantDelta,
 } from "../acp/AcpAdapterSessionSupport.ts";
@@ -343,7 +343,6 @@ const DEVIN_RESUME_REPLAY_QUIET_MS = 200;
 const DEVIN_RESUME_REPLAY_MAX_WAIT_MS = 1_500;
 const DEVIN_RESUME_REPLAY_HARD_TIMEOUT_MS = 30_000;
 const DEVIN_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
-const DEVIN_TURN_SETTLE_DRAIN_POLL_MS = 25;
 const DEVIN_PLAN_READ_TIMEOUT_MS = 1_000;
 // Reuses the turn idle timeout value as a generous ceiling (compactions stream
 // activity well under it); override it with SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS.
@@ -524,9 +523,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   readonly devinStartAgentType: DevinAcpRuntimeSettings["agentType"];
   readonly devinStartProviderOptions: ProviderSessionStartInput["providerOptions"];
   readonly additionalDirectories: ProviderSessionStartInput["additionalDirectories"];
-  // Compared against acp.sessionUpdatesEnqueuedCount to detect when queued
-  // session updates have been fully handled by the notification consumer.
-  sessionUpdatesProcessed: number;
+  readonly sessionUpdateDrain: ReturnType<typeof makeAcpSessionUpdateDrain>;
   sessionConfigReady: Deferred.Deferred<void> | undefined;
   resumeReplayReady: Deferred.Deferred<void> | undefined;
   resumeReplayLastSuppressedAt: number | undefined;
@@ -2726,14 +2723,6 @@ export function makeDevinAdapter(
         });
       });
 
-    const waitForDevinQueuedTurnEventsDrained = (ctx: DevinSessionContext) =>
-      waitForAcpQueuedTurnEventsDrained({
-        sessionUpdatesEnqueuedCount: ctx.acp.sessionUpdatesEnqueuedCount,
-        sessionUpdatesProcessed: () => ctx.sessionUpdatesProcessed,
-        maxWaitMs: DEVIN_TURN_SETTLE_DRAIN_MAX_WAIT_MS,
-        pollMs: DEVIN_TURN_SETTLE_DRAIN_POLL_MS,
-      });
-
     const noteSuppressedDevinRuntimeEvent = (
       ctx: DevinSessionContext,
       eventTag: string,
@@ -2797,7 +2786,7 @@ export function makeDevinAdapter(
 
     const settleDevinCompactionOutcome = (ctx: DevinSessionContext) =>
       Effect.gen(function* () {
-        yield* waitForDevinQueuedTurnEventsDrained(ctx);
+        yield* ctx.sessionUpdateDrain.wait;
         const startedAt = Date.now();
         while (true) {
           const now = Date.now();
@@ -2851,7 +2840,7 @@ export function makeDevinAdapter(
         const startedAt = Date.now();
         // The ACP mode read already waited for replay quiet. Keep the time
         // recorded by the consumer so the two quiet windows overlap.
-        yield* waitForDevinQueuedTurnEventsDrained(ctx);
+        yield* ctx.sessionUpdateDrain.wait;
         while (ctx.resumeReplayReady !== undefined) {
           const now = Date.now();
           const lastSuppressedAt = ctx.resumeReplayLastSuppressedAt ?? startedAt;
@@ -3582,7 +3571,10 @@ export function makeDevinAdapter(
             devinStartAgentType: localAgentType,
             devinStartProviderOptions: input.providerOptions,
             additionalDirectories,
-            sessionUpdatesProcessed: 0,
+            sessionUpdateDrain: makeAcpSessionUpdateDrain(
+              acp.sessionUpdatesEnqueuedCount,
+              DEVIN_TURN_SETTLE_DRAIN_MAX_WAIT_MS,
+            ),
             sessionConfigReady,
             resumeReplayReady,
             resumeReplayLastSuppressedAt: resumeReplayReady !== undefined ? Date.now() : undefined,
@@ -4152,7 +4144,7 @@ export function makeDevinAdapter(
                 // Bump the processed count only after the handler fully ran so the drain wait cannot see an event consumed while its updates are mid-apply.
                 Effect.ensuring(
                   Effect.sync(() => {
-                    ctx.sessionUpdatesProcessed += 1;
+                    ctx.sessionUpdateDrain.markProcessed();
                     options?.onSessionUpdateProcessed?.();
                   }),
                 ),
@@ -4565,7 +4557,7 @@ export function makeDevinAdapter(
             );
             return;
           }
-          yield* waitForDevinQueuedTurnEventsDrained(ctx);
+          yield* ctx.sessionUpdateDrain.wait;
           if (probe.usage !== undefined && !ctx.stopped) {
             yield* emitDevinUsageSnapshot(ctx, turnId, responseUsage, turnUsage, probe.usage);
           }
@@ -4972,7 +4964,7 @@ export function makeDevinAdapter(
                 if (ctx.activeTurnId !== turnId) return;
                 if (ctx.activePromptTimeoutMs !== undefined) return yield* Effect.interrupt;
                 ctx.activePromptResolved = true;
-                yield* waitForDevinQueuedTurnEventsDrained(ctx);
+                yield* ctx.sessionUpdateDrain.wait;
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
                 if (ctx.activeTurnId !== turnId) return;
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
@@ -5000,7 +4992,7 @@ export function makeDevinAdapter(
                 ctx.activePromptResolved = true;
                 // Drain BEFORE snapshotting turn state: queued events may still
                 // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForDevinQueuedTurnEventsDrained(ctx);
+                yield* ctx.sessionUpdateDrain.wait;
                 const turnUsage = ctx.latestTurnUsage;
                 const nativeGoalCompleted = ctx.activeNativeGoalCompletion;
                 const hadAssistantContent = ctx.activeTurnHadAssistantContent;
@@ -5189,7 +5181,7 @@ export function makeDevinAdapter(
         yield* ctx.acp
           .request("_cognition.ai/subagent/cancel", { sessionId: ctx.acpSessionId, agentId })
           .pipe(Effect.mapError(acpToAdapterError(ctx.threadId)), Effect.asVoid);
-        yield* waitForDevinQueuedTurnEventsDrained(ctx);
+        yield* ctx.sessionUpdateDrain.wait;
         yield* closeOwnedChildAssistantItems(ctx, stoppedOwners);
         for (const stoppedAgent of stoppedOwners) {
           const current = ctx.devinSubagents.get(stoppedAgent);
@@ -5351,7 +5343,7 @@ export function makeDevinAdapter(
                 mapAcpToAdapterError(PROVIDER, threadId, "terminal/killBackgroundShell", error),
               ),
             );
-          yield* waitForDevinQueuedTurnEventsDrained(ctx);
+          yield* ctx.sessionUpdateDrain.wait;
           const current = ctx.devinBackgroundShells.get(taskId);
           if (current?.status !== "running") return;
           current.status = "stopped";
@@ -5422,7 +5414,7 @@ export function makeDevinAdapter(
               mapAcpToAdapterError(PROVIDER, threadId, "subagent/background", error),
             ),
           );
-        yield* waitForDevinQueuedTurnEventsDrained(ctx);
+        yield* ctx.sessionUpdateDrain.wait;
         const current =
           ctx.devinSubagents.get(state.agentId) ??
           [...ctx.devinSubagents.values()].find(
