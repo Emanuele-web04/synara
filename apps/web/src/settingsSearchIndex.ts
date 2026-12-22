@@ -231,7 +231,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "privacy:share-product-analytics",
     section: "privacy",
-    title: "Share product analytics",
+    title: "settings:productAnalyticsShareTitle",
     keywords: ["Privacy consent anonymous statistics collection tracking performance Cloudflare"],
   },
   {
@@ -362,7 +362,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "connections:this-computer",
     section: "connections",
-    title: "Control this computer",
+    title: "settings:controlThisComputer",
     keywords: [
       "Devices that can control this Mac or computer. allow connections add iphone ipad qr code pairing approve revoke access trusted devices",
     ],
@@ -371,7 +371,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "connections:other-computers",
     section: "connections",
-    title: "Control other devices",
+    title: "settings:controlOtherDevices",
     keywords: [
       "Computers you can control from this one. host server laptop connect open remote relay back to this computer disconnect forget pairing code share workspace discoverable",
     ],
@@ -389,7 +389,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "connections:advanced",
     section: "connections",
-    title: "Account devices and sessions",
+    title: "settings:accountDevicesAndSessions",
     keywords: [
       "Advanced: devices signed in to your account, active sessions, and unlinking this machine. revoke sign out lost stolen last used end session unlink",
     ],

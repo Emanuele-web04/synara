@@ -434,8 +434,10 @@ function AutomationDetailView() {
                 title={editDisabledTitle}
               />
               <p className="text-ui-sm text-muted-foreground">
-                Run on {readExecutionContext()?.execution.label ?? "this computer"}. Keep Synara
-                running on that computer.
+                {t("automation:runOnComputer", {
+                  computer:
+                    readExecutionContext()?.execution.label ?? t("automation:thisComputer2"),
+                })}
               </p>
               <AutomationSaveStatus
                 saving={updateMutation.isPending}

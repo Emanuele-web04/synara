@@ -1,6 +1,6 @@
 import type { CanvasExportEntry, CanvasExportFormat } from "@synara/contracts";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { canEncodeAvif } from "~/lib/canvasExport";
 import {
   EXPORT_SCALE_PRESETS,
@@ -385,7 +385,7 @@ function ExportRowSettings({
           </InspectorRow>
           <InspectorRow label={t("workspace:canvasExportColorSpace")} columns={1}>
             <span className={INSPECTOR_FIELD_CLASS_NAME} data-disabled="">
-              {entry.format === "pdf" ? "sRGB" : "Display P3"}
+              {entry.format === "pdf" ? t("workspace:srgb") : t("workspace:displayP3")}
             </span>
           </InspectorRow>
           {entry.format === "pdf" ? (

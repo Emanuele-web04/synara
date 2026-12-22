@@ -8,6 +8,7 @@ import { readWorkspaceFrame, workspaceRoute } from "~/lib/hosts/workspaceFrame";
 import { readWorkspaceSessions } from "~/lib/hosts/workspaceSessions";
 import { ComputerPicker, useWorkspaceComputers } from "../hosts/ComputerPicker";
 import { toastManager } from "../ui/toast";
+import { t } from "~/i18n";
 
 /** Module-level so the component's try/catch holds no throw, which React Compiler cannot lower. */
 function resolveAutomationPath(
@@ -46,7 +47,7 @@ export function AutomationComputerPicker({
   const { computers, currentId, localId, navigate } = useWorkspaceComputers();
   const context = readExecutionContext();
   if (context?.controller.capabilities.remoteConnections !== true)
-    return <span>{context?.execution.label ?? "This computer"}</span>;
+    return <span>{context?.execution.label ?? t("automation:thisComputer")}</span>;
   const select = (id: string) => {
     if (disabled || id === currentId) return;
     const frame = readWorkspaceFrame();

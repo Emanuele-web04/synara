@@ -26,6 +26,7 @@ import {
   usageAnalyticsWindow,
 } from "./usageAnalytics.logic";
 import { SettingsCard, SettingsListRow } from "./SettingsPanelPrimitives";
+import { getFormatLocale, t } from "~/i18n";
 
 const USD = new Intl.NumberFormat(undefined, {
   style: "currency",
@@ -74,7 +75,7 @@ function ChangeLabel(props: { change: number | null }) {
   const up = props.change >= 0;
   return (
     <span className={cn("text-ui-sm", up ? "text-info" : "text-muted-foreground")}>
-      {up ? "↑" : "↓"} {Math.abs(props.change)}% vs previous period
+      {up ? "↑" : "↓"} {t("settings:percentVsPreviousPeriod", { percent: Math.abs(props.change) })}
     </span>
   );
 }
@@ -180,26 +181,28 @@ export function UsageAnalyticsPanel({
       {query.isError && !view ? (
         <SettingsCard>
           <SettingsListRow
-            title="Couldn’t load usage"
+            title={t("settings:couldntLoadUsage")}
             actions={
               <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-                Try again
+                {t("settings:sshTryAgain")}
               </Button>
             }
           />
         </SettingsCard>
       ) : !view ? (
         <SettingsCard>
-          <SettingsListRow title="Loading usage…" />
+          <SettingsListRow title={t("settings:loadingUsage")} />
         </SettingsCard>
       ) : view.totals.tokens === 0 && view.totals.costUsd === 0 && view.totals.turns === 0 ? (
         <SettingsCard>
           <SettingsListRow
-            title="No usage in this period"
+            title={t("settings:noUsageInThisPeriod")}
             description={
               scope === "mac"
-                ? `Chats in Synara and Claude Code, Codex or Antigravity sessions on ${deviceScope.inlineLabel} show up here.`
-                : "Chats you run in Synara show up here as they use tokens."
+                ? t("settings:chatsInSynaraAndClaudeCodeCodexOr", {
+                    inlineLabel: deviceScope.inlineLabel,
+                  })
+                : t("settings:chatsYouRunInSynaraShowUpHere")
             }
           />
         </SettingsCard>
@@ -288,7 +291,7 @@ function UsageAnalyticsBody(props: {
     .map((provider) => providerLabel(provider.provider))
     .join(", ");
   const pricesUpdated = view.pricing.fetchedAt
-    ? new Date(view.pricing.fetchedAt).toLocaleDateString(undefined, {
+    ? new Date(view.pricing.fetchedAt).toLocaleDateString(getFormatLocale(), {
         month: "short",
         day: "numeric",
       })
@@ -307,7 +310,7 @@ function UsageAnalyticsBody(props: {
         <div className="flex flex-col gap-8 @3xl:flex-row @3xl:gap-10">
           <div className="flex flex-col gap-1.5 @3xl:w-60 @3xl:shrink-0">
             <span className="text-ui-sm text-muted-foreground">
-              {metric === "cost" ? "API cost" : "Tokens processed"}
+              {metric === "cost" ? t("settings:apiCost") : t("settings:tokensProcessed")}
             </span>
             <span className="text-3xl font-semibold tracking-tight text-foreground tabular-nums">
               {metric === "cost" ? formatUsd(total) : formatNumber(total)}
@@ -322,8 +325,10 @@ function UsageAnalyticsBody(props: {
             />
             <span className="text-ui-sm text-muted-foreground">
               {metric === "cost"
-                ? "At API rates, not what plans bill."
-                : `${formatTokens(view.totals.cacheReadTokens)} read from cache.`}
+                ? t("settings:atApiRatesNotWhatPlansBill")
+                : t("settings:cachereadtokensReadFromCache", {
+                    cacheReadTokens: formatTokens(view.totals.cacheReadTokens),
+                  })}
             </span>
             <ul className="mt-4 flex flex-col gap-3.5">
               {providers.map((provider) => (
@@ -353,7 +358,7 @@ function UsageAnalyticsBody(props: {
           <div className="@container/daily flex min-w-0 flex-1 flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-ui font-semibold text-foreground">
-                {metric === "cost" ? "Daily cost" : "Daily tokens"}
+                {metric === "cost" ? t("settings:dailyCost") : t("settings:dailyTokens")}
               </span>
               {legend}
             </div>
@@ -367,15 +372,18 @@ function UsageAnalyticsBody(props: {
             />
             <dl className="grid gap-x-6 gap-y-1.5 border-t pt-3 @md/daily:grid-cols-3">
               <InsightRow
-                label="Peak day"
+                label={t("settings:profile_peakDay")}
                 value={
                   peakDay && valueOf(peakDay) > 0
-                    ? `${peakDay.date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${format(valueOf(peakDay))}`
+                    ? `${peakDay.date.toLocaleDateString(getFormatLocale(), { month: "short", day: "numeric" })} · ${format(valueOf(peakDay))}`
                     : "—"
                 }
               />
-              <InsightRow label="Weekday avg." value={format(weekdayAverage)} />
-              <InsightRow label="Active days" value={`${view.activeDays} of ${props.rangeDays}`} />
+              <InsightRow label={t("settings:weekdayAvg")} value={format(weekdayAverage)} />
+              <InsightRow
+                label={t("settings:activeDays")}
+                value={`${view.activeDays} of ${props.rangeDays}`}
+              />
             </dl>
           </div>
         </div>
@@ -416,7 +424,7 @@ function UsageAnalyticsBody(props: {
 
       <section className="flex flex-col gap-4">
         <SectionTitle
-          title={metric === "cost" ? "Cost by provider" : "Tokens by provider"}
+          title={metric === "cost" ? t("settings:costByProvider") : t("settings:tokensByProvider")}
           detail="Each provider on its own line, to compare their shapes."
           action={legend}
         />
@@ -430,7 +438,7 @@ function UsageAnalyticsBody(props: {
 
       <section className="flex flex-col gap-4">
         <SectionTitle
-          title="Models"
+          title={t("settings:models")}
           detail={
             models[0]
               ? metric === "cost"
@@ -441,11 +449,11 @@ function UsageAnalyticsBody(props: {
         />
         <SettingsCard>
           <div className="grid grid-cols-[minmax(0,1fr)_4.5rem_5rem] items-center gap-3 px-3 py-2 text-ui-sm text-muted-foreground @md:grid-cols-[minmax(0,1fr)_3.5rem_4.5rem_5.5rem] @xl:grid-cols-[minmax(0,1fr)_4rem_5rem_6rem_6rem]">
-            <span>Model</span>
-            <span className="hidden text-right @md:block">Turns</span>
-            <span className="text-right">Tokens</span>
-            <span className="text-right">Cost</span>
-            <span className="hidden @xl:block">Share</span>
+            <span>{t("settings:model")}</span>
+            <span className="hidden text-right @md:block">{t("settings:turns")}</span>
+            <span className="text-right">{t("settings:tokens")}</span>
+            <span className="text-right">{t("settings:cost")}</span>
+            <span className="hidden @xl:block">{t("settings:share")}</span>
           </div>
           {models.slice(0, 12).map((model) => (
             <div
@@ -480,7 +488,7 @@ function UsageAnalyticsBody(props: {
 
       <section className="grid gap-10 @3xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
-          <SectionTitle title="Projects" detail="Where the work happened." />
+          <SectionTitle title={t("settings:projects2")} detail="Where the work happened." />
           <ul className="flex flex-col gap-3.5">
             {projects.slice(0, 8).map((project) => (
               <ModelUsageRow
@@ -498,19 +506,19 @@ function UsageAnalyticsBody(props: {
         {originTotal > 0 ? (
           <div className="flex flex-col gap-4">
             <SectionTitle
-              title="Who started the work"
+              title={t("settings:whoStartedTheWork")}
               detail={
                 view.scope === "mac"
-                  ? "Tokens by turn origin, in Synara chats."
-                  : "Tokens by turn origin."
+                  ? t("settings:tokensByTurnOriginChats")
+                  : t("settings:tokensByTurnOrigin")
               }
             />
             <dl className="flex flex-col gap-2.5">
               {(
                 [
-                  ["user", "You"],
-                  ["agent", "Agents"],
-                  ["automation", "Automations"],
+                  ["user", t("settings:originYou")],
+                  ["agent", t("settings:originAgents")],
+                  ["automation", t("settings:originAutomations")],
                 ] as const
               ).map(([origin, label]) => (
                 <InsightRow
@@ -526,59 +534,75 @@ function UsageAnalyticsBody(props: {
 
       <section className="grid gap-10 @3xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
-          <SectionTitle title="When you work" detail="Tokens by weekday and hour, in your time." />
+          <SectionTitle
+            title={t("settings:whenYouWork")}
+            detail={t("settings:tokensByWeekdayAndHour")}
+          />
           <RhythmChart rhythm={view.rhythm} format={formatTokens} />
         </div>
         <div className="flex flex-col gap-4">
-          <SectionTitle title="About these numbers" />
+          <SectionTitle title={t("settings:aboutTheseNumbers")} />
           <ul className="flex list-disc flex-col gap-2 pl-4 text-ui text-muted-foreground marker:text-muted-foreground">
-            <li>
-              Cost is at API rates. A subscription bills its own price, which can be much less.
-            </li>
-            {reportedNames ? <li>{reportedNames}: cost as the provider reported it.</li> : null}
+            <li>{t("settings:costIsAtApiRatesASubscriptionBills")}</li>
+            {reportedNames ? (
+              <li>{t("settings:costAsReported", { providers: reportedNames })}</li>
+            ) : null}
             {estimatedNames ? (
               <li>
-                {estimatedNames}: no cost reported, so its tokens are priced at API list prices
-                {pricesUpdated ? ` (LiteLLM, updated ${pricesUpdated})` : ""}.
+                {pricesUpdated
+                  ? t("settings:costEstimatedUpdated", {
+                      providers: estimatedNames,
+                      date: pricesUpdated,
+                    })
+                  : t("settings:costEstimated", { providers: estimatedNames })}
               </li>
             ) : null}
             {view.unpriced.tokens > 0 ? (
               <li>
                 {view.pricing.status === "unavailable"
-                  ? "API prices could not be downloaded"
-                  : `${view.unpriced.models.join(", ") || "Some models"} ${view.unpriced.models.length === 1 ? "has" : "have"} no API list price`}
-                , so {formatTokens(view.unpriced.tokens)} tokens have no cost.
+                  ? t("settings:pricesNotDownloadedNoCost", {
+                      tokens: formatTokens(view.unpriced.tokens),
+                    })
+                  : t("settings:modelsWithoutPrice", {
+                      count: view.unpriced.models.length,
+                      models: view.unpriced.models.join(", ") || t("settings:someModels"),
+                      tokens: formatTokens(view.unpriced.tokens),
+                    })}
               </li>
             ) : null}
             {view.unpriced.unsplitTokens > 0 ? (
               <li>
-                {formatTokens(view.unpriced.unsplitTokens)} tokens from deleted or older chats have
-                no input/output split, so they have no cost.
+                {t("settings:unsplitTokensNoCost", {
+                  tokens: formatTokens(view.unpriced.unsplitTokens),
+                })}
               </li>
             ) : null}
-            {tokenOnlyNames ? <li>{tokenOnlyNames}: tokens only, no cost.</li> : null}
+            {tokenOnlyNames ? (
+              <li>{t("settings:tokensOnlyNoCost", { providers: tokenOnlyNames })}</li>
+            ) : null}
             {view.unavailableProviders.length > 0 ? (
               <li>
-                {view.unavailableProviders.map((provider) => providerLabel(provider)).join(", ")}{" "}
-                ran turns without reporting token usage.
+                {t("settings:turnsWithoutUsage", {
+                  providers: view.unavailableProviders
+                    .map((provider) => providerLabel(provider))
+                    .join(", "),
+                })}
               </li>
             ) : null}
             {view.scope === "mac" && view.sessionFileProviders.length > 0 ? (
               <li>
-                {view.sessionFileProviders.map((provider) => providerLabel(provider)).join(", ")}:
-                every session on {props.deviceScopeInlineLabel}, read from their own session files.
-                Other providers: chats run in Synara.
+                {t("settings:sessionFileProviders", {
+                  providers: view.sessionFileProviders
+                    .map((provider) => providerLabel(provider))
+                    .join(", "),
+                  device: props.deviceScopeInlineLabel,
+                })}
               </li>
             ) : (
-              <li>
-                Only chats run in Synara are counted. Deleted chats keep the turns you started.
-              </li>
+              <li>{t("settings:onlyChatsRunInSynaraAreCountedDeleted")}</li>
             )}
             {view.scope === "mac" && view.sessionFileProviders.includes("claudeAgent") ? (
-              <li>
-                Claude Code deletes session files after 30 days unless set otherwise, so older
-                Claude usage may be missing.
-              </li>
+              <li>{t("settings:claudeCodeDeletesSessionFilesAfter30Days")}</li>
             ) : null}
           </ul>
         </div>

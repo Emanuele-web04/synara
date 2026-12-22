@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAccount } from "~/hooks/useAccount";
 import { Button } from "~/components/ui/button";
 import { SettingsRow } from "~/components/settings/SettingsPanelPrimitives";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { Input } from "~/components/ui/input";
 import {
   AlertDialog,
@@ -61,15 +61,13 @@ export function DeleteAccountControl() {
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete your Synara account?</AlertDialogTitle>
+            <AlertDialogTitle>{t("common:deleteYourSynaraAccount")}</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes your cloud profile, synced usage, saved Inbox and managed connections.
-              Chats stored on your computers remain. Access is disabled immediately and cloud
-              erasure continues in the background. This cannot be undone.
+              {t("common:thisRemovesYourCloudProfileSyncedUsageSaved")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <label className="flex flex-col gap-2 text-ui-sm">
-            Enter {me.email} to confirm
+            {t("common:deleteAccountEnterEmail", { email: me.email })}
             <Input
               type="email"
               autoComplete="off"
@@ -79,7 +77,7 @@ export function DeleteAccountControl() {
           </label>
           {error ? (
             <p role="alert" className="text-ui-sm text-destructive">
-              Could not confirm deletion. Try again; if signed out, sign in to check your account.
+              {t("common:couldNotConfirmDeletionTryAgainIfSigned")}
             </p>
           ) : null}
           <AlertDialogFooter>
@@ -87,7 +85,7 @@ export function DeleteAccountControl() {
               render={<Button variant="outline" size="sm" />}
               disabled={account.deleteAccount.isPending}
             >
-              Cancel
+              {t("common:cancel")}
             </AlertDialogClose>
             <Button
               variant="destructive"
@@ -110,7 +108,7 @@ export function DeleteAccountControl() {
                   .catch(() => setError(true));
               }}
             >
-              {account.deleteAccount.isPending ? "Deleting…" : "Delete account"}
+              {account.deleteAccount.isPending ? t("common:deleting") : t("common:deleteAccount")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

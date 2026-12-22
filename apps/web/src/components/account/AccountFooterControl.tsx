@@ -26,7 +26,7 @@ import {
 import { openExternalLink } from "~/lib/linkChips";
 import { isMacPlatform } from "~/lib/utils";
 import { useAccount } from "~/hooks/useAccount";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { accountInitial, profileShareUrl } from "~/lib/accountLogic";
 import { PROFILE_AVATAR_COLORS } from "~/components/profile/useProfileAvatarColor";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
@@ -78,8 +78,8 @@ function AccountStatusUnknownFooter({
             <span className="text-ui font-medium text-foreground">{label}</span>
             <span className="text-ui-sm leading-snug text-muted-foreground">
               {unavailable
-                ? "Synara could not check your sign-in status."
-                : "Reaching your account…"}
+                ? t("common:synaraCouldNotCheckYourSignInStatus")
+                : t("common:reachingYourAccount")}
             </span>
           </div>
           {unavailable ? (
@@ -88,7 +88,7 @@ function AccountStatusUnknownFooter({
                 className="w-full justify-center rounded-lg border border-transparent bg-primary text-primary-foreground data-highlighted:bg-primary/90 data-highlighted:text-primary-foreground"
                 onClick={retry}
               >
-                Retry now
+                {t("common:retryNow")}
               </MenuItem>
             </div>
           ) : null}
@@ -126,7 +126,7 @@ function SignedInFooter() {
       <SidebarIconButton
         render={<MenuTrigger />}
         icon={UserIcon}
-        label={`Account: ${displayName}`}
+        label={t("common:accountDisplayname", { displayName })}
         tooltip={displayName}
         tooltipSide="right"
         className={appRailButtonClassName(false)}
@@ -162,7 +162,7 @@ function SignedInFooter() {
               onClick={() => void navigate({ to: "/settings", search: { section: "usage" } })}
             >
               <SidebarContextMenuIcon icon={UsageGaugeIcon} />
-              <span>Usage</span>
+              <span>{t("common:usage")}</span>
             </MenuItem>
           )}
           {profile ? (
@@ -186,7 +186,7 @@ function SignedInFooter() {
           ) : (
             <MenuItem className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME} onClick={openSignIn}>
               <SidebarContextMenuIcon icon={ExternalLinkIcon} />
-              <span>Finish setting up</span>
+              <span>{t("common:finishSettingUp")}</span>
             </MenuItem>
           )}
           <MenuItem
@@ -194,7 +194,7 @@ function SignedInFooter() {
             onClick={() => void navigate({ to: "/settings", search: { section: "connections" } })}
           >
             <SidebarContextMenuIcon icon={GlobeIcon} />
-            <span>Connections</span>
+            <span>{t("common:connections")}</span>
           </MenuItem>
           <AccountSettingsMenuItem />
         </MenuGroup>
@@ -202,7 +202,7 @@ function SignedInFooter() {
         <MenuGroup>
           {/* Sign-out also unlinks this machine's host (ADR 0015): its key leaves the directory and other devices' sessions to it end. */}
           <MenuItem variant="destructive" onClick={() => void signOutWithToast(account)}>
-            <span>Sign out</span>
+            <span>{t("common:signOut")}</span>
           </MenuItem>
         </MenuGroup>
       </ComposerPickerMenuPopup>
@@ -219,17 +219,19 @@ function SignedOutFooter() {
         render={<MenuTrigger />}
         icon={UserIcon}
         iconClassName="size-5"
-        label="Sign in"
-        tooltip="Sign in"
+        label={t("common:signIn")}
+        tooltip={t("common:signIn")}
         tooltipSide="right"
         className={appRailButtonClassName(false)}
       />
       <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">
-            <span className="text-ui font-medium text-foreground">You&rsquo;re in local mode</span>
+            <span className="text-ui font-medium text-foreground">
+              {t("common:youreInLocalMode")}
+            </span>
             <span className="text-ui-sm leading-snug text-muted-foreground">
-              Sign in to sync your profile and workspace across devices.
+              {t("common:signInToSyncYourProfileAndWorkspace")}
             </span>
           </div>
           <div className="px-2 pt-1 pb-1.5">
@@ -237,7 +239,7 @@ function SignedOutFooter() {
               className="w-full justify-center rounded-lg border border-transparent bg-primary text-primary-foreground data-highlighted:bg-primary/90 data-highlighted:text-primary-foreground"
               onClick={openSignIn}
             >
-              Sign in
+              {t("common:signIn")}
             </MenuItem>
           </div>
         </MenuGroup>
@@ -258,7 +260,7 @@ function AccountSettingsMenuItem() {
       onClick={() => void navigate({ to: "/settings" })}
     >
       <SidebarContextMenuIcon icon={SettingsIcon} />
-      <span>Settings</span>
+      <span>{t("common:settings")}</span>
       <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
     </MenuItem>
   );

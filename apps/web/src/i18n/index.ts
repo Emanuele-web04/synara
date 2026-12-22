@@ -3,8 +3,16 @@ import { createInstance, type i18n as I18n } from "i18next";
 import { initReactI18next, useTranslation as useReactTranslation } from "react-i18next";
 
 import { uiLocalizationResources } from "@synara/shared/uiLocalizationResources";
-import { UI_LOCALES, isUiMessageKey } from "@synara/shared/uiLocale";
+import { UI_LOCALES, isUiMessageKey, type UiLanguagePreference } from "@synara/shared/uiLocale";
+import { APP_SETTINGS_STORAGE_KEY } from "../appSettingsStorage";
+import { LOCAL_STORAGE_CHANGE_EVENT, type LocalStorageChangeDetail } from "../localStorageChange";
 import { registerBootTranslator } from "./bootTranslator";
+import {
+  loadUiCatalog,
+  readLanguagePreference,
+  resolveFormatLocale,
+  resolvePreferredLocale,
+} from "./locale";
 
 export const i18n: I18n = createInstance();
 void i18n.use(initReactI18next).init({
@@ -48,5 +56,52 @@ export function useTranslation(): { t: typeof t; locale: string; formatLocale: s
 const SYSTEM_FORMAT_LOCALE = new Intl.DateTimeFormat().resolvedOptions().locale;
 
 export function getFormatLocale(): string {
-  return SYSTEM_FORMAT_LOCALE;
+  return resolveFormatLocale(i18n.language, SYSTEM_FORMAT_LOCALE);
+}
+
+let requestedLocale: string = i18n.language;
+
+function reportLanguageFailure(error: unknown): void {
+  console.warn("Could not apply the interface language", error);
+}
+
+function syncNativeLanguage(preference: UiLanguagePreference): void {
+  void window.desktopBridge?.setLanguagePreference?.(preference)?.catch(reportLanguageFailure);
+}
+
+// Startup waits for this, so it must settle on every failure and keep the language already on screen.
+async function applyLanguagePreference(): Promise<void> {
+  try {
+    const preference = readLanguagePreference();
+    syncNativeLanguage(preference);
+    const locale = resolvePreferredLocale(preference);
+    requestedLocale = locale;
+    if (i18n.language === locale) return;
+    const catalog = await loadUiCatalog(locale);
+    if (requestedLocale !== locale) return;
+    for (const [namespace, messages] of Object.entries(catalog ?? {}))
+      i18n.addResourceBundle(locale, namespace, messages);
+    await i18n.changeLanguage(locale);
+    document.documentElement.lang = locale;
+  } catch (error) {
+    reportLanguageFailure(error);
+  }
+}
+
+let started: Promise<void> | undefined;
+
+/** Resolves once the preferred language can be rendered; English resolves without a request. */
+export function initializeI18n(): Promise<void> {
+  if (started) return started;
+  const apply = () => void applyLanguagePreference();
+  window.addEventListener("languagechange", apply);
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === APP_SETTINGS_STORAGE_KEY) apply();
+  });
+  window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, (event) => {
+    if ((event as CustomEvent<LocalStorageChangeDetail>).detail.key === APP_SETTINGS_STORAGE_KEY)
+      apply();
+  });
+  started = applyLanguagePreference();
+  return started;
 }

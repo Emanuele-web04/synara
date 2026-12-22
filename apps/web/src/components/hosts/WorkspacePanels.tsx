@@ -408,11 +408,11 @@ function WorkspacePanel({
     <section
       hidden={!active}
       className={active ? "absolute inset-0 z-10 flex min-h-0 flex-col" : "hidden"}
-      aria-label={`Workspace on ${host.hostName}`}
+      aria-label={t("workspace:workspaceOnHostname", { hostName: host.hostName })}
     >
       <iframe
         ref={bind}
-        title={`Synara workspace on ${host.hostName}`}
+        title={t("workspace:synaraWorkspaceOnHostname", { hostName: host.hostName })}
         className="min-h-0 w-full flex-1 border-0"
         allow="clipboard-read; clipboard-write"
         // The bundled app needs its own storage and scripts. This isolates state, not security principals.

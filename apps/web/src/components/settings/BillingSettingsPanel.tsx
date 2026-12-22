@@ -187,9 +187,9 @@ function BillingAccountPanel({
       title="settings:synaraAltoPro"
       action={
         sandbox ? (
-          <Badge variant="outline">Sandbox</Badge>
+          <Badge variant="outline">{t("settings:sandbox")}</Badge>
         ) : billing?.available ? (
-          <span className="px-2 text-ui text-muted-foreground">Billed by Polar</span>
+          <span className="px-2 text-ui text-muted-foreground">{t("settings:billedByPolar")}</span>
         ) : undefined
       }
     >
@@ -197,14 +197,14 @@ function BillingAccountPanel({
         signedOut ? (
           <SettingsCard>
             <SettingsListRow
-              title="Sign in to subscribe"
+              title={t("settings:signInToSubscribe")}
               actions={
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => useAccountDialogStore.getState().openSignIn()}
                 >
-                  Sign in
+                  {t("settings:signIn")}
                 </Button>
               }
             />
@@ -212,21 +212,25 @@ function BillingAccountPanel({
         ) : (
           <SettingsCard>
             <SettingsListRow
-              title={statusUnavailable ? "Your account is unavailable" : "Checking your account…"}
+              title={
+                statusUnavailable
+                  ? t("settings:yourAccountIsUnavailable")
+                  : t("settings:checkingYourAccount")
+              }
             />
           </SettingsCard>
         )
       ) : query.isPending ? (
         <SettingsCard>
-          <SettingsListRow title="Loading plans…" />
+          <SettingsListRow title={t("settings:loadingPlans")} />
         </SettingsCard>
       ) : query.isError ? (
         <SettingsCard>
           <SettingsListRow
-            title="Couldn’t load plans"
+            title={t("settings:couldntLoadPlans")}
             actions={
               <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-                Try again
+                {t("settings:sshTryAgain")}
               </Button>
             }
           />
@@ -234,7 +238,11 @@ function BillingAccountPanel({
       ) : !billing?.available ? (
         <SettingsCard>
           <SettingsListRow
-            title={sandbox ? "Test billing is not configured" : "Billing is not configured"}
+            title={
+              sandbox
+                ? t("settings:testBillingIsNotConfigured")
+                : t("settings:billingIsNotConfigured")
+            }
           />
         </SettingsCard>
       ) : (
@@ -242,8 +250,7 @@ function BillingAccountPanel({
           {billing.canCheckout ? (
             <>
               <p className="px-2 text-ui text-muted-foreground">
-                Everything on this computer stays free. Alto adds Remote, so your agents can reach
-                you when you’re away from it.
+                {t("settings:everythingOnThisComputerStaysFreeAltoAdds")}
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {sortPlans(billing.plans).map((plan) => (
@@ -258,7 +265,7 @@ function BillingAccountPanel({
               </div>
               <AltoFeatureList />
               <p className="px-2 text-ui-sm text-muted-foreground">
-                Checkout opens in your browser.
+                {t("settings:checkoutOpensInYourBrowser")}
               </p>
             </>
           ) : billing.access === "granted" ? (
@@ -271,7 +278,7 @@ function BillingAccountPanel({
           ) : (
             <SettingsCard>
               <SettingsListRow
-                title="Free"
+                title={t("settings:free")}
                 actions={
                   billing.canManage ? (
                     <Button
@@ -280,7 +287,7 @@ function BillingAccountPanel({
                       disabled={pending}
                       onClick={() => void openBilling()}
                     >
-                      Manage
+                      {t("settings:manage")}
                     </Button>
                   ) : null
                 }
@@ -294,7 +301,7 @@ function BillingAccountPanel({
               disabled={pending}
               onClick={() => void openBilling()}
             >
-              Manage billing
+              {t("settings:manageBilling")}
             </button>
           ) : null}
         </>
@@ -311,7 +318,7 @@ function BillingAccountPanel({
                 disabled={query.isFetching}
                 onClick={() => void query.refetch()}
               >
-                Refresh
+                {t("settings:refresh")}
               </button>
             </>
           ) : null}
@@ -361,13 +368,17 @@ function PlanCard(props: {
     >
       <div className="flex h-5.5 items-center justify-between gap-2">
         <span className="text-ui font-medium text-foreground">{label}</span>
-        {savings ? <Badge variant="info">Save {savings}%</Badge> : null}
+        {savings ? (
+          <Badge variant="info">{t("settings:savePercent", { percent: savings })}</Badge>
+        ) : null}
       </div>
       <div className="flex items-baseline gap-1.5">
         <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
           {formatBillingPrice(props.plan)}
         </span>
-        <span className="text-ui text-muted-foreground">/ {monthly ? "month" : "year"}</span>
+        <span className="text-ui text-muted-foreground">
+          / {monthly ? t("settings:month") : t("settings:year")}
+        </span>
       </div>
       <p className="text-ui text-muted-foreground">{note}</p>
       <Button
@@ -377,7 +388,7 @@ function PlanCard(props: {
         disabled={props.disabled}
         onClick={props.onChoose}
       >
-        Choose {label.toLowerCase()}
+        {monthly ? t("settings:chooseMonthlyPlan") : t("settings:chooseYearlyPlan")}
       </Button>
     </div>
   );
@@ -398,7 +409,9 @@ function AltoFeatureList() {
             )
           }
           description={feature.description}
-          actions={feature.soon ? <Badge variant="outline">Coming soon</Badge> : undefined}
+          actions={
+            feature.soon ? <Badge variant="outline">{t("settings:comingSoon")}</Badge> : undefined
+          }
         />
       ))}
     </SettingsCard>
@@ -427,35 +440,37 @@ function ActiveAltoCard(props: {
         title={
           <span className="flex items-center gap-2">
             <span>{t("settings:altoProPlan")}</span>
-            <Badge variant={ending ? "warning" : "info"}>{ending ? "Ending" : "Active"}</Badge>
+            <Badge variant={ending ? "warning" : "info"}>
+              {ending ? t("settings:ending") : t("settings:active")}
+            </Badge>
           </span>
         }
         description={status}
         actions={
           billing.canManage ? (
             <Button variant="outline" size="sm" disabled={props.disabled} onClick={props.onManage}>
-              Manage
+              {t("settings:manage")}
               <ExternalLinkIcon />
             </Button>
           ) : null
         }
       />
       <SettingsListRow
-        title="Remote, approvals and alerts"
-        description="Pair your computers to reach your agents from anywhere."
+        title={t("settings:remoteApprovalsAndAlerts")}
+        description={t("settings:pairYourComputersToReachYourAgentsFrom")}
         actions={
           <Button variant="ghost" size="sm" onClick={() => props.onOpenSection("connections")}>
-            Connections
+            {t("settings:connections")}
             <ChevronRightIcon />
           </Button>
         }
       />
       <SettingsListRow
-        title="Public page"
-        description="Share your usage at trysynara.com/@handle."
+        title={t("settings:publicPage")}
+        description={t("settings:shareYourUsageAtTrysynaraComHandle")}
         actions={
           <Button variant="ghost" size="sm" onClick={() => props.onOpenSection("profile")}>
-            Profile
+            {t("settings:profile")}
             <ChevronRightIcon />
           </Button>
         }

@@ -26,7 +26,7 @@ import {
   CHAT_HEADER_SPLIT_LEADING_CLASS_NAME,
   CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
 } from "./chatHeaderControls";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const EMPTY_AVAILABLE_EDITORS: ReadonlyArray<EditorId> = [];
@@ -60,7 +60,7 @@ export function OpenInPicker(props: OpenInPickerProps) {
   if (readExecutionContext()?.remote && !props.primaryAction)
     return (
       <span className="text-ui-xs text-muted-foreground" title={REMOTE_NATIVE_UNAVAILABLE}>
-        External editor unavailable remotely
+        {t("chat:externalEditorUnavailableRemotely")}
       </span>
     );
   return <LocalOpenInPicker {...props} />;

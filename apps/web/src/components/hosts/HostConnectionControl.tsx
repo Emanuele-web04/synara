@@ -12,6 +12,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuTrigger, MenuItem, MenuSeparator } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { toastManager } from "../ui/toast";
+import { t } from "~/i18n";
 
 function requireNativeSaveFile() {
   const saveFile = ensureNativeApi().dialogs.saveFile;
@@ -110,16 +111,20 @@ export function HostConnectionControl({ compact = false }: { compact?: boolean }
           </div>
           {context.remote ? (
             <>
-              <MenuItem onClick={returnToThisComputer}>Back to this computer</MenuItem>
+              <MenuItem onClick={returnToThisComputer}>
+                {t("workspace:backToThisComputer")}
+              </MenuItem>
               <MenuSeparator />
             </>
           ) : null}
-          <MenuItem onClick={() => setCatalogOpen(true)}>Linked projects</MenuItem>
-          <MenuItem onClick={() => void exportDrafts()}>Export editor drafts</MenuItem>
+          <MenuItem onClick={() => setCatalogOpen(true)}>{t("workspace:linkedProjects")}</MenuItem>
+          <MenuItem onClick={() => void exportDrafts()}>
+            {t("workspace:exportEditorDrafts")}
+          </MenuItem>
           <MenuItem
             onClick={() => void navigate({ to: "/settings", search: { section: "connections" } })}
           >
-            Manage connections
+            {t("workspace:manageConnections")}
           </MenuItem>
         </ComposerPickerMenuPopup>
       </Menu>

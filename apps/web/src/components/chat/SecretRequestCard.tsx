@@ -7,6 +7,7 @@ import { ExternalLinkIcon, EyeIcon, Key01Icon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import type { WorkLogSecretRequest } from "~/workLog";
+import { t } from "~/i18n";
 
 const STATUS_TEXT = {
   saved: "GitHub issue retrieved. The token was used once and discarded.",
@@ -54,7 +55,7 @@ export function SecretRequestCard(props: {
   return (
     <section
       className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-border bg-[var(--color-background-elevated-primary)] p-4 text-ui"
-      aria-label={`Secret request: ${request.label}`}
+      aria-label={t("chat:secretRequestRequestlabel", { requestLabel: request.label })}
     >
       <div className="flex items-center gap-2 font-medium text-foreground">
         <Key01Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -72,7 +73,7 @@ export function SecretRequestCard(props: {
           onClick={() => void ensureNativeApi().shell.openExternal(request.url!)}
         >
           <ExternalLinkIcon className="size-3.5" aria-hidden />
-          Open page
+          {t("chat:openPage")}
         </Button>
       ) : null}
       {open ? (
@@ -89,7 +90,7 @@ export function SecretRequestCard(props: {
                 type={revealed ? "text" : "password"}
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
-                placeholder={request.placeholder ?? "Enter the secret"}
+                placeholder={request.placeholder ?? t("chat:enterTheSecret")}
                 aria-label={request.label}
                 autoComplete="new-password"
                 autoCapitalize="off"
@@ -104,7 +105,7 @@ export function SecretRequestCard(props: {
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={revealed ? "Hide secret" : "Show secret"}
+                  aria-label={revealed ? t("chat:hideSecret") : t("chat:showSecret")}
                   aria-pressed={revealed}
                   onClick={() => setRevealed((current) => !current)}
                 >
@@ -113,12 +114,12 @@ export function SecretRequestCard(props: {
               </InputGroupAddon>
             </InputGroup>
             <Button type="submit" size="sm" disabled={pending || value.length === 0 || !threadId}>
-              Read issue
+              {t("chat:readIssue")}
             </Button>
           </div>
           <div className="mt-2 flex items-center justify-between gap-3">
             <p className="text-ui-xs text-muted-foreground">
-              The host discards the token after the request.
+              {t("chat:theHostDiscardsTheTokenAfterTheRequest")}
             </p>
             <Button
               type="button"
@@ -127,7 +128,7 @@ export function SecretRequestCard(props: {
               disabled={pending || !threadId}
               onClick={() => void submit({ type: "decline" })}
             >
-              Decline
+              {t("chat:decline")}
             </Button>
           </div>
         </form>
@@ -136,8 +137,8 @@ export function SecretRequestCard(props: {
           {request.status
             ? STATUS_TEXT[request.status]
             : gone
-              ? "No longer waiting. The agent stopped or the request timed out."
-              : "Sent"}
+              ? t("chat:noLongerWaitingTheAgentStoppedOrThe")
+              : t("chat:sent")}
         </p>
       )}
       {error ? (

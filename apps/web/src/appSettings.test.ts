@@ -51,16 +51,14 @@ import {
   serverSettingsToAppSettings,
 } from "./appSettings";
 
-describe("retired interface language preference", () => {
-  it("ignores a stored language choice without resetting other settings", () => {
-    for (const language of ["system", "en", "es", "zh-CN", "fr", 42, null, { code: "es" }]) {
-      const settings = Schema.decodeUnknownSync(AppSettingsSchema)({
-        language,
-        chatFontSizePx: 15,
-      });
-      expect(settings).not.toHaveProperty("language");
-      expect(settings.chatFontSizePx).toBe(15);
-    }
+describe("interface language preference", () => {
+  it("keeps shipped languages and falls back to the system without resetting other settings", () => {
+    const decode = (language: unknown) =>
+      Schema.decodeUnknownSync(AppSettingsSchema)({ language, chatFontSizePx: 15 });
+    for (const language of ["system", "en", "es", "zh-CN"])
+      expect(decode(language).language).toBe(language);
+    for (const language of [undefined, "xx", 42, null, { code: "es" }])
+      expect(decode(language)).toMatchObject({ language: "system", chatFontSizePx: 15 });
   });
 });
 

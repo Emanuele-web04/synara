@@ -83,7 +83,7 @@ import {
 import { InboxTaskList } from "./InboxTaskList";
 import { InboxRecapHistory } from "./InboxRecapHistory";
 import { InboxTasks } from "./InboxTasks";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 
 // Refresh at most this often so busy automations cannot keep the server's recap query running back to back.
 const RECAP_REFETCH_MIN_INTERVAL_MS = 20_000;
@@ -511,7 +511,7 @@ function SavedRecapDigest({ saved }: { saved: SavedInboxRecap }) {
   return (
     <div className="flex flex-col gap-3">
       <DigestCard
-        title="Saved recap"
+        title={t("workspace:savedRecap")}
         sentences={buildInboxDigest(input)}
         slots={slots}
         updatedAt={new Intl.DateTimeFormat(undefined, {
