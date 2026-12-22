@@ -288,6 +288,82 @@ describe("MessagesTimeline row overlap under streaming", () => {
     }
   });
 
+  it("holds the text being read still when a row above it grows during a streamed reply", async () => {
+    const handleRef: { current: HarnessHandle | null } = { current: null };
+    const host = createTimelineHost();
+    const screen = await render(<RowOverlapTimeline handleRef={handleRef} />, { container: host });
+    const afterPaint = new MessageChannel();
+    try {
+      await expect.poll(() => handleRef.current?.listRef.current != null).toBe(true);
+      const handle = handleRef.current!;
+      let reply = "Streaming reply.";
+      const stream = () => {
+        reply += " More streamed words arrive.";
+        handle.update((current) => [
+          ...current.filter((entry) => entry.id !== "entry-live"),
+          messageEntry("live", "assistant", reply, true),
+        ]);
+      };
+      handle.update(() =>
+        Array.from({ length: 60 }, (_, index) =>
+          messageEntry(
+            `read-${index}`,
+            index % 2 === 0 ? "user" : "assistant",
+            `Message ${index}. ${"Settled response text. ".repeat(12)}`,
+          ),
+        ),
+      );
+      stream();
+      const node = () => handle.listRef.current!.getScrollableNode() as HTMLElement;
+      await handle.listRef.current!.scrollToIndex({ index: 30, animated: false });
+      for (let frame = 0; frame < 20; frame += 1) await nextFrame();
+
+      const rowsOnScreen = () => {
+        const view = node().getBoundingClientRect();
+        return new Map(
+          [...document.querySelectorAll<HTMLElement>("[data-message-id]")]
+            .map((row) => [row, row.getBoundingClientRect()] as const)
+            .filter(([, rect]) => rect.top >= view.top && rect.top < view.bottom)
+            .map(([row, rect]) => [row.dataset["messageId"]!, rect.top - view.top] as const),
+        );
+      };
+      const paintedFrame = () =>
+        new Promise<Map<string, number>>((resolve) => {
+          afterPaint.port1.onmessage = () => resolve(rowsOnScreen());
+          requestAnimationFrame(() => afterPaint.port2.postMessage(null));
+        });
+
+      for (const scrolledBy of [0, -400, -400]) {
+        stream();
+        await nextFrame();
+        node().scrollTop += scrolledBy;
+        await nextFrame();
+        await nextFrame();
+        const before = await paintedFrame();
+        expect(before.size).toBeGreaterThan(1);
+        const view = node().getBoundingClientRect();
+        const above = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].findLast(
+          (row) => row.getBoundingClientRect().bottom <= view.top,
+        )!;
+        stream();
+        above.style.paddingBottom = `${Number.parseFloat(above.style.paddingBottom || "0") + 160}px`;
+        for (let frame = 0; frame < 6; frame += 1) {
+          const painted = await paintedFrame();
+          for (const [id, top] of before) {
+            expect(painted.get(id), `${id}, frame ${frame}, scroll ${scrolledBy}`).toBeCloseTo(
+              top,
+              0,
+            );
+          }
+        }
+      }
+    } finally {
+      afterPaint.port1.close();
+      await screen.unmount();
+      host.remove();
+    }
+  });
+
   it("keeps virtualized rows from overlapping while tool calls stream, groups collapse, and disclosures animate", async () => {
     const handleRef: { current: HarnessHandle | null } = { current: null };
     const host = createTimelineHost();

@@ -1,3 +1,5 @@
+import "../index.css";
+
 import { render } from "vitest-browser-react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -48,6 +50,55 @@ describe("ChatMarkdown streaming identity", () => {
     await expect
       .poll(() => document.querySelector(".chat-markdown-codeblock pre")?.textContent)
       .toContain(finalCode);
+    await screen.unmount();
+  });
+
+  it("keeps a growing code block highlighted and never shorter while it streams", async () => {
+    const lines = Array.from({ length: 12 }, (_, index) => `const value${index} = ${index};`);
+    const open = (count: number, partial: string) =>
+      `\`\`\`ts\n${[...lines.slice(0, count), partial].join("\n")}`;
+    const screen = await render(
+      <ChatMarkdown text={open(2, "const val")} cwd={undefined} isStreaming />,
+    );
+    const block = () => document.querySelector<HTMLElement>(".chat-markdown-codeblock")!;
+    await expect.poll(() => block().querySelector(".chat-markdown-shiki")).not.toBeNull();
+
+    const frames: { height: number; highlighted: boolean }[] = [];
+    let frame = requestAnimationFrame(function sample() {
+      frames.push({
+        height: block().getBoundingClientRect().height,
+        highlighted: block().querySelector(".chat-markdown-shiki") !== null,
+      });
+      frame = requestAnimationFrame(sample);
+    });
+    for (let count = 3; count < lines.length; count += 1) {
+      const partial = "const val";
+      await screen.rerender(
+        <ChatMarkdown text={open(count, partial)} cwd={undefined} isStreaming />,
+      );
+      await expect
+        .poll(() => block().querySelector("pre")!.textContent)
+        .toContain(`${lines[count - 1]}\n${partial}`);
+    }
+    await screen.rerender(
+      <ChatMarkdown
+        text={`\`\`\`ts\n${lines.join("\n")}\n\`\`\``}
+        cwd={undefined}
+        isStreaming={false}
+      />,
+    );
+    await expect
+      .poll(() => block().querySelector("pre")!.textContent!.trimEnd())
+      .toBe(lines.join("\n"));
+    await expect
+      .poll(() => block().querySelectorAll(".shiki .line").length)
+      .toBeGreaterThanOrEqual(lines.length);
+    cancelAnimationFrame(frame);
+    expect(frames.length).toBeGreaterThan(lines.length);
+    expect(frames.filter((sample) => !sample.highlighted)).toEqual([]);
+    expect(
+      frames.filter((sample, index) => index > 0 && sample.height < frames[index - 1]!.height - 1),
+    ).toEqual([]);
     await screen.unmount();
   });
 

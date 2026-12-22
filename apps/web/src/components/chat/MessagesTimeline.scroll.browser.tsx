@@ -54,6 +54,18 @@ it.each([960, 430])(
       const transcript = document.querySelector<HTMLElement>("[data-chat-scroll-container]")!;
       const codeBlock = transcript.querySelector<HTMLElement>("pre")!;
 
+      const row = transcript.querySelector("[data-message-id]")!;
+      for (const [property, animated] of [
+        ["--chat-scrollbar-thumb", "red"],
+        ["--chat-scrollbar-track", "red"],
+        ["--_scroll-edge-fade-b-start", "1px"],
+        ["--scroll-edge-fade-edges", "1px"],
+      ] as const) {
+        transcript.style.setProperty(property, animated);
+        expect(getComputedStyle(row).getPropertyValue(property), property).not.toBe(animated);
+        transcript.style.removeProperty(property);
+      }
+
       expect(getComputedStyle(transcript).overflowX).toBe("hidden");
       expect(getComputedStyle(transcript).overflowY).toBe("auto");
       await expect.poll(() => transcript.scrollHeight).toBeGreaterThan(transcript.clientHeight);

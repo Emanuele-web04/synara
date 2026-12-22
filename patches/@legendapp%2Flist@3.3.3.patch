@@ -15,7 +15,7 @@ index db7841d8cf328b46f70f5b4b4754bc58d1a33335..c8d798060784298730b00108a51f305b
       * Returns a stable item type used for pooling and size estimation.
       */
 diff --git a/react.js b/react.js
-index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39941c4344 100644
+index 544cca82136ab14cbeec0a01499f554bd4eca75f..354e76573c734dec5b8425d95f719785cb6f0fb4 100644
 --- a/react.js
 +++ b/react.js
 @@ -1145,7 +1145,7 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
@@ -75,7 +75,51 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
            state.maintainingScrollAtEnd = activeState;
            const scroller = refScroller.current;
            if (state.props.horizontal && isHorizontalRTL(state)) {
-@@ -2934,6 +2952,24 @@ function getCurrentTargetOffset(ctx, scrollingTo) {
+@@ -1593,9 +1611,42 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// Synara: `state.idsInView` is only as fresh as the last full pass, and an anchor lock is renewed
++// by every streamed update, so both can name a row the reader scrolled away from. Read the rows on
++// screen from the current offset instead. A row measured for the first time in this pass has no
++// place on screen to keep yet, so the rows already measured come first.
++function synaraReadingAnchorIds(ctx) {
++  const state = ctx.state;
++  if (state.scrollingTo !== void 0 || !state.didContainersLayout || !peek$(ctx, "readyToRender")) {
++    return void 0;
++  }
++  const topPad = peek$(ctx, "stylePaddingTop") + peek$(ctx, "alignItemsAtEndPadding") + peek$(ctx, "headerSize");
++  const top = Math.max(0, state.scroll - topPad);
++  const start = findPositionIndexAtOrBeforeOffset(ctx, top);
++  if (start === void 0) {
++    return void 0;
++  }
++  const measured = [];
++  const unmeasured = [];
++  for (let index = start; index < state.positions.length; index++) {
++    const id = state.idCache[index];
++    const position = state.positions[index];
++    if (id === void 0 || position === void 0 || position > top + state.scrollLength) {
++      break;
++    }
++    (state.synaraFirstMeasuredKeys.has(id) ? unmeasured : measured).push(id);
++  }
++  return measured.length + unmeasured.length > 0 ? measured.concat(unmeasured) : void 0;
++}
+ function prepareMVCP(ctx, dataChanged) {
+   const state = ctx.state;
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const readingIds = synaraReadingAnchorIds(ctx);
++  const idsInView = readingIds != null ? readingIds : state.idsInView;
++  state.synaraFirstMeasuredKeys.clear();
++  if (readingIds && state.mvcpAnchorLock && !readingIds.includes(state.mvcpAnchorLock.id)) {
++    state.mvcpAnchorLock = void 0;
++  }
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2934,6 +2985,24 @@ function getCurrentTargetOffset(ctx, scrollingTo) {
    const requestedTargetOffset = shouldRecomputeEndTarget && index !== void 0 ? calculateOffsetWithOffsetPosition(ctx, calculateOffsetForIndex(ctx, index), scrollingTo) : (_a3 = scrollingTo.targetOffset) != null ? _a3 : clampScrollOffset(ctx, scrollingTo.offset - (scrollingTo.viewOffset || 0), scrollingTo);
    return clampScrollOffset(ctx, requestedTargetOffset, scrollingTo);
  }
@@ -100,7 +144,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
  function getResolvedScrollCompletionState(ctx, scrollingTo) {
    const { state } = ctx;
    const scroll = state.scrollPending;
-@@ -2946,7 +2982,7 @@ function getResolvedScrollCompletionState(ctx, scrollingTo) {
+@@ -2946,7 +3015,7 @@ function getResolvedScrollCompletionState(ctx, scrollingTo) {
    const canUseAdjustedCompletion = !scrollingTo.animated || Platform.OS === "ios";
    return {
      clampedTargetOffset,
@@ -109,7 +153,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
    };
  }
  function checkFinishedScrollFrame(ctx) {
-@@ -2957,13 +2993,64 @@ function checkFinishedScrollFrame(ctx) {
+@@ -2957,13 +3026,64 @@ function checkFinishedScrollFrame(ctx) {
    const { state } = ctx;
    state.animFrameCheckFinishedScroll = void 0;
    const completionState = getResolvedScrollCompletionState(ctx, scrollingTo);
@@ -175,7 +219,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
  function scrollToFallbackOffset(ctx, offset) {
    var _a3;
    (_a3 = ctx.state.refScroller.current) == null ? void 0 : _a3.scrollTo({
-@@ -4072,7 +4159,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
+@@ -4072,7 +4192,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
  function getIdsInVisibleRange(state, range) {
    var _a3, _b;
    const idsInView = [];
@@ -185,7 +229,42 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
    if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
      for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
        const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
-@@ -4906,6 +4994,21 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
+@@ -4691,18 +4812,13 @@ function runOrScheduleMVCPRecalculate(ctx) {
+       state.userScrollAnchorReset = void 0;
+     }
+   } else {
+-    if (!state.mvcpAnchorLock) {
+-      if (state.queuedMVCPRecalculate !== void 0) {
+-        cancelAnimationFrame(state.queuedMVCPRecalculate);
+-        state.queuedMVCPRecalculate = void 0;
+-      }
+-      calculateItemsInView(ctx, { doMVCP: true });
+-    } else if (state.queuedMVCPRecalculate === void 0) {
+-      state.queuedMVCPRecalculate = requestAnimationFrame(() => {
+-        state.queuedMVCPRecalculate = void 0;
+-        calculateItemsInView(ctx, { doMVCP: true });
+-      });
++    // Synara: also while an anchor lock is active. Waiting for the next frame paints one frame
++    // with the new sizes and the old scroll offset, a visible flicker on every streamed update.
++    if (state.queuedMVCPRecalculate !== void 0) {
++      cancelAnimationFrame(state.queuedMVCPRecalculate);
++      state.queuedMVCPRecalculate = void 0;
+     }
++    calculateItemsInView(ctx, { doMVCP: true });
+   }
+ }
+ function updateOtherAxisSizeIfNeeded(ctx, sizeObj, horizontal) {
+@@ -4882,6 +4998,9 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
+   const rawSize = horizontal ? sizeObj.width : sizeObj.height;
+   const prevSizeKnown = sizesKnown.get(itemKey);
+   const size = Math.round(rawSize) ;
++  if (prevSizeKnown === void 0) {
++    state.synaraFirstMeasuredKeys.add(itemKey);
++  }
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_b = getItemType(itemData, index)) != null ? _b : "" : "";
+@@ -4906,6 +5025,21 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
    return 0;
  }
  
@@ -207,7 +286,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
  // src/core/measureContainersInLayoutEffect.ts
  function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
    const measurements = [];
-@@ -4916,11 +5019,12 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+@@ -4916,11 +5050,12 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
      const element = viewRef == null ? void 0 : viewRef.current;
      if (itemKey !== void 0 && element) {
        const rect = element.getBoundingClientRect();
@@ -222,7 +301,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
        });
      }
    }
-@@ -5293,7 +5397,9 @@ function useOnLayoutSync({
+@@ -5293,7 +5428,9 @@ function useOnLayoutSync({
      };
      let prevRect;
      if (measureInLayoutEffect) {
@@ -233,7 +312,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
        emit(toLayout(rect), true);
        prevRect = rect;
      }
-@@ -5306,7 +5412,7 @@ function useOnLayoutSync({
+@@ -5306,7 +5443,7 @@ function useOnLayoutSync({
          left: entry.contentRect.left,
          top: entry.contentRect.top,
          width: borderBoxSize.inlineSize
@@ -242,7 +321,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
        const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
        const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
        prevRect = rectObserved;
-@@ -5377,7 +5483,7 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
+@@ -5377,7 +5514,7 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
          const element = ref.current;
          const rect = (_a4 = element == null ? void 0 : element.getBoundingClientRect) == null ? void 0 : _a4.call(element);
          if (rect) {
@@ -251,7 +330,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
          }
          applyLayout();
        }
-@@ -5610,6 +5716,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
+@@ -5610,6 +5747,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
  });
  
  // src/utils/reordering.ts
@@ -270,7 +349,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
  function sortDOMElements(container, indexByElement) {
    const elements = Array.from(container.children);
    if (elements.length <= 1) return elements;
-@@ -5649,9 +5767,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5649,9 +5798,9 @@ function sortDOMElements(container, indexByElement) {
          }
        }
        if (nextStableElement) {
@@ -282,7 +361,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
        }
      }
    }
-@@ -7406,12 +7524,22 @@ function getRenderedItem(ctx, key) {
+@@ -7406,12 +7555,22 @@ function getRenderedItem(ctx, key) {
    }
    const {
      indexByKey,
@@ -307,7 +386,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
    let renderedItem = null;
    const extraData = peek$(ctx, "extraData");
    const item = data[index];
-@@ -7582,6 +7710,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7582,6 +7741,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedItemSize = 100,
      estimatedListSize,
      extraData,
@@ -315,7 +394,15 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
      getFixedItemSize,
      getItemType,
      horizontal,
-@@ -7839,6 +7968,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7740,6 +7900,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         hasHadNonEmptyData: dataProp.length > 0,
+         idCache: [],
+         idsInView: [],
++        synaraFirstMeasuredKeys: /* @__PURE__ */ new Set(),
+         indexByKey: /* @__PURE__ */ new Map(),
+         initialScroll: initialScrollProp,
+         initialScrollSession: initialScrollProp ? {
+@@ -7839,6 +8000,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      dataVersion,
      drawDistance,
      estimatedItemSize,
@@ -323,7 +410,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
      getItemType: useWrapIfItem(getItemType),
      horizontal: !!horizontal,
-@@ -8113,6 +8243,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8113,6 +8275,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          clearTimeout(timeout);
        }
        state.timeouts.clear();
@@ -334,7 +421,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..bc9778fd7edd29e2977880358ad14a39
    }, [state]);
    React3.useLayoutEffect(() => {
 diff --git a/react.mjs b/react.mjs
-index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f2b782bcf 100644
+index 6b2d9011f6c5e85664eca195de538617fe7d9dee..41db2fd0ffa8ac88690a647c6f78f7df620afa22 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -1124,7 +1124,7 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
@@ -394,7 +481,51 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
            state.maintainingScrollAtEnd = activeState;
            const scroller = refScroller.current;
            if (state.props.horizontal && isHorizontalRTL(state)) {
-@@ -2913,6 +2931,24 @@ function getCurrentTargetOffset(ctx, scrollingTo) {
+@@ -1572,9 +1590,42 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// Synara: `state.idsInView` is only as fresh as the last full pass, and an anchor lock is renewed
++// by every streamed update, so both can name a row the reader scrolled away from. Read the rows on
++// screen from the current offset instead. A row measured for the first time in this pass has no
++// place on screen to keep yet, so the rows already measured come first.
++function synaraReadingAnchorIds(ctx) {
++  const state = ctx.state;
++  if (state.scrollingTo !== void 0 || !state.didContainersLayout || !peek$(ctx, "readyToRender")) {
++    return void 0;
++  }
++  const topPad = peek$(ctx, "stylePaddingTop") + peek$(ctx, "alignItemsAtEndPadding") + peek$(ctx, "headerSize");
++  const top = Math.max(0, state.scroll - topPad);
++  const start = findPositionIndexAtOrBeforeOffset(ctx, top);
++  if (start === void 0) {
++    return void 0;
++  }
++  const measured = [];
++  const unmeasured = [];
++  for (let index = start; index < state.positions.length; index++) {
++    const id = state.idCache[index];
++    const position = state.positions[index];
++    if (id === void 0 || position === void 0 || position > top + state.scrollLength) {
++      break;
++    }
++    (state.synaraFirstMeasuredKeys.has(id) ? unmeasured : measured).push(id);
++  }
++  return measured.length + unmeasured.length > 0 ? measured.concat(unmeasured) : void 0;
++}
+ function prepareMVCP(ctx, dataChanged) {
+   const state = ctx.state;
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const readingIds = synaraReadingAnchorIds(ctx);
++  const idsInView = readingIds != null ? readingIds : state.idsInView;
++  state.synaraFirstMeasuredKeys.clear();
++  if (readingIds && state.mvcpAnchorLock && !readingIds.includes(state.mvcpAnchorLock.id)) {
++    state.mvcpAnchorLock = void 0;
++  }
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2913,6 +2964,24 @@ function getCurrentTargetOffset(ctx, scrollingTo) {
    const requestedTargetOffset = shouldRecomputeEndTarget && index !== void 0 ? calculateOffsetWithOffsetPosition(ctx, calculateOffsetForIndex(ctx, index), scrollingTo) : (_a3 = scrollingTo.targetOffset) != null ? _a3 : clampScrollOffset(ctx, scrollingTo.offset - (scrollingTo.viewOffset || 0), scrollingTo);
    return clampScrollOffset(ctx, requestedTargetOffset, scrollingTo);
  }
@@ -419,7 +550,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
  function getResolvedScrollCompletionState(ctx, scrollingTo) {
    const { state } = ctx;
    const scroll = state.scrollPending;
-@@ -2925,7 +2961,7 @@ function getResolvedScrollCompletionState(ctx, scrollingTo) {
+@@ -2925,7 +2994,7 @@ function getResolvedScrollCompletionState(ctx, scrollingTo) {
    const canUseAdjustedCompletion = !scrollingTo.animated || Platform.OS === "ios";
    return {
      clampedTargetOffset,
@@ -428,7 +559,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
    };
  }
  function checkFinishedScrollFrame(ctx) {
-@@ -2936,13 +2972,64 @@ function checkFinishedScrollFrame(ctx) {
+@@ -2936,13 +3005,64 @@ function checkFinishedScrollFrame(ctx) {
    const { state } = ctx;
    state.animFrameCheckFinishedScroll = void 0;
    const completionState = getResolvedScrollCompletionState(ctx, scrollingTo);
@@ -494,7 +625,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
  function scrollToFallbackOffset(ctx, offset) {
    var _a3;
    (_a3 = ctx.state.refScroller.current) == null ? void 0 : _a3.scrollTo({
-@@ -4051,7 +4138,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
+@@ -4051,7 +4171,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
  function getIdsInVisibleRange(state, range) {
    var _a3, _b;
    const idsInView = [];
@@ -504,7 +635,42 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
    if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
      for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
        const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
-@@ -4885,6 +4973,21 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
+@@ -4670,18 +4791,13 @@ function runOrScheduleMVCPRecalculate(ctx) {
+       state.userScrollAnchorReset = void 0;
+     }
+   } else {
+-    if (!state.mvcpAnchorLock) {
+-      if (state.queuedMVCPRecalculate !== void 0) {
+-        cancelAnimationFrame(state.queuedMVCPRecalculate);
+-        state.queuedMVCPRecalculate = void 0;
+-      }
+-      calculateItemsInView(ctx, { doMVCP: true });
+-    } else if (state.queuedMVCPRecalculate === void 0) {
+-      state.queuedMVCPRecalculate = requestAnimationFrame(() => {
+-        state.queuedMVCPRecalculate = void 0;
+-        calculateItemsInView(ctx, { doMVCP: true });
+-      });
++    // Synara: also while an anchor lock is active. Waiting for the next frame paints one frame
++    // with the new sizes and the old scroll offset, a visible flicker on every streamed update.
++    if (state.queuedMVCPRecalculate !== void 0) {
++      cancelAnimationFrame(state.queuedMVCPRecalculate);
++      state.queuedMVCPRecalculate = void 0;
+     }
++    calculateItemsInView(ctx, { doMVCP: true });
+   }
+ }
+ function updateOtherAxisSizeIfNeeded(ctx, sizeObj, horizontal) {
+@@ -4861,6 +4977,9 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
+   const rawSize = horizontal ? sizeObj.width : sizeObj.height;
+   const prevSizeKnown = sizesKnown.get(itemKey);
+   const size = Math.round(rawSize) ;
++  if (prevSizeKnown === void 0) {
++    state.synaraFirstMeasuredKeys.add(itemKey);
++  }
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_b = getItemType(itemData, index)) != null ? _b : "" : "";
+@@ -4885,6 +5004,21 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem) {
    return 0;
  }
  
@@ -526,7 +692,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
  // src/core/measureContainersInLayoutEffect.ts
  function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
    const measurements = [];
-@@ -4895,11 +4998,12 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+@@ -4895,11 +5029,12 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
      const element = viewRef == null ? void 0 : viewRef.current;
      if (itemKey !== void 0 && element) {
        const rect = element.getBoundingClientRect();
@@ -541,7 +707,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
        });
      }
    }
-@@ -5272,7 +5376,9 @@ function useOnLayoutSync({
+@@ -5272,7 +5407,9 @@ function useOnLayoutSync({
      };
      let prevRect;
      if (measureInLayoutEffect) {
@@ -552,7 +718,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
        emit(toLayout(rect), true);
        prevRect = rect;
      }
-@@ -5285,7 +5391,7 @@ function useOnLayoutSync({
+@@ -5285,7 +5422,7 @@ function useOnLayoutSync({
          left: entry.contentRect.left,
          top: entry.contentRect.top,
          width: borderBoxSize.inlineSize
@@ -561,7 +727,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
        const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
        const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
        prevRect = rectObserved;
-@@ -5356,7 +5462,7 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
+@@ -5356,7 +5493,7 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
          const element = ref.current;
          const rect = (_a4 = element == null ? void 0 : element.getBoundingClientRect) == null ? void 0 : _a4.call(element);
          if (rect) {
@@ -570,7 +736,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
          }
          applyLayout();
        }
-@@ -5589,6 +5695,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
+@@ -5589,6 +5726,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
  });
  
  // src/utils/reordering.ts
@@ -589,7 +755,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
  function sortDOMElements(container, indexByElement) {
    const elements = Array.from(container.children);
    if (elements.length <= 1) return elements;
-@@ -5628,9 +5746,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5628,9 +5777,9 @@ function sortDOMElements(container, indexByElement) {
          }
        }
        if (nextStableElement) {
@@ -601,7 +767,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
        }
      }
    }
-@@ -7385,12 +7503,22 @@ function getRenderedItem(ctx, key) {
+@@ -7385,12 +7534,22 @@ function getRenderedItem(ctx, key) {
    }
    const {
      indexByKey,
@@ -626,7 +792,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
    let renderedItem = null;
    const extraData = peek$(ctx, "extraData");
    const item = data[index];
-@@ -7561,6 +7689,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7561,6 +7720,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedItemSize = 100,
      estimatedListSize,
      extraData,
@@ -634,7 +800,15 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
      getFixedItemSize,
      getItemType,
      horizontal,
-@@ -7818,6 +7947,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7719,6 +7879,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         hasHadNonEmptyData: dataProp.length > 0,
+         idCache: [],
+         idsInView: [],
++        synaraFirstMeasuredKeys: /* @__PURE__ */ new Set(),
+         indexByKey: /* @__PURE__ */ new Map(),
+         initialScroll: initialScrollProp,
+         initialScrollSession: initialScrollProp ? {
+@@ -7818,6 +7979,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      dataVersion,
      drawDistance,
      estimatedItemSize,
@@ -642,7 +816,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..87e5d4429bc568c08cdc9f7887a6904f
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
      getItemType: useWrapIfItem(getItemType),
      horizontal: !!horizontal,
-@@ -8092,6 +8222,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8092,6 +8254,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          clearTimeout(timeout);
        }
        state.timeouts.clear();
