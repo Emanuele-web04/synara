@@ -1,7 +1,5 @@
 import { Clock, Deferred, Effect, Ref } from "effect";
 
-const REPLAY_SETTLE_POLL_MAX_MS = 50;
-
 export interface AcpLoadReplayTimeoutEvidence {
   readonly elapsedMs: number;
 }
@@ -105,11 +103,7 @@ export const makeAcpLoadReplayGate = (
                   _tag: "Wait",
                   delayMs: Math.max(
                     1,
-                    Math.min(
-                      options.quietMs - quietForMs,
-                      options.hardTimeoutMs - elapsedMs,
-                      REPLAY_SETTLE_POLL_MAX_MS,
-                    ),
+                    Math.min(options.quietMs - quietForMs, options.hardTimeoutMs - elapsedMs),
                   ),
                 } as const,
                 current,
@@ -138,7 +132,9 @@ export const makeAcpLoadReplayGate = (
           }
           return;
         }
-        yield* Effect.sleep(decision.delayMs);
+        // Updates can only move the quiet deadline later. Release is the only
+        // reason to wake early, so wait on the gate itself until the deadline.
+        yield* Deferred.await(ready).pipe(Effect.timeoutOption(decision.delayMs));
       }
     });
 

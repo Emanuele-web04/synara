@@ -1960,8 +1960,16 @@ const makeAcpSessionRuntime = (
             replay: resumedExistingSession ? "bounded-only" : "all",
             resetState: resumedExistingSession,
           });
-          if (loadReplayGate !== undefined) {
-            yield* loadReplayGate.settle.pipe(Effect.forkIn(runtimeScope));
+          const gate = loadReplayGate;
+          if (gate !== undefined) {
+            yield* Effect.gen(function* () {
+              yield* gate.settle;
+              // Ready is terminal. Live deltas can now use the fresh-session path.
+              // A released gate still rejects operations and suppresses late updates.
+              if ((yield* gate.awaitReady) === "ready" && loadReplayGate === gate) {
+                loadReplayGate = undefined;
+              }
+            }).pipe(Effect.forkIn(runtimeScope));
           }
 
           return {

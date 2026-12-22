@@ -103,6 +103,26 @@ describe("AcpLoadReplayGate", () => {
     }),
   );
 
+  it.effect("stops settling immediately when released during a quiet window", () =>
+    Effect.gen(function* () {
+      const gate = yield* makeAcpLoadReplayGate({
+        quietMs: 350,
+        hardTimeoutMs: 30_000,
+        onHardTimeout: () => Effect.die("unexpected timeout"),
+      });
+      yield* gate.attachConsumer;
+      const settling = yield* gate.settle.pipe(Effect.forkChild);
+      yield* TestClock.adjust(1);
+      expect(settling.pollUnsafe()).toBeUndefined();
+      yield* gate.release;
+      yield* TestClock.adjust(0);
+      expect(settling.pollUnsafe()).toBeDefined();
+      yield* Fiber.join(settling);
+      expect(yield* gate.awaitReady).toBe("released");
+      expect(yield* gate.suppressUpdate).toBe(true);
+    }),
+  );
+
   it.effect("releases every blocked waiter when startup fails or the session stops", () =>
     Effect.gen(function* () {
       const gate = yield* makeAcpLoadReplayGate({
