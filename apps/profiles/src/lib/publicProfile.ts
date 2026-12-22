@@ -64,6 +64,16 @@ async function viewerIp(): Promise<string | null> {
   return candidate && looksLikeIp(candidate) ? candidate : null;
 }
 
+export async function fetchPublicHandles(): Promise<string[]> {
+  if (!PROFILE_PROXY_SECRET) throw new Error("PROFILE_PROXY_SECRET is not configured");
+  const response = await fetch(`${ACCOUNT_API_URL}/api/v1/profiles`, {
+    headers: { "x-synara-proxy-secret": PROFILE_PROXY_SECRET },
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`Profile directory request failed with ${response.status}`);
+  return ((await response.json()) as { handles: string[] }).handles;
+}
+
 export async function fetchPublicProfile(handle: string): Promise<PublicProfile | null> {
   const ip = await viewerIp();
   const headers = {

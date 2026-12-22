@@ -31,6 +31,7 @@ import { profileAccentStyle, resolveProfileAccent } from "../../lib/profileAccen
 import { formatStreakShort, joinedAgo } from "../../lib/profileFormat";
 import { fetchPublicProfile, type PublicProfile } from "../../lib/publicProfile";
 import { handleFromParam } from "../../lib/handleParam";
+import { profileJsonLd, profileUrl } from "../../lib/profileSeo";
 
 const CHART_WINDOW_DAYS = 30;
 const RING_MODELS = 3;
@@ -47,7 +48,10 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   return {
     title: `${profile.displayName} (@${profile.handle}) · Synara`,
     description,
+    alternates: { canonical: profileUrl(profile.handle) },
     openGraph: {
+      type: "profile",
+      url: profileUrl(profile.handle),
       title: `${profile.displayName} (@${profile.handle})`,
       description,
     },
@@ -76,6 +80,10 @@ export default async function ProfilePage({ params }: Params) {
       className="profile-accent flex min-h-dvh flex-col"
       style={profileAccentStyle(resolveProfileAccent(profile))}
     >
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: profileJsonLd(profile) }}
+      />
       <SiteNav />
       <main
         className={`mx-auto flex w-full ${CONTENT_WIDTH} flex-1 gap-12 px-5 pb-16 pt-10 sm:px-6 sm:pt-16`}

@@ -445,6 +445,33 @@ export function createBillingService(options: {
     );
   }
 
+  /** Users without a usable ledger row are absent from the map. */
+  async function readStoredAccess(
+    userIds: readonly string[],
+  ): Promise<ReadonlyMap<string, StoredBillingAccess>> {
+    await initialize();
+    const { rows } = await pool.query<
+      Pick<Row, "access_granted" | "valid_until"> & { user_id: string }
+    >(
+      `SELECT user_id, access_granted, valid_until FROM billing_accounts b
+         WHERE user_id = ANY($1::text[]) AND deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = b.user_id)`,
+      [userIds],
+    );
+    return new Map(
+      rows.map((row) => {
+        const effective = effectiveAccess(row.user_id, row);
+        return [
+          row.user_id,
+          {
+            accessGranted: effective.access_granted,
+            validUntil: effective.valid_until?.toISOString() ?? null,
+          },
+        ];
+      }),
+    );
+  }
+
   return {
     initialize,
     canSwitchPlan: (userId: string) => provider.canSwitchPlan?.(userId) ?? false,
@@ -471,20 +498,9 @@ export function createBillingService(options: {
       });
     },
     async storedAccess(userId: string): Promise<StoredBillingAccess | null> {
-      await initialize();
-      const { rows } = await pool.query<Pick<Row, "access_granted" | "valid_until" | "deleted_at">>(
-        `SELECT access_granted, valid_until, deleted_at FROM billing_accounts WHERE user_id=$1
-           AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=$1)`,
-        [userId],
-      );
-      const row = rows[0];
-      if (!row || row.deleted_at) return null;
-      const effective = effectiveAccess(userId, row);
-      return {
-        accessGranted: effective.access_granted,
-        validUntil: effective.valid_until?.toISOString() ?? null,
-      };
+      return (await readStoredAccess([userId])).get(userId) ?? null;
     },
+    storedAccessByUser: readStoredAccess,
     async checkout(
       userId: string,
       email: string,

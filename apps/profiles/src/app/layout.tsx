@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { PUBLIC_ORIGIN } from "../lib/profileSeo";
 
 export function generateMetadata(): Metadata {
   return {
-    metadataBase: new URL(process.env.PROFILES_PUBLIC_ORIGIN ?? "https://trysynara.com"),
+    metadataBase: new URL(PUBLIC_ORIGIN),
     title: "Synara",
     description: "Public Synara profiles",
     icons: {
