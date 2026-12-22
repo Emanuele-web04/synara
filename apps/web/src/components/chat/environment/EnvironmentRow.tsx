@@ -61,10 +61,12 @@ export function EnvironmentLabeledSection({
 export function EnvironmentCollapsibleSection({
   label,
   defaultOpen: defaultOpenProp,
+  collapsedTrailing,
   children,
 }: {
   label: ReactNode;
   defaultOpen?: boolean;
+  collapsedTrailing?: ReactNode;
   children: ReactNode;
 }) {
   const defaultOpen = defaultOpenProp ?? true;
@@ -82,10 +84,13 @@ export function EnvironmentCollapsibleSection({
         <span className={cn(ENVIRONMENT_PANEL_SECTION_LABEL_INLINE_CLASS_NAME, "min-w-0 truncate")}>
           {label}
         </span>
-        <DisclosureChevron
-          open={open}
-          className="size-3 shrink-0 text-muted-foreground opacity-60"
-        />
+        <span className="flex shrink-0 items-center gap-1">
+          {open ? null : collapsedTrailing}
+          <DisclosureChevron
+            open={open}
+            className="size-3 shrink-0 text-muted-foreground opacity-60"
+          />
+        </span>
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <div className="flex flex-col pt-0.5">{children}</div>

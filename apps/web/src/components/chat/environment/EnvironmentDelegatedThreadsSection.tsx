@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useTranslation } from "~/i18n";
 import { useNowMs } from "~/hooks/useNowMs";
 import {
+  countDelegatedThreadStatuses,
   createDelegatedThreadsSelector,
   delegatedThreadElapsedMs,
   DELEGATED_THREAD_STATUS_ORDER,
@@ -17,9 +18,9 @@ import { ProviderIcon } from "../../ProviderIcon";
 import { DelegatedThreadStatusMark } from "../DelegatedThreads";
 import {
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
+  EnvironmentCollapsibleSection,
   EnvironmentRow,
   EnvironmentSectionDivider,
-  EnvironmentSectionLabel,
 } from "./EnvironmentRow";
 
 const statusRank = (status: ReturnType<typeof resolveDelegatedThreadStatus>) =>
@@ -49,32 +50,44 @@ export function EnvironmentDelegatedThreadsSection({
   return (
     <>
       <EnvironmentSectionDivider />
-      <div className="flex flex-col gap-0.5" data-testid="environment-delegated-threads-section">
-        <EnvironmentSectionLabel>{t("chat:delegatedThreads_title")}</EnvironmentSectionLabel>
-        {threads.map((thread) => {
-          const elapsedMs = delegatedThreadElapsedMs(thread, nowMs);
-          return (
-            <EnvironmentRow
-              key={thread.summary.id}
-              icon={
-                <ProviderIcon
-                  provider={thread.summary.modelSelection.provider}
-                  className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
+      <div data-testid="environment-delegated-threads-section">
+        <EnvironmentCollapsibleSection
+          label={t("chat:delegatedThreads_title")}
+          collapsedTrailing={countDelegatedThreadStatuses(
+            threads.map((thread) => thread.status),
+          ).map(({ status }) => (
+            <DelegatedThreadStatusMark key={status} status={status} size="sm" />
+          ))}
+        >
+          <div className="flex flex-col gap-0.5">
+            {threads.map((thread) => {
+              const elapsedMs = delegatedThreadElapsedMs(thread, nowMs);
+              return (
+                <EnvironmentRow
+                  key={thread.summary.id}
+                  icon={
+                    <ProviderIcon
+                      provider={thread.summary.modelSelection.provider}
+                      className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
+                    />
+                  }
+                  label={<span className="truncate">{thread.summary.title}</span>}
+                  trailing={
+                    <>
+                      {elapsedMs !== null ? (
+                        <span className="text-muted-foreground">
+                          {formatClockDuration(elapsedMs)}
+                        </span>
+                      ) : null}
+                      <DelegatedThreadStatusMark status={thread.status} size="sm" />
+                    </>
+                  }
+                  onClick={() => onOpenThread(thread.summary.id)}
                 />
-              }
-              label={<span className="truncate">{thread.summary.title}</span>}
-              trailing={
-                <>
-                  {elapsedMs !== null ? (
-                    <span className="text-muted-foreground">{formatClockDuration(elapsedMs)}</span>
-                  ) : null}
-                  <DelegatedThreadStatusMark status={thread.status} size="sm" />
-                </>
-              }
-              onClick={() => onOpenThread(thread.summary.id)}
-            />
-          );
-        })}
+              );
+            })}
+          </div>
+        </EnvironmentCollapsibleSection>
       </div>
     </>
   );
