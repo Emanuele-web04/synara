@@ -242,10 +242,11 @@ The library (`CanvasLibraryView.tsx`, `/canvas`):
   images and PDFs attached to chats. It leaves out archived or deleted chats and deleted
   projects. Files an agent only wrote to disk, and attachments older than `att_v2` IDs, are not
   listed. A host without the `canvas.library-items` capability shows designs only.
-- **Make something new:** a row of tiles on All (and the "+" menu on the media tabs). Design opens
-  the New canvas dialog, or the Designs tab without Pro. The others (`CanvasCreate.tsx`) open a
-  new chat with the request typed in the composer for the user to finish. On Designs, "+" is New
-  canvas.
+- **Make something new:** two tiles on All (and its "+" menu), Design and Artifact. Design opens
+  the New canvas dialog, or the Designs tab without Pro. Artifact (`CanvasCreate.tsx`) opens a new
+  chat with the request started in the composer for the user to finish; without Pro the agent
+  makes a local website, which the library lists as an artifact. "+" is New canvas on Designs and
+  New artifact on Artifacts; Images and PDFs have none, since they come from chats.
 - **Opening media:** an artifact opens beside its chat, an image in the expanded viewer (arrows
   move through the listed images) and a PDF in a dialog. The menu on each offers Open and
   Open chat. Live artifact covers need the desktop app; elsewhere they show an icon.

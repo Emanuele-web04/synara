@@ -680,16 +680,20 @@ describe("canvas library", () => {
       handleNewChat.mockResolvedValue({ ok: true, threadId: draftThread });
       const add = vi.spyOn(toastManager, "add");
       await mountLibrary();
-      await page.getByRole("button", { name: "Slides" }).click();
+      const tiles = page.getByRole("region", { name: "Make something new" });
+      expect(
+        [...tiles.element().querySelectorAll("button")].map((tile) => tile.textContent),
+      ).toEqual(["Design", "Artifact"]);
+      await tiles.getByRole("button", { name: "Artifact" }).click();
       expect(handleNewChat).toHaveBeenCalledWith({ fresh: true });
       await vi.waitFor(() =>
         expect(useComposerDraftStore.getState().draftsByThreadId[draftThread]?.prompt).toBe(
-          "Make a slide deck as an artifact: ",
+          "Make an artifact: ",
         ),
       );
 
       handleNewChat.mockResolvedValue({ ok: false, error: "No home folder" });
-      await page.getByRole("button", { name: "Website" }).click();
+      await tiles.getByRole("button", { name: "Artifact" }).click();
       await vi.waitFor(() =>
         expect(add).toHaveBeenCalledWith(
           expect.objectContaining({ type: "error", description: "No home folder" }),
@@ -702,6 +706,20 @@ describe("canvas library", () => {
       expect(handleNewChat).not.toHaveBeenCalled();
       await userEvent.keyboard("{Escape}");
       await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("offers on each tab only what can be made there", async () => {
+      handleNewChat.mockResolvedValue({ ok: false, error: "No home folder" });
+      await mountLibrary();
+      await page.getByRole("radio", { name: "Artifacts" }).click();
+      await page.getByRole("button", { name: "New artifact" }).click();
+      expect(handleNewChat).toHaveBeenCalledWith({ fresh: true });
+
+      const newButtons = page.getByRole("button", { name: /^(New |Make something new)/ });
+      await page.getByRole("radio", { name: "Images" }).click();
+      await expect.element(newButtons).not.toBeInTheDocument();
+      await page.getByRole("radio", { name: "PDFs" }).click();
+      await expect.element(newButtons).not.toBeInTheDocument();
     });
 
     it("keeps chat media open without Alto and locks only Designs", async () => {

@@ -70,7 +70,7 @@ import { canvasQueryKey } from "./canvasWorkCache";
 import { useCanvasLibrary } from "./useCanvasLibrary";
 import { useCanvasPreviewContext } from "./canvasAssets";
 import { canvasFolderRowIndent, canvasFolderTree } from "./canvasFolderTree";
-import { CanvasCreateMenu, CanvasCreateTiles } from "./CanvasCreate";
+import { CanvasCreateMenu, CanvasCreateTiles, NewArtifactButton } from "./CanvasCreate";
 import { CANVAS_SURFACE_CLASS_NAME } from "./CanvasFrameStrip";
 import { CanvasProLockedState } from "./CanvasProLocked";
 import {
@@ -726,7 +726,7 @@ export default function CanvasLibraryView({
                         <ListViewIcon className="size-4" />
                       )}
                     </IconButton>
-                    {designs ? (
+                    {designs && (
                       <IconButton
                         size="icon-sm"
                         label={t("workspace:canvasNew")}
@@ -736,7 +736,9 @@ export default function CanvasLibraryView({
                       >
                         <PlusSignIcon className="size-4" />
                       </IconButton>
-                    ) : (
+                    )}
+                    {type === "artifact" && <NewArtifactButton disabled={createDisabled} />}
+                    {type === "all" && (
                       <CanvasCreateMenu disabled={createDisabled} onDesign={newDesign} />
                     )}
                   </div>
