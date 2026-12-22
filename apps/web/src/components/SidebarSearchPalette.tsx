@@ -349,16 +349,16 @@ function HighlightedText(props: { text: string; query: string; className?: strin
   } else {
     const pattern = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
     const parts = props.text.split(pattern).filter((part) => part.length > 0);
+    segments = [];
     let offset = 0;
-    segments = parts.map((part) => {
-      const segment = {
+    for (const part of parts) {
+      segments.push({
         key: `${offset}-${part.length}`,
         text: part,
         highlighted: tokens.some((token) => token === part.toLowerCase()),
-      };
+      });
       offset += part.length;
-      return segment;
-    });
+    }
   }
 
   return (

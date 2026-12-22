@@ -245,12 +245,13 @@ export default function DevicePanel(props: {
     [attachDevice, reportedUdid, runDeviceAction],
   );
 
+  const devices = threadState?.devices;
   const shutdownForBootLimit = useCallback(
     (candidate: DeviceDescriptor) => {
       const pending = bootLimit;
       setBootLimit(null);
       if (!pending) return;
-      const requested = threadState?.devices.find((device) => device.udid === pending.pendingUdid);
+      const requested = devices?.find((device) => device.udid === pending.pendingUdid);
       if (requested) setPendingDevice({ device: requested, supersedes: reportedUdid });
       void runDeviceAction(async () => {
         try {
@@ -269,7 +270,7 @@ export default function DevicePanel(props: {
         }
       }, "Could not free a simulator slot");
     },
-    [attachDevice, bootLimit, reportedUdid, runDeviceAction, threadState?.devices],
+    [attachDevice, bootLimit, devices, reportedUdid, runDeviceAction],
   );
 
   const detachDevice = useCallback(() => {

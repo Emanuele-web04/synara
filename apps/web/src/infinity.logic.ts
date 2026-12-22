@@ -271,11 +271,11 @@ function cellBounds(cells: readonly InfinityCell[]): CellBounds | null {
 }
 
 /** The world box around a set of cells (no outer gutter). */
-function boundsWorldRect(bounds: CellBounds): InfinityRect {
+function boundsWorldRect(bounds: CellBounds, pitchX = infinityPitchX()): InfinityRect {
   return {
-    left: bounds.minCol * infinityPitchX(),
+    left: bounds.minCol * pitchX,
     top: bounds.minRow * INFINITY_PITCH_Y,
-    width: (bounds.maxCol - bounds.minCol + 1) * infinityPitchX() - INFINITY_GUTTER,
+    width: (bounds.maxCol - bounds.minCol + 1) * pitchX - INFINITY_GUTTER,
     height: (bounds.maxRow - bounds.minRow + 1) * INFINITY_PITCH_Y - INFINITY_GUTTER,
   };
 }
@@ -731,11 +731,13 @@ export function infinityMinimapFrame(
   panes: readonly InfinityCell[],
   maxWidth: number,
   maxHeight: number,
+  paneWidth = infinityCellWidth(),
 ): InfinityMinimapFrame | null {
   const bounds = cellBounds(panes);
   if (!bounds) return null;
-  const box = boundsWorldRect(bounds);
-  const margin = infinityPitchX() / 2;
+  const pitchX = paneWidth + INFINITY_GUTTER;
+  const box = boundsWorldRect(bounds, pitchX);
+  const margin = pitchX / 2;
   const worldWidth = box.width + 2 * margin;
   const worldHeight = box.height + 2 * margin;
   const scale = Math.min(maxWidth / worldWidth, maxHeight / worldHeight);

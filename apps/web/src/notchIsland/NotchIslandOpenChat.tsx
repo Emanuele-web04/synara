@@ -22,7 +22,7 @@ import { buildNotchIslandChat } from "./buildNotchIslandChat";
 import { describeIslandWork, describeLiveIslandWork } from "./describeIslandWork";
 import { useNotchIslandTimeline } from "./useNotchIslandTimeline";
 import { useThrottledPublish } from "../hooks/useThrottledPublish";
-import { subscribeWorkIcons, workIconMarkup, workIconsVersion } from "./workIconMarkup";
+import { subscribeWorkIcons, workIconLookup } from "./workIconMarkup";
 
 /** Streamed text changes many times a second; the island needs only a few frames. */
 const PUBLISH_INTERVAL_MS = 150;
@@ -108,7 +108,7 @@ function PublishedIslandChat({
     };
   }, [pending, binding, t]);
 
-  const workIcons = useSyncExternalStore(subscribeWorkIcons, workIconsVersion);
+  const workIcon = useSyncExternalStore(subscribeWorkIcons, workIconLookup);
   const { activeTurnInProgress, liveSubagentRunEntryIds, timelineRows, working, workingLabel } =
     timeline;
   const { title } = thread;
@@ -116,8 +116,6 @@ function PublishedIslandChat({
   const nowMs = useNowMs(working && openItemIds.size > 0, 1_000, { whileHidden: true });
 
   const chat = useMemo<DesktopNotchIslandChat>(() => {
-    // Read so a newly loaded glyph rebuilds the transcript.
-    void workIcons;
     return buildNotchIslandChat({
       threadId,
       title,
@@ -131,7 +129,7 @@ function PublishedIslandChat({
       describeWork: (entry) =>
         describeIslandWork(entry, t, { timestampFormat, locale: formatLocale, nowMs }),
       describeLiveWork: (entry) => describeLiveIslandWork(entry, t),
-      groupIcon: (summary) => workIconMarkup(toolCallGroupIcon(summary)),
+      groupIcon: (summary) => workIcon(toolCallGroupIcon(summary)),
       approval,
       translate: t,
     });
@@ -148,7 +146,7 @@ function PublishedIslandChat({
     timelineRows,
     timestampFormat,
     title,
-    workIcons,
+    workIcon,
     working,
     workingLabel,
   ]);
