@@ -2,6 +2,7 @@ import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
+import { StatusDot } from "~/components/ui/status-chip";
 import { ChevronDownIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ELEVATED_HOVER_SURFACE_CLASS_NAME } from "~/surfaceStyles";
@@ -40,6 +41,36 @@ export function EnvironmentSectionLabel({ children }: { children: ReactNode }) {
   return <p className={ENVIRONMENT_PANEL_SECTION_LABEL_CLASS_NAME}>{children}</p>;
 }
 
+export interface EnvironmentCountDot {
+  readonly className: string;
+  readonly label: string;
+  readonly pulse?: boolean;
+}
+
+export function EnvironmentCount({
+  count,
+  dots,
+}: {
+  count: number;
+  dots?: ReadonlyArray<EnvironmentCountDot>;
+}) {
+  return (
+    <span className="flex items-center gap-1.5">
+      {dots?.map((dot) => (
+        <StatusDot
+          key={dot.label}
+          className={dot.className}
+          pulse={dot.pulse ?? false}
+          role="img"
+          aria-label={dot.label}
+          title={dot.label}
+        />
+      ))}
+      <span className="text-ui-sm tabular-nums text-muted-foreground">{count}</span>
+    </span>
+  );
+}
+
 export function EnvironmentLabeledSection({
   label,
   children,
@@ -61,12 +92,12 @@ export function EnvironmentLabeledSection({
 export function EnvironmentCollapsibleSection({
   label,
   defaultOpen: defaultOpenProp,
-  collapsedTrailing,
+  trailing,
   children,
 }: {
   label: ReactNode;
   defaultOpen?: boolean;
-  collapsedTrailing?: ReactNode;
+  trailing?: ReactNode;
   children: ReactNode;
 }) {
   const defaultOpen = defaultOpenProp ?? true;
@@ -85,7 +116,7 @@ export function EnvironmentCollapsibleSection({
           {label}
         </span>
         <span className="flex shrink-0 items-center gap-1">
-          {open ? null : collapsedTrailing}
+          {trailing}
           <DisclosureChevron
             open={open}
             className="size-3 shrink-0 text-muted-foreground opacity-60"

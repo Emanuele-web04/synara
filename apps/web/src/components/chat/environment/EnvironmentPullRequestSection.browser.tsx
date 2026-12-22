@@ -546,7 +546,12 @@ describe("EnvironmentPullRequestSection thread links", () => {
     await expect
       .element(page.getByText("#321 Keep PR context visible", { exact: true }))
       .toBeVisible();
-    await expect.element(page.getByText("Pull requests", { exact: true })).toBeVisible();
+    const header = page.getByRole("button", { name: "Pull requests 2", exact: true });
+    await expect.element(header).toHaveAttribute("aria-expanded", "true");
+    await header.click();
+    await expect.element(header).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByTestId("pr-linked-row")).not.toBeInTheDocument();
+    await header.click();
     const earlierRow = page.getByTestId("pr-linked-row");
     await expect.element(earlierRow).toHaveTextContent("#300 Earlier work");
 
@@ -583,6 +588,7 @@ describe("EnvironmentPullRequestSection thread links", () => {
     await renderSection(createQueryClient());
 
     await expect.element(page.getByTestId("pr-link-row")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Pull requests 0" })).toBeVisible();
     await expect
       .element(page.getByText("#321 Keep PR context visible", { exact: true }))
       .not.toBeInTheDocument();

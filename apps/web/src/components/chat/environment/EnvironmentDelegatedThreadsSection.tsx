@@ -15,10 +15,14 @@ import { formatClockDuration } from "~/session-logic";
 import { useStore } from "~/store";
 
 import { ProviderIcon } from "../../ProviderIcon";
-import { DelegatedThreadStatusMark } from "../DelegatedThreads";
+import {
+  DELEGATED_THREAD_STATUS_FILL_CLASS_NAME,
+  DelegatedThreadStatusMark,
+} from "../DelegatedThreads";
 import {
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
   EnvironmentCollapsibleSection,
+  EnvironmentCount,
   EnvironmentRow,
   EnvironmentSectionDivider,
 } from "./EnvironmentRow";
@@ -53,11 +57,18 @@ export function EnvironmentDelegatedThreadsSection({
       <div data-testid="environment-delegated-threads-section">
         <EnvironmentCollapsibleSection
           label={t("chat:delegatedThreads_title")}
-          collapsedTrailing={countDelegatedThreadStatuses(
-            threads.map((thread) => thread.status),
-          ).map(({ status }) => (
-            <DelegatedThreadStatusMark key={status} status={status} size="sm" />
-          ))}
+          trailing={
+            <EnvironmentCount
+              count={threads.length}
+              dots={countDelegatedThreadStatuses(threads.map((thread) => thread.status)).map(
+                ({ status }) => ({
+                  className: DELEGATED_THREAD_STATUS_FILL_CLASS_NAME[status],
+                  label: t(`chat:delegatedThreadStatus_${status}`),
+                  pulse: status === "running",
+                }),
+              )}
+            />
+          }
         >
           <div className="flex flex-col gap-0.5">
             {threads.map((thread) => {

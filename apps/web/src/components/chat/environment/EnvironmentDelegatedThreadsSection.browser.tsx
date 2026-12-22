@@ -102,7 +102,7 @@ it("lists the threads that need the reader first and opens one", async () => {
   expect(onOpenThread).toHaveBeenCalledWith("blocked");
 });
 
-it("keeps one dot per status in the header while the list is collapsed", async () => {
+it("shows status dots and the thread count in the header, open or collapsed", async () => {
   useStore.setState({
     sidebarThreadSummaryById: {
       running: createdThread("running", "Calculate 17 times 23"),
@@ -113,21 +113,15 @@ it("keeps one dot per status in the header while the list is collapsed", async (
   const screen = await render(
     <EnvironmentDelegatedThreadsSection creatorThreadId={CREATOR} onOpenThread={vi.fn()} />,
   );
-  const header = screen.getByRole("button", { name: /^Threads/ });
+  const header = screen.getByRole("button", { name: "Threads Needs you Running 3", exact: true });
   const row = screen.getByRole("button", { name: /Touch the probe file/ });
-  const headerStatuses = () =>
-    [...header.element().querySelectorAll("[data-delegated-thread-status]")].map((mark) =>
-      mark.getAttribute("data-delegated-thread-status"),
-    );
+  await expect.element(header).toHaveAttribute("aria-expanded", "true");
   await expect.element(row).toBeVisible();
-  expect(headerStatuses()).toEqual([]);
 
   await header.click();
   await expect.element(header).toHaveAttribute("aria-expanded", "false");
   await expect.element(row).not.toBeInTheDocument();
-  expect(headerStatuses()).toEqual(["needsYou", "running"]);
 
   await header.click();
   await expect.element(row).toBeVisible();
-  expect(headerStatuses()).toEqual([]);
 });
