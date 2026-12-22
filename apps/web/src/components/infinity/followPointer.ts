@@ -1,3 +1,6 @@
+/** Pointer travel before a press becomes a drag (a click or double-click stays one). */
+export const DRAG_SLOP_PX = 4;
+
 /**
  * Captures `pointerId` on `element` and reports its moves until it is released (`end(true)`),
  * cancelled, loses capture or the window loses focus (`end(false)`). Returns a stop function
@@ -50,4 +53,16 @@ export function followPointer(
   window.addEventListener("blur", onBlur);
   element.addEventListener("lostpointercapture", onCancel);
   return stop;
+}
+
+/** Calls `cancel` on Esc while `active()`, before anything else sees the key. Returns a stop function. */
+export function cancelOnEscape(active: () => boolean, cancel: () => void): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !active()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  return () => window.removeEventListener("keydown", onKeyDown, true);
 }

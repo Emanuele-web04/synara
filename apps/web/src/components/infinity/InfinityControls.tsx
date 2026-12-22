@@ -61,13 +61,13 @@ export function ControlTooltip({
   );
 }
 
-/** Tidy up: the desktop's panes (as they are now) laid out row by row in the chosen order. */
+/** Tidy up: the desktop's panes (as they are now) laid out in the chosen order. */
 function tidyDesktop(desktopId: string, mode: InfinityTidyMode): void {
   const store = useInfinityStore.getState();
   const desktop = store.desktops.find((entry) => entry.id === desktopId);
   if (!desktop) return;
   const input = readInfinityTidyInput(desktop.panes.map((pane) => pane.threadId));
-  store.tidyDesktop(desktopId, infinityTidyOrder(desktop.panes, mode, input));
+  store.tidyDesktop(desktopId, infinityTidyOrder(desktop.panes, mode, input), mode === "stacked");
 }
 
 /**
@@ -101,6 +101,7 @@ function DesktopChip({
           ...(desktop.panes.length > 1
             ? contextMenuGroup<string>({ id: "tidy", label: t("workspace:infinityTidyUp") }, [
                 { id: "tidy:compact", label: t("workspace:infinityTidyCompact") },
+                { id: "tidy:stacked", label: t("workspace:infinityTidyStacked") },
                 { id: "tidy:status", label: t("workspace:infinityTidyByStatus") },
                 { id: "tidy:recent", label: t("workspace:infinityTidyByRecent") },
               ])

@@ -233,8 +233,8 @@ export function infinityShortcutSheetRows(
 }
 
 /**
- * Trackpad gestures, for the shortcuts sheet: what they do, how they are done, and what macOS
- * needs for them. The three-finger swipe reaches the app only from the macOS desktop app.
+ * Pointer and trackpad gestures, for the shortcuts sheet: what they do, how they are done, and
+ * what macOS needs for them. The three-finger swipe reaches the app only from the macOS desktop app.
  */
 export function infinityGestureSheetRows(platform: string): {
   id: string;
@@ -243,6 +243,12 @@ export function infinityGestureSheetRows(platform: string): {
   note?: string;
 }[] {
   return [
+    {
+      id: "infinity:gesture:select",
+      label: "workspace:infinityShortcutSelectPanes",
+      gesture: "workspace:infinityGestureShiftClick",
+      note: "workspace:infinityGestureShiftClickNote",
+    },
     {
       id: "infinity:gesture:two-finger",
       label: "workspace:infinityShortcutSwipePane",

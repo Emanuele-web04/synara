@@ -27,6 +27,8 @@ import {
   deleteInfinityDesktop,
   findInfinityDesktop,
   moveInfinityPane,
+  nearestFreeInfinityOffset,
+  offsetInfinityCell,
   removeInfinityPane,
   removeInfinityThread,
   renameInfinityDesktop,
@@ -120,10 +122,15 @@ interface InfinityStore extends InfinityLayoutState {
    */
   addChildPane: (threadId: ThreadId, parentThreadId: ThreadId) => string | null;
   movePane: (desktopId: string, paneId: string, cell: InfinityCell) => void;
+  /** Moves panes together by one offset (the nearest that fits them all), as one step. */
+  movePanes: (desktopId: string, paneIds: ReadonlySet<string>, offset: InfinityCell) => void;
   /** Takes a pane off its desktop; returns the history step (for its undo toast). */
   removePane: (desktopId: string, paneId: string) => number | null;
-  /** Tidy up: lays the panes out in `order` (pane ids), row by row. False when nothing moved. */
-  tidyDesktop: (desktopId: string, order: readonly string[]) => boolean;
+  /**
+   * Tidy up: lays the panes out in `order` (pane ids), row by row, or as one column that new
+   * panes then join from below (`stacked`). False when nothing changed.
+   */
+  tidyDesktop: (desktopId: string, order: readonly string[], stacked?: boolean) => boolean;
   setFocusedPane: (desktopId: string, paneId: string) => void;
   setDesktopCamera: (desktopId: string, camera: InfinityCamera) => void;
   /** Opens or closes a desktop's inspector (the focused pane's side panel). */
@@ -183,6 +190,30 @@ export const useInfinityStore = create<InfinityStore>()(
           history: recorded.history,
         });
         return recorded.id;
+      };
+      /** Puts panes in their cells as one step. False when nothing moved. */
+      const arrangePanes = (
+        desktop: InfinityDesktop,
+        after: Readonly<Record<string, InfinityCell>>,
+        stacked = desktop.stacked ?? false,
+      ): boolean => {
+        const state = get();
+        const next = arrangeInfinityPanes(state, desktop.id, after, stacked);
+        if (next === state) return false;
+        const before = Object.fromEntries(
+          desktop.panes
+            .filter((pane) => after[pane.id] !== undefined)
+            .map((pane) => [pane.id, { col: pane.col, row: pane.row }]),
+        );
+        commitWithHistory(next, {
+          kind: "arrange",
+          desktopId: desktop.id,
+          before,
+          after,
+          stacked: { before: desktop.stacked ?? false, after: stacked },
+          revealPaneId: desktop.focusedPaneId,
+        });
+        return true;
       };
       /** Sets the outcome of an undo or redo and brings what it changed back into view. */
       const applyHistoryStep = (step: InfinityHistoryStep | null): boolean => {
@@ -332,6 +363,19 @@ export const useInfinityStore = create<InfinityStore>()(
             to: { col: after.col, row: after.row },
           });
         },
+        movePanes: (desktopId, paneIds, offset) => {
+          const desktop = findInfinityDesktop(get(), desktopId);
+          if (!desktop) return;
+          const fitting = nearestFreeInfinityOffset(desktop.panes, paneIds, offset);
+          arrangePanes(
+            desktop,
+            Object.fromEntries(
+              desktop.panes
+                .filter((pane) => paneIds.has(pane.id))
+                .map((pane) => [pane.id, offsetInfinityCell(pane, fitting)]),
+            ),
+          );
+        },
         removePane: (desktopId, paneId) => {
           const state = get();
           const pane = findInfinityDesktop(state, desktopId)?.panes.find(
@@ -341,23 +385,11 @@ export const useInfinityStore = create<InfinityStore>()(
           if (next === state || !pane) return null;
           return commitWithHistory(next, { kind: "close", desktopId, pane });
         },
-        tidyDesktop: (desktopId, order) => {
-          const state = get();
-          const desktop = findInfinityDesktop(state, desktopId);
+        tidyDesktop: (desktopId, order, stacked = false) => {
+          const desktop = findInfinityDesktop(get(), desktopId);
           if (!desktop) return false;
-          const after = tidyInfinityCells(desktop.panes, order);
-          const next = arrangeInfinityPanes(state, desktopId, after);
-          if (next === state) return false;
-          const before = Object.fromEntries(
-            desktop.panes.map((pane) => [pane.id, { col: pane.col, row: pane.row }]),
-          );
-          commitWithHistory(next, {
-            kind: "arrange",
-            desktopId,
-            before,
-            after,
-            revealPaneId: desktop.focusedPaneId,
-          });
+          const cells = tidyInfinityCells(desktop.panes, order, stacked);
+          if (!arrangePanes(desktop, cells, stacked)) return false;
           set((current) => ({ arrangeNonce: current.arrangeNonce + 1 }));
           // The focused pane stays in view (a desktop tidied from its chip, not shown, waits).
           if (desktop.focusedPaneId && get().activeDesktopId === desktopId) {

@@ -351,6 +351,62 @@ describe("infinityStore", () => {
     expect(cellsOf()).toEqual(tidy);
   });
 
+  it("stacks a desktop until it is tidied up another way, undo included", async () => {
+    const { useInfinityStore } = await freshStore();
+    const desktopId = useInfinityStore.getState().desktops[0]!.id;
+    const add = (name: string) =>
+      useInfinityStore.getState().addThreadPane(ThreadId.makeUnsafe(`thread-${name}`)).paneId;
+    const cellsOf = () =>
+      useInfinityStore.getState().desktops[0]!.panes.map((pane) => [pane.col, pane.row]);
+    const ids = [add("a"), add("b")];
+    useInfinityStore.getState().tidyDesktop(desktopId, ids, true);
+    add("c");
+    const column = [
+      [0, 0],
+      [0, 1],
+      [0, 2],
+    ];
+    expect(cellsOf()).toEqual(column);
+    useInfinityStore.getState().undo();
+    useInfinityStore.getState().undo();
+    // Before stacking: side by side, and new chats go right again.
+    add("d");
+    expect(cellsOf()).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+  });
+
+  it("moves panes together as one undoable step, without gliding them", async () => {
+    const { useInfinityStore } = await freshStore();
+    const desktopId = useInfinityStore.getState().desktops[0]!.id;
+    const ids = ["a", "b", "c"].map(
+      (name) =>
+        useInfinityStore.getState().addThreadPane(ThreadId.makeUnsafe(`thread-${name}`)).paneId,
+    );
+    const cellsOf = () =>
+      useInfinityStore.getState().desktops[0]!.panes.map((pane) => [pane.col, pane.row]);
+    const nonce = useInfinityStore.getState().arrangeNonce;
+    useInfinityStore
+      .getState()
+      .movePanes(desktopId, new Set([ids[0]!, ids[2]!]), { col: 0, row: 2 });
+    expect(cellsOf()).toEqual([
+      [0, 2],
+      [1, 0],
+      [2, 2],
+    ]);
+    expect(useInfinityStore.getState().arrangeNonce).toBe(nonce);
+    useInfinityStore.getState().undo();
+    expect(cellsOf()).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    useInfinityStore.getState().redo();
+    expect(cellsOf()[2]).toEqual([2, 2]);
+  });
+
   it("puts a new child below its parent without taking focus, as an undoable add", async () => {
     const { useInfinityStore } = await freshStore();
     const desktopId = useInfinityStore.getState().desktops[0]!.id;

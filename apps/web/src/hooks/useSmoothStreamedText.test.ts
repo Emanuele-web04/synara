@@ -88,6 +88,15 @@ describe("stepSmoothReveal", () => {
     expect(step.emitCount).toBeNull();
   });
 
+  it("reveals everything in one commit when asked to", () => {
+    const state = createSmoothRevealState(10);
+    expect(stepSmoothReveal(state, 1_000, 5_000, 10, true)).toEqual({
+      emitCount: 5_000,
+      done: true,
+    });
+    expect(state.shown).toBe(5_000);
+  });
+
   it("drains a large paste at the bounded ceiling instead of snapping", () => {
     const run = drain(createSmoothRevealState(0), 10_000, 0);
 

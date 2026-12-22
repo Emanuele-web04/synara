@@ -56,6 +56,22 @@ export function runtimeModeEscalatesPrivilege(
   return RUNTIME_MODE_PRIVILEGE[targetRuntimeMode] > RUNTIME_MODE_PRIVILEGE[callerRuntimeMode];
 }
 
+interface ThreadReach {
+  readonly runtimeMode: RuntimeMode;
+  readonly envMode?: string | null | undefined;
+}
+
+export function threadDriveBlock(
+  caller: ThreadReach,
+  target: ThreadReach,
+): "runtime-mode" | "local-checkout" | null {
+  if (runtimeModeEscalatesPrivilege(caller.runtimeMode, target.runtimeMode)) return "runtime-mode";
+  if (caller.envMode === "worktree" && (target.envMode ?? "local") === "local") {
+    return "local-checkout";
+  }
+  return null;
+}
+
 export function normalizeRuntimeModeForProvider(
   runtimeMode: RuntimeMode,
   provider: ProviderKind,

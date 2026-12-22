@@ -28,6 +28,7 @@ import {
   zoomToInfinityPaneCamera,
   type InfinityCamera,
 } from "~/infinity.logic";
+import { useInfinitySelectionStore } from "~/infinitySelection";
 import { openThreadInInfinity, useInfinityStore } from "~/infinityStore";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { subscribeShortcutsDialogRequests } from "~/shortcutsDialogRequest";
@@ -48,6 +49,8 @@ const fixture = vi.hoisted(() => ({
   contextMenu: null as null | { show: (items: unknown) => Promise<string | null> },
   /** The thread the stand-in chat's "Open linked thread" link points to. */
   linkTarget: null as null | string,
+  /** Called with the thread of every stand-in chat that renders. */
+  chatRender: vi.fn<(threadId: string) => void>(),
 }));
 // Spied, real otherwise: an empty desktop's new chat needs a home chat project.
 vi.mock("~/lib/chatProjects", { spy: true });
@@ -79,51 +82,62 @@ vi.mock("../chat/EmptyChatBackdrop", () => ({
 // composer field.
 vi.mock("../chat/ChatThreadSurfacePrimitives", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../chat/ChatThreadSurfacePrimitives")>()),
-  DeferredChatView: (props: ComponentProps<typeof DeferredChatView>) => (
-    <div
-      data-testid={`chat-${props.threadId}`}
-      data-composer-focus={props.composerFocus ?? "auto"}
-      data-side-panel-open={String(props.rightDockOpen ?? false)}
-      className="flex min-h-0 flex-1 flex-col"
-    >
-      <header
-        className="flex h-10 shrink-0 items-center gap-2 px-3"
-        data-empty-title={props.paneChrome?.emptyTitle}
-        data-collapse-actions={props.paneChrome?.collapseActions ? "" : undefined}
+  DeferredChatView: (props: ComponentProps<typeof DeferredChatView>) => {
+    fixture.chatRender(props.threadId);
+    return (
+      <div
+        data-testid={`chat-${props.threadId}`}
+        data-composer-focus={props.composerFocus ?? "auto"}
+        data-side-panel-open={String(props.rightDockOpen ?? false)}
+        className="flex min-h-0 flex-1 flex-col"
       >
-        {props.paneChrome?.leading}
-        <span className="flex-1 truncate">{props.threadId}</span>
-        {props.paneChrome?.titleTrailing}
-        {fixture.linkTarget && props.onOpenLinkedThread ? (
+        <header
+          className="flex h-10 shrink-0 items-center gap-2 px-3"
+          data-empty-title={props.paneChrome?.emptyTitle}
+          data-collapse-actions={props.paneChrome?.collapseActions ? "" : undefined}
+        >
+          {props.paneChrome?.leading}
+          <span className="min-w-10 flex-1 truncate">{props.threadId}</span>
+          {props.paneChrome?.titleTrailing}
+          {fixture.linkTarget && props.onOpenLinkedThread ? (
+            <button
+              type="button"
+              onClick={() => props.onOpenLinkedThread?.(fixture.linkTarget as ThreadId)}
+            >
+              Open linked thread
+            </button>
+          ) : null}
+          {props.onToggleRightDock ? (
+            <button type="button" data-chat-dock-toggle="" onClick={props.onToggleRightDock}>
+              Side panel
+            </button>
+          ) : null}
+          <button type="button" onClick={props.onToggleDiff}>
+            Toggle diff
+          </button>
+          <button type="button" onClick={props.onToggleDockTerminal}>
+            Toggle terminal
+          </button>
           <button
             type="button"
-            onClick={() => props.onOpenLinkedThread?.(fixture.linkTarget as ThreadId)}
-          >
-            Open linked thread
+            aria-label={props.paneChrome?.overflowAction?.label}
+            onClick={props.paneChrome?.overflowAction?.onSelect}
+          />
+          {props.paneChrome?.trailing}
+          <button type="button" onClick={props.onCloseThreadPane}>
+            Close chat
           </button>
-        ) : null}
-        {props.onToggleRightDock ? (
-          <button type="button" data-chat-dock-toggle="" onClick={props.onToggleRightDock}>
-            Side panel
-          </button>
-        ) : null}
-        <button type="button" onClick={props.onToggleDiff}>
-          Toggle diff
-        </button>
-        <button type="button" onClick={props.onToggleDockTerminal}>
-          Toggle terminal
-        </button>
-        {props.paneChrome?.trailing}
-        <button type="button" onClick={props.onCloseThreadPane}>
-          Close chat
-        </button>
-      </header>
-      <div data-testid={`transcript-${props.threadId}`} className="min-h-0 flex-1 overflow-y-auto">
-        <div style={{ height: 4000 }} />
+        </header>
+        <div
+          data-testid={`transcript-${props.threadId}`}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          <div style={{ height: 4000 }} />
+        </div>
+        <textarea data-testid={`composer-${props.threadId}`} aria-label="Composer" />
       </div>
-      <textarea data-testid={`composer-${props.threadId}`} aria-label="Composer" />
-    </div>
-  ),
+    );
+  },
 }));
 
 import { InfinityCanvas } from "./InfinityCanvas";
@@ -347,6 +361,7 @@ beforeEach(() => {
   resetInfinityRememberedMessages();
   fixture.navigate.mockReset();
   fixture.newThread.mockReset();
+  fixture.chatRender.mockReset();
   fixture.contextMenu = null;
   fixture.linkTarget = null;
   seedThreads(THREADS);
@@ -1896,7 +1911,7 @@ describe("InfinityCanvas layout history and tools", () => {
           clientY: 10,
         }),
       );
-      // One parent row with the three orders as its submenu.
+      // One parent row with the layouts as its submenu.
       await expect.poll(() => shown).not.toBeNull();
       expect(shown).toEqual(
         expect.arrayContaining([
@@ -1905,6 +1920,7 @@ describe("InfinityCanvas layout history and tools", () => {
             label: "Tidy up",
             children: [
               expect.objectContaining({ id: "tidy:compact", label: "Compact" }),
+              expect.objectContaining({ id: "tidy:stacked", label: "Stacked" }),
               expect.objectContaining({ id: "tidy:status", label: "By status" }),
               expect.objectContaining({ id: "tidy:recent", label: "By recent activity" }),
             ],
@@ -1964,6 +1980,57 @@ describe("InfinityCanvas layout history and tools", () => {
           ),
         )
         .toBe(true);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("connects a pane to another chat by drafting a message that mentions it", async () => {
+    seedDesktop(2);
+    useInfinityStore.getState().addDesktop();
+    // On two desktops, listed once; the pane's own chat is not offered.
+    const otherDesktop = activeDesktop().id;
+    useInfinityStore.getState().addThreadPane(THREADS[1]!, otherDesktop);
+    useInfinityStore.getState().addThreadPane(THREADS[2]!, otherDesktop);
+    useInfinityStore.getState().setActiveDesktop(useInfinityStore.getState().desktops[0]!.id);
+    const shells = useStore.getState().threadShellById!;
+    useStore.setState({
+      threadIds: Object.keys(shells) as ThreadId[],
+      sidebarThreadSummaryById: shells as never,
+    });
+    const screen = await mount();
+    try {
+      await panesShown(2);
+      const before = focusRequests(THREADS[0]!);
+      const connect = paneElement(0).querySelector<HTMLElement>(
+        'button[aria-label="Connect to…"]',
+      )!;
+      connect.click();
+      const input = page.getByPlaceholder("Connect to another chat on the canvas");
+      await expect.element(input).toBeVisible();
+      await expect
+        .poll(() =>
+          Array.from(document.querySelectorAll('[role="option"]'), (option) =>
+            option.textContent?.replace(/Desktop \d/, "").trim(),
+          ),
+        )
+        .toEqual([`Chat ${THREADS[1]}`, `Chat ${THREADS[2]}`]);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(input).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(viewport());
+      expect(useComposerDraftStore.getState().draftsByThreadId[THREADS[0]!]).toBeUndefined();
+      connect.click();
+      await expect.element(input).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(input).not.toBeInTheDocument();
+      const draft = useComposerDraftStore.getState().draftsByThreadId[THREADS[0]!];
+      expect(draft?.prompt).toContain(`Work with @"Chat ${THREADS[1]}" on this.`);
+      expect(draft?.mentions).toEqual([
+        { name: `Chat ${THREADS[1]}`, path: `thread://${THREADS[1]}` },
+      ]);
+      expect(focusRequests(THREADS[0]!)).toBeGreaterThan(before);
+      // Closing the picker never hands the caret back to the header.
+      expect(document.activeElement?.closest("header")).toBeNull();
     } finally {
       await screen.unmount();
     }
@@ -3156,6 +3223,316 @@ describe("InfinityCanvas handoffs", () => {
       expect(paneElement(0).getBoundingClientRect().top).toBeGreaterThanOrEqual(
         viewport().getBoundingClientRect().top,
       );
+    } finally {
+      await screen.unmount();
+    }
+  });
+});
+
+const placeholders = () => document.querySelectorAll("[data-infinity-drop]").length;
+const marquee = () => document.querySelector<HTMLElement>("[data-infinity-marquee]");
+
+describe("InfinityCanvas several panes at once", () => {
+  /** Three panes in a row and room below them, at half size. */
+  const ROW_VIEW: InfinityCamera = { x: 8, y: 8, zoom: 0.5 };
+
+  /** The panes (by index) wearing the selected border. */
+  const marked = () =>
+    activeDesktop().panes.flatMap((_, index) =>
+      paneElement(index).dataset.splitPaneFocused === "true" ? [index] : [],
+    );
+  const cells = () => activeDesktop().panes.map((pane) => [pane.col, pane.row]);
+  const select = (...indexes: number[]) => {
+    for (const index of indexes) {
+      pointer(header(index), "pointerdown", { button: 0, buttons: 1, shiftKey: true });
+      pointer(window, "pointerup", {});
+    }
+  };
+  const header = (index: number) => paneElement(index).querySelector("header")!;
+  const empty = () => viewport().firstElementChild!;
+
+  /** Presses on `target` and moves by each step; the pointer stays down. */
+  function dragFrom(target: Element, steps: readonly (readonly [number, number])[], init = {}) {
+    const box = target.getBoundingClientRect();
+    const at = { clientX: box.left + 60, clientY: box.top + 10 };
+    pointer(target, "pointerdown", { button: 0, buttons: 1, ...at, ...init });
+    for (const [dx, dy] of steps) {
+      pointer(window, "pointermove", {
+        buttons: 1,
+        clientX: at.clientX + dx,
+        clientY: at.clientY + dy,
+      });
+    }
+  }
+
+  /** Shift+drags on the empty canvas between two points of the viewport. */
+  function drawMarquee(from: readonly [number, number], to: readonly [number, number], init = {}) {
+    const box = viewport().getBoundingClientRect();
+    pointer(empty(), "pointerdown", {
+      button: 0,
+      buttons: 1,
+      shiftKey: true,
+      clientX: box.left + from[0],
+      clientY: box.top + from[1],
+      ...init,
+    });
+    pointer(window, "pointermove", {
+      buttons: 1,
+      clientX: box.left + to[0],
+      clientY: box.top + to[1],
+    });
+  }
+
+  it("Shift+click on a header adds a pane to the focused one, without moving focus or the view", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      expect(marked()).toEqual([0]);
+      await userEvent.click(header(2).querySelector("span.flex-1")!, { modifiers: ["Shift"] });
+      await expect.poll(marked).toEqual([0, 2]);
+      expect(focusedPane()?.threadId).toBe(THREADS[0]);
+      expect(activeCamera()).toEqual(ROW_VIEW);
+      await userEvent.click(header(2).querySelector("span.flex-1")!, { modifiers: ["Shift"] });
+      await expect.poll(marked).toEqual([0]);
+      // Inside a live chat it is the chat's: the press goes through and selects one pane.
+      const press = new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        shiftKey: true,
+      });
+      (await page.getByTestId(`transcript-${THREADS[1]}`).element()).dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(false);
+      await expect.poll(marked).toEqual([1]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("Shift+click takes a static pane from anywhere on it, leaving it static", async () => {
+    seedDesktop(6, { x: 8, y: 8, zoom: 0.4 });
+    const screen = await mount();
+    try {
+      await panesShown(6);
+      await expect
+        .poll(() => document.querySelectorAll("[data-infinity-static-pane]").length)
+        .toBe(2);
+      const index = activeDesktop().panes.findIndex((_, at) =>
+        paneElement(at).querySelector("[data-infinity-static-pane]"),
+      );
+      await userEvent.click(paneElement(index).querySelector("[data-composer-tray]")!, {
+        modifiers: ["Shift"],
+      });
+      await expect.poll(marked).toEqual([0, index]);
+      expect(paneElement(index).querySelector("[data-infinity-static-pane]")).not.toBeNull();
+      expect(focusedPane()?.threadId).toBe(THREADS[0]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("clears on Esc first, a press on the canvas, another pane and another desktop", async () => {
+    const first = seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      select(1);
+      await expect.poll(marked).toEqual([0, 1]);
+      key(viewport(), { key: "Escape" });
+      await expect.poll(marked).toEqual([0]);
+      select(1);
+      pointer(empty(), "pointerdown", { button: 0, buttons: 1 });
+      await expect.poll(marked).toEqual([0]);
+      select(1);
+      pointer(header(2), "pointerdown", { button: 0, buttons: 1 });
+      pointer(window, "pointerup", {});
+      await expect.poll(marked).toEqual([2]);
+      select(1);
+      await expect.poll(marked).toEqual([1, 2]);
+      useInfinityStore.getState().addDesktop();
+      useInfinityStore.getState().setActiveDesktop(first);
+      await expect.poll(marked).toEqual([2]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("Shift+drag on the empty canvas selects the panes the marquee touches; Esc puts it back", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      // From below the row up into panes 2 and 3 (a column is 229.5px wide at half size).
+      drawMarquee([600, 600], [300, 300]);
+      await expect.poll(marked).toEqual([0, 1, 2]);
+      const box = marquee()!.getBoundingClientRect();
+      const view = viewport().getBoundingClientRect();
+      expect(box.left - view.left).toBeCloseTo(300, 0);
+      expect(box.top - view.top).toBeCloseTo(300, 0);
+      expect(box.width).toBeCloseTo(300, 0);
+      // The focus joins the panes picked only when the marquee is let go.
+      expect(focusedPane()?.threadId).toBe(THREADS[0]);
+      pointer(window, "pointerup", {});
+      expect(marquee()).toBeNull();
+      await expect.poll(marked).toEqual([1, 2]);
+      expect(focusedPane()?.threadId).toBe(THREADS[1]);
+      // A second one adds to them, and Esc takes that back.
+      drawMarquee([20, 600], [60, 300]);
+      await expect.poll(marked).toEqual([0, 1, 2]);
+      key(viewport(), { key: "Escape" });
+      expect(marquee()).toBeNull();
+      await expect.poll(marked).toEqual([1, 2]);
+      // One pane is simply the focused pane.
+      key(viewport(), { key: "Escape" });
+      await expect.poll(marked).toEqual([1]);
+      drawMarquee([20, 600], [60, 300]);
+      pointer(window, "pointerup", {});
+      await expect.poll(marked).toEqual([0]);
+      expect(useInfinitySelectionStore.getState().paneIds.size).toBe(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("drags the selected panes together, keeping their shape, and ⌘Z moves them all back", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      select(1);
+      await expect.poll(marked).toEqual([0, 1]);
+      // A row down (390px at half size), from the pane that has no focus.
+      dragFrom(header(1), [
+        [0, 100],
+        [0, 380],
+      ]);
+      expect(paneElement(0).style.transform).toBe("translate(0px, 760px)");
+      expect(paneElement(1).style.transform).toBe(paneElement(0).style.transform);
+      expect(paneElement(2).style.transform).toBe("");
+      await expect.poll(placeholders).toBe(2);
+      pointer(window, "pointerup", {});
+      await expect.poll(cells).toEqual([
+        [0, 1],
+        [1, 1],
+        [2, 0],
+      ]);
+      await expect.poll(placeholders).toBe(0);
+      expect(paneElement(0).style.transform).toBe("");
+      expect(marked()).toEqual([0, 1]);
+      // Up and right puts pane 2 on pane 3: the pair goes where both fit, side by side.
+      dragFrom(header(0), [
+        [100, -100],
+        [230, -390],
+      ]);
+      pointer(window, "pointerup", {});
+      await expect.poll(() => cells()[0]).not.toEqual([0, 1]);
+      const [one, two, three] = cells() as [number[], number[], number[]];
+      expect(two).toEqual([one[0]! + 1, one[1]]);
+      expect([one, two]).not.toContainEqual(three);
+      useInfinityStore.getState().undo();
+      expect(cells().slice(0, 2)).toEqual([
+        [0, 1],
+        [1, 1],
+      ]);
+      key(viewport(), { key: "z", code: "KeyZ", metaKey: isMac, ctrlKey: !isMac });
+      await expect.poll(cells).toEqual([
+        [0, 0],
+        [1, 0],
+        [2, 0],
+      ]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("Esc calls a group drag off and keeps the selection; a click leaves one pane selected", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      select(1);
+      await expect.poll(marked).toEqual([0, 1]);
+      dragFrom(header(0), [[0, 380]]);
+      await expect.poll(placeholders).toBe(2);
+      key(viewport(), { key: "Escape" });
+      await expect.poll(placeholders).toBe(0);
+      expect(paneElement(0).style.transform).toBe("");
+      expect(paneElement(1).style.transform).toBe("");
+      await settle();
+      expect(marked()).toEqual([0, 1]);
+      expect(cells()[0]).toEqual([0, 0]);
+      dragFrom(header(1), []);
+      pointer(window, "pointerup", {});
+      await expect.poll(marked).toEqual([1]);
+      // The same from the move handle, which starts a drag at once.
+      select(0);
+      await expect.poll(marked).toEqual([0, 1]);
+      dragFrom(paneElement(0).querySelector('[title="Move pane"]')!, []);
+      pointer(window, "pointerup", {});
+      await expect.poll(marked).toEqual([0]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("drags a single live pane by its chat's header", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[1]}`)).toBeInTheDocument();
+      dragFrom(header(1), [[0, 380]]);
+      await expect.poll(placeholders).toBe(1);
+      pointer(window, "pointerup", {});
+      await expect.poll(() => cells()[1]).toEqual([1, 1]);
+      expect(cells()[0]).toEqual([0, 0]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("springs every pane of a dropped group into its cell", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      select(1);
+      await expect.poll(marked).toEqual([0, 1]);
+      motionOn();
+      dragFrom(header(0), [[0, 300]]);
+      pointer(window, "pointerup", {});
+      await expect.poll(() => cells()[1]).toEqual([1, 1]);
+      for (const index of [0, 1]) {
+        expect(paneElement(index).style.transform).toMatch(/^translate\(0px, -/);
+      }
+      for (const index of [0, 1]) {
+        await expect.poll(() => paneElement(index).style.transform, { timeout: 3000 }).toBe("");
+      }
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("renders no chat while panes are selected and dragged together", async () => {
+    seedDesktop(3, ROW_VIEW);
+    const screen = await mount();
+    try {
+      await expect.element(page.getByTestId(`chat-${THREADS[2]}`)).toBeInTheDocument();
+      await settle();
+      fixture.chatRender.mockClear();
+      select(1);
+      await expect.poll(marked).toEqual([0, 1]);
+      drawMarquee([600, 600], [500, 300]);
+      await expect.poll(marked).toEqual([0, 1, 2]);
+      pointer(window, "pointerup", {});
+      dragFrom(header(0), [
+        [0, 100],
+        [0, 300],
+        [0, 380],
+      ]);
+      await expect.poll(placeholders).toBe(3);
+      expect(fixture.chatRender).not.toHaveBeenCalled();
+      pointer(window, "pointerup", {});
     } finally {
       await screen.unmount();
     }

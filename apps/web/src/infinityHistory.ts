@@ -43,6 +43,8 @@ export type InfinityHistoryEntry =
       readonly desktopId: string;
       readonly before: Readonly<Record<string, InfinityCell>>;
       readonly after: Readonly<Record<string, InfinityCell>>;
+      /** Whether the desktop was and became stacked, when the step changed that. */
+      readonly stacked?: { readonly before: boolean; readonly after: boolean };
       /** The pane kept in view afterwards (the focused one when it ran). */
       readonly revealPaneId: string | null;
     }
@@ -179,7 +181,12 @@ function applyEntry(
     }
     case "arrange":
       return {
-        state: arrangeInfinityPanes(state, entry.desktopId, undo ? entry.before : entry.after),
+        state: arrangeInfinityPanes(
+          state,
+          entry.desktopId,
+          undo ? entry.before : entry.after,
+          undo ? entry.stacked?.before : entry.stacked?.after,
+        ),
         entry,
         reveal: { desktopId: entry.desktopId, paneId: entry.revealPaneId },
       };

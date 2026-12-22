@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { springStiffness } from "~/lib/spring";
+import { noteCanvasMotion } from "~/lib/canvasMotion";
 import { readCameraWheel, trackHeldCtrlKey } from "~/lib/cameraWheel";
 import {
   INFINITY_NEW_PANE_MIN_ZOOM,
@@ -219,6 +220,7 @@ export function useInfinityCamera({
       // A move under ~2px never promotes the layer; a real one drops it as soon as the
       // camera stops moving (not when a wheel's commit comes later).
       if (isPromotableMove(view, committedRef.current)) {
+        noteCanvasMotion();
         element.style.willChange = "transform";
         demote = setTimeout(() => {
           element.style.willChange = "";

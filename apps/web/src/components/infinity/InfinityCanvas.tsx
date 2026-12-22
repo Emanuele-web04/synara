@@ -46,8 +46,9 @@ import {
   infinityMetrics,
   infinityVisibleCellRange,
   isCellInRange,
-  nearestFreeInfinityCell,
+  nearestFreeInfinityOffset,
   nextInfinityAttentionPane,
+  offsetInfinityCell,
   sameInfinityCell,
   selectInfinityLivePaneIds,
   setInfinityCellWidth,
@@ -58,6 +59,11 @@ import {
   type InfinityDesktop,
   type InfinityPane as InfinityPaneModel,
 } from "~/infinity.logic";
+import {
+  clearInfinitySelection,
+  toggleInfinityPaneSelection,
+  useInfinitySelectionStore,
+} from "~/infinitySelection";
 import { resolveInfinityKey, type InfinityKeyCommand } from "~/infinityShortcuts";
 import {
   infinityBackdropIntensity,
@@ -76,6 +82,7 @@ import {
   DISCLOSURE_TRANSITION_MS,
   disclosureFadeClassName,
 } from "~/lib/disclosureMotion";
+import { noteCanvasMotion } from "~/lib/canvasMotion";
 import { ensureHomeChatProject } from "~/lib/chatProjects";
 import { hasOpenDismissibleOverlay, isEditableEventTarget } from "~/lib/editableEventTarget";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
@@ -104,9 +111,11 @@ import {
   type InfinityFullScreenFrame,
   type InfinityPaneHandlers,
 } from "./InfinityPane";
+import { draftThreadConnection } from "./connectThreads";
 import { InfinitySearchPicker } from "./InfinitySearchPicker";
 import { applyInfinityTitleCamera, InfinityTitleChips } from "./InfinityTitleChips";
-import { followPointer } from "./followPointer";
+import { cancelOnEscape, DRAG_SLOP_PX, followPointer } from "./followPointer";
+import { startInfinityMarquee } from "./infinityMarquee";
 import { closeInfinityPane } from "./infinityUndo";
 import {
   runInfinityDesktopSlide,
@@ -125,8 +134,6 @@ import {
 } from "./useInfinityThreads";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
-/** Pointer travel before a header press becomes a pane drag (a click or double-click stays one). */
-const DRAG_SLOP_PX = 4;
 /** Pointer travel after which a middle-button press was a pan, not a middle click. */
 const PAN_SLOP_PX = 3;
 /** The tidy-up's curve (with the disclosures' duration). */
@@ -290,6 +297,7 @@ function keepUnscrolled(event: React.UIEvent<HTMLElement>) {
   if (element.scrollTop !== 0) element.scrollTop = 0;
 }
 
+/** A pane being dragged and the cell it would land in. */
 interface PaneDrag {
   readonly paneId: string;
   readonly cell: InfinityCell;
@@ -584,7 +592,8 @@ export function InfinityCanvas({
 
   const cancelDrag = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => cancelDrag.current?.(), [desktop.id, activeFullScreen]);
-  const [drag, setDrag] = useState<PaneDrag | null>(null);
+  const [drag, setDrag] = useState<readonly PaneDrag[] | null>(null);
+  const selectedPaneIds = useInfinitySelectionStore((state) => state.paneIds);
   const [newThreadPending, setNewThreadPending] = useState(false);
 
   // Handlers read the latest state through a ref, so they stay one identity and the memoized
@@ -688,10 +697,17 @@ export function InfinityCanvas({
   }, [focusedThreadId, inspectorOpen]);
   useEffect(() => () => useInfinityStore.getState().setInspectedThreadId(null), []);
 
+  const [connectFrom, setConnectFrom] = useState<InfinityPaneModel | null>(null);
+  const connectedPaneId = useRef<string | null>(null);
   const handlers = useMemo<InfinityPaneHandlers>(() => {
     const store = () => useInfinityStore.getState();
     return {
       focus: (paneId) => store().setFocusedPane(latest.current.desktop.id, paneId),
+      toggleSelected: (paneId) => {
+        leaveTyping();
+        focusViewport();
+        toggleInfinityPaneSelection(paneId);
+      },
       close: (paneId) => {
         const current = latest.current;
         if (current.fullScreen?.paneId === paneId) setFullScreen(null);
@@ -708,10 +724,15 @@ export function InfinityCanvas({
         const pane = current.desktop.panes.find((entry) => entry.id === paneId);
         if (!pane || !current.camera) return;
         store().setFocusedPane(current.desktop.id, paneId);
+        clearInfinitySelection();
         // A wheel gesture or animation still moving the camera ends here, so the pane is
         // placed against the camera that stays put while it is full screen.
         current.camera.settle();
         setFullScreen({ desktopId: current.desktop.id, paneId });
+      },
+      connect: (paneId) => {
+        const pane = latest.current.desktop.panes.find((entry) => entry.id === paneId);
+        if (pane) setConnectFrom(pane);
       },
       type: (paneId) => {
         const current = latest.current;
@@ -767,28 +788,45 @@ export function InfinityCanvas({
         const pane = current.desktop.panes.find((entry) => entry.id === paneId);
         const cameraApi = current.camera;
         const viewport = viewportRef.current;
-        const element = viewport?.querySelector<HTMLElement>(
-          `[data-infinity-pane="${CSS.escape(paneId)}"]`,
-        );
-        if (!pane || !cameraApi || !viewport || !element) return;
+        if (!pane || !cameraApi || !viewport) return;
+        const panes = current.desktop.panes;
+        // A selected pane takes the others with it.
+        const selection = useInfinitySelectionStore.getState().paneIds;
+        const grouped = selection.size > 1 && selection.has(paneId);
+        const moving = grouped ? panes.filter((entry) => selection.has(entry.id)) : [pane];
+        const movingIds = new Set(moving.map((entry) => entry.id));
+        // Panes out of view have no element: they only land.
+        const dragged = moving.flatMap((entry) => {
+          const element = viewport.querySelector<HTMLElement>(
+            `[data-infinity-pane="${CSS.escape(entry.id)}"]`,
+          );
+          return element ? [{ pane: entry, element }] : [];
+        });
+        if (dragged.length === 0) return;
         if (cancelDrag.current) return;
         if (immediate) event.preventDefault();
         const desktopId = current.desktop.id;
-        const panes = current.desktop.panes;
         const startX = event.clientX;
         const startY = event.clientY;
         // One screen px is 1 / zoom world px: the pane follows the pointer at any zoom.
         const zoom = cameraApi.live.get().zoom;
         let dragging = false;
-        let target: InfinityCell = pane;
+        let travelled = false;
+        let shift: InfinityCell = { col: 0, row: 0 };
+        const showLanding = () =>
+          setDrag(
+            moving.map((entry) => ({ paneId: entry.id, cell: offsetInfinityCell(entry, shift) })),
+          );
         const previousUserSelect = document.body.style.userSelect;
         const begin = () => {
           dragging = true;
           cameraApi.setPanning(true);
           document.body.style.userSelect = "none";
-          element.style.zIndex = "10";
-          element.style.willChange = "transform";
-          setDrag({ paneId, cell: pane });
+          for (const { element } of dragged) {
+            element.style.zIndex = "10";
+            element.style.willChange = "transform";
+          }
+          showLanding();
         };
         let lastDx = 0;
         let lastDy = 0;
@@ -797,54 +835,56 @@ export function InfinityCanvas({
           const dy = moveEvent.clientY - startY;
           lastDx = dx;
           lastDy = dy;
+          if (Math.hypot(dx, dy) >= DRAG_SLOP_PX) travelled = true;
           if (!dragging) {
-            if (Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
+            if (!travelled) return;
             begin();
           }
-          element.style.transform = `translate(${dx / zoom}px, ${dy / zoom}px)`;
-          const next = nearestFreeInfinityCell(
-            panes,
-            snapInfinityCell(
-              pane.col * infinityPitchX() + dx / zoom,
-              pane.row * INFINITY_PITCH_Y + dy / zoom,
-            ),
-            paneId,
+          noteCanvasMotion();
+          const transform = `translate(${dx / zoom}px, ${dy / zoom}px)`;
+          for (const { element } of dragged) element.style.transform = transform;
+          const snapped = snapInfinityCell(
+            pane.col * infinityPitchX() + dx / zoom,
+            pane.row * INFINITY_PITCH_Y + dy / zoom,
           );
-          if (!sameInfinityCell(next, target)) {
-            target = next;
-            setDrag({ paneId, cell: next });
+          const next = nearestFreeInfinityOffset(panes, movingIds, {
+            col: snapped.col - pane.col,
+            row: snapped.row - pane.row,
+          });
+          if (!sameInfinityCell(next, shift)) {
+            shift = next;
+            showLanding();
           }
         };
         const finish = (commit: boolean) => {
           cancelDrag.current = null;
           stopFollowing();
-          window.removeEventListener("keydown", escape, true);
+          stopEscape();
+          // A plain click on a selected pane leaves it alone selected.
+          if (commit && grouped && !travelled) clearInfinitySelection();
           if (!dragging) return;
           dragging = false;
           document.body.style.userSelect = previousUserSelect;
           cameraApi.setPanning(false);
           setDrag(null);
-          // Where the pointer left the pane, from its cell (world px).
+          // Where the pointer left the panes, from their cells (world px).
           const offset = { x: lastDx / zoom, y: lastDy / zoom };
-          if (commit && !sameInfinityCell(target, pane)) {
-            // Springs into the new cell once it is rendered there (see the drop effect).
-            pendingDrop.current = {
-              paneId,
-              element,
-              x: pane.col * infinityPitchX() + offset.x,
-              y: pane.row * INFINITY_PITCH_Y + offset.y,
-            };
-            store().movePane(desktopId, paneId, target);
+          if (commit && (shift.col !== 0 || shift.row !== 0)) {
+            // Spring into the new cells once rendered there (see the drop effect).
+            pendingDrop.current = dragged.map((entry) => ({
+              paneId: entry.pane.id,
+              element: entry.element,
+              x: entry.pane.col * infinityPitchX() + offset.x,
+              y: entry.pane.row * INFINITY_PITCH_Y + offset.y,
+            }));
+            if (grouped) store().movePanes(desktopId, movingIds, shift);
+            else store().movePane(desktopId, paneId, offsetInfinityCell(pane, shift));
             return;
           }
-          // Esc, or dropped on its own cell: back home.
-          springInfinityPaneHome(element, offset, prefersReducedMotion());
-        };
-        const escape = (keyEvent: KeyboardEvent) => {
-          if (keyEvent.key !== "Escape" || !dragging) return;
-          keyEvent.preventDefault();
-          keyEvent.stopPropagation();
-          finish(false);
+          // Esc, or dropped on their own cells: back home.
+          for (const { element } of dragged) {
+            springInfinityPaneHome(element, offset, prefersReducedMotion());
+          }
         };
         if (immediate) begin();
         // Captured on the canvas: a release over the inspector's browser or any embedded
@@ -854,10 +894,13 @@ export function InfinityCanvas({
           end: (released) => finish(released),
         });
         cancelDrag.current = () => finish(false);
-        window.addEventListener("keydown", escape, true);
+        const stopEscape = cancelOnEscape(
+          () => dragging,
+          () => finish(false),
+        );
       },
     };
-  }, [exitFullScreen, requestTyping]);
+  }, [exitFullScreen, focusViewport, leaveTyping, requestTyping]);
 
   /** Focuses a pane and centres it at the zoom the camera has (arrows, N, 1…9). */
   const focusAndCentre = useCallback((pane: InfinityPaneModel | null) => {
@@ -909,7 +952,7 @@ export function InfinityCanvas({
         typingWindow.current = null;
         return;
       }
-      // The first free cell right of the focused pane, in its row; it takes focus.
+      // The first free cell right of the focused pane (under it when stacked); it takes focus.
       const { desktopId, paneId } = useInfinityStore
         .getState()
         .addThreadPane(threadId, startDesktop.id);
@@ -1004,24 +1047,29 @@ export function InfinityCanvas({
     }
   }, [camera, desktop.id, desktop.panes, metrics, revealRequest]);
 
-  const pendingDrop = useRef<{
-    paneId: string;
-    element: HTMLElement;
-    /** Where it was let go, world px (its top-left). */
-    x: number;
-    y: number;
-  } | null>(null);
+  const pendingDrop = useRef<
+    | {
+        paneId: string;
+        element: HTMLElement;
+        /** Where it was let go, world px (its top-left). */
+        x: number;
+        y: number;
+      }[]
+    | null
+  >(null);
   useLayoutEffect(() => {
-    const drop = pendingDrop.current;
-    if (!drop) return;
+    const drops = pendingDrop.current;
+    if (!drops) return;
     pendingDrop.current = null;
-    const pane = desktop.panes.find((entry) => entry.id === drop.paneId);
-    if (!pane) return;
-    springInfinityPaneHome(
-      drop.element,
-      { x: drop.x - pane.col * infinityPitchX(), y: drop.y - pane.row * INFINITY_PITCH_Y },
-      prefersReducedMotion(),
-    );
+    for (const drop of drops) {
+      const pane = desktop.panes.find((entry) => entry.id === drop.paneId);
+      if (!pane) continue;
+      springInfinityPaneHome(
+        drop.element,
+        { x: drop.x - pane.col * infinityPitchX(), y: drop.y - pane.row * INFINITY_PITCH_Y },
+        prefersReducedMotion(),
+      );
+    }
   }, [desktop.panes]);
 
   const arrangeNonce = useInfinityStore((state) => state.arrangeNonce);
@@ -1318,6 +1366,7 @@ export function InfinityCanvas({
         // Canvas mode, also when a composer just lost the caret to a remount (a new chat's
         // first send): a focus it still owes is called off, and the canvas has the keys.
         afterEscape(event, () => {
+          if (clearInfinitySelection()) return;
           leaveTyping();
           if (!exitFullScreen()) focusViewport();
         });
@@ -1422,6 +1471,21 @@ export function InfinityCanvas({
     };
   };
 
+  const beginMarquee = (event: ReactPointerEvent<HTMLElement>) => {
+    const cameraApi = latest.current.camera;
+    const viewport = viewportRef.current;
+    if (!cameraApi || !viewport || latest.current.fullScreen || cancelDrag.current) return;
+    event.preventDefault();
+    cancelDrag.current = startInfinityMarquee({
+      viewport,
+      press: event,
+      camera: cameraApi,
+      onEnd: () => {
+        cancelDrag.current = null;
+      },
+    });
+  };
+
   // Orchestration children: a line from each parent's pane to its child's, under the panes.
   const parentThreadIdsSelector = useMemo(
     () =>
@@ -1519,6 +1583,9 @@ export function InfinityCanvas({
               if (event.target === event.currentTarget || event.target === slideRef.current) {
                 leaveTyping();
                 event.currentTarget.focus({ preventScroll: true });
+                if (event.button !== 0) return;
+                if (event.shiftKey) beginMarquee(event);
+                else clearInfinitySelection();
               }
             }}
           >
@@ -1597,6 +1664,7 @@ export function InfinityCanvas({
                           pane={pane}
                           covered={!!activeFullScreen && !isFullScreen}
                           focused={pane.id === paneFocusId}
+                          selected={selectedPaneIds.has(pane.id)}
                           live={isLive}
                           scrolls={chatsScroll || pane.id === paneFocusId}
                           // A live chat ignores it: kept constant so a zoom never re-renders it.
@@ -1618,13 +1686,15 @@ export function InfinityCanvas({
                     widthHost={slideRef}
                   />
                 ) : null}
-                {drag ? (
+                {drag?.map(({ paneId, cell }) => (
                   <div
+                    key={`drop:${paneId}`}
                     aria-hidden
+                    data-infinity-drop=""
                     className="pointer-events-none absolute rounded-[var(--app-rail-inset-radius,calc(var(--radius)*1.3))] bg-info/18 ring-1 ring-info/65 ring-inset"
-                    style={infinityCellWorldRect(drag.cell)}
+                    style={infinityCellWorldRect(cell)}
                   />
-                ) : null}
+                ))}
               </div>
               <InfinityTitleChips
                 layerRef={titlesRef}
@@ -1725,10 +1795,31 @@ export function InfinityCanvas({
       </RouteSurface>
       <InfinitySearchPicker
         open={searchOpen}
+        title={t("workspace:infinitySearchPanes")}
         onClose={() => setSearchOpen(false)}
-        onChoose={(desktopId, paneId) => {
+        onChoose={({ desktopId, paneId }) => {
           setSearchOpen(false);
           jumpToPane(desktopId, paneId);
+        }}
+      />
+      <InfinitySearchPicker
+        open={connectFrom !== null}
+        title={t("workspace:infinityConnectPick")}
+        connectFrom={connectFrom?.threadId ?? null}
+        finalFocus={() => {
+          const paneId = connectedPaneId.current;
+          connectedPaneId.current = null;
+          // Only now: the open picker would take the caret back from the composer.
+          if (paneId === null) focusViewport();
+          else handlers.type(paneId);
+          return false;
+        }}
+        onClose={() => setConnectFrom(null)}
+        onChoose={({ threadId }) => {
+          setConnectFrom(null);
+          if (connectFrom && draftThreadConnection(connectFrom.threadId, threadId)) {
+            connectedPaneId.current = connectFrom.id;
+          }
         }}
       />
       {focusedThreadId ? (
