@@ -397,7 +397,13 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
       const selectedBorder = getComputedStyle(paneOf(first!.id)!).borderTopColor;
       // On screen but not touched: still highlighted, on the pane and on its desktop.
       expect(paneOf(second!.id)!.hasAttribute("data-infinity-status-border")).toBe(true);
-      expect(document.querySelector('[data-infinity-desktop-status="Completed"]')).not.toBeNull();
+      const desktopDot = document.querySelector('[data-infinity-desktop-status="Completed"]')!;
+      const titleDot = paneOf(second!.id)!.querySelector(
+        '[data-infinity-pane-status="Completed"] > *',
+      )!;
+      expect(getComputedStyle(titleDot).backgroundColor).toBe(
+        getComputedStyle(desktopDot).backgroundColor,
+      );
 
       paneOf(second!.id)!.dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "mouse" }),
@@ -406,6 +412,7 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
         .poll(() => paneOf(second!.id)!.hasAttribute("data-infinity-status-border"))
         .toBe(false);
       expect(document.querySelector("[data-infinity-desktop-status]")).toBeNull();
+      expect(paneOf(second!.id)!.querySelector("[data-infinity-pane-status]")).toBeNull();
       // Only the ordinary selection line is left, and nothing once another pane is selected.
       await expect
         .poll(() => getComputedStyle(paneOf(second!.id)!).borderTopColor)
