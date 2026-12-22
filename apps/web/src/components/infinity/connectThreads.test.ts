@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { useMatesStore } from "~/mates/matesStore";
 import { useStore } from "~/store";
 
 import { draftThreadConnection } from "./connectThreads";
@@ -34,6 +35,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   useStore.setState(useStore.getInitialState(), true);
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  useMatesStore.setState(useMatesStore.getInitialState(), true);
 });
 
 describe("draftThreadConnection", () => {
@@ -50,6 +52,15 @@ describe("draftThreadConnection", () => {
     seed({}, { envMode: "worktree" });
     expect(draftThreadConnection(FROM, TO)).toBe(true);
     expect(draft()?.prompt).toContain("it cannot message this chat back");
+  });
+
+  it("leaves a mate's reach to the server, which may grant it full control", () => {
+    seed({ envMode: "worktree", projectId: "mate-1" }, {});
+    useMatesStore.setState((state) => ({
+      data: { ...state.data, mates: [{ id: "mate-1" }] as never },
+    }));
+    expect(draftThreadConnection(FROM, TO)).toBe(true);
+    expect(draft()?.prompt).toContain("it can reply to you");
   });
 
   it.each([

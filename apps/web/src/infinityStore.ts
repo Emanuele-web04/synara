@@ -191,7 +191,6 @@ export const useInfinityStore = create<InfinityStore>()(
         });
         return recorded.id;
       };
-      /** Puts panes in their cells as one step. False when nothing moved. */
       const arrangePanes = (
         desktop: InfinityDesktop,
         after: Readonly<Record<string, InfinityCell>>,

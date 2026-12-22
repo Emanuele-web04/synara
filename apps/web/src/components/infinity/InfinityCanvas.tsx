@@ -114,7 +114,7 @@ import {
 import { draftThreadConnection } from "./connectThreads";
 import { InfinitySearchPicker } from "./InfinitySearchPicker";
 import { applyInfinityTitleCamera, InfinityTitleChips } from "./InfinityTitleChips";
-import { cancelOnEscape, DRAG_SLOP_PX, followPointer } from "./followPointer";
+import { cancelOnEscape, capturePointer, DRAG_SLOP_PX, followPointer } from "./followPointer";
 import { startInfinityMarquee } from "./infinityMarquee";
 import { closeInfinityPane } from "./infinityUndo";
 import {
@@ -297,7 +297,6 @@ function keepUnscrolled(event: React.UIEvent<HTMLElement>) {
   if (element.scrollTop !== 0) element.scrollTop = 0;
 }
 
-/** A pane being dragged and the cell it would land in. */
 interface PaneDrag {
   readonly paneId: string;
   readonly cell: InfinityCell;
@@ -790,7 +789,6 @@ export function InfinityCanvas({
         const viewport = viewportRef.current;
         if (!pane || !cameraApi || !viewport) return;
         const panes = current.desktop.panes;
-        // A selected pane takes the others with it.
         const selection = useInfinitySelectionStore.getState().paneIds;
         const grouped = selection.size > 1 && selection.has(paneId);
         const moving = grouped ? panes.filter((entry) => selection.has(entry.id)) : [pane];
@@ -820,6 +818,7 @@ export function InfinityCanvas({
         const previousUserSelect = document.body.style.userSelect;
         const begin = () => {
           dragging = true;
+          capturePointer(viewport, event.pointerId);
           cameraApi.setPanning(true);
           document.body.style.userSelect = "none";
           for (const { element } of dragged) {
@@ -860,7 +859,6 @@ export function InfinityCanvas({
           cancelDrag.current = null;
           stopFollowing();
           stopEscape();
-          // A plain click on a selected pane leaves it alone selected.
           if (commit && grouped && !travelled) clearInfinitySelection();
           if (!dragging) return;
           dragging = false;
@@ -881,7 +879,6 @@ export function InfinityCanvas({
             else store().movePane(desktopId, paneId, offsetInfinityCell(pane, shift));
             return;
           }
-          // Esc, or dropped on their own cells: back home.
           for (const { element } of dragged) {
             springInfinityPaneHome(element, offset, prefersReducedMotion());
           }
@@ -889,10 +886,12 @@ export function InfinityCanvas({
         if (immediate) begin();
         // Captured on the canvas: a release over the inspector's browser or any embedded
         // frame still ends the drag, and another pointer never moves this pane.
-        const stopFollowing = followPointer(viewport, event.pointerId, {
-          move,
-          end: (released) => finish(released),
-        });
+        const stopFollowing = followPointer(
+          viewport,
+          event.pointerId,
+          { move, end: (released) => finish(released) },
+          { capture: false },
+        );
         cancelDrag.current = () => finish(false);
         const stopEscape = cancelOnEscape(
           () => dragging,

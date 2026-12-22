@@ -1,10 +1,19 @@
 /** Pointer travel before a press becomes a drag (a click or double-click stays one). */
 export const DRAG_SLOP_PX = 4;
 
+export function capturePointer(element: HTMLElement, pointerId: number): void {
+  try {
+    element.setPointerCapture(pointerId);
+  } catch {
+    // The pointer is no longer active (already released): the window listeners still end it.
+  }
+}
+
 /**
  * Captures `pointerId` on `element` and reports its moves until it is released (`end(true)`),
  * cancelled, loses capture or the window loses focus (`end(false)`). Returns a stop function
- * that ends the follow without calling `end`.
+ * that ends the follow without calling `end`. With `capture: false` the caller captures once
+ * the press is a drag: a captured press sends its click and double-click to `element`.
  */
 export function followPointer(
   element: HTMLElement,
@@ -13,12 +22,9 @@ export function followPointer(
     readonly move: (event: PointerEvent) => void;
     readonly end: (released: boolean) => void;
   },
+  { capture = true }: { readonly capture?: boolean } = {},
 ): () => void {
-  try {
-    element.setPointerCapture(pointerId);
-  } catch {
-    // The pointer is no longer active (already released): the window listeners still end it.
-  }
+  if (capture) capturePointer(element, pointerId);
   let following = true;
   const stop = () => {
     if (!following) return;

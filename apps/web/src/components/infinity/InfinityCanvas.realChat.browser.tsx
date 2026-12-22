@@ -9,6 +9,7 @@ import {
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useComposerFocusRequestStore } from "~/composerFocusRequestStore";
@@ -422,6 +423,23 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
         .setFocusedPane(activeInfinityDesktop(useInfinityStore.getState()).id, first!.id);
       await sleep(250);
       expect(paneOf(second!.id)!.hasAttribute("data-infinity-status-border")).toBe(false);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("still renames a chat on a double-click of the title its header drags by", async () => {
+    const ids = [threadId("rename-0"), threadId("rename-1")];
+    seedRichThreads(ids, 4);
+    seedMultiDesktopLayout(ids, [], 2);
+    const screen = await mountInfinity();
+    try {
+      const pane = activeInfinityDesktop(useInfinityStore.getState()).panes[1]!;
+      const title = () =>
+        document.querySelector<HTMLElement>(`[data-infinity-pane="${pane.id}"] header h2`);
+      await expect.poll(title, { timeout: 10_000 }).not.toBeNull();
+      await userEvent.dblClick(title()!);
+      await expect.poll(() => document.querySelector('[role="dialog"] input')).not.toBeNull();
     } finally {
       await screen.unmount();
     }

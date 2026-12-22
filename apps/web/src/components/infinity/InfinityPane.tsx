@@ -354,7 +354,6 @@ export const InfinityPane = memo(function InfinityPane({
   desktopId: string;
   pane: InfinityPaneModel;
   focused: boolean;
-  /** One of several panes selected together. */
   selected: boolean;
   covered: boolean;
   /** Runs the live chat; otherwise the static copy. */
@@ -383,7 +382,6 @@ export const InfinityPane = memo(function InfinityPane({
       data-infinity-wheel={showLive && (scrolls || fullScreen) ? "native" : undefined}
       // The focused pane is marked by its own border (index.css), not by its composer's
       // outline as in a split view: the whole chat is what the keys and the wheel act on.
-      // Panes selected with it wear the same border.
       data-split-pane-focused={focused || selected ? "true" : undefined}
       data-infinity-full-screen={fullScreen ? "" : undefined}
       data-infinity-status-border={statusColorClass ? "" : undefined}

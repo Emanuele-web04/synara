@@ -876,7 +876,6 @@ export function nearestFreeInfinityOffset(
   );
 }
 
-/** The panes a marquee between two world points touches. */
 export function infinityPanesInMarquee(
   panes: readonly InfinityPane[],
   from: { readonly x: number; readonly y: number },
