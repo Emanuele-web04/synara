@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./assets/prod/logo.svg" width="112" alt="Synara logo">
   <h1>Synara</h1>
-  <p><strong>A focused workspace for coding agents.</strong><br>
+  <p><strong>The free, open-source agentic development environment (ADE) for Claude Code, Codex, Cursor and more.</strong><br>
   Projects, provider sessions, execution surfaces, and review tools in one local-first desktop application.</p>
   <p>
     <a href="https://github.com/Emanuele-web04/synara/releases/latest">Download</a>
@@ -78,6 +78,7 @@ Synara connects to coding-agent runtimes that are installed and authenticated lo
 | **Droid**       | Factory Droid                               |
 | **OpenCode**    | OpenCode and its configured model providers |
 | **Pi**          | Pi and its configured model providers       |
+| **Oh My Pi**    | Oh My Pi (`omp`)                            |
 | **Devin**       | Devin CLI                                   |
 
 ### 5. Isolated parallel work
