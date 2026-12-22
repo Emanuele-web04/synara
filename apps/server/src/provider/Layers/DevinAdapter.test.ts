@@ -7718,9 +7718,12 @@ describe("Devin fast-context harness policy", () => {
           prompt: [{ type: "text", text: "/goal complete the test" }],
           _meta: { mode: "plan" },
         });
+        yield* adapter.sendTurn({ threadId, input: "/session-stats", interactionMode: "plan" });
+        expect((yield* Queue.take(completed)).payload).not.toHaveProperty("nativeGoalCompleted");
+        expect(prompts[1]?.prompt).toEqual([{ type: "text", text: "/session-stats" }]);
         yield* adapter.sendTurn({ threadId, input: "continue the test" });
         expect((yield* Queue.take(completed)).payload).not.toHaveProperty("nativeGoalCompleted");
-        expect(prompts[1]?.prompt[0]).toMatchObject({
+        expect(prompts[2]?.prompt[0]).toMatchObject({
           type: "text",
           text: expect.stringContaining("<synara_host_context>"),
         });

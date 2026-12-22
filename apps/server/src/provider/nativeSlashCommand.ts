@@ -2,7 +2,14 @@
 // Purpose: Identifies provider-native control prompts that must reach the provider verbatim.
 // Layer: Provider prompt policy
 
-const DEVIN_VERBATIM_NATIVE_COMMANDS = new Set(["context", "goal", "handoff", "recap", "share"]);
+const DEVIN_VERBATIM_NATIVE_COMMANDS = new Set([
+  "context",
+  "goal",
+  "handoff",
+  "recap",
+  "session-stats",
+  "share",
+]);
 
 /**
  * Devin parses slash commands only as control input, not as a task embedded in

@@ -241,6 +241,11 @@ metadata on the native `/context` reply. Ordinary turns report usage through
 `usage_update` and the prompt response. Synara refreshes the breakdown when
 the session is idle after publishing turn completion.
 
+Devin 3000.18.2 advertised `/session-stats` in a fresh, unauthenticated local ACP session.
+The command returned one assistant message about the empty session and ended the turn
+without tool requests. Synara sends it as a single text block, preserving any pending
+transcript restoration and host instructions for the next ordinary turn.
+
 ## CLI inventory surface
 
 | Capability                             | Version    | Support observed | Evidence | Consequence for Synara                                                                                                                                                                |

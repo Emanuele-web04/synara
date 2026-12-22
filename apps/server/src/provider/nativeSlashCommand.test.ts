@@ -7,6 +7,8 @@ describe("isVerbatimDevinNativeCommandPrompt", () => {
     expect(isVerbatimDevinNativeCommandPrompt("/goal ship it")).toBe(true);
     expect(isVerbatimDevinNativeCommandPrompt("  /goal resume  ")).toBe(true);
     expect(isVerbatimDevinNativeCommandPrompt("/recap")).toBe(true);
+    expect(isVerbatimDevinNativeCommandPrompt("/session-stats")).toBe(true);
+    expect(isVerbatimDevinNativeCommandPrompt("/session-stats-extra")).toBe(false);
     expect(isVerbatimDevinNativeCommandPrompt("/share")).toBe(true);
     expect(isVerbatimDevinNativeCommandPrompt("/context")).toBe(true);
     expect(isVerbatimDevinNativeCommandPrompt("/handoff continue fixing the tests")).toBe(true);
