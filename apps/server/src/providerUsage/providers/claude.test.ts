@@ -404,6 +404,36 @@ describe("claudeUsageFetcher", () => {
     expect(snapshot.status).toBe("needs-auth");
   });
 
+  it("stops asking a session about an expired login until the credentials change", async () => {
+    const expiredLogin = {
+      accessToken: "expired-access-token",
+      refreshToken: "rejected-refresh-token",
+      expiresAt: NOW_MS - 60_000,
+      scopes: ["user:profile"],
+    };
+    const { homeDir } = makeClaudeHome(expiredLogin);
+    const reader = vi.fn(async () => {
+      throw new Error(
+        "Claude Code returned an error result: its sign-in token was still being refreshed",
+      );
+    });
+    __setClaudeSessionUsageReaderForTests(reader);
+    stubOutboundFetch(async () => jsonResponse({}));
+    const fetchUsage = () =>
+      claudeUsageFetcher.fetch({ homeDir, env: {}, platform: "linux", nowMs: NOW_MS });
+
+    expect((await fetchUsage()).status).toBe("needs-auth");
+    expect((await fetchUsage()).status).toBe("needs-auth");
+    expect(reader).toHaveBeenCalledTimes(1);
+
+    writeFileSync(
+      nodePath.join(homeDir, ".claude", ".credentials.json"),
+      JSON.stringify({ claudeAiOauth: { ...expiredLogin, refreshToken: "new-refresh-token" } }),
+    );
+    await fetchUsage();
+    expect(reader).toHaveBeenCalledTimes(2);
+  });
+
   it("reports needs-auth for an expired credential when the session has no usage", async () => {
     const { homeDir } = makeClaudeHome({
       accessToken: "expired-access-token",

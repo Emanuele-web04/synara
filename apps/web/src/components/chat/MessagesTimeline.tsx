@@ -1765,7 +1765,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           ) : entry.turnFailure ? (
             <div key={entry.id} data-turn-failure={entry.turnId ?? entry.id}>
               <ThreadErrorBanner
-                title={t("chat:taskInterrupted")}
+                title={entry.label}
                 error={entry.turnFailure.message}
                 {...(entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
                   ? {

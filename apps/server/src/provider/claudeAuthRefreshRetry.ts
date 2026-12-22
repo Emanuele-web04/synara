@@ -24,6 +24,16 @@ export function isClaudeExpiredLoginError(
   return error === "authentication_failed" && httpStatus === 401;
 }
 
+export const CLAUDE_LOGIN_EXPIRED_ERROR_CODE = "login_expired";
+
+export const CLAUDE_LOGIN_EXPIRED_MESSAGE =
+  "Claude login expired. Run `claude auth login`, then retry.";
+
+// The CLI reports a rejected refresh token (HTTP 400) as a refresh still in progress, then exits before the first request.
+export function isClaudeStartupLoginExpiredText(text: string): boolean {
+  return /sign-in token was still being refreshed|your claude session has expired/i.test(text);
+}
+
 /** A direct credential (API key or CLAUDE_CODE_OAUTH_TOKEN) takes precedence over the stored login and cannot be refreshed. */
 export function claudeLoginIsRefreshable(env: NodeJS.ProcessEnv): boolean {
   return CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS.every((key) => !env[key]?.trim());

@@ -407,7 +407,7 @@ const Row = memo(function Row({
             />
           ) : (
             <ThreadErrorBanner
-              title={t("chat:taskInterrupted")}
+              title={row.entry.label}
               error={failure.message}
               {...(recoverable
                 ? {
