@@ -142,6 +142,27 @@ describe("superviseHostConnectivity", () => {
     await supervisor.stop();
   });
 
+  it("reconnects a link that returns after its teardown failed, once the retry succeeds", async () => {
+    const dir = await tempDir();
+    await writeAccountCredentials(dir, LINKED);
+    const stop = vi
+      .fn(async (): Promise<void> => {})
+      .mockRejectedValueOnce(new Error("unproven child cleanup"))
+      .mockRejectedValueOnce(new Error("unproven child cleanup"));
+    const start = vi.fn(async () => stop);
+    const supervisor = await superviseHostConnectivity({ baseDir: dir, start, debounceMs: 60_000 });
+    cleanups.push(() => supervisor.stop());
+    await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 2 });
+    await expect(supervisor.reconcile()).rejects.toThrow("unproven child cleanup");
+
+    await writeAccountCredentials(dir, LINKED);
+    await expect(supervisor.reconcile()).rejects.toThrow("unproven child cleanup");
+    expect(start).toHaveBeenCalledTimes(1);
+    await supervisor.reconcile();
+    expect(stop).toHaveBeenCalledTimes(3);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
   it("does not start a replacement when shutdown crosses key rotation", async () => {
     const dir = await tempDir();
     await writeAccountCredentials(dir, LINKED);
