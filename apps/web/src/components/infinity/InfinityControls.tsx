@@ -4,7 +4,7 @@ import {
   INFINITY_MAX_ZOOM,
   INFINITY_MIN_ZOOM,
   INFINITY_ZOOM_STEPS,
-  infinityDesktopActivityTone,
+  infinityDesktopStatusPill,
   infinityTidyOrder,
   isSameInfinityZoom,
   type InfinityDesktop,
@@ -24,7 +24,6 @@ import { ShortcutTooltip } from "../canvas/editor/ShortcutTooltip";
 import { SurfaceTabStrip } from "../chat/chatHeaderControls";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { RenameDialog } from "../RenameDialog";
-import { SPACE_ACTIVITY_DOT_CLASS_NAME } from "../SpaceSwitcher";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -72,9 +71,8 @@ function tidyDesktop(desktopId: string, mode: InfinityTidyMode): void {
 }
 
 /**
- * A desktop's chip: name and pane count, and a dot when a thread on it needs you (amber) or
- * works (sky), in the sidebar space tabs' colours. Its context menu renames, tidies up or
- * deletes it.
+ * A desktop's chip: name and pane count, and a dot in the colour of its most pressing thread
+ * status, as on the minimap. Its context menu renames, tidies up or deletes it.
  */
 function DesktopChip({
   desktop,
@@ -90,7 +88,7 @@ function DesktopChip({
   const { t } = useTranslation();
   const setActiveDesktop = useInfinityStore((state) => state.setActiveDesktop);
   const pills = useInfinityStatusPills(desktop.panes.map((pane) => pane.threadId));
-  const tone = infinityDesktopActivityTone(pills);
+  const statusPill = infinityDesktopStatusPill(pills);
   const openMenu = (event: React.MouseEvent) => {
     const api = readNativeApi();
     if (!api) return;
@@ -145,10 +143,10 @@ function DesktopChip({
       onDoubleClick={() => onRename(desktop.id)}
       onContextMenu={openMenu}
     >
-      {tone ? (
+      {statusPill ? (
         <StatusDot
-          data-infinity-desktop-activity={tone}
-          className={SPACE_ACTIVITY_DOT_CLASS_NAME[tone]}
+          data-infinity-desktop-status={statusPill.label}
+          className={statusPill.dotClass}
         />
       ) : null}
       {/* A narrow top bar shows a desktop by its count alone; the name is its label. */}

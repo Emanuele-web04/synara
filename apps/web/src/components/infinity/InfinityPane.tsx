@@ -18,6 +18,7 @@ import { infinityShortcutLabel } from "~/infinityShortcuts";
 import { useTranslation } from "~/i18n";
 import { infinityPaneScopeId } from "~/lib/chatPaneScope";
 import { CollapseToPaneIcon, DragDropVerticalIcon, OpenFullSizeIcon } from "~/lib/icons";
+import { cn } from "~/lib/utils";
 import { useDeviceSupport } from "~/hooks/useDeviceSupport";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { ShortcutTooltip } from "../canvas/editor/ShortcutTooltip";
@@ -36,7 +37,7 @@ import { InfinityStaticPane } from "./InfinityStaticPane";
 import { INFINITY_PANE_WIDTH_VARIABLE } from "./InfinityPaneResize";
 import { InfinityPaneStatus } from "./InfinityPaneStatus";
 import { InfinityWorkingChildren } from "./InfinityWorkingChildren";
-import { useInfinityPaneThread } from "./useInfinityThreads";
+import { useInfinityPaneThread, useInfinityStatusColorClass } from "./useInfinityThreads";
 
 export interface InfinityPaneHandlers {
   /** Selects the pane: no camera move, no caret in its composer. */
@@ -345,6 +346,7 @@ export const InfinityPane = memo(function InfinityPane({
 }) {
   const canRunLive = useInfinityPaneCanRunLive(pane.threadId);
   const showLive = live && canRunLive;
+  const statusColorClass = useInfinityStatusColorClass(pane.threadId);
   return (
     <div
       data-infinity-pane={pane.id}
@@ -358,7 +360,12 @@ export const InfinityPane = memo(function InfinityPane({
       // outline as in a split view: the whole chat is what the keys and the wheel act on.
       data-split-pane-focused={focused ? "true" : undefined}
       data-infinity-full-screen={fullScreen ? "" : undefined}
-      className="group/infinity-pane infinity-pane-surface absolute flex overflow-hidden [contain:layout_style_paint]"
+      data-infinity-status-border={statusColorClass ? "" : undefined}
+      className={cn(
+        "group/infinity-pane infinity-pane-surface absolute flex overflow-hidden [contain:layout_style_paint]",
+        // The border reads it as currentColor; the pane's content sets its own text colour.
+        statusColorClass,
+      )}
       style={paneBoxStyle(pane, fullScreen)}
       onPointerDownCapture={(event) => {
         // The dock toggle needs the pre-click selection to distinguish opening from closing.
