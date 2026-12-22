@@ -230,9 +230,11 @@ const RING_OPACITY = [1, 0.62, 0.36];
 export function ModelShareRing({
   shares,
   total,
+  modelCount,
 }: {
   shares: readonly ModelShare[];
   total: number;
+  modelCount: number;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const safeTotal = Math.max(1, total);
@@ -283,10 +285,10 @@ export function ModelShareRing({
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
           <span className="text-xl leading-tight tabular-nums">
-            {active ? `${active.percent}%` : shares.length}
+            {active ? `${active.percent}%` : modelCount}
           </span>
           <span className="max-w-full truncate text-[11px] text-muted-foreground">
-            {active ? active.label : shares.length === 1 ? "model" : "models"}
+            {active ? active.label : modelCount === 1 ? "model" : "models"}
           </span>
         </div>
       </div>
