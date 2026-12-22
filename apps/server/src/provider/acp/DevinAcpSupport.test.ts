@@ -195,7 +195,7 @@ describe("runAcpChildStderrTap", () => {
       Stream.schedule(Schedule.spaced(1)),
     ) as Stream.Stream<Uint8Array>;
 
-  it("delivers complete lines across chunk boundaries and drains without a tap", async () => {
+  it("delivers complete lines across chunk boundaries", async () => {
     const lines: Array<string> = [];
     await Effect.runPromise(
       runAcpChildStderrTap(
@@ -211,6 +211,32 @@ describe("runAcpChildStderrTap", () => {
       "2026-09-02T04:02:26Z  WARN affogato::stall_watch: waited_secs=30 what=emit(Subagent) to agent event channel",
       "next line",
     ]);
+  });
+
+  it("consumes every byte even without a line observer", async () => {
+    let drained = 0;
+    const chunks = [new Uint8Array(65536), textEncoder.encode("unterminated")];
+    const stderr = Stream.fromIterable(chunks).pipe(
+      Stream.tap((chunk) =>
+        Effect.sync(() => {
+          drained += chunk.length;
+        }),
+      ),
+    );
+    await Effect.runPromise(runAcpChildStderrTap(stderr, undefined));
+    expect(drained).toBe(65536 + 12);
+  });
+
+  it("preserves split UTF-8 and CRLF across a batch of diagnostic lines", async () => {
+    const bytes = textEncoder.encode("one\r\nµs\r\nthree\n");
+    const lines: string[] = [];
+    await Effect.runPromise(
+      runAcpChildStderrTap(
+        tapStream([bytes.subarray(0, 4), bytes.subarray(4, 6), bytes.subarray(6)]),
+        (line) => lines.push(line),
+      ),
+    );
+    expect(lines).toEqual(["one", "µs", "three"]);
   });
 
   it("keeps draining when the tap throws", async () => {

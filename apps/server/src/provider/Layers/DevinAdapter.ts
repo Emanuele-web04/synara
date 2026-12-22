@@ -3082,6 +3082,7 @@ export function makeDevinAdapter(
           });
 
           const onChildStderrLine = (line: string) => {
+            if (ctx?.activeTurnId === undefined && !ctx?.devinSpawnStalls.size) return;
             if (line.includes(DEVIN_STALL_WATCH_LOG_PATTERN)) {
               if (ctx?.activeTurnId !== undefined && ctx.devinStallWatchDetectedAt === undefined) {
                 ctx.devinStallWatchDetectedAt = Date.now();

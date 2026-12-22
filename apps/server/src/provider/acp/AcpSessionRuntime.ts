@@ -172,17 +172,24 @@ export const runAcpChildStderrTap = <E>(
   stderr: Stream.Stream<Uint8Array, E>,
   onLine: ((line: string) => void) | undefined,
 ): Effect.Effect<void> =>
-  stderr.pipe(
-    Stream.decodeText,
-    Stream.splitLines,
-    Stream.runForEach((line) =>
-      Effect.sync(() => {
-        if (!onLine) return;
-        try {
-          onLine(line);
-        } catch {}
-      }),
-    ),
+  (onLine === undefined
+    ? Stream.runDrain(stderr)
+    : stderr.pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.runForEachArray((lines) =>
+          Effect.sync(() => {
+            for (const line of lines) {
+              try {
+                onLine(line);
+              } catch {
+                // A failed observer must not drop later lines or block the child.
+              }
+            }
+          }),
+        ),
+      )
+  ).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("acp.stderr_drain_failed", { cause: Cause.pretty(cause) }),
     ),
