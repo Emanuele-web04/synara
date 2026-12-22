@@ -126,10 +126,20 @@ const buildCmd = Command.make(
       const repoRoot = yield* RepoRoot;
       const serverDir = path.join(repoRoot, "apps/server");
 
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const cliOutput = yield* spawner.string(
+        ChildProcess.make({
+          cwd: serverDir,
+          stderr: "inherit",
+          shell: WINDOWS_CMD_SHIM_SHELL,
+        })`bun scripts/renderCliOutput.ts`,
+      );
       yield* Effect.log("[cli] Running tsdown...");
       yield* runCommand(
         ChildProcess.make({
           cwd: serverDir,
+          extendEnv: true,
+          env: { SYNARA_BUILD_CLI_OUTPUT: cliOutput },
           stdout: config.verbose ? "inherit" : "ignore",
           stderr: "inherit",
           shell: WINDOWS_CMD_SHIM_SHELL,
