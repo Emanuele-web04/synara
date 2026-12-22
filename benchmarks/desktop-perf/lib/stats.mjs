@@ -1,4 +1,3 @@
-// Summaries in the shape of the reference benchmark file, plus every raw sample.
 export function median(values) {
   const sorted = values.toSorted((a, b) => a - b);
   if (sorted.length === 0) return null;
@@ -15,7 +14,6 @@ export function percentile(values, fraction) {
 const round = (value) =>
   Math.abs(value) >= 100 ? Math.round(value * 10) / 10 : Math.round(value * 1000) / 1000;
 
-/** `samples` may contain nulls for failed runs; they are counted, never replaced. */
 export function summarize(samples, unit) {
   const valid = samples.filter((value) => typeof value === "number" && Number.isFinite(value));
   if (valid.length === 0) {

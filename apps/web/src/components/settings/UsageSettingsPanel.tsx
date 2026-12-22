@@ -1,10 +1,3 @@
-// FILE: UsageSettingsPanel.tsx
-// Purpose: The Usage pane — Overview (provider limits and display options), Analytics
-//          (cost and tokens over time), and Billing (the Synara Alto plan) when billing
-//          is enabled.
-// Layer: Settings UI components
-// Exports: UsageSettingsPanel
-
 import { type ReactNode, useState } from "react";
 
 import { SegmentedPicker } from "../SegmentedPicker";
@@ -14,10 +7,6 @@ import { UsageAnalyticsPanel } from "./UsageAnalyticsPanel";
 
 type UsageTab = "overview" | "analytics" | "billing";
 
-/**
- * Deep links to the plan (`target=settings-synara-plan`) open on Billing. The route
- * keys this panel by its target, so a new link resets the tab.
- */
 export function UsageSettingsPanel({
   billingEnabled,
   target,
@@ -25,7 +14,6 @@ export function UsageSettingsPanel({
 }: {
   billingEnabled: boolean;
   target: string | null;
-  /** Settings that react to limits (warnings, auto-resume), shown under Overview. */
   overviewExtra?: ReactNode;
 }) {
   const [tab, setTab] = useState<UsageTab>(() =>

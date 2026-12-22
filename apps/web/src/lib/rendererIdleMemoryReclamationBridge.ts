@@ -1,9 +1,3 @@
-// FILE: rendererIdleMemoryReclamationBridge.ts
-// Purpose: Feeds route-switch, thread-eviction, and active-turn signals into the desktop
-//          preload idle memory reclamation controller without polling when idle.
-// Layer: Web runtime memory coordination
-// Exports: hasActiveRendererThreadWork and attachRendererIdleMemoryReclamationBridge.
-
 import type { DesktopBridge } from "@synara/contracts";
 
 import { isSessionOrLatestTurnStartingOrRunning } from "../session-logic";

@@ -7,6 +7,7 @@ import {
   isThreadActivelyWorking,
   resolveGroupCoordinatorStatus,
   resolveGroupThreadState,
+  threadHasInFlightTurn,
   type GroupThreadStateThread,
 } from "./groupThreadState";
 
@@ -29,6 +30,40 @@ describe("resolveGroupThreadState", () => {
       ),
     ).toBe("resolved");
     expect(resolveGroupThreadState({ ...baseInput({}), indexArchived: true })).toBe("resolved");
+  });
+
+  it("keeps live actions visible after earlier work finished", () => {
+    const thread = { session: { status: "running" }, hasPendingApprovals: true };
+    expect(groupThreadNeedsAttention(thread)).toBe(true);
+    expect(resolveGroupThreadState({ ...baseInput(thread), task: { status: "done" } })).toBe(
+      "waiting",
+    );
+    expect(
+      resolveGroupThreadState({
+        ...baseInput({ ...thread, session: { status: "closed" } }),
+        task: { status: "done" },
+      }),
+    ).toBe("resolved");
+  });
+
+  it("resolves a finished task whose thread only carries an old error or flag", () => {
+    for (const status of ["done", "cancelled"]) {
+      expect(
+        resolveGroupThreadState({
+          ...baseInput({ session: { status: "error" } }),
+          task: { status },
+        }),
+      ).toBe("resolved");
+      expect(resolveGroupThreadState({ ...baseInput({ needsYou: true }), task: { status } })).toBe(
+        "resolved",
+      );
+    }
+    expect(
+      resolveGroupThreadState({
+        ...baseInput({ session: { status: "error" } }),
+        task: { status: "in_progress" },
+      }),
+    ).toBe("waiting");
   });
 
   it("resolves done or cancelled tasks", () => {
@@ -185,8 +220,16 @@ describe("resolveGroupCoordinatorStatus", () => {
     ).toBe("running");
   });
 
-  it("keeps the established goal-driven mappings", () => {
-    expect(coordinatorStatus({ goalStatus: "active", thread: null })).toBe("running");
+  it("separates Hub pause, goal intent and actual activity", () => {
+    expect(
+      resolveGroupCoordinatorStatus({
+        configured: true,
+        hubPaused: true,
+        goalStatus: "active",
+        thread: { session: { status: "running" } },
+      }),
+    ).toBe("paused");
+    expect(coordinatorStatus({ goalStatus: "active", thread: null })).toBe("idle");
     expect(coordinatorStatus({ goalStatus: "draft", thread: null })).toBe("idle");
     expect(coordinatorStatus({ goalStatus: null, thread: null })).toBe("idle");
   });
@@ -209,6 +252,26 @@ describe("resolveGroupCoordinatorStatus", () => {
 });
 
 describe("session helpers", () => {
+  it("reads an in-flight turn from server sessions and from the web's display sessions", () => {
+    const idle = { session: { status: "ready" }, latestTurn: { state: "completed" } };
+    expect(threadHasInFlightTurn(idle)).toBe(false);
+    expect(threadHasInFlightTurn({ ...idle, session: { status: "starting" } })).toBe(true);
+    expect(threadHasInFlightTurn({ ...idle, latestTurn: { state: "running" } })).toBe(true);
+    expect(
+      threadHasInFlightTurn({ ...idle, session: { status: "ready", activeTurnId: "turn-1" } }),
+    ).toBe(true);
+    expect(
+      threadHasInFlightTurn({ ...idle, session: { status: "error", activeTurnId: "turn-1" } }),
+    ).toBe(false);
+    expect(
+      threadHasInFlightTurn({
+        ...idle,
+        session: { status: "ready", orchestrationStatus: "running" },
+      }),
+    ).toBe(true);
+    expect(threadHasInFlightTurn({ session: null, latestTurn: null })).toBe(false);
+  });
+
   it("lets a missing session answer pending requests", () => {
     expect(canSessionAnswerPendingRequests(null)).toBe(true);
     expect(canSessionAnswerPendingRequests({ status: "closed" })).toBe(false);

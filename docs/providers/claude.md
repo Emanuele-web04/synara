@@ -47,6 +47,24 @@ inherited request credentials (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 login wins. Direct credentials remain available for API-key-only accounts
 without a usable local login and for explicitly configured external auth modes.
 
+## How sign-in state is checked
+
+Synara reads each account's sign-in state from the account details a Claude
+session reports when it starts, using a short session that sends no message. The
+check starts no separate `claude auth status` process. A row can still show
+`Authenticated` for a login that Anthropic has since revoked; the first message
+on that account then fails with an authentication error.
+
+Every check is written to the server log as a `claude auth check` line with the
+account ID, the outcome, and how long it took. The line never contains the
+account email or any token.
+
+Synara does not renew a Claude login in the background. The usage display reads
+the stored token as it is; when that token has expired or is rejected, Synara
+asks a short Claude session, which sends no message, for the account's usage
+instead. A login left unused for about four weeks expires on Anthropic's side
+and needs `claude auth login` again.
+
 ## Adding a second account
 
 1. In the **Claude accounts** list, choose **Add account**.

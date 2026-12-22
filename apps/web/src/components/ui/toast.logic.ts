@@ -1,13 +1,10 @@
 export const DEFAULT_TOAST_TIMEOUT_MS = 10_000;
 
-// A named text the user can copy from a toast action (e.g. a path left on
-// disk). Each item renders its own button so every path is copyable.
 export type ToastCopyItem = {
   readonly label: string;
   readonly text: string;
 };
 
-// Compact toasts have no description or actions row.
 export function shouldUseCompactToast(toast: {
   readonly description?: unknown;
   readonly actionProps?: unknown;
@@ -38,8 +35,7 @@ export function shouldHideCollapsedToastContent(
   visibleToastIndex: number,
   visibleToastCount: number,
 ): boolean {
-  // Keep the front-most toast readable even if Base UI marks it as "behind"
-  // due to toasts hidden by thread filtering.
+  // Keep the front-most toast readable even if Base UI marks it behind because thread filtering hid other toasts.
   if (visibleToastCount <= 1) return false;
   return visibleToastIndex > 0;
 }

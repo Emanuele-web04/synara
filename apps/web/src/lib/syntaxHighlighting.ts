@@ -1,8 +1,3 @@
-// FILE: syntaxHighlighting.ts
-// Purpose: Shared syntax-highlighting cache and Shiki helpers for read-only code surfaces.
-// Layer: Web UI utility
-// Depends on: @pierre/diffs shared highlighter and diff theme utilities.
-
 import type { SyntaxHighlightRequest } from "./syntaxHighlight.worker";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 
@@ -11,8 +6,8 @@ import { resolveLanguageFromFileName } from "./fileLanguageMap";
 import { fnv1a32, resolveDiffThemeName, type DiffThemeName } from "./diffTheme";
 import { LRUCache } from "./lruCache";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 200;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 10 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 350;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 20 * 1024 * 1024;
 
 export { MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS } from "./syntaxHighlightingLimits";
 
@@ -131,8 +126,7 @@ async function drainQueue() {
   }
   clearTimeout(idleTimer);
   active = job;
-  // Only dispatch the next block when the worker is free. If a streamed
-  // block changes while queued, its previous version never gets tokenized.
+  // If a streamed block changes while queued, its previous version is never tokenized.
   const finish = (html: string | null) => {
     const deliver = queue.delete(job);
     active = undefined;

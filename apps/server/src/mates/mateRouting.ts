@@ -1,22 +1,3 @@
-// FILE: mateRouting.ts
-// Purpose: Fixed owner rules for work (HoloBot's bots/route.rs): which mate owns work in a project,
-//          optionally naming the files or folders it touches. SynMate's routing, a hand-off without
-//          a mateId and the "owns <project>" marks in SynMate's roster all use it, so the same work
-//          always goes to the same mate.
-// Layer: Pure domain logic (no I/O)
-// Exports: resolveMateOwner, mateGlobSpecificity, projectsOwnedBy
-//
-// A mate fits work in project `projectId` when:
-// - the work names paths and one of its globs covers one of them, its scope holding the project
-//   ("all" or named);
-// - or its scope names the project and it has no globs (the whole repository). A scope of "all"
-//   fits everywhere alike, so it owns no project as a whole; a mate that works on some paths only
-//   does not own what may be anywhere in the repository.
-// The most specific fit wins: a glob that covers a named path (the glob with more literal folders
-// first, then a scope that names the project before "all") before the whole repository. Mates
-// have no Lead setting, so a scope that names the project is the strongest project-level claim.
-// Two fits equally specific, or none: SynMate (it can route the work on), never a guess.
-
 import { mateScopePathMatches } from "@synara/shared/mates";
 
 export interface RoutableMate {
@@ -29,28 +10,19 @@ export interface RoutableMate {
 }
 
 export interface MateOwner {
-  /** The mate that owns the work; null when it is SynMate's (none fits, or several tie). */
   readonly ownerId: string | null;
-  /** Why: a covering glob, a scope that names the project, a tie, or no fit. */
   readonly reason: "path" | "project" | "tie" | "none";
-  /** The mates that fit equally well on a tie. */
   readonly tied: readonly string[];
 }
 
 interface Fit {
-  /** 0: the whole repository; 1 + literal folders of the best covering glob otherwise. */
   readonly paths: number;
-  /** 2: the scope names the project; 1: "all". */
   readonly projects: number;
 }
 
 const compare = (left: Fit, right: Fit) =>
   left.paths !== right.paths ? left.paths - right.paths : left.projects - right.projects;
 
-/**
- * How many folders a glob names before its first wildcard: `apps/web/**` → 2, `apps/web/ui/` → 3,
- * `**\/*.ts` → 0. More literal folders is a narrower, more specific scope.
- */
 export function mateGlobSpecificity(glob: string): number {
   const segments = glob.trim().replace(/^\.\//, "").replace(/\/+$/, "").split("/").filter(Boolean);
   let count = 0;
@@ -61,7 +33,6 @@ export function mateGlobSpecificity(glob: string): number {
   return count;
 }
 
-/** Whether `glob` covers `path`, a file or a folder (a folder counts when its contents do). */
 function covers(glob: string, path: string): boolean {
   const normalized = path.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
   if (!normalized) return false;
@@ -86,10 +57,6 @@ function fit(mate: RoutableMate, projectId: string, paths: readonly string[]): F
   return best < 0 ? null : { paths: 1 + best, projects };
 }
 
-/**
- * The mate that owns work in `projectId` touching `paths` (repository-relative; empty when the
- * work names none). SynMate itself is never an owner: no fit or a tie leaves the work to it.
- */
 export function resolveMateOwner(input: {
   readonly mates: readonly RoutableMate[];
   readonly projectId: string;
@@ -121,10 +88,6 @@ export function resolveMateOwner(input: {
   };
 }
 
-/**
- * For each mate, the projects of `projectIds` it owns as a whole (work naming no path), in the
- * order given. SynMate's roster marks these and its own tasks there get a hint to hand them over.
- */
 export function projectsOwnedBy(input: {
   readonly mates: readonly RoutableMate[];
   readonly projectIds: readonly string[];

@@ -1,17 +1,3 @@
-// FILE: canvasClipboard.ts
-// Purpose: Copy and paste on the canvas: copied frames and layers go on the clipboard as HTML source, with the
-//          copied tree embedded in an HTML comment of the `text/html` flavour in Synara's own
-//          format, so a paste after a reload or in another window recreates them. What a paste
-//          turns into (image files, the embedded tree, HTML source, else text) and where it
-//          lands (inside or on top of the selection, or in its place), and image files prepared
-//          as canvas assets. Pasted content is untrusted: it reaches the server only through
-//          the sanitizing `insert_html` and `set_frame_styles` operations (an SVG document too:
-//          the server keeps it to the SVG subset and refuses the paste if it holds more).
-// Layer: Canvas editor clipboard
-// Exports: canvasId, layersHtml, copyLayers, copyFrames, canvasClipboardHtml, readEmbeddedTree,
-//          writeClipboard, readPaste, readClipboard, textToHtml, pastedFrames, pasteIntoCanvas,
-//          prepareCanvasImage
-
 import {
   CanvasClipboardAssetSource as CanvasClipboardAssetSourceSchema,
   DesignFrame as DesignFrameSchema,
@@ -39,19 +25,15 @@ import { holdsLayers, isLayerItem, type LayerItem } from "./canvasSelection";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-/** Each paste of copied frames lands this much further down and right (world pixels). */
 export const PASTE_OFFSET = 40;
-/** A paste with nothing selected makes a frame this size around the camera's centre. */
 const PASTE_FRAME = { width: 720, height: 480 };
 
 export const canvasId = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
 
-/** Layers as plain HTML with inline styles: useful in a code editor and other design tools. */
 export function layersHtml(frame: DesignFrame, layerIds: readonly string[]): string {
   return layerIds.map((id) => serializeDesignLayers(subtreeOf(frame.layers, id), false)).join("\n");
 }
 
-/** A layer tree whose root style has `patch` merged in (null removes a property). */
 export function restyledRoot(
   tree: DesignLayerTree,
   patch: Readonly<Record<string, string | null>>,
@@ -72,29 +54,23 @@ export function restyledRoot(
   };
 }
 
-/** One layer as HTML with its root restyled (an ⌥-drag copy at the dropped position). */
 export const restyledLayerHtml = (
   frame: DesignFrame,
   layerId: string,
   patch: Readonly<Record<string, string | null>>,
 ) => serializeDesignLayers(restyledRoot(subtreeOf(frame.layers, layerId), patch), false);
 
-/** What the canvas copied: frames or layer trees, embedded in the clipboard's HTML. */
 export type CanvasClipboardTree = {
   frames: DesignFrame[];
   layers: DesignLayerTree[];
   source?: CanvasClipboardAssetSource;
 };
-/** A copy is the HTML source (plain text) and the same HTML with the tree embedded. */
 export type CanvasCopy = { text: string; html: string };
 
-/** The HTML comment that carries a copy: `<!--synara-canvas:v1:<base64 JSON>-->`. */
 const EMBED_PREFIX = "synara-canvas:v1:";
 const EMBED_PATTERN = /<!--synara-canvas:v1:([A-Za-z0-9+/=]+)-->/;
-/** Embedded copies larger than this are not read back (the plain HTML still pastes). */
 const MAX_EMBED_BYTES = 12 * 1024 * 1024;
 
-/** What the editor copied last, for a paste whose HTML flavour the browser dropped. */
 let lastCopy: (CanvasClipboardTree & { text: string }) | null = null;
 
 const toBase64 = (text: string) => {
@@ -107,10 +83,6 @@ const toBase64 = (text: string) => {
 const fromBase64 = (data: string) =>
   new TextDecoder().decode(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
 
-/**
- * The `text/html` flavour of a copy: a charset meta tag, the
- * tree as base64 JSON in an HTML comment, then the visible HTML.
- */
 export function canvasClipboardHtml(tree: CanvasClipboardTree, visible: string): string {
   const embedded = toBase64(JSON.stringify(tree));
   return `<meta charset="utf-8"><!--${EMBED_PREFIX}${embedded}-->${visible}`;
@@ -120,11 +92,6 @@ const decodeFrame = Schema.decodeUnknownOption(DesignFrameSchema);
 const decodeTree = Schema.decodeUnknownOption(DesignLayerTreeSchema);
 const decodeAssetSource = Schema.decodeUnknownOption(CanvasClipboardAssetSourceSchema);
 
-/**
- * The tree embedded in pasted HTML, or null. Clipboard data is untrusted: anything that does
- * not decode as frames or layer trees is ignored, and what does decode is still only sent
- * through the sanitizing insert operations.
- */
 export function readEmbeddedTree(html: string): CanvasClipboardTree | null {
   const match = EMBED_PATTERN.exec(html);
   if (!match || match[1]!.length > MAX_EMBED_BYTES) return null;
@@ -162,7 +129,6 @@ type ReplaceReference = (id: string) => string | undefined;
 const assetSource = /^synara-asset:([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})$/;
 const assetUrl = /(\burl\(\s*["']?synara-asset:)([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})(?=["']?\s*\))/gi;
 
-/** Visits image and font references in the copied fragment, leaving other authored CSS alone. */
 function mapClipboardResources(
   tree: CanvasClipboardTree,
   image: ReplaceReference,
@@ -212,7 +178,6 @@ function mapClipboardResources(
   };
 }
 
-/** The clipboard carries fingerprints only. Asset bytes stay within their owning host. */
 function copyTree(
   tree: CanvasClipboardTree,
   text: string,
@@ -245,7 +210,6 @@ function copyTree(
   return { text, html: canvasClipboardHtml(tree, text) };
 }
 
-/** Copies layers: their HTML source, with the trees embedded for a paste anywhere. */
 export function copyLayers(
   groups: readonly { frame: DesignFrame; layerIds: readonly string[] }[],
   work?: Pick<CanvasWork, "id" | "assets">,
@@ -289,19 +253,13 @@ export type ClipboardContent =
   | { kind: "image"; file: File }
   | { kind: "tree"; tree: CanvasClipboardTree }
   | { kind: "html"; html: string }
-  /** An SVG document's source, inserted as an inline SVG layer through the sanitizer. */
   | { kind: "svg"; svg: string }
   | { kind: "text"; text: string };
 
-/**
- * "Plain text that looks like HTML markup": it starts with a
- * tag, a comment or a doctype, ends with `>`, and holds a closing or self-closing tag.
- */
 export const looksLikeHtml = (text: string) => {
   const value = text.trim();
   return /^<[!a-zA-Z]/.test(value) && value.endsWith(">") && /<\/[a-zA-Z]|\/>/.test(value);
 };
-/** A whole SVG document: an optional XML prolog, comments and DOCTYPE, then one `<svg>`. */
 export const isSvgDocument = (text: string) => {
   const value = text.trim();
   // A comment never swallows a "-->", so the pattern has one way to match (no backtracking).
@@ -315,12 +273,6 @@ export const isSvgDocument = (text: string) => {
   );
 };
 
-/**
- * What a paste turns into, in this order: image files, the
- * embedded canvas tree, an SVG document (after the tree so the canvas's own
- * copy of a frame holding one SVG still pastes as a frame), HTML source in the plain text, else
- * text. Rich HTML from a browser arrives as its plain text.
- */
 export function readPaste(
   data: Pick<DataTransfer, "files" | "getData"> | null,
 ): ClipboardContent | null {
@@ -330,7 +282,6 @@ export function readPaste(
   const text = data.getData("text/plain");
   const tree = readEmbeddedTree(data.getData("text/html"));
   if (tree) return { kind: "tree", tree };
-  // The browser dropped the HTML flavour: this window's own last copy still pastes exactly.
   if (lastCopy && text && lastCopy.text === text) {
     const { text: _text, ...tree } = lastCopy;
     return { kind: "tree", tree };
@@ -341,10 +292,7 @@ export function readPaste(
   return null;
 }
 
-/**
- * The system clipboard for the paste keys that have no paste event (⌘⇧V, ⌘⇧R, the menus): the
- * HTML flavour unsanitized where the browser allows it, so the embedded tree survives.
- */
+/** Reads the HTML flavour unsanitized where the browser allows it, so the embedded tree survives. */
 export async function readClipboard(): Promise<ClipboardContent | null> {
   const files: File[] = [];
   const strings = new Map<string, string>();
@@ -375,11 +323,6 @@ const escapeHtml = (value: string) =>
 export const textToHtml = (text: string) =>
   `<p style="margin:0;white-space:pre-wrap">${escapeHtml(text)}</p>`;
 
-/**
- * Copied frames as new frames. They keep their layout relative to each other and move one
- * offset further each time the same frames are pasted, so pastes never stack on one spot.
- * `at` puts the first one there instead (paste on top of, or in place of, a frame).
- */
 export function pastedFrames(
   copied: readonly DesignFrame[],
   existing: readonly Pick<DesignFrame, "x" | "y">[],
@@ -404,13 +347,8 @@ export function pastedFrames(
   }));
 }
 
-/** Where a paste goes: inside or beside the selection, on top of it, or in its place. */
 export type CanvasPasteMode = "normal" | "on-top" | "replace";
 
-/**
- * A copied frame comes back as a new frame: its shell is restored empty, then its style and
- * layers arrive through the sanitizing operations like any other insert.
- */
 async function pasteFrames(
   editor: CanvasEditorApi,
   frames: readonly DesignFrame[],
@@ -434,7 +372,6 @@ async function pasteFrames(
     if (operations.length) {
       const saved = await editor.run({ kind: "edit", frameId: frame.id, operations });
       if (replacing && !saved) {
-        // The originals have not been touched. Discard the staged replacement frames.
         const stagedIds = new Set(placed.map(({ id }) => id));
         const discarded = await editor.run({
           kind: "restore",
@@ -459,7 +396,6 @@ async function pasteFrames(
   return placed.map((frame) => frame.id);
 }
 
-/** The HTML a paste inserts, with the first root placed at `position` when both are free. */
 function pasteHtml(content: Exclude<ClipboardContent, { kind: "image" }>, position?: Point) {
   if (content.kind === "text") return textToHtml(content.text);
   if (content.kind === "html") return content.html;
@@ -485,7 +421,6 @@ function pasteHtml(content: Exclude<ClipboardContent, { kind: "image" }>, positi
     .join("");
 }
 
-/** A free layer's `left`/`top`, so a paste on top of it or in its place lands where it is. */
 function freePosition(editor: CanvasEditorApi, item: LayerItem): Point | undefined {
   const node = editor.layers(item.frameId)?.nodes.get(item.layerId);
   if (node?.type !== "element") return undefined;
@@ -496,12 +431,6 @@ function freePosition(editor: CanvasEditorApi, item: LayerItem): Point | undefin
   return Number.isFinite(left) && Number.isFinite(top) ? { x: left, y: top } : undefined;
 }
 
-/**
- * Pastes clipboard content. Copied frames come back as new frames, further each time;
- * layers, HTML and text go inside the selected container (beside a selected text layer), on
- * top of the selection (⌘⇧V) or in its place (⌘⇧R); with nothing selected they become a new
- * frame around `center`, a world point. Each paste is one undo step.
- */
 export async function pasteIntoCanvas(
   editor: CanvasEditorApi,
   commands: CanvasCommands,
@@ -573,7 +502,6 @@ export async function pasteIntoCanvas(
     const frame = editor.frame(target.frameId);
     if (!index || !frame) return;
     if (mode !== "normal" && isLayerItem(target)) {
-      // On top: the next sibling up in paint order. Replace: the same slot, the old layer gone.
       const place = placementOf(frame.layers, target.layerId);
       const position = freePosition(editor, target);
       const result = await editor.run({
@@ -593,7 +521,6 @@ export async function pasteIntoCanvas(
       if (created) editor.select([{ kind: "layer", frameId: target.frameId, layerId: created }]);
       return;
     }
-    // Beside a layer that cannot hold others (text, an image, an inline SVG), else inside.
     const parentId =
       target.kind === "frame"
         ? null

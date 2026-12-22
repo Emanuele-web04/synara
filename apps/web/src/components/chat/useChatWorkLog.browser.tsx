@@ -1,9 +1,3 @@
-// FILE: useChatWorkLog.browser.tsx
-// Purpose: Guards the streaming fast path: a text-only flush (new messages array, same
-//          turns, same activities) must not re-derive the work log or the subagent strip.
-// Layer: Web chat hook browser tests
-// Depends on: the real store-backed useChatWorkLog hook.
-
 import { MessageId, TurnId } from "@synara/contracts";
 import { afterEach, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
@@ -90,7 +84,6 @@ it("keeps the derived work log when a text flush keeps the same turns", async ()
   expect(afterTextFlush.composerSubagentStripItems).toBe(first.composerSubagentStripItems);
   expect(afterTextFlush.workflowRunState).toBe(first.workflowRunState);
 
-  // A message from another turn changes which history is visible: that does re-derive.
   const earlierTurn = TurnId.makeUnsafe("turn-earlier");
   await screen.rerender(
     <WorkLogProbe

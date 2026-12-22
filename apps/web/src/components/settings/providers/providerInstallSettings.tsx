@@ -1,17 +1,3 @@
-// FILE: providerInstallSettings.tsx
-// Purpose: What each agent's CLI install settings are (fields, docs links) and the pure
-//          helpers that read them: dirty checks, reset patches, disclosure defaults, and
-//          the launch config a new account inherits. Descriptions stay JSX only because
-//          the i18n audit reads rich-text slots from literal <Translation> elements.
-// Layer: Settings model
-// Exports: PROVIDER_INSTALL_SETTINGS, PROVIDER_VISIBILITY_OPTIONS, ProviderVisibilityOption,
-//          ProviderInstallField,
-//          ProviderInstallSettings, isProviderInstallSettingsDirty, isProviderCliFieldsDirty,
-//          createProviderInstallResetPatch, createProviderCliFieldsResetPatch,
-//          createProviderInstallDisclosureState, createClosedProviderInstallDisclosureState,
-//          isDefaultAccountIdentityField, providerInstanceConfigKey,
-//          providerInstanceLaunchConfigFor
-
 import type { ProviderKind } from "@synara/contracts";
 import type { ReactNode } from "react";
 
@@ -75,7 +61,6 @@ export type ProviderInstallSettings = {
   readonly fields: readonly ProviderInstallField[];
 };
 
-/** Every agent this build offers, in descriptor order, with its setup guide. */
 export const PROVIDER_VISIBILITY_OPTIONS = VISIBLE_PROVIDER_DESCRIPTORS.map((descriptor) => ({
   provider: descriptor.kind,
   title: descriptor.displayName,
@@ -455,7 +440,6 @@ function isProviderInstallConfigDirty(
   );
 }
 
-/** Install fields and every account. Drives the global Restore defaults. */
 export function isProviderInstallSettingsDirty(
   settings: AppSettings,
   defaults: AppSettings,
@@ -465,7 +449,6 @@ export function isProviderInstallSettingsDirty(
   );
 }
 
-/** Install fields and every account, for the global Restore defaults. */
 export function createProviderInstallResetPatch(defaults: AppSettings): Partial<AppSettings> {
   const fieldPatch = Object.fromEntries(
     PROVIDER_INSTALL_SETTINGS.flatMap((config) =>
@@ -480,9 +463,6 @@ export function createProviderInstallResetPatch(defaults: AppSettings): Partial<
   };
 }
 
-// Fields that name where the default account keeps its sign-in. They stay with that
-// account on the Accounts page; every other install field is a provider-wide CLI option
-// shown under Providers.
 export function isDefaultAccountIdentityField(field: ProviderInstallField): boolean {
   return (
     field.settingsKey === "codexHomePath" ||
@@ -492,30 +472,22 @@ export function isDefaultAccountIdentityField(field: ProviderInstallField): bool
   );
 }
 
-// The provider-wide CLI options the Agents list shows. Accounts, including where the
-// default account keeps its sign-in, belong to the Accounts page.
 const PROVIDER_CLI_FIELDS = PROVIDER_INSTALL_SETTINGS.flatMap((config) =>
   config.fields.filter((field) => !isDefaultAccountIdentityField(field)),
 );
 
-/** Whether any provider-wide CLI option differs from its default; accounts are ignored. */
 export function isProviderCliFieldsDirty(settings: AppSettings, defaults: AppSettings): boolean {
   return PROVIDER_CLI_FIELDS.some((field) =>
     isProviderInstallFieldDirty(field, settings, defaults),
   );
 }
 
-/**
- * Restores the provider-wide CLI options only. Never touches accounts, so a reset from
- * the Agents list cannot sign anyone out.
- */
 export function createProviderCliFieldsResetPatch(defaults: AppSettings): Partial<AppSettings> {
   return Object.fromEntries(
     PROVIDER_CLI_FIELDS.map((field) => [field.settingsKey, defaults[field.settingsKey]]),
   ) as Partial<AppSettings>;
 }
 
-/** Open providers with customized installs, including when a default is enabled. */
 export function createProviderInstallDisclosureState(
   settings: AppSettings,
   defaults: AppSettings,
@@ -534,7 +506,6 @@ export function createClosedProviderInstallDisclosureState(): Record<ProviderKin
   ) as Record<ProviderKind, boolean>;
 }
 
-// Null for a provider-wide setting that no account config carries.
 export function providerInstanceConfigKey(field: ProviderInstallField): string | null {
   switch (field.settingsKey) {
     case "codexHomePath":
@@ -548,8 +519,6 @@ export function providerInstanceConfigKey(field: ProviderInstallField): string |
       return "serverPassword";
     case "openCodeExperimentalWebSockets":
       return "experimentalWebSockets";
-    // Every Claude account's sessions read Artifacts from the Claude provider setting,
-    // never from an account's config, so the switch lives on the default account only.
     case "claudeEnableArtifacts":
     case "claudeConfirmColdCacheResume":
       return null;
@@ -561,7 +530,6 @@ export function providerInstanceConfigKey(field: ProviderInstallField): string |
   }
 }
 
-/** Launch config a new instance inherits from the provider's current install fields. */
 export function providerInstanceLaunchConfigFor(
   provider: ProviderKind,
   settings: AppSettings,
@@ -579,8 +547,6 @@ export function providerInstanceLaunchConfigFor(
     }
     if (value.trim()) result[key] = value;
   }
-  // A home names an account's identity: inheriting the default's would sign the new
-  // account in as the default one.
   if (config.provider === "codex" || config.provider === "claudeAgent") {
     delete result.homePath;
   }

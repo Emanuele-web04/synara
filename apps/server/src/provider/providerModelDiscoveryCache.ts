@@ -1,40 +1,14 @@
-// FILE: providerModelDiscoveryCache.ts
-// Purpose: Provider-agnostic model catalog cache shared by every adapter's
-//          listModels dispatch. Serves fresh entries instantly, serves stale
-//          entries immediately while revalidating in the background, single-
-//          flights concurrent discovery per key, applies a hard timeout ceiling,
-//          and short-circuits repeated failures so UI retries cannot fan out
-//          into CLI/ACP spawn storms.
-// Layer: Server provider runtime
-// Exports: makeProviderModelDiscoveryCache, ProviderModelDiscoveryCache,
-//          providerModelDiscoveryCacheKey, PROVIDER_MODEL_DISCOVERY_* defaults
-
 import type { ProviderListModelsInput, ProviderListModelsResult } from "@synara/contracts";
-import { Deferred, Effect, Exit, Option } from "effect";
+import { Cause, Deferred, Effect, Exit, Option, type Scope } from "effect";
 
 import { ProviderAdapterRequestError } from "./Errors.ts";
 import { fingerprintProviderProcessEnvironment } from "./providerProcessEnv.ts";
 
-/** A successful catalog is served without touching the adapter for this long. */
 export const PROVIDER_MODEL_DISCOVERY_FRESH_TTL_MS = 30 * 60_000;
 const MANUAL_REFRESH_MIN_INTERVAL_MS = 60_000;
-/**
- * After the fresh window a catalog is still served immediately (marked
- * `cached: true`) while a background revalidation runs. Entries older than
- * this are dropped so a long-uninstalled CLI does not haunt the picker forever.
- */
 export const PROVIDER_MODEL_DISCOVERY_STALE_TTL_MS = 24 * 60 * 60_000;
-/**
- * A failed or empty discovery is replayed for this long instead of re-spawning
- * the provider. This turns "retry 3 times with backoff" from four process
- * spawns into one.
- */
 export const PROVIDER_MODEL_DISCOVERY_FAILURE_TTL_MS = 30_000;
-/**
- * Hard ceiling on a single discovery run. Some adapters (Pi, OpenCode CLI) have
- * no internal timeout; this keeps every provider under the 60s WebSocket RPC
- * timeout so the client sees a real error instead of a transport timeout.
- */
+/** Some adapters (Pi, OpenCode CLI) have no timeout; stay under the 60s WebSocket RPC timeout so the client sees a real error. */
 export const PROVIDER_MODEL_DISCOVERY_TIMEOUT_MS = 45_000;
 export const PROVIDER_MODEL_DISCOVERY_CACHE_MAX_ENTRIES = 64;
 
@@ -52,14 +26,7 @@ export interface ProviderModelDiscoveryCacheKey {
   readonly experimentalWebSockets: boolean;
   readonly environmentKey: string | null;
   readonly cwd: string | null;
-  /** Claude catalogs depend on the installed CLI version, even at the same path. */
   readonly runtimeVersion?: string | null;
-  /**
-   * Fingerprint of a provider's own config files (size + mtime). Editing the
-   * config changes the key, so a renamed or added model is rediscovered instead
-   * of being served from the fresh/stale windows. Only OpenCode-family providers
-   * set this today.
-   */
   readonly configFingerprint?: string | null;
 }
 
@@ -92,19 +59,12 @@ function environmentFingerprint(
 }
 
 export interface ProviderModelDiscoveryCache<E> {
-  /**
-   * Resolve a model catalog for `key`, running `discover` only when the cache
-   * cannot answer. `discover` always runs detached from the caller so a
-   * disconnecting client never aborts a discovery other callers wait on.
-   */
   readonly lookup: (
     key: ProviderModelDiscoveryCacheKey,
     discover: Effect.Effect<ProviderListModelsResult, E>,
     refresh?: ProviderListModelsInput["refresh"],
   ) => Effect.Effect<ProviderListModelsResult, E | ProviderAdapterRequestError>;
-  /** Forget every entry (settings changes, tests). */
   readonly clear: () => void;
-  /** Number of catalog entries currently retained (tests/diagnostics). */
   readonly size: () => number;
 }
 
@@ -140,12 +100,7 @@ export function providerModelDiscoveryCacheKey(
   };
 }
 
-/**
- * Stable serialization for a cache key. This is the on-disk contract for the
- * persisted catalog snapshot (providerModelCatalogCache.ts), so field order
- * here is a file format, not an implementation detail. Snapshots written with
- * an older field list simply miss and fall back to fresh discovery.
- */
+/** Field order is the on-disk format of the persisted catalog; older snapshots simply miss and rediscover. */
 export const serializeProviderModelDiscoveryCacheKey = (
   key: ProviderModelDiscoveryCacheKey,
 ): string =>
@@ -167,35 +122,24 @@ export const serializeProviderModelDiscoveryCacheKey = (
     ...(key.configFingerprint !== undefined ? [key.configFingerprint] : []),
   ]);
 
-/**
- * Only a complete, non-empty, error-free catalog is worth remembering as "good".
- * Partial catalogs, static fallbacks that carry `error`, and empty lists are
- * replayed briefly as failures so the next real attempt is not delayed by the
- * fresh window.
- */
 const isUsableCatalog = (result: ProviderListModelsResult): boolean =>
   result.models.length > 0 && result.error === undefined && result.degraded !== true;
 
 export interface PersistedModelCatalogEntryInput {
-  /** Serialized ProviderModelDiscoveryCacheKey — the map key. */
   readonly key: string;
   readonly result: ProviderListModelsResult;
   readonly storedAt: number;
 }
 
 export function makeProviderModelDiscoveryCache<E>(options?: {
+  readonly scope?: Scope.Scope;
   readonly now?: () => number;
   readonly freshTtlMs?: number;
   readonly staleTtlMs?: number;
   readonly failureTtlMs?: number;
   readonly timeoutMs?: number;
   readonly maxEntries?: number;
-  /**
-   * Snapshots hydrated from disk (providerModelCatalogCache.ts). `storedAt` is
-   * preserved so fresh/stale windows stay honest across restarts.
-   */
   readonly persistedCatalogs?: ReadonlyArray<PersistedModelCatalogEntryInput>;
-  /** Invoked with the full catalog snapshot after every mutation (store, expiry, clear). */
   readonly onCatalogsChanged?: (entries: ReadonlyArray<PersistedModelCatalogEntryInput>) => void;
 }): ProviderModelDiscoveryCache<E> {
   const now = options?.now ?? (() => Date.now());
@@ -219,13 +163,10 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
         })),
       );
     } catch {
-      // The listener persists snapshots; a throwing listener must not strand
-      // the deferred waiters that applyExit resolves right after this call.
+      // A throwing listener must not strand the deferred waiters that applyExit resolves right after this call.
     }
   };
 
-  // Hydrate from the persisted snapshot; entries already past the stale TTL are
-  // dead on arrival and dropped (emitting once so the file is cleaned too).
   const bootedAt = now();
   let droppedPersisted = false;
   for (const entry of options?.persistedCatalogs ?? []) {
@@ -266,7 +207,6 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
 
   const storeCatalog = (serialized: string, result: ProviderListModelsResult, at: number) => {
     failures.delete(serialized);
-    // Re-insert so Map iteration order doubles as an LRU order.
     catalogs.delete(serialized);
     catalogs.set(serialized, { result: { ...result, cached: false }, storedAt: at });
     while (catalogs.size > maxEntries) {
@@ -296,8 +236,6 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
       storeCatalog(serialized, exit.value, at);
       return;
     }
-    // An error-free empty response is authoritative: do not keep offering
-    // models the provider has removed. Replay it briefly before rediscovery.
     if (
       Exit.isSuccess(exit) &&
       exit.value.error === undefined &&
@@ -309,11 +247,6 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
     storeFailure(serialized, exit, at);
   };
 
-  /**
-   * Start (or join) the single in-flight discovery for `serialized`. The work
-   * runs on a detached fiber so it outlives the requesting RPC and so every
-   * concurrent caller observes the same exit.
-   */
   const startDiscovery = (
     key: ProviderModelDiscoveryCacheKey,
     serialized: string,
@@ -337,19 +270,21 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
                 }),
               ),
         ),
-        Effect.exit,
-        Effect.flatMap((exit) => {
-          inflight.delete(serialized);
-          applyExit(serialized, exit as DiscoveryExit<E>);
-          return Deferred.done(deferred, exit);
-        }),
       );
-      yield* Effect.forkDetach(run);
+      const fiber = yield* options?.scope
+        ? Effect.forkIn(run, options.scope)
+        : Effect.forkDetach(run);
+      // A closing scope can interrupt the child before it starts, so observe the fiber itself to settle every waiter.
+      fiber.addObserver((exit) => {
+        inflight.delete(serialized);
+        if (Exit.isSuccess(exit) || !Cause.hasInterruptsOnly(exit.cause)) {
+          applyExit(serialized, exit);
+        }
+        Deferred.doneUnsafe(deferred, exit);
+      });
       return deferred;
-    });
+    }).pipe(Effect.uninterruptible);
 
-  // A fallback can serve a cold lookup, but even interactive refreshes retain
-  // the last complete catalog until it expires instead of dropping model IDs.
   const retainLastGoodCatalog = (serialized: string, result: ProviderListModelsResult) => {
     if (result.degraded !== true) return result;
     const entry = readCatalog(serialized, now());
@@ -386,7 +321,6 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
         if (at - entry.storedAt <= freshTtlMs) {
           return { ...entry.result, cached: true };
         }
-        // Stale-while-revalidate: answer now, refresh behind the caller.
         if (failure === undefined) {
           yield* startDiscovery(key, serialized, discover);
         }

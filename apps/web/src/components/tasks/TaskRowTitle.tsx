@@ -1,9 +1,3 @@
-// FILE: TaskRowTitle.tsx
-// Purpose: A task row's title — a button that reads as text, or, while renaming, an input.
-//          The rename state lives in a hook because the row's context menu starts it too.
-// Layer: Tasks UI component
-// Exports: TaskRowTitle, useTaskRename
-
 import type { Todo, TodoUpdateInput } from "@synara/contracts";
 import { type KeyboardEvent, useState } from "react";
 
@@ -16,8 +10,6 @@ export function useTaskRename(
 ) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(todo.title);
-  // The title the rename started from: saving an unchanged draft must not write it back
-  // over a rename another window made meanwhile.
   const [editStartTitle, setEditStartTitle] = useState(todo.title);
   const startEditing = () => {
     setDraftTitle(todo.title);

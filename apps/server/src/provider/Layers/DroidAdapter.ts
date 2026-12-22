@@ -1,12 +1,7 @@
+import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
-/**
- * DroidAdapterLive - Factory Droid CLI (`droid exec --output-format acp`) via ACP.
- *
- * @module DroidAdapterLive
- */
 import {
   ApprovalRequestId,
-  EventId,
   type ProviderComposerCapabilities,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
@@ -17,13 +12,11 @@ import {
   type ProviderUserInputAnswers,
   RuntimeItemId,
   RuntimeRequestId,
-  RuntimeTaskId,
   ThreadId,
   TurnId,
 } from "@synara/contracts";
 import {
   Cause,
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -32,7 +25,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Semaphore,
   Scope,
   Stream,
@@ -54,7 +46,7 @@ import {
   type AgentGatewaySessionLease,
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
-import { ServerConfig, type ServerConfigShape } from "../../config.ts";
+import { ServerConfig } from "../../config.ts";
 import { appendFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
 import { loadProviderPromptImageBlocks } from "../promptAttachments.ts";
 import { settleConcurrentTeardowns } from "../settleConcurrentTeardowns.ts";
@@ -77,11 +69,11 @@ import {
   selectAcpPermissionOptionId,
 } from "../acp/AcpAdapterSupport.ts";
 import {
-  acceptAcpPlanUpdate,
   clearAcpActiveTurn,
   finalizeAcpActiveTurnCost,
   forkAcpAdapterTurnIdleWatchdog,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
   resolveAcpTurnInteractionMode,
@@ -91,17 +83,22 @@ import {
   settleAcpPendingUserInputsAsEmptyAnswers,
   waitForAcpQueuedTurnEventsDrained,
   withAcpPlanModePrompt,
+  readAcpResumeSessionId,
+  setAcpDiscoveryCacheEntry,
+  isRenderableAcpAssistantDelta,
+  shouldIgnoreAcpInterrupt,
+  readAcpTurnOutcomeAfterDrain,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { forkViaAcpRuntime } from "../acp/acpFork.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
-  makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
@@ -119,14 +116,15 @@ import {
   makeDroidAcpRuntime,
   type DroidAcpRuntimeSettings,
 } from "../acp/DroidAcpSupport.ts";
-import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
-import { cancelTurnAndWait } from "../acp/TurnCancellation.ts";
+import { forkDetachedTeardown, makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
+import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   elicitationQuestionsFromRequest,
   elicitationResponseFromAnswers,
   isFormElicitationRequest,
 } from "../acp/AcpElicitationSupport.ts";
 import { DroidAdapter, type DroidAdapterShape } from "../Services/DroidAdapter.ts";
+import { requireIdleForkSource } from "../forkSource.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 const PROVIDER = "droid" as const;
@@ -146,10 +144,7 @@ const DROID_ACP_DEBUG_ENV = "SYNARA_DROID_ACP_DEBUG";
 const LEGACY_DROID_ACP_DEBUG_ENV = "DP_DROID_ACP_DEBUG";
 const DROID_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
 const DROID_TURN_SETTLE_DRAIN_POLL_MS = 25;
-// Backstop for an alive-but-silent droid child: if a turn produces no ACP
-// activity for this long, force-fail it instead of showing "Working" forever.
-// Generous by design so legitimate long, quiet tool runs are not killed;
-// override with SYNARA_DROID_TURN_IDLE_TIMEOUT_MS when a workload needs longer.
+// Backstop for a silent droid child: no ACP activity this long force-fails the turn. Env SYNARA_DROID_TURN_IDLE_TIMEOUT_MS.
 const DROID_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
   envVar: "SYNARA_DROID_TURN_IDLE_TIMEOUT_MS",
   defaultMs: 600_000,
@@ -162,7 +157,6 @@ const DROID_ACP_REQUEST_TIMEOUT_MS = 30_000;
 const DROID_STARTUP_REPLAY_MAX_WAIT_MS = 3_000;
 const DROID_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const DROID_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
-const DROID_DISCOVERY_CACHE_MAX_ENTRIES = 16;
 const DROID_RESOURCE_DISCIPLINE_PROMPT =
   "Keep CPU-intensive validation work serial: never overlap builds, typechecks, linters, tests, package audits, or package-manager commands, including across background agents. Wait for one CPU-intensive command to finish before starting the next. Read-only code inspection may still run in parallel.";
 const DROID_PLAN_MODE_PROMPT_PREFIX = [
@@ -185,8 +179,6 @@ function runDroidAcpConfigurationAfterReplay<A, E>(input: {
   readonly threadId: ThreadId;
   readonly effect: Effect.Effect<A, E>;
 }): Effect.Effect<A, E | ProviderAdapterError> {
-  // Replay readiness owns its separate hard-cap budget. Only the actual
-  // configuration work consumes the ACP request timeout.
   return input.runtime.awaitLoadReplayReady.pipe(
     Effect.mapError((cause) =>
       mapAcpToAdapterError(PROVIDER, input.threadId, "session/load", cause),
@@ -245,60 +237,17 @@ interface DroidSessionContext {
   readonly activeAssistantItemsWithContent: Set<string>;
   activeTurnFailedToolDetail: string | undefined;
   activePromptFiber: Fiber.Fiber<void, never> | undefined;
-  /** Turns cancelled by Synara only because their Plan proposal was captured. */
   readonly planCapturedTurnIds: Set<TurnId>;
-  // Epoch-ms of the last inbound ACP activity for the active turn; drives the
-  // idle-progress watchdog that force-fails a silently hung turn.
   lastTurnActivityAt: number | undefined;
-  // Provider tool-call ids seen during the most recent turn, mapped to that
-  // turn. A backlogged consumer can process a queued ToolCallUpdated after the
-  // prompt response cleared activeTurnId; this keeps the event attributed to
-  // its originating turn instead of dropping it as an orphan. Cleared when the
-  // next turn dispatches.
   readonly turnToolCallIds: Map<string, TurnId>;
-  // Droid executes `Task` subagents outside the parent ACP event stream. Track
-  // their parent tool rows so the watchdog can use a longer, still-finite cap.
-  readonly activeNestedTaskToolCallIds: Set<string>;
   readonly nestedTaskLifecycleByToolCallId: Map<string, "active" | "completed">;
-  // Pending until startSession has applied the requested model/effort config.
-  // The session is registered in `sessions` before the config RPCs run, which
-  // means sendTurn can route to it mid-startup;
-  // turns await this gate so the first prompt never runs with provider
-  // defaults. Resolved by stopSessionInternal too, so a failed startup never
-  // strands waiters.
   sessionConfigReady: Deferred.Deferred<void> | undefined;
-  // Resolves only after the ACP scope and its child process have fully closed.
-  // Recovery awaits this gate before starting a replacement session.
   readonly teardownComplete: Deferred.Deferred<void>;
   latestSessionCostUsd: number | undefined;
-  // Count of ACP session/update events fully handled by the notification
-  // consumer. Compared against acp.sessionUpdatesEnqueuedCount to detect when
-  // events received before a prompt response have all been processed —
-  // in-flight handlers and stream chunk buffering included.
   sessionUpdatesProcessed: number;
-  // True while sendTurn is between its entry check and prompt dispatch; lets
-  // interruptTurn flag a turn that has no prompt fiber to interrupt yet.
   turnStarting: boolean;
-  // Set by interruptTurn when the turn is still starting; the prompt dispatch
-  // guard honors it so a cancelled turn is never prompted.
   pendingTurnInterrupted: boolean;
   stopped: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function scopeDroidRuntimeItemIdForTurn(turnId: TurnId, itemId: string): string {
-  return scopeAcpRuntimeItemIdForTurn(PROVIDER, turnId, itemId);
-}
-
-// Droid can close a stale assistant segment before any visible text arrives.
-export function isRenderableDroidAssistantDelta(input: {
-  readonly streamKind?: string | undefined;
-  readonly text: string;
-}): boolean {
-  return input.streamKind !== "reasoning_text" && input.text.trim().length > 0;
 }
 
 export function classifyDroidPromptTurnCompletion(input: {
@@ -306,38 +255,7 @@ export function classifyDroidPromptTurnCompletion(input: {
   readonly stopReason: string | null | undefined;
   readonly failedToolDetail?: string | undefined;
 }): { readonly state: "completed" | "cancelled" | "failed"; readonly errorMessage?: string } {
-  return input.planCaptured
-    ? { state: "completed" }
-    : classifyAcpPromptTurnCompletion({
-        stopReason: input.stopReason,
-        ...(input.failedToolDetail !== undefined
-          ? { failedToolDetail: input.failedToolDetail }
-          : {}),
-      });
-}
-
-// Identifies Factory's parent `Task` tool row; child-session progress is not
-// forwarded over ACP, so this marker is the only reliable liveness signal.
-export function isDroidNestedTaskToolCall(toolCall: AcpToolCallState): boolean {
-  if (toolCall.title?.trim().toLowerCase() === "task") {
-    return true;
-  }
-  const rawInput = toolCall.data.rawInput;
-  return (
-    typeof rawInput === "object" &&
-    rawInput !== null &&
-    "subagent_type" in rawInput &&
-    typeof rawInput.subagent_type === "string"
-  );
-}
-
-// A turn-specific stop is valid only while that exact turn is active. During
-// startup no caller can know the new provider turn id yet, so a supplied id is stale.
-export function shouldIgnoreDroidInterrupt(
-  requestedTurnId: TurnId | undefined,
-  activeTurnId: TurnId | undefined,
-): boolean {
-  return requestedTurnId !== undefined && requestedTurnId !== activeTurnId;
+  return input.planCaptured ? { state: "completed" } : classifyAcpPromptTurnCompletion(input);
 }
 
 export function extractDroidApproveSpecPlanMarkdown(
@@ -360,44 +278,6 @@ export function isExpectedDroidPlanRejection(toolCall: AcpToolCallState): boolea
     toolCall.status === "failed" &&
     /plan not approved\s*-\s*remaining in spec mode/iu.test(toolCall.detail ?? "")
   );
-}
-
-// Droid may reuse ACP item ids across resumed history; DP runtime ids must stay turn-local.
-export function scopeDroidToolCallStateForTurn(
-  turnId: TurnId,
-  toolCall: AcpToolCallState,
-): AcpToolCallState {
-  return scopeAcpToolCallStateForTurn(PROVIDER, turnId, toolCall);
-}
-
-function parseDroidResume(raw: unknown): { sessionId: string } | undefined {
-  if (!isRecord(raw)) return undefined;
-  if (raw.schemaVersion !== DROID_RESUME_VERSION) return undefined;
-  if (typeof raw.sessionId !== "string" || !raw.sessionId.trim()) return undefined;
-  return { sessionId: raw.sessionId.trim() };
-}
-
-export function resolveDroidSessionCwd(
-  inputCwd: string | undefined,
-  serverConfig: ServerConfigShape,
-  sessionCwd?: string,
-): string | undefined {
-  return resolveAcpSessionCwd({
-    inputCwd,
-    sessionCwd,
-    serverCwd: serverConfig.cwd,
-    homeDir: serverConfig.homeDir,
-  });
-}
-
-function setDroidDiscoveryCacheEntry<T>(cache: Map<string, T>, key: string, value: T): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > DROID_DISCOVERY_CACHE_MAX_ENTRIES) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) break;
-    cache.delete(oldestKey);
-  }
 }
 
 function droidDiscoveryCacheKey(input: {
@@ -456,10 +336,6 @@ export function makeDroidAdapter(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
 
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
-
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
       event: ProviderRuntimeEvent,
@@ -469,7 +345,6 @@ export function makeDroidAdapter(
         stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration),
       ).pipe(Effect.asVoid);
 
-    // Discovery sessions are disposable and never enter the live session directory.
     const makeDroidDiscoveryRuntime = (input: {
       readonly binaryPath?: string;
       readonly environment?: Readonly<Record<string, string>>;
@@ -488,125 +363,12 @@ export function makeDroidAdapter(
         clientInfo: { name: input.clientName, version: "0.0.0" },
       });
 
-    const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
+    const { nowIso, makeEventStamp, logNative, emitPlanUpdate, emitNestedTaskLifecycle } =
+      makeAcpSessionEvents<DroidSessionContext>(PROVIDER, nativeEventLogger, (ctx, event) =>
+        offerRuntimeEvent(ctx.lifecycleGeneration, event),
+      );
 
-    const emitPlanUpdate = (
-      ctx: DroidSessionContext,
-      payload: {
-        readonly explanation?: string | null;
-        readonly plan: ReadonlyArray<{
-          readonly step: string;
-          readonly status: "pending" | "inProgress" | "completed";
-        }>;
-      },
-      rawPayload: unknown,
-    ) =>
-      Effect.gen(function* () {
-        if (!acceptAcpPlanUpdate(ctx, payload)) return;
-        yield* offerRuntimeEvent(
-          ctx.lifecycleGeneration,
-          makeAcpPlanUpdatedEvent({
-            stamp: yield* makeEventStamp(),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId: ctx.activeTurnId,
-            payload,
-            source: "acp.jsonrpc",
-            method: "session/update",
-            rawPayload,
-          }),
-        );
-      });
-
-    const emitNestedTaskLifecycle = (
-      ctx: DroidSessionContext,
-      toolCall: AcpToolCallState,
-      turnId: TurnId,
-    ) =>
-      Effect.gen(function* () {
-        if (!isDroidNestedTaskToolCall(toolCall)) {
-          return;
-        }
-        const previous = ctx.nestedTaskLifecycleByToolCallId.get(toolCall.toolCallId);
-        const terminal = toolCall.status === "completed" || toolCall.status === "failed";
-        if (terminal) {
-          ctx.activeNestedTaskToolCallIds.delete(toolCall.toolCallId);
-          if (previous === "completed") {
-            return;
-          }
-          ctx.nestedTaskLifecycleByToolCallId.set(toolCall.toolCallId, "completed");
-          yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-            type: "task.completed",
-            ...(yield* makeEventStamp()),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId,
-            payload: {
-              taskId: RuntimeTaskId.makeUnsafe(toolCall.toolCallId),
-              status: toolCall.status === "failed" ? "failed" : "completed",
-              ...(toolCall.detail ? { summary: toolCall.detail } : {}),
-            },
-          });
-          return;
-        }
-
-        ctx.activeNestedTaskToolCallIds.add(toolCall.toolCallId);
-        if (previous !== undefined) {
-          return;
-        }
-        ctx.nestedTaskLifecycleByToolCallId.set(toolCall.toolCallId, "active");
-        const rawInput = toolCall.data.rawInput;
-        const description =
-          typeof rawInput === "object" &&
-          rawInput !== null &&
-          "description" in rawInput &&
-          typeof rawInput.description === "string"
-            ? rawInput.description
-            : toolCall.detail;
-        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-          type: "task.started",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: ctx.threadId,
-          turnId,
-          payload: {
-            taskId: RuntimeTaskId.makeUnsafe(toolCall.toolCallId),
-            taskType: "subagent",
-            ...(description ? { description } : {}),
-          },
-        });
-      });
-
-    const requireSession = (
-      threadId: ThreadId,
-    ): Effect.Effect<DroidSessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const stopSessionInternal = (
       ctx: DroidSessionContext,
@@ -620,9 +382,9 @@ export function makeDroidAdapter(
         Effect.gen(function* () {
           if (!ctx.stopped) {
             ctx.stopped = true;
+            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, ctx.activeTurnId);
             ctx.gatewaySessionLease?.release();
-            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             if (sessions.get(ctx.threadId) === ctx) {
               sessions.delete(ctx.threadId);
             }
@@ -654,10 +416,7 @@ export function makeDroidAdapter(
               });
             }).pipe(Effect.ensuring(completeTeardown));
 
-            // Scope.close interrupts prompt/watchdog fibers owned by this scope.
-            // A daemon performs the close so those fibers can initiate teardown
-            // without waiting on their own termination.
-            yield* teardown.pipe(Effect.forkDetach, Effect.asVoid);
+            yield* forkDetachedTeardown(teardown);
           }
 
           if (options?.awaitTermination !== false) {
@@ -689,7 +448,7 @@ export function makeDroidAdapter(
           promptFiber,
           graceMs: DROID_CANCEL_GRACE_MS,
         });
-        if (result.cancelRequest !== "sent" || result.prompt === "timedOut") {
+        if (result.cancelRequest !== "sent" || promptNeedsTeardown(result.prompt)) {
           yield* Effect.logWarning("droid.acp.cancel_escalated", {
             threadId: ctx.threadId,
             turnId: ctx.activeTurnId,
@@ -710,16 +469,9 @@ export function makeDroidAdapter(
         if (ctx.activeTurnId !== turnId || ctx.stopped) {
           return;
         }
-        // Capture ownership immediately. The fallback delay is only for the
-        // cancellation attempt; the prompt may settle during that delay and
-        // must still complete as a successfully captured Plan turn.
         ctx.planCapturedTurnIds.add(turnId);
-        // Only the cancellation work runs in the background. Keeping the marker
-        // in this caller fiber closes the scheduler window where the prompt
-        // could settle before a forked child executed its first instruction.
+        // Only the cancellation runs in the background; the marker stays in this fiber so the prompt cannot settle before a forked child sets it.
         yield* Effect.gen(function* () {
-          // The expected rejected-tool update normally starts this immediately.
-          // The delayed capture path is a fallback for providers that omit it.
           if (delayMs > 0) {
             yield* Effect.sleep(delayMs);
           }
@@ -728,7 +480,7 @@ export function makeDroidAdapter(
           }
           const result = yield* cancelDroidPromptWithGrace(ctx, ctx.activePromptFiber);
           if (
-            result.prompt === "timedOut" ||
+            promptNeedsTeardown(result.prompt) ||
             (result.prompt === "notStarted" && result.cancelRequest !== "sent")
           ) {
             yield* stopSessionInternal(ctx, {
@@ -769,7 +521,7 @@ export function makeDroidAdapter(
             });
           }
           yield* sessionTeardownGate.awaitPending(input.threadId);
-          const cwd = resolveDroidSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -805,7 +557,7 @@ export function makeDroidAdapter(
           );
           let ctx!: DroidSessionContext;
 
-          const resumeSessionId = parseDroidResume(input.resumeCursor)?.sessionId;
+          const resumeSessionId = readAcpResumeSessionId(input.resumeCursor, DROID_RESUME_VERSION);
           const acpNativeLoggers = makeAcpNativeLoggers({
             nativeEventLogger,
             provider: PROVIDER,
@@ -1081,7 +833,6 @@ export function makeDroidAdapter(
             planCapturedTurnIds: new Set(),
             lastTurnActivityAt: undefined,
             turnToolCallIds: new Map(),
-            activeNestedTaskToolCallIds: new Set(),
             nestedTaskLifecycleByToolCallId: new Map(),
             sessionConfigReady,
             teardownComplete,
@@ -1107,7 +858,6 @@ export function makeDroidAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      // Content deltas open the visible message; empty starts only add noise.
                     }
                     return;
                   case "AssistantItemCompleted":
@@ -1116,7 +866,8 @@ export function makeDroidAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      const scopedItemId = scopeDroidRuntimeItemIdForTurn(
+                      const scopedItemId = scopeAcpRuntimeItemIdForTurn(
+                        PROVIDER,
                         activeTurnId,
                         event.itemId,
                       );
@@ -1156,10 +907,6 @@ export function makeDroidAdapter(
                     return;
                   case "ToolCallUpdated":
                     {
-                      // A queued update for a tool call the just-settled turn
-                      // already rendered belongs to that turn; emit it with the
-                      // originating turn id so the existing tool row resolves in
-                      // place instead of being dropped as an orphan.
                       const lateTurnId =
                         ctx.activeTurnId === undefined
                           ? ctx.turnToolCallIds.get(event.toolCall.toolCallId)
@@ -1177,7 +924,11 @@ export function makeDroidAdapter(
                             provider: PROVIDER,
                             threadId: ctx.threadId,
                             turnId: lateTurnId,
-                            toolCall: scopeDroidToolCallStateForTurn(lateTurnId, event.toolCall),
+                            toolCall: scopeAcpToolCallStateForTurn(
+                              PROVIDER,
+                              lateTurnId,
+                              event.toolCall,
+                            ),
                             rawPayload: event.rawPayload,
                           }),
                         );
@@ -1241,7 +992,11 @@ export function makeDroidAdapter(
                           provider: PROVIDER,
                           threadId: ctx.threadId,
                           turnId: activeTurnId,
-                          toolCall: scopeDroidToolCallStateForTurn(activeTurnId, event.toolCall),
+                          toolCall: scopeAcpToolCallStateForTurn(
+                            PROVIDER,
+                            activeTurnId,
+                            event.toolCall,
+                          ),
                           rawPayload: event.rawPayload,
                         }),
                       );
@@ -1255,9 +1010,9 @@ export function makeDroidAdapter(
                       }
                       yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                       const scopedItemId = event.itemId
-                        ? scopeDroidRuntimeItemIdForTurn(activeTurnId, event.itemId)
+                        ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
                         : undefined;
-                      if (isRenderableDroidAssistantDelta(event)) {
+                      if (isRenderableAcpAssistantDelta(event)) {
                         ctx.activeTurnHadAssistantContent = true;
                         if (scopedItemId !== undefined) {
                           ctx.activeAssistantItemsWithContent.add(scopedItemId);
@@ -1301,9 +1056,6 @@ export function makeDroidAdapter(
                     return;
                 }
               }).pipe(
-                // Bump the processed count only after the handler fully ran, so
-                // waitForDroidQueuedTurnEventsDrained cannot observe an event as
-                // consumed while its state updates are still being applied.
                 Effect.ensuring(
                   Effect.sync(() => {
                     ctx.sessionUpdatesProcessed += 1;
@@ -1311,18 +1063,13 @@ export function makeDroidAdapter(
                 ),
               ),
             ),
-            // The drain's lifetime is the session's, not the caller's: forking it as
-            // a child of the fiber that called startSession kills it as soon as that
-            // fiber returns, silently dropping every session/update.
+            // The drain lives as long as the session; forking it under the startSession fiber kills it on return and drops every session/update.
           ).pipe(Effect.forkIn(sessionScope));
 
           ctx.notificationFiber = notificationFiber;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
 
-          // The consumer fork activates the shared replay gate. Configuration
-          // remains pending until replay settles, but startup only waits briefly
-          // while holding the thread lock so stop/restart stays responsive.
           yield* Effect.gen(function* () {
             const configurationFiber = yield* runDroidAcpConfigurationAfterReplay({
               runtime: acp,
@@ -1337,8 +1084,6 @@ export function makeDroidAdapter(
                       mapAcpToAdapterError(PROVIDER, input.threadId, method, cause),
                   });
                 }
-                // Turns await this deferred, so none can inherit provider
-                // defaults while long replay/configuration work continues.
                 yield* Deferred.succeed(sessionConfigReady, undefined);
                 ctx.sessionConfigReady = undefined;
               }),
@@ -1390,10 +1135,6 @@ export function makeDroidAdapter(
         }).pipe(Effect.scoped),
       );
 
-    // Idle-progress watchdog escape hatch: force-fail a turn whose droid child
-    // is alive but has gone completely silent. Mirrors the prompt-fiber
-    // onFailure branch and stays idempotent via clearAcpActiveTurn, so it is a
-    // no-op if the turn settled normally first (whichever fires first wins).
     const failDroidTurnAsTimedOut = (ctx: DroidSessionContext, turnId: TurnId, idleMs: number) =>
       Effect.gen(function* () {
         const promptFiber = ctx.activePromptFiber;
@@ -1433,8 +1174,6 @@ export function makeDroidAdapter(
             ...completedCost,
           },
         });
-        // Let Droid flush final ACP updates and settle session/prompt before
-        // escalating to process teardown for a silent nested worker.
         yield* cancelDroidPromptWithGrace(ctx, promptFiber);
         yield* stopSessionInternal(ctx, {
           exitKind: "error",
@@ -1446,9 +1185,6 @@ export function makeDroidAdapter(
     const sendTurn: DroidAdapterShape["sendTurn"] = (input) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
-        // A second sendTurn entering while another turn is still starting would
-        // clear that turn's pendingTurnInterrupted flag (letting a cancelled
-        // turn dispatch anyway) and race two ACP prompts; reject it instead.
         if (ctx.turnStarting) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -1472,14 +1208,9 @@ export function makeDroidAdapter(
       input: Parameters<DroidAdapterShape["sendTurn"]>[0],
     ) =>
       Effect.gen(function* () {
-        // Startup registers the session before its config RPCs settle; a turn
-        // routed in during that window must not prompt with provider defaults.
         if (ctx.sessionConfigReady !== undefined) {
           yield* Deferred.await(ctx.sessionConfigReady);
         }
-        // The setup gate above is resolved by stopSessionInternal too; a turn
-        // unblocked by a failed or stopped startup must fail here instead of
-        // emitting lifecycle events for a dead session.
         if (ctx.stopped) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
@@ -1499,9 +1230,6 @@ export function makeDroidAdapter(
             issue: "Auto runtime mode is available only to Codex and Claude.",
           });
         }
-        // Selection changes normally arrive via a session restart, but a turn
-        // can still carry an explicit selection; re-assert it over ACP (the
-        // shared runtime skips the RPC when the value already matches).
         yield* runDroidAcpConfigurationAfterReplay({
           runtime: ctx.acp,
           threadId: input.threadId,
@@ -1578,9 +1306,6 @@ export function makeDroidAdapter(
           promptParts.unshift(harnessPolicy);
         }
 
-        // A stop can land while the replay gate or attachment reads above were
-        // in flight; opening the turn now would publish turn.started (and a
-        // phantom cancelled completion) for a session that already exited.
         if (ctx.stopped) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
@@ -1591,10 +1316,7 @@ export function makeDroidAdapter(
         ctx.activeTurnHadAssistantContent = false;
         ctx.activeAssistantItemsWithContent.clear();
         ctx.activeTurnFailedToolDetail = undefined;
-        // Late-event attribution only matters between turns; once a new turn
-        // dispatches, stragglers from older turns are stale enough to drop.
         ctx.turnToolCallIds.clear();
-        ctx.activeNestedTaskToolCallIds.clear();
         ctx.nestedTaskLifecycleByToolCallId.clear();
         ctx.activeInteractionMode = interactionMode;
         ctx.lastPlanFingerprint = undefined;
@@ -1617,11 +1339,6 @@ export function makeDroidAdapter(
         });
 
         const runPrompt = Effect.suspend(() =>
-          // interruptTurn during attachment reads or between turn.started publishing
-          // and this fiber being registered sets pendingTurnInterrupted; honor it and
-          // a concurrent stop here so a cancelled turn is never prompted. Self-interrupting
-          // routes through the onInterrupt branch below, which completes the
-          // turn as cancelled rather than as a provider failure.
           ctx.pendingTurnInterrupted || ctx.stopped
             ? Effect.interrupt
             : ctx.acp.prompt({ prompt: promptParts }),
@@ -1664,9 +1381,6 @@ export function makeDroidAdapter(
                     ...completedCost,
                   },
                 });
-                // Transport/prompt failures make the ACP child unusable. Remove
-                // it from routing immediately so ProviderService can recover on
-                // the next send instead of reusing a dead session forever.
                 yield* stopSessionInternal(ctx, {
                   exitKind: "error",
                   reason: detail,
@@ -1675,11 +1389,11 @@ export function makeDroidAdapter(
               }),
             onSuccess: (result) =>
               Effect.gen(function* () {
-                // Drain BEFORE snapshotting turn state: queued events may still
-                // set activeTurnFailedToolDetail or assistant-content flags.
-                yield* waitForDroidQueuedTurnEventsDrained(ctx);
-                const hadAssistantContent = ctx.activeTurnHadAssistantContent;
-                const failedToolDetail = ctx.activeTurnFailedToolDetail;
+                const { hadAssistantContent, failedToolDetail } =
+                  yield* readAcpTurnOutcomeAfterDrain(
+                    ctx,
+                    waitForDroidQueuedTurnEventsDrained(ctx),
+                  );
                 if (ctx.activeTurnId !== turnId) {
                   return;
                 }
@@ -1762,9 +1476,6 @@ export function makeDroidAdapter(
         );
         ctx.activePromptFiber = yield* runPrompt;
 
-        // Backstop the forked prompt: if the child goes silent, fail the turn
-        // instead of leaving it "Working" forever. Self-terminates when the
-        // turn settles; pauses while a human approval is pending.
         const idleTimeoutMs = turnIdleBudgetMs(options, DROID_TURN_IDLE_TIMEOUT_MS);
         if (Number.isFinite(idleTimeoutMs)) {
           yield* forkAcpAdapterTurnIdleWatchdog({
@@ -1772,7 +1483,7 @@ export function makeDroidAdapter(
             turnId,
             idleTimeoutMs,
             currentIdleTimeoutMs: () =>
-              ctx.activeNestedTaskToolCallIds.size > 0
+              Array.from(ctx.nestedTaskLifecycleByToolCallId.values()).includes("active")
                 ? Math.max(idleTimeoutMs, DROID_NESTED_TASK_IDLE_TIMEOUT_MS)
                 : idleTimeoutMs,
             checkIntervalMs: DROID_TURN_WATCHDOG_INTERVAL_MS,
@@ -1792,7 +1503,7 @@ export function makeDroidAdapter(
     const interruptTurn: DroidAdapterShape["interruptTurn"] = (threadId, turnId) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(threadId);
-        if (shouldIgnoreDroidInterrupt(turnId, ctx.activeTurnId)) {
+        if (shouldIgnoreAcpInterrupt(turnId, ctx.activeTurnId)) {
           yield* Effect.logWarning("droid.acp.stale_interrupt_ignored", {
             threadId,
             requestedTurnId: turnId,
@@ -1804,9 +1515,6 @@ export function makeDroidAdapter(
           return;
         }
         const activeTurnId = turnId ?? ctx.activeTurnId;
-        // A turn that is still starting has no prompt fiber to interrupt yet;
-        // flag it so startDroidTurn aborts before prompting instead of running
-        // the cancelled turn anyway.
         if (ctx.turnStarting && ctx.activePromptFiber === undefined) {
           ctx.pendingTurnInterrupted = true;
         }
@@ -1818,8 +1526,7 @@ export function makeDroidAdapter(
             yield* settleAcpPendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
             const activePromptFiber = ctx.activePromptFiber;
             yield* cancelDroidPromptWithGrace(ctx, activePromptFiber);
-            // Closing the process group is intentional: Factory can acknowledge
-            // cancel before nested workers quiesce, so session reuse is unsafe.
+            // Closing the process group is intentional: Factory can acknowledge cancel before nested workers quiesce, so session reuse is unsafe.
             yield* stopSessionInternal(ctx, {
               exitKind: "graceful",
               reason: "Droid turn cancelled; runtime closed to stop nested work.",
@@ -1921,8 +1628,8 @@ export function makeDroidAdapter(
 
     const forkThread: NonNullable<DroidAdapterShape["forkThread"]> = (input) =>
       Effect.gen(function* () {
-        const sourceCwd = resolveDroidSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
-        const targetCwd = resolveDroidSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
+        const sourceCwd = resolveAcpSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
+        const targetCwd = resolveAcpSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
         if (!sourceCwd || !targetCwd) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -1943,20 +1650,18 @@ export function makeDroidAdapter(
           });
 
         const activeSource = sessions.get(input.sourceThreadId);
-        // Forking mid-turn would branch from incomplete in-flight state, so
-        // let the retained-transcript fallback handle busy sources.
-        if (activeSource?.activeTurnId !== undefined) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "forkThread",
-            issue:
-              "The source Droid session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
-          });
-        }
+        yield* requireIdleForkSource({
+          provider: PROVIDER,
+          displayName: "Droid",
+          activeTurnId: activeSource?.activeTurnId,
+        });
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
-              const sourceSessionId = parseDroidResume(input.sourceResumeCursor)?.sessionId;
+              const sourceSessionId = readAcpResumeSessionId(
+                input.sourceResumeCursor,
+                DROID_RESUME_VERSION,
+              );
               if (!sourceSessionId) {
                 return yield* new ProviderAdapterValidationError({
                   provider: PROVIDER,
@@ -1992,10 +1697,6 @@ export function makeDroidAdapter(
               return yield* forkRuntime(runtime);
             }).pipe(Effect.scoped);
 
-        // Return only the cursor: ProviderService registers the binding under
-        // a committed lifecycle lease and the target's first turn resumes it
-        // there. Starting the runtime here would capture an undefined
-        // lifecycle generation, orphaning the fork's approval requests.
         return {
           threadId: input.threadId,
           resumeCursor: {
@@ -2050,8 +1751,7 @@ export function makeDroidAdapter(
         supportsPluginMentions: true,
         supportsPluginDiscovery: true,
         supportsRuntimeModelList: true,
-        // Droid's TUI has /compact, but ACP currently exposes no compaction RPC
-        // and treats that text as an ordinary model prompt.
+        // Droid's TUI has /compact, but ACP exposes no compaction RPC and treats that text as an ordinary model prompt.
         supportsThreadCompaction: false,
         supportsThreadImport: true,
       } satisfies ProviderComposerCapabilities);
@@ -2059,7 +1759,7 @@ export function makeDroidAdapter(
     const listModels: NonNullable<DroidAdapterShape["listModels"]> = (input) =>
       discoveryLock.withPermits(1)(
         Effect.gen(function* () {
-          const cwd = resolveDroidSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (!cwd) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -2086,7 +1786,7 @@ export function makeDroidAdapter(
           yield* runtime.start();
           const result = yield* discoverDroidAcpModels(runtime);
           const commands = yield* runtime.getAvailableCommands;
-          setDroidDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
+          setAcpDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
             expiresAt: Date.now() + DROID_MODEL_DISCOVERY_CACHE_MS,
             result: {
               commands: commands.map((command) => ({
@@ -2097,7 +1797,7 @@ export function makeDroidAdapter(
               cached: false,
             },
           });
-          setDroidDiscoveryCacheEntry(modelDiscoveryCache, cacheKey, {
+          setAcpDiscoveryCacheEntry(modelDiscoveryCache, cacheKey, {
             expiresAt: Date.now() + DROID_MODEL_DISCOVERY_CACHE_MS,
             result,
           });
@@ -2135,7 +1835,7 @@ export function makeDroidAdapter(
       const sessionCwd = input.threadId
         ? sessions.get(ThreadId.makeUnsafe(input.threadId))?.session.cwd
         : undefined;
-      const cwd = resolveDroidSessionCwd(input.cwd, serverConfig, sessionCwd);
+      const cwd = resolveAcpSessionCwd(input.cwd, serverConfig, sessionCwd);
       return Effect.tryPromise({
         try: () => listFactoryPlugins(serverConfig.homeDir, cwd),
         catch: (cause) =>
@@ -2152,7 +1852,7 @@ export function makeDroidAdapter(
       const sessionCwd = input.threadId
         ? sessions.get(ThreadId.makeUnsafe(input.threadId))?.session.cwd
         : undefined;
-      const cwd = resolveDroidSessionCwd(input.cwd, serverConfig, sessionCwd);
+      const cwd = resolveAcpSessionCwd(input.cwd, serverConfig, sessionCwd);
       return Effect.tryPromise({
         try: () =>
           readFactoryPlugin({
@@ -2186,7 +1886,7 @@ export function makeDroidAdapter(
     const listCommands: NonNullable<DroidAdapterShape["listCommands"]> = (input) =>
       discoveryLock.withPermits(1)(
         Effect.gen(function* () {
-          const cwd = resolveDroidSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (!cwd) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -2225,7 +1925,7 @@ export function makeDroidAdapter(
             source: "droid-acp",
             cached: false,
           } satisfies ProviderListCommandsResult;
-          setDroidDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
+          setAcpDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
             expiresAt: Date.now() + DROID_MODEL_DISCOVERY_CACHE_MS,
             result,
           });
@@ -2268,8 +1968,6 @@ export function makeDroidAdapter(
       ),
     );
 
-    const streamEvents = Stream.fromPubSub(runtimeEventPubSub);
-
     return {
       provider: PROVIDER,
       capabilities: {
@@ -2294,7 +1992,7 @@ export function makeDroidAdapter(
       readPlugin,
       hasSession,
       stopAll,
-      streamEvents,
+      ...freshMappedRuntimeEvents(Stream.fromPubSub(runtimeEventPubSub), "acp.jsonrpc"),
     } satisfies DroidAdapterShape;
   });
 }

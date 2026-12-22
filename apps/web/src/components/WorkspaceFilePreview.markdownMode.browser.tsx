@@ -1,8 +1,3 @@
-// FILE: WorkspaceFilePreview.markdownMode.browser.tsx
-// Purpose: Browser regression for per-file markdown view-mode memory — each
-//          file keeps its own Source/Preview choice when switching files.
-// Layer: Focused component integration tests
-
 import "../index.css";
 
 import type { NativeApi, ProjectReadFileResult } from "@synara/contracts";
@@ -81,7 +76,6 @@ it("remembers each file's markdown view mode when switching between files", asyn
       </QueryClientProvider>,
     );
 
-    // Explorer-style surfaces are source-first by default.
     await expect.element(sourceRadio()).toHaveAttribute("aria-checked", "true");
 
     await previewRadio().click();
@@ -93,14 +87,11 @@ it("remembers each file's markdown view mode when switching between files", asyn
       </QueryClientProvider>,
     );
 
-    // File B has no remembered choice yet, so it opens in the source default.
     await expect.element(sourceRadio()).toHaveAttribute("aria-checked", "true");
 
     await previewRadio().click();
     await expect.element(page.getByRole("heading", { name: "Beta" })).toBeVisible();
 
-    // Returning to file A restores its own Preview choice instead of dropping
-    // back to the default.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <WorkspaceFilePreview workspaceRoot={WORKSPACE_ROOT} filePath={FILE_A} />
@@ -109,7 +100,6 @@ it("remembers each file's markdown view mode when switching between files", asyn
     await expect.element(page.getByRole("heading", { name: "Alpha" })).toBeVisible();
     await expect.element(previewRadio()).toHaveAttribute("aria-checked", "true");
 
-    // File B's choice is independent of file A's.
     await screen.rerender(
       <QueryClientProvider client={queryClient}>
         <WorkspaceFilePreview workspaceRoot={WORKSPACE_ROOT} filePath={FILE_B} />
@@ -144,6 +134,55 @@ it("renders interactive sanitized HTML only in the file's Markdown preview", asy
     expect(document.querySelector(".editor-markdown-preview__body script")).toBeNull();
     expect(document.querySelector(".editor-markdown-preview__body [onerror]")).toBeNull();
     expect(Reflect.get(window, "__previewXss")).toBeUndefined();
+  } finally {
+    await screen.unmount();
+    queryClient.clear();
+    restoreNativeApi();
+  }
+});
+
+it("renders a Mermaid fence in the file's Markdown preview", async () => {
+  const contents = [
+    "# Flow",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  accTitle: Preview flow",
+    "  A[Ready] --> B[Review]",
+    "```",
+    "",
+  ].join("\n");
+  const readFile = vi.fn(async (input: { relativePath: string }) => ({
+    ...loadedMarkdown(input.relativePath),
+    contents,
+  }));
+  const restoreNativeApi = installNativeApi({ projects: { readFile } } as unknown as NativeApi);
+  const queryClient = makeQueryClient();
+  const screen = await render(
+    <QueryClientProvider client={queryClient}>
+      <WorkspaceFilePreview workspaceRoot={WORKSPACE_ROOT} filePath={FILE_A} />
+    </QueryClientProvider>,
+  );
+  try {
+    await page.getByRole("radio", { name: "Preview" }).click();
+    await expect
+      .poll(
+        () => {
+          const image = document.querySelector<HTMLImageElement>(
+            '.editor-markdown-preview img[alt="Preview flow"]',
+          );
+          return Boolean(image?.complete && image.naturalWidth > 0);
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    const image = document.querySelector<HTMLImageElement>(".editor-markdown-preview img")!;
+    const svg = await fetch(image.src).then((response) => response.text());
+    expect(svg).toContain("Ready");
+    expect(svg).toContain("Review");
+    expect(document.querySelector(".editor-markdown-preview pre")?.textContent ?? "").not.toContain(
+      "flowchart LR",
+    );
   } finally {
     await screen.unmount();
     queryClient.clear();

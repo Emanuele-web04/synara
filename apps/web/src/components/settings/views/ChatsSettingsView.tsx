@@ -1,8 +1,3 @@
-// FILE: ChatsSettingsView.tsx
-// Purpose: Settings › Chats: composer and conversation behavior, code review defaults, confirmations.
-// Layer: Settings view
-// Exports: ChatsSettingsView
-
 import {
   type SidechatExpiry,
   THREAD_TITLE_MAX_WORDS_OPTIONS,
@@ -63,7 +58,6 @@ const EFFORT_DISPLAY_OPTIONS = [
   { value: "label", label: "settings:effortDisplay_label" },
 ] as const satisfies ReadonlyArray<{ value: EffortDisplay; label: string }>;
 
-// Two stored switches back the one choice; bars off always keeps the name.
 function resolveEffortDisplay(settings: {
   readonly composerEffortBars: boolean;
   readonly composerEffortLabel: boolean;
@@ -71,10 +65,6 @@ function resolveEffortDisplay(settings: {
   if (!settings.composerEffortBars) return "label";
   return settings.composerEffortLabel ? "both" : "bars";
 }
-
-// ── Settings UI primitives ────────────────────────────────────────────────
-
-// Shared settings controls live in ~/components/settings/SettingControls.
 
 export function ChatsSettingsView(binding: AppSettingsBinding) {
   const { settings, defaults, updateSettings } = binding;
@@ -138,6 +128,16 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
               options={SIDECHAT_EXPIRY_OPTIONS}
             />
           }
+        />
+
+        <BooleanSettingRow
+          {...binding}
+          id="setting-background-compaction"
+          settingKey="backgroundCompactionEnabled"
+          title="settings:backgroundCompaction"
+          description="settings:backgroundCompactionDescription"
+          resetLabel="settings:backgroundCompaction"
+          ariaLabel="settings:backgroundCompaction"
         />
 
         <SettingsRow
@@ -287,7 +287,9 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:showSuggestions2"
           ariaLabel="settings:showPredictedNextMessagesInTheComposer"
         />
-        {CHAT_RECAPS_ON && recapsStatus !== "subscription_required" ? (
+        {CHAT_RECAPS_ON &&
+        recapsStatus !== "subscription_required" &&
+        recapsStatus !== "sign_in_required" ? (
           <BooleanSettingRow
             {...binding}
             id="setting-inbox-chat-recaps"

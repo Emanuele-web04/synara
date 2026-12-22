@@ -2,42 +2,12 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Masked-activation shield: a Synara-owned overlay that veils the target
-/// window's frame for the length of one approved foreground excursion.
-///
-/// The design constraint is from the masked-activation spike: foreign window
-/// mutation is not ours to write, so the shield is an OWN-WINDOW overlay —
-/// a non-activating NSPanel this process paints at status-bar level over the
-/// target's screen rect. It hides the activation artifact (the window
-/// popping forward), not the input itself, and it is deliberately
-/// click-through: an operator's keystroke can still land on the target, so
-/// the shield must never pretend to isolate input — it only discloses it.
-///
-/// Cleanup is layered, most reliable first:
-///
-/// - WindowServer removes this process's windows outright when it exits, so
-///   a crashed or killed helper can never leave a stuck overlay.
-/// - `ParentProcessMonitor` exits the helper when the Electron host dies.
-/// - stdin EOF drops every shield (`host-disconnected`).
-/// - Each shield carries a TTL far longer than any legitimate excursion.
-/// - Space changes (`activeSpaceDidChangeNotification`) and display changes
-///   (`didChangeScreenParametersNotification`) release all shields: a mask
-///   painted over coordinates from a different Space lies about what it covers.
-/// - A global Escape monitor is installed best-effort — it only receives
-///   keyDown events when this process holds Input Monitoring trust, so the
-///   certain operator escape remains the protocol's `release-all` command.
-
 private let shieldIdentifierPattern = try! NSRegularExpression(
     pattern: #"^[A-Za-z0-9_-]{1,64}$"#
 )
 
-/// A masked excursion is measured in hundreds of milliseconds. Thirty
-/// seconds is long enough that no legitimate engage outlives it and short
-/// enough that a wedged host cannot strand an overlay on screen.
 private let shieldTTL: TimeInterval = 30
 
-/// The shield budget. Masked activation engages one shield per operation and
-/// operations are serialized, so anything past a handful is a leak or abuse.
 private let shieldLimit = 8
 
 final class ShieldContentView: NSView {
@@ -123,17 +93,13 @@ final class ActivationShieldController {
                 Task { @MainActor in self?.releaseAll(reason: "display-changed") }
             }
         )
-        // Global Escape is best-effort: without Input Monitoring trust the
-        // monitor is installed but never receives events, so the documented
-        // operator escape stays the `release-all` protocol command.
+        // Without Input Monitoring trust the global monitor never receives events, so the operator escape stays the `release-all` command.
         escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53 else { return }
             Task { @MainActor in self?.releaseAll(reason: "operator-escape") }
         }
     }
 
-    /// Idempotent: re-engaging a live id re-confirms it rather than stacking
-    /// a second panel over the first.
     func engage(id: String, frame: CGRect, label: String?) {
         if panels[id] != nil {
             emitShield(id: id, state: "engaged")
@@ -149,9 +115,7 @@ final class ActivationShieldController {
             [weak self] _ in
             Task { @MainActor in self?.release(id: id, reason: "ttl-expired") }
         }
-        // orderFrontRegardless draws without activating the app — the whole
-        // point of the shield is that the target's activation artifact is the
-        // only thing that moves.
+        // orderFrontRegardless draws without activating the app, so only the target's own activation artifact moves.
         panel.orderFrontRegardless()
         emitShield(id: id, state: "engaged")
     }
@@ -202,8 +166,6 @@ final class ActivationShieldController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        // Click-through on purpose: the shield discloses the excursion and
-        // must never pretend to isolate the operator's input from the target.
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
@@ -214,9 +176,7 @@ final class ActivationShieldController {
         return panel
     }
 
-    /// CGWindowList bounds are top-left-origin screen points; AppKit frames
-    /// are bottom-left-origin. The conversion keys off the primary screen's
-    /// maxY exactly like the permission coach's frame math.
+    /// CGWindowList bounds are top-left origin while AppKit frames are bottom-left; convert using the primary screen's maxY.
     private func cocoaRect(for cg: CGRect) -> CGRect {
         let primaryMaxY =
             (NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main
@@ -230,16 +190,6 @@ final class ActivationShieldController {
     }
 }
 
-/// Reads shield commands from the parent's stdin, one per line:
-///
-///   engage <id> <x> <y> <width> <height> <label…>
-///   release <id>
-///   release-all
-///   quit
-///
-/// Geometry is CG screen coordinates (top-left origin, points). The label is
-/// everything after the sixth field and may contain spaces; it is already
-/// sanitized by the host protocol parser before it reaches this process.
 final class ShieldCommandListener {
     private let emitter: NDJSONEmitter
     private let controller: ActivationShieldController
@@ -255,8 +205,6 @@ final class ShieldCommandListener {
             let data = handle.availableData
             guard let self else { return }
             if data.isEmpty {
-                // EOF: the host closed stdin. Drop every shield now — the
-                // ParentProcessMonitor poll owns the actual exit.
                 FileHandle.standardInput.readabilityHandler = nil
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -292,7 +240,6 @@ final class ShieldCommandListener {
     }
 
     private func handle(line: String) {
-        // The label is the remainder after the sixth field, spaces included.
         let parts = line.split(
             separator: " ",
             maxSplits: 6,

@@ -20,14 +20,12 @@ export const REMOTE_SESSION_REVOKED_CLOSE_CODE = HOST_SESSION_CLOSE_REVOKED;
 interface GlobalBillingPolicy {
   readonly authority: string;
   readonly enforced: () => boolean;
-  /** Brings an idle policy up to its polling freshness; never rejects. */
   readonly ensureFresh?: () => Promise<void>;
 }
 
 interface AdmissionGuard {
   readonly authority?: string;
   readonly available: () => boolean;
-  /** Fetches an authorization snapshot when the last one is older than its poll; never rejects. */
   readonly prepare?: () => Promise<void>;
 }
 
@@ -41,9 +39,7 @@ export class RemoteSessionRegistry {
   #admissionGuard: AdmissionGuard | undefined;
   #controllerAttested = 0;
 
-  /** Only authenticated account snapshots/refusals establish this policy. */
   setRemoteBillingEnforced(enforced: boolean): void {
-    // New proof must fence older responses even when its boolean value is unchanged.
     this.#billingPolicyRevision += 1;
     this.#remoteBillingEnforced = enforced;
   }
@@ -56,7 +52,6 @@ export class RemoteSessionRegistry {
     return this.#billingPolicyRevision;
   }
 
-  /** The deployment policy remains independent of a user's account/host credentials. */
   registerGlobalBillingPolicy(policy: GlobalBillingPolicy): () => void {
     this.#globalBillingPolicy = policy;
     return () => {
@@ -79,26 +74,19 @@ export class RemoteSessionRegistry {
     };
   }
 
-  /** Open sessions or legacy sockets: what a policy change or revocation must reach in time. */
   get remoteConnectionsOpen(): boolean {
     return this.#sessions.size > 0 || this.#legacyConnections.size > 0;
   }
 
-  /** Runs on every session or legacy socket registration; returns the unsubscribe. */
   onRemoteConnectionOpened(listener: () => void): () => void {
     this.#openedListeners.add(listener);
     return () => this.#openedListeners.delete(listener);
   }
 
-  /** Await before a decision that reads only the billing policy; it never rejects. */
   async prepareBillingPolicy(): Promise<void> {
     await this.#globalBillingPolicy?.ensureFresh?.();
   }
 
-  /**
-   * Await before admitting a remote session or socket; it never rejects. A
-   * fresh authorization snapshot also refreshes the billing policy it carries.
-   */
   async prepareRemoteAdmission(): Promise<void> {
     await this.#admissionGuard?.prepare?.();
     await this.#globalBillingPolicy?.ensureFresh?.();
@@ -108,17 +96,10 @@ export class RemoteSessionRegistry {
     for (const listener of this.#openedListeners) {
       try {
         listener();
-      } catch {
-        /* Bookkeeping survives observers. */
-      }
+      } catch {}
     }
   }
 
-  /**
-   * A desktop-managed SSH host has no account link: its controlling desktop checks Alto before
-   * each SSH session (ADR 0017). Only the SSH-trusted ingress registers this, and only on a
-   * host that runs no Remote v2 ingress.
-   */
   registerControllerAttestedAdmission(): () => void {
     this.#controllerAttested += 1;
     let released = false;
@@ -139,7 +120,6 @@ export class RemoteSessionRegistry {
     );
   }
 
-  /** Legacy sockets have no device thumbprint; never fabricate one for accounting. */
   registerLegacyConnection(close: () => void): (() => void) | undefined {
     if (!this.canAdmitRemoteSession()) return undefined;
     this.#legacyConnections.add(close);
@@ -197,8 +177,6 @@ export class RemoteSessionRegistry {
   }
 
   async reverify(authorization: HostAuthorizationSnapshot): Promise<void> {
-    // The current account snapshot closes live sessions. Durable device trust
-    // owns admission of every new connection, including after a restart.
     if (authorization.revokedDeviceJkts.length > 0) {
       const revoked = new Set(authorization.revokedDeviceJkts);
       this.dropWhere((session) => revoked.has(session.deviceJkt), "device revoked");
@@ -215,8 +193,6 @@ export class RemoteSessionRegistry {
     this.dropWhere((session) => session.deviceJkt === deviceJkt, "device revoked on host");
   }
 
-  // A service interruption needs a fresh authenticated session, not new device trust.
-  // Definitive scope retirement explicitly retains the revocation close code.
   closeAll(
     reason = "host connectivity stopped",
     code: 1012 | typeof REMOTE_SESSION_REVOKED_CLOSE_CODE = 1012,
@@ -230,7 +206,6 @@ export class RemoteSessionRegistry {
   }
 }
 
-/** One registry per server process, shared by host connectivity and owner RPCs. */
 export class RemoteSessionRegistryService extends ServiceMap.Service<
   RemoteSessionRegistryService,
   RemoteSessionRegistry

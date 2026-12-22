@@ -1,10 +1,3 @@
-// FILE: UsageLimitPauseDivider.tsx
-// Purpose: Mark a turn the provider refused for quota as a pause boundary in the transcript.
-// Layer: Chat transcript UI
-// Why: A usage limit is expected and recoverable, so it reads like the fork and handoff
-//      boundaries instead of a red failure card. The composer's usage-limit capsule owns
-//      the reset time and auto-resume; this row only records where the task stopped.
-
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 import { memo } from "react";
 
@@ -25,7 +18,6 @@ export const UsageLimitPauseDivider = memo(function UsageLimitPauseDivider({
 }: {
   readonly provider: string | undefined;
   readonly createdAt: string;
-  /** The provider's own wording, kept as the row's tooltip. */
   readonly cause: string;
   readonly timestampFormat: TimestampFormat;
   readonly onContinue?: (() => void) | undefined;

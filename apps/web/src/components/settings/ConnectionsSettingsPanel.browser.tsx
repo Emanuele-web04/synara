@@ -1,9 +1,3 @@
-// FILE: ConnectionsSettingsPanel.browser.tsx
-// Purpose: Browser coverage for the Connections pane — tabs, the allow switch,
-//          revoking a device, the Add dialog (QR, code, manual approval), and
-//          keep-awake.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import type { AccountBillingStatus, AccountStatus, DesktopKeepAwakeState } from "@synara/contracts";
@@ -360,7 +354,6 @@ async function renderPanel({ strictMode = false, billingEnabled = false } = {}) 
   const panel = (
     <div
       className="mx-auto max-w-2xl bg-background px-6 py-8 text-foreground"
-      // The app theme sets the accent at runtime; pin one so screenshots show switch state.
       style={{ "--color-text-accent": "#0169cc" } as CSSProperties}
     >
       <h1 className="mb-8 text-xl font-medium tracking-tight">Connections</h1>
@@ -531,6 +524,29 @@ describe("Connections settings", () => {
     await dialog.getByRole("textbox", { name: "Other alias or host name" }).fill("build-box");
     await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).not.toBeChecked();
     await expect.element(dialog.getByRole("button", { name: "Set up build-box" })).toBeEnabled();
+  });
+
+  it("uses a typed user@host through SSH probe, copy, and setup", async () => {
+    const dialog = await openAddSshHost();
+    const input = dialog.getByRole("textbox", { name: "Other alias or host name" });
+    await input.fill("-option@192.0.2.10");
+    await expect
+      .element(dialog.getByRole("button", { name: "Set up", exact: true }))
+      .toBeDisabled();
+
+    const target = "deploy@192.0.2.10";
+    await input.fill(target);
+    await dialog.getByRole("button", { name: `Set up ${target}` }).click();
+
+    await expect
+      .poll(() => fixture.request.mock.calls.map(([request]) => request))
+      .toEqual(
+        expect.arrayContaining([
+          { operation: "probe-ssh-host", alias: target },
+          { operation: "copy-ssh-runtime", alias: target },
+          { operation: "add-ssh-host", alias: target },
+        ]),
+      );
   });
 
   function registerConnectedWorkspace() {
@@ -812,7 +828,6 @@ describe("Connections settings", () => {
       fixture.state.listGate = null;
       releaseList();
     }
-    // Creating a code would withdraw the waiting request, so it comes first.
     await expect.element(page.getByRole("heading", { name: "Approve this device?" })).toBeVisible();
     await expect.element(page.getByText("Emanuele’s MacBook", { exact: true })).toBeVisible();
     expect(CREATE_CALLS()).toHaveLength(0);
@@ -834,7 +849,6 @@ describe("Connections settings", () => {
     await expect
       .element(page.getByRole("heading", { name: /Connect a device to this/ }))
       .not.toBeInTheDocument();
-    // Closing keeps the code redeemable: it is often closed to type the code on the phone.
     expect(
       fixture.request.mock.calls.filter(([request]) => request.operation === "cancel-invitation"),
     ).toHaveLength(0);
@@ -924,7 +938,6 @@ describe("Connections settings", () => {
       .element(page.getByRole("img", { name: "Scan to connect to this computer" }))
       .toBeVisible();
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-    // The failed attempt and the retry.
     expect(CREATE_CALLS()).toHaveLength(2);
   });
 });

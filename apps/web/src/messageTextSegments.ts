@@ -1,13 +1,4 @@
-// FILE: messageTextSegments.ts
-// Purpose: Keep a message's streamed text segments consistent with its text after
-//          live deltas land on top of a snapshot.
-// Layer: Web store helper (pure)
-// Why: Segments only arrive with thread snapshots, while later deltas extend the
-//      message text. The timeline renders a settled multi-segment message from
-//      its segments alone, so stale segments would hide the tail of the reply.
-//      These rules mirror the server's message_text_segments projection
-//      (`apps/server/src/persistence/messageTextChunks.ts`, completion handling in
-//      `ProjectionPipeline.ts`).
+// Segments arrive only with thread snapshots while deltas extend the text; stale segments would hide the tail of the reply.
 
 import type { OrchestrationMessageTextSegment } from "./types";
 
@@ -22,22 +13,11 @@ export function textSegmentsCoverText(
   return collated === text;
 }
 
-/**
- * The segments of a message after one `thread.message-sent` event.
- *
- * The client never derives segments for a message the server did not segment:
- * without a snapshot it has no segments, and it stays that way. A streamed delta
- * extends the tail segment, or opens (or restarts) the segment named by its
- * boundary. A completion keeps multi-segment boundaries only while they still
- * spell the final text; anything else drops them so the full text renders.
- */
 export function advanceMessageTextSegments(
   previous: ReadonlyArray<OrchestrationMessageTextSegment> | undefined,
   input: {
     readonly streaming: boolean;
-    /** The event's own text: the delta while streaming. */
     readonly deltaText: string;
-    /** The message text after the event is applied. */
     readonly nextText: string;
     readonly segmentStartedAt: string | undefined;
     readonly segmentSequence: number;
@@ -61,7 +41,6 @@ export function advanceMessageTextSegments(
       endedAt: input.updatedAt,
       text: input.deltaText,
     };
-    // A repeated boundary restarts that segment's displayed text.
     const restartedIndex = previous.findIndex(
       (segment) => segment.sequence === input.segmentSequence,
     );

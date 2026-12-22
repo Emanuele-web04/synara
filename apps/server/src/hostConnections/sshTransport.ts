@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Duplex } from "node:stream";
 import { spawnProcess } from "@synara/shared/processRuntime";
-import { SshHostAlias, type SshHostEntry } from "@synara/contracts";
+import { SshHostAlias, type SshHostEntry, SshHostTarget } from "@synara/contracts";
 import { Effect, Schema } from "effect";
 import { writeFileStringAtomically } from "../atomicWrite";
 import { isServerBetaFeatureEnabled, SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
@@ -40,7 +40,6 @@ async function readConfigFile(file: string): Promise<string | undefined> {
   }
 }
 
-/** OpenSSH resolves relative `Include` paths against ~/.ssh and expands `*`/`?` globs. */
 async function expandInclude(token: string): Promise<readonly string[]> {
   const unquoted = token.replace(/^"(.*)"$/, "$1");
   const path = unquoted.startsWith("~/")
@@ -64,7 +63,6 @@ async function expandInclude(token: string): Promise<readonly string[]> {
     .map((entry) => join(dirname(path), entry));
 }
 
-/** Concrete `Host` aliases from ~/.ssh/config and the files it includes, in config order. */
 export async function listSshAliases(): Promise<readonly string[]> {
   const aliases = new Set<string>();
   const seen = new Set<string>();
@@ -94,7 +92,6 @@ export async function listSshAliases(): Promise<readonly string[]> {
   return [...aliases];
 }
 
-/** Run a local or remote OpenSSH command and collect bounded output. Never forwards stderr. */
 export function collectSsh(
   alias: string,
   args: readonly string[],
@@ -132,7 +129,6 @@ export function collectSsh(
   });
 }
 
-/** `ssh -G` evaluates the user's whole configuration without connecting. */
 async function resolveSshHost(alias: string, signal: AbortSignal): Promise<SshHostEntry> {
   const result = await collectSsh(alias, ["-G"], undefined, { signal, timeoutMs: 3_000 }).catch(
     () => undefined,
@@ -171,7 +167,7 @@ export async function listSshHosts(
 }
 
 export const SshRoute = Schema.Struct({
-  alias: SshHostAlias,
+  alias: SshHostTarget,
   port: Schema.Int.check(Schema.isBetween({ minimum: 49152, maximum: 65535 })),
   version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/)),
 });
@@ -197,13 +193,12 @@ const sshOptions = [
 ] as const;
 
 export function spawnSsh(alias: string, args: readonly string[], command?: string) {
-  const host = Schema.decodeUnknownSync(SshHostAlias)(alias);
+  const host = Schema.decodeUnknownSync(SshHostTarget)(alias);
   return spawnProcess("ssh", [...sshOptions, ...args, "--", host, ...(command ? [command] : [])], {
     requireExecutable: true,
   });
 }
 
-/** OpenSSH carries a single connection to the authenticated Remote v2 ingress. */
 export function openSshStream(route: SshRoute): Duplex {
   const child = spawnSsh(route.alias, ["-W", `127.0.0.1:${route.port}`]);
   // OpenSSH diagnostics can contain local paths. Never forward them to the renderer or logs.

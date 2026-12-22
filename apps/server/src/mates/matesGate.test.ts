@@ -20,12 +20,17 @@ vi.mock("../projectAgent/groupsBetaGate", () => ({
   isServerGroupsEnabled: () => true,
 }));
 
-import { checkServerAltoAccess, onServerAltoAccessRevoked, requiresServerAlto } from "./matesGate";
+import {
+  altoRefusal,
+  checkServerAltoDecision,
+  checkServerAltoAccess,
+  onServerAltoAccessRevoked,
+  requiresServerAlto,
+} from "./matesGate";
 
 const PRO: ProEntitlement = { pro: true, reason: "pro", validUntil: "2026-12-31T00:00:00.000Z" };
 const LOCKED: ProEntitlement = { pro: false, reason: "not-subscribed", validUntil: null };
 
-/** The shared Pro monitor as the gate sees it, with a billing read the test can hold open. */
 function fakeMonitor(initial: ProEntitlement) {
   let decision = initial;
   let inFlight: Promise<void> | undefined;
@@ -44,7 +49,6 @@ function fakeMonitor(initial: ProEntitlement) {
   return {
     source,
     set,
-    /** Starts a billing read that lands `next` when the returned function is called. */
     read(next: ProEntitlement): () => void {
       let land: (() => void) | undefined;
       inFlight = new Promise<void>((resolve) => {
@@ -106,6 +110,42 @@ describe("matesGate on the shared Pro decision", () => {
     expect(answered).toBe(false);
     finish();
     expect(await check).toBe(true);
+  });
+
+  it("waits for a billing read in flight, so a cancellation denies the next request", async () => {
+    const monitor = fakeMonitor(PRO);
+    const finish = monitor.read(LOCKED);
+    let answered = false;
+    const check = checkServerAltoAccess().then((granted) => {
+      answered = true;
+      return granted;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answered).toBe(false);
+    finish();
+    expect(await check).toBe(false);
+  });
+
+  it("a slow verification supersedes an earlier denial, regardless of renewal", async () => {
+    const monitor = fakeMonitor(LOCKED);
+    const finish = monitor.read(PRO);
+    vi.useFakeTimers();
+    try {
+      const decision = checkServerAltoDecision();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(altoRefusal("buy", await decision).code).toBe("billing-pending");
+      finish();
+      expect(await checkServerAltoAccess()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("only requests payment on confirmed absence", () => {
+    expect(altoRefusal("buy", "not-subscribed").code).toBe("subscription-required");
+    expect(altoRefusal("buy", "signed-out").code).toBe("sign-in-required");
+    expect(altoRefusal("buy", "expired").code).toBe("billing-unavailable");
+    expect(altoRefusal("buy", "unverified").code).toBe("billing-unavailable");
   });
 
   it("tells listeners when access is lost, not when it is granted", () => {

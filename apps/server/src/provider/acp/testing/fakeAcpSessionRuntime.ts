@@ -1,8 +1,3 @@
-// FILE: fakeAcpSessionRuntime.ts
-// Purpose: Shared test fake for AcpSessionRuntimeShape — an idle ACP session that starts,
-//          reports a full-access mode, and answers prompts with `end_turn` by default.
-// Layer: Server test utility (imported by *.test.ts only; never by production code)
-
 import type * as Acp from "@agentclientprotocol/sdk";
 import { Effect, Stream } from "effect";
 

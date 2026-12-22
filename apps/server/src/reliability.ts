@@ -4,11 +4,6 @@ import { ReliabilityInput, type ReliabilityCode } from "@synara/contracts";
 const lastReport = new Map<ReliabilityCode, number>();
 const PEER_REPORT_INTERVAL_MS = 30_000;
 const HOST_STATE_REPORT_INTERVAL_MS = 10 * 60_000;
-/**
- * Codes a retry loop or unauthenticated peer can repeat. Each is limited to one
- * report per window so churn cannot flood desktop IPC or its durable spool; the
- * totals count reporting windows, not every occurrence.
- */
 const REPORT_INTERVAL_MS: ReadonlyMap<ReliabilityCode, number> = new Map([
   ["remote.ingress_socket_error", PEER_REPORT_INTERVAL_MS],
   ["remote.tunnel_socket_error", PEER_REPORT_INTERVAL_MS],
@@ -25,7 +20,6 @@ const REPORT_INTERVAL_MS: ReadonlyMap<ReliabilityCode, number> = new Map([
   ["remote.connector_exited", HOST_STATE_REPORT_INTERVAL_MS],
 ]);
 
-/** The desktop owns consent, persistence and network delivery. */
 export function reportReliabilityIssue(
   code: ReliabilityCode,
   options?: { logLocally: boolean },
@@ -46,7 +40,5 @@ export function reportReliabilityIssue(
         // A retiring parent must never turn reporting into an uncaught IPC error.
       });
     }
-  } catch {
-    // Headless servers and a closed desktop keep ordinary local logging.
-  }
+  } catch {}
 }

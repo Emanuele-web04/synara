@@ -8,7 +8,8 @@ import { BillingSettingsPanel } from "./BillingSettingsPanel";
 import { UsageSettingsPanel } from "./UsageSettingsPanel";
 
 const fixture = vi.hoisted(() => ({
-  status: { state: "signed-out" } as AccountStatus,
+  status: { state: "signed-out" } as AccountStatus | null,
+  unavailable: false,
   billing: vi.fn(),
   checkout: vi.fn(),
   portal: vi.fn(),
@@ -17,7 +18,15 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fixture.navigate }));
-vi.mock("~/hooks/useAccount", () => ({ useAccount: () => ({ status: fixture.status }) }));
+vi.mock("~/hooks/useAccount", () => ({
+  useAccount: () => ({
+    status: fixture.status,
+    me: fixture.status?.state === "signed-in" ? fixture.status.me : null,
+    statusPending: fixture.status === null && !fixture.unavailable,
+    statusUnavailable: fixture.status === null && fixture.unavailable,
+    signedOut: fixture.status?.state === "signed-out",
+  }),
+}));
 vi.mock("~/nativeApi", () => ({
   readNativeApi: () => null,
   ensureNativeApi: () => ({
@@ -62,7 +71,6 @@ function signedIn(id = "user_a"): AccountStatus {
     },
   };
 }
-/** Each plan card opens its own checkout. */
 async function choosePlan(interval: "monthly" | "yearly") {
   await page.getByRole("button", { name: `Choose ${interval}`, exact: true }).click();
 }
@@ -75,6 +83,7 @@ function panel(client: QueryClient) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  fixture.unavailable = false;
   fixture.status = signedIn();
   fixture.billing.mockResolvedValue(disabled);
   fixture.checkout.mockResolvedValue({
@@ -91,6 +100,32 @@ describe("Synara Alto settings", () => {
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     expect(fixture.signIn).toHaveBeenCalledOnce();
     expect(fixture.billing).not.toHaveBeenCalled();
+  });
+
+  it("waits for the account read instead of offering a sign-in", async () => {
+    fixture.status = null;
+    await render(panel(new QueryClient()));
+    await expect.element(page.getByText("Checking your account…")).toBeVisible();
+    expect(page.getByRole("button", { name: "Sign in", exact: true }).elements()).toHaveLength(0);
+    expect(fixture.billing).not.toHaveBeenCalled();
+  });
+
+  it("says the account is unavailable when the read failed", async () => {
+    fixture.status = null;
+    fixture.unavailable = true;
+    await render(panel(new QueryClient()));
+    await expect.element(page.getByText("Your account is unavailable")).toBeVisible();
+    expect(page.getByRole("button", { name: "Sign in", exact: true }).elements()).toHaveLength(0);
+    expect(fixture.billing).not.toHaveBeenCalled();
+  });
+
+  it("keeps unconfigured billing harmless and clearly labeled", async () => {
+    await render(panel(new QueryClient()));
+    await expect.element(page.getByText("Test billing is not configured")).toBeVisible();
+    await expect.element(page.getByText("Sandbox", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Choose monthly" }))
+      .not.toBeInTheDocument();
   });
 
   it("shows a card per plan and opens only a test checkout for the chosen interval", async () => {

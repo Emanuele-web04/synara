@@ -329,5 +329,19 @@
   "checkpointDiffUnavailable": "Checkpoint diff is unavailable.",
   "diffRefreshDelayed": "Diff refresh delayed.",
   "diffRefreshing": "Refreshing diff...",
-  "closeSourceControl": "Close source control"
+  "closeSourceControl": "Close source control",
+  "approve": "Approve",
+  "approving": "Approving…",
+  "approveActions": "Approve actions",
+  "reviewOnGitHub": "Review on GitHub",
+  "requestReview": "Request review",
+  "passingChecks_one": "{{count}} passing check",
+  "passingChecks_other": "{{count}} passing checks",
+  "labelCount_one": "{{count}} label",
+  "labelCount_other": "{{count}} labels",
+  "noLabels": "No labels",
+  "addLabelsOnGitHub": "Add labels on GitHub",
+  "editTitle": "Edit title",
+  "pullRequestTitleUpdated": "Title updated",
+  "couldNotRenameThePullRequest": "Could not rename the pull request"
 }

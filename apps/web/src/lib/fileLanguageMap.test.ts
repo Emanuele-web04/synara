@@ -1,4 +1,3 @@
-// Keeps the lightweight filename→language mirror identical to the diff library's.
 import { EXTENSION_TO_FILE_FORMAT, getFiletypeFromFileName } from "@pierre/diffs";
 import { describe, expect, it } from "vitest";
 

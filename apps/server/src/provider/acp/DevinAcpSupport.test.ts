@@ -1045,7 +1045,6 @@ describe("buildDevinAcpAuthenticateMeta server URL validation", () => {
     );
 
     expect(error).toBeInstanceOf(AcpErrors.AcpRequestError);
-    // The auth error is sanitized: neither the key nor the offending URL is echoed.
     expect(error.message).not.toContain("stored-key");
     expect(error.message).not.toContain("evil.example.com");
     expect(error.message).toContain("HTTPS");

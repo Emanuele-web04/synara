@@ -1,9 +1,3 @@
-// FILE: ConnectionsRows.test.tsx
-// Purpose: The Connections rows render the states that matter — trusted device
-//          activity, host status and connect actions, account devices, sessions.
-// Layer: Component rendering tests
-// Depends on: the row components and React server rendering.
-
 import type {
   AccountDevice,
   AccountHost,
@@ -107,8 +101,6 @@ describe("HostRow", () => {
     expect(renderHostRow({ host: makeHost({ mine: true }) })).not.toContain("workspace");
   });
 
-  // An absent `mine` means the server did not say; claiming ownership would
-  // offer controls the API then refuses.
   it("treats an unset owner flag as not mine", () => {
     const { mine: _mine, ...withoutMine } = makeHost();
     expect(renderHostRow({ host: withoutMine as AccountHost })).toContain(

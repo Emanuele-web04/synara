@@ -1,9 +1,3 @@
-// FILE: usageAnalytics.logic.ts
-// Purpose: Turns the server's UTC-hour usage rows into the Analytics tab's local
-//          days, provider and model totals, projects, and weekday-by-hour rhythm.
-// Layer: Web settings logic (pure)
-// Exports: range windows, buildUsageAnalyticsView, provider series colors
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,
@@ -25,7 +19,6 @@ export const USAGE_ANALYTICS_RANGE_DAYS: Record<UsageAnalyticsRange, number> = {
   "1y": 365,
 };
 
-/** One series color per provider, the same in every chart. */
 export const PROVIDER_SERIES_COLOR: Record<UsageAnalyticsProvider, string> = {
   claudeAgent: "#D97757",
   codex: "var(--foreground)",
@@ -49,7 +42,6 @@ export interface UsageAnalyticsDeviceScopeLabels {
   readonly inlineLabel: string;
 }
 
-/** Scope copy for local session files: Mac on macOS, Device elsewhere. */
 export function usageAnalyticsDeviceScopeLabels(
   platform: string = getNavigatorPlatform(),
 ): UsageAnalyticsDeviceScopeLabels {
@@ -58,7 +50,6 @@ export function usageAnalyticsDeviceScopeLabels(
     : { pickerLabel: "This Device", inlineLabel: "this device" };
 }
 
-/** Local `YYYY-MM-DD` for an instant. */
 export function localDayKey(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -75,19 +66,12 @@ function addLocalDays(date: Date, days: number): Date {
 }
 
 export interface UsageAnalyticsWindow {
-  /** First local day shown, inclusive. */
   readonly from: Date;
-  /** The local midnight after today, exclusive. */
   readonly to: Date;
-  /** Start of the equal-length period before `from`, when it fits in one request. */
   readonly previousFrom: Date | null;
   readonly days: ReadonlyArray<Date>;
 }
 
-/**
- * Whole local days ending today. Up to 90 days the request also covers the
- * period before, so totals can show their change; a year is fetched alone.
- */
 export function usageAnalyticsWindow(range: UsageAnalyticsRange, now: Date): UsageAnalyticsWindow {
   const count = USAGE_ANALYTICS_RANGE_DAYS[range];
   const today = startOfLocalDay(now);
@@ -120,7 +104,6 @@ export interface UsageAnalyticsProviderTotal {
   cacheReadTokens: number;
   costUsd: number;
   turns: number;
-  /** Where its cost comes from; null when it has none. */
   costSource: StatsUsageAnalyticsCostSource | null;
 }
 
@@ -134,7 +117,6 @@ export interface UsageAnalyticsModelTotal {
 }
 
 export interface UsageAnalyticsProjectTotal {
-  /** Null for chats outside a real project. */
   readonly projectId: string | null;
   readonly title: string;
   tokens: number;
@@ -153,26 +135,20 @@ export interface UsageAnalyticsTotals {
 export interface UsageAnalyticsView {
   readonly days: ReadonlyArray<UsageAnalyticsDay>;
   readonly totals: UsageAnalyticsTotals;
-  /** Null when the previous period was not fetched. */
   readonly previous: UsageAnalyticsTotals | null;
   readonly activeDays: number;
   readonly providers: ReadonlyArray<UsageAnalyticsProviderTotal>;
   readonly models: ReadonlyArray<UsageAnalyticsModelTotal>;
   readonly projects: ReadonlyArray<UsageAnalyticsProjectTotal>;
   readonly origins: Readonly<Record<"user" | "automation" | "agent", number>>;
-  /** Tokens by local weekday (0 = Monday) and hour. */
   readonly rhythm: ReadonlyArray<ReadonlyArray<number>>;
   readonly unavailableProviders: ReadonlyArray<ProviderKind>;
   readonly pricing: StatsGetUsageAnalyticsResult["pricing"];
   readonly scope: StatsUsageAnalyticsScope;
-  /** Providers read from their own session files rather than Synara's records. */
   readonly sessionFileProviders: ReadonlyArray<ProviderKind>;
-  /** Tokens in this period that needed an estimate and got none. */
   readonly unpriced: {
-    /** No API list price for these models. */
     readonly tokens: number;
     readonly models: ReadonlyArray<string>;
-    /** No input/output split recorded (deleted or older chats). */
     readonly unsplitTokens: number;
     readonly providers: ReadonlySet<UsageAnalyticsProvider>;
   };
@@ -182,12 +158,10 @@ function emptyTotals(): UsageAnalyticsTotals {
   return { tokens: 0, cacheReadTokens: 0, costUsd: 0, turns: 0, failedTurns: 0 };
 }
 
-/** Monday-first weekday index for a local date. */
 function mondayWeekday(date: Date): number {
   return (date.getDay() + 6) % 7;
 }
 
-/** Most tokens first, then cost, then turns. */
 function byActivity<T extends { tokens: number; costUsd: number; turns: number }>(
   left: T,
   right: T,
@@ -320,7 +294,6 @@ export function buildUsageAnalyticsView(
     totals.costUsd += row.costUsd;
     const provider = providerFor(row.provider);
     provider.costUsd += row.costUsd;
-    // A provider's own figure outranks an estimate.
     if (provider.costSource !== "reported") provider.costSource = row.source;
     modelFor(row.provider, row.model).costUsd += row.costUsd;
     projectFor(row.projectId).costUsd += row.costUsd;
@@ -360,7 +333,6 @@ export function buildUsageAnalyticsView(
   };
 }
 
-/** Percent change from `previous` to `current`, or null when there is no base. */
 export function percentChange(current: number, previous: number | null | undefined): number | null {
   if (previous === null || previous === undefined || previous <= 0) return null;
   return Math.round(((current - previous) / previous) * 100);

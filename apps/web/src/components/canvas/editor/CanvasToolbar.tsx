@@ -1,10 +1,3 @@
-// FILE: CanvasToolbar.tsx
-// Purpose: The floating toolbar over the canvas (V/H, F/R/T and image insert, C, undo and redo,
-//          and the zoom menu where nothing else shows it), bottom-centre on the app's popover
-//          surface, and the zoom menu the app's top bar and pane headers show.
-// Layer: Canvas editor UI
-// Exports: CanvasFloatingToolbar, CanvasZoomMenu
-
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { DISCLOSURE_FADE_MOTION_CLASS } from "~/lib/disclosureMotion";
@@ -58,7 +51,6 @@ const tool = (
   label: string,
 ): ToolEntry => ({ tool: value, key, icon, label });
 
-// The toolbar's groups: navigate, create (insert image sits with the shapes), comment, history.
 const NAVIGATE_TOOLS = [
   tool("move", "v", CursorIcon, "workspace:canvasToolMove"),
   tool("hand", "h", HandIcon, "workspace:canvasToolHand"),
@@ -72,11 +64,6 @@ const COMMENT_TOOL = tool("comment", "c", CommentIcon, "workspace:canvasToolComm
 
 const TOOLBAR_SEPARATOR = <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />;
 
-/**
- * The toolbar's surface: the opaque popover panel of the app's floating menus, at the radius of
- * the canvas's own menus. It fades out while a gesture drags (the viewport carries
- * `data-canvas-dragging`, see canvasGestureHidesChrome) and takes no pointer events meanwhile.
- */
 const FLOATING_TOOLBAR_CLASS_NAME = cn(
   COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME,
   COMPOSER_PICKER_RADIUS_CLASS_NAME,
@@ -106,7 +93,6 @@ function ToolTooltip({
   );
 }
 
-/** A one-shot toolbar action (insert image, undo, redo), in the same chrome as the tools. */
 function ActionButton({
   label,
   shortcut,
@@ -139,13 +125,6 @@ function ActionButton({
   );
 }
 
-/**
- * The floating toolbar, bottom-centre over the canvas: V/H, F/R/T with image insert, C, undo and
- * redo, and `trailing` (the zoom menu where no header shows it). Same tools, shortcuts and
- * tooltips as the canvas's keys. Only the bar itself takes pointer events; a narrow pane scrolls
- * it sideways rather than letting it cover more of the canvas.
- */
-/** Whether this work has anything to undo or redo; re-renders only when either flips. */
 function useCanvasHistoryAvailability(workId: string) {
   const history = canvasHistoryFor(workId);
   const canUndo = useSyncExternalStore(history.subscribe, () => history.canUndo);
@@ -157,7 +136,6 @@ export function CanvasFloatingToolbar({
   viewportElement,
   trailing,
 }: {
-  /** The canvas this toolbar drives: inserted images land in its centre, picks focus it. */
   viewportElement: () => HTMLElement | null;
   trailing?: ReactNode;
 }) {
@@ -167,8 +145,7 @@ export function CanvasFloatingToolbar({
   const setTool = useCanvasEditorStore((state) => state.setTool);
   const file = useRef<HTMLInputElement>(null);
   const { canUndo, canRedo } = useCanvasHistoryAvailability(editor.work.id);
-  // Hands focus back to the canvas, so single-key shortcuts keep working and the clicked
-  // button never shows a keyboard focus ring.
+  // Refocus the canvas so single-key shortcuts keep working and the clicked button shows no focus ring.
   const refocus = () => viewportElement()?.focus({ preventScroll: true });
   const renderTool = ({ tool: value, key, icon: Icon, label }: ToolEntry) => (
     <ToolTooltip
@@ -274,7 +251,6 @@ const zoomMenuItem = (command: ZoomCommand) => (
   </MenuItem>
 );
 
-/** The zoom percentage, following a wheel zoom before it is committed. */
 function ZoomPercent({ camera, zoom }: { camera: CanvasLiveCamera; zoom: number }) {
   const text = useRef<HTMLSpanElement>(null);
   useLayoutEffect(
@@ -287,21 +263,12 @@ function ZoomPercent({ camera, zoom }: { camera: CanvasLiveCamera; zoom: number 
   return <span ref={text}>{formatZoomPercent(zoom)}</span>;
 }
 
-/**
- * The zoom percentage with a typed zoom field and the zoom commands: "30% ⌄" in the app's top
- * bar (the chat header's control chrome), in the floating toolbar or the canvas corner, or the
- * quieter pane-header variant.
- */
 export function CanvasZoomMenu({
   viewportElement,
   variant = "default",
   className,
 }: {
   viewportElement: () => HTMLElement | null;
-  /**
-   * `topbar`: a control of the app's top bar. `header`: the quiet percentage of a pane title bar
-   * (no chevron, 24px tall). `default`: inside the canvas (toolbar or corner).
-   */
   variant?: "default" | "header" | "topbar";
   className?: string;
 }) {
@@ -343,7 +310,6 @@ export function CanvasZoomMenu({
   const zoomLabel = t("workspace:canvasZoomLevel");
   return (
     <Menu open={open} onOpenChange={setOpen}>
-      {/* The app's tooltip names the percentage: below a header, above the canvas's own bar. */}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -384,7 +350,6 @@ export function CanvasZoomMenu({
         <MenuSeparator />
         {fitCommands.map(zoomMenuItem)}
         <MenuSeparator />
-        {/* The ⇧C state: comment pins on the canvas. */}
         <MenuCheckboxItem checked={!commentsHidden} onCheckedChange={() => toggleComments()}>
           {t("workspace:canvasZoomShowComments")}
           <MenuShortcut>{canvasShortcutLabelFor({ id: "toggle-comments" })}</MenuShortcut>

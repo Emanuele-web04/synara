@@ -99,12 +99,6 @@ function runtimeEvent(input: Record<string, unknown> & { eventId: string }): Pro
   } as ProviderRuntimeEvent;
 }
 
-/**
- * The single invariant that matters: every activity this projection emits has to
- * survive the schema of the command that carries it. Server-built commands never
- * cross the WebSocket decode boundary, so nothing else enforces the schema-only
- * refinements (`TrimmedNonEmptyString`, `Schema.Json`) that TypeScript cannot express.
- */
 function decodeActivityAppendCommand(activity: OrchestrationThreadActivity): unknown {
   return Schema.decodeUnknownSync(OrchestrationCommand)({
     type: "thread.activity.append",
@@ -354,9 +348,6 @@ it("projects Claude Monitor events as labeled notices", () => {
   expect(() => decodeActivityAppendCommand(activity!)).not.toThrow();
 });
 
-// The work-log row and approval panel can only show what the server stored, so each
-// free-text field must carry the full string (not a 180-char row-sized cut) up to the
-// shared activity-data cap.
 const longTextCases: ReadonlyArray<{
   name: string;
   build: (text: string, id: string) => ReturnType<typeof runtimeEvent>;
@@ -515,7 +506,6 @@ describe("projected activities satisfy the orchestration command schema", () => 
     );
     expect(Object.keys(opened?.payload as Record<string, unknown>)).not.toContain("requestId");
 
-    // `ApprovalRequestId.makeUnsafe` rejects untrimmed input instead of trimming it.
     const [padded] = projectProviderRuntimeActivities(
       runtimeEvent({
         type: "request.opened",
@@ -557,9 +547,6 @@ describe("projected activities satisfy the orchestration command schema", () => 
     );
   });
 
-  // `TurnId.makeUnsafe` validates: it rejects "" *and* untrimmed input rather than
-  // normalizing it, so an unnormalized runtime turn id throws inside the projection
-  // itself before it can even reach the command schema.
   it("normalizes a blank or untrimmed runtime turn id instead of throwing", () => {
     expectSchemaValidActivities(
       runtimeEvent({
@@ -920,7 +907,6 @@ describe("provider runtime activity projection", () => {
     expect(() => decodeActivityAppendCommand(requested!)).not.toThrow();
     expect(() => decodeActivityAppendCommand(resolved!)).not.toThrow();
 
-    // Events recorded before the field existed still project, without it.
     const [legacy] = projectProviderRuntimeActivities(
       runtimeEvent({
         type: "request.opened",
@@ -1424,6 +1410,7 @@ describe("provider runtime activity projection", () => {
               outputTokens: 40,
               cacheReadInputTokens: 800,
               cacheCreationInputTokens: 60,
+              costUSD: 0.125,
             },
             unused: { inputTokens: 0, outputTokens: 0 },
           },
@@ -1445,6 +1432,7 @@ describe("provider runtime activity projection", () => {
             totalTokens: 1_000,
             cacheReadInputTokens: 800,
             cacheCreationInputTokens: 60,
+            costUSD: 0.125,
           },
         },
       },
@@ -1475,7 +1463,6 @@ describe("provider runtime activity projection", () => {
     expect(activity).toMatchObject({
       tone: "info",
       kind: "provider.event.unmapped",
-      // Raw native type/label is the row title.
       summary: "item/agentMessage/completed",
       turnId: TURN_ID,
       payload: {
@@ -1488,10 +1475,8 @@ describe("provider runtime activity projection", () => {
     expect(serializedPayload.length).toBeLessThan(17_000);
     expect(serializedPayload).not.toContain("must-not-reach-the-activity-snapshot");
     expect(serializedPayload).not.toContain("another-secret");
-    // The activity must survive the schema of the command that carries it.
     expect(() => decodeActivityAppendCommand(activity!)).not.toThrow();
 
-    // A passthrough event without a native type is the one case still dropped.
     expect(
       projectProviderRuntimeActivities(
         runtimeEvent({

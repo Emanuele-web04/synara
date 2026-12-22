@@ -1,9 +1,3 @@
-// FILE: AutomationCreatedCard.tsx
-// Purpose: Transcript card shown when an automation is created from a thread. Replaces the
-//          plain "Created automation: …" tool-call line with a glanceable box that mirrors
-//          the automations view: clock glyph, automation name, cadence, and an Open action.
-// Layer: Chat transcript UI
-
 import {
   AutomationProposalActions,
   automationProposalListQueryKey,
@@ -17,10 +11,6 @@ import { useTranslation } from "~/i18n";
 
 type ProposalState = "pending" | "accepted" | "dismissed";
 
-/**
- * The card's proposal state: a new state from the message wins until the durable list says
- * otherwise. Both are applied during render so the stale label never paints.
- */
 function useProposalState(proposalState: ProposalState | undefined, automationId: string) {
   const [currentProposalState, setCurrentProposalState] = useState(proposalState);
   const [seenProposalState, setSeenProposalState] = useState(proposalState);

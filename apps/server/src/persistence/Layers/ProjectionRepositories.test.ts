@@ -129,7 +129,6 @@ projectionRepositoriesLayer("Projection repositories", (it) => {
           checkpointFiles: [],
         });
         yield* turns.deletePendingTurnStartByThreadId({ threadId });
-        // A lagging checkpoint consumer now handles the original domain request.
         yield* turns.markStartedWithoutGitWorkspace({ threadId, messageId });
         assert.isTrue(
           Option.getOrThrow(yield* turns.getByTurnId({ threadId, turnId }))
@@ -196,7 +195,6 @@ projectionRepositoriesLayer("Projection repositories", (it) => {
         createdAt: now,
       };
 
-      // Old callers omit the additive field when creating or updating a row.
       yield* threads.upsert(thread);
       assert.isNull(Option.getOrNull(yield* threads.getById({ threadId }))?.claudeCacheReview);
       yield* threads.upsert({ ...thread, claudeCacheReview: review });

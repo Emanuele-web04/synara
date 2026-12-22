@@ -2,6 +2,8 @@ import { NonNegativeInt, ProviderRuntimeEvent } from "@synara/contracts";
 import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { normalizeOptionalRuntimeDetail } from "../../provider/providerRuntimeEventDetail.ts";
+import { selectTurnRemoval } from "../turnRemoval.ts";
 import { stripDiagnosticImages } from "../../provider/stripDiagnosticImages.ts";
 import {
   PersistenceDecodeError,
@@ -18,24 +20,7 @@ import {
   type ProviderRuntimeEventRepositoryShape,
 } from "../Services/ProviderRuntimeEvents.ts";
 
-/**
- * How far the consumer cursor may advance between journal retention scans.
- *
- * Retention keeps every event of an open turn plus a trailing diagnostic tail,
- * so while a turn streams there is nothing new to delete, yet the scan has no
- * lower bound and re-probes the whole retained backlog on every single event —
- * quadratic in the length of a turn (measured: 1.38 ms/event at 8k events,
- * 3.07 ms/event at 16k events, ~25 s cumulative).
- *
- * Scanning once per interval instead makes that cost linear-ish while changing
- * nothing about what is retained: skipping a scan can only delay a delete, and
- * every event that settles a turn forces a scan immediately, so the backlog of
- * a finished turn is still released as soon as it becomes deletable. The bound
- * on extra retained rows is one interval's worth of accepted events.
- *
- * Deliberately matched to PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED: roughly one
- * scan per tail-length of accepted events falling out of the diagnostic tail.
- */
+/** Scan once per interval, not per event: skipping only delays deletes, and a settling turn forces a scan at once. */
 const PROVIDER_RUNTIME_EVENT_RETENTION_SCAN_INTERVAL = PROVIDER_RUNTIME_EVENT_RETAIN_ACCEPTED;
 const CHECKPOINT_RUNTIME_RETENTION_DELETE_LIMIT = 1024;
 
@@ -51,10 +36,6 @@ const decodeStoredRow = Schema.decodeUnknownEffect(StoredRowSchema);
 const SequenceRowSchema = Schema.Struct({ sequence: NonNegativeInt });
 const decodeSequenceRow = Schema.decodeUnknownEffect(SequenceRowSchema);
 
-/**
- * Longest-prefix string truncation that never splits a UTF-8 code point.
- * Returns the whole string when it already fits.
- */
 export const truncateUtf8ToBytes = (value: string, maxBytes: number): string => {
   const encoded = Buffer.from(value, "utf8");
   if (encoded.byteLength <= maxBytes) return value;
@@ -65,18 +46,8 @@ export const truncateUtf8ToBytes = (value: string, maxBytes: number): string => 
   return encoded.subarray(0, prefixEnd).toString("utf8");
 };
 
-/**
- * Budget assigned to every string leaf so a single oversized field (typically a
- * provider tool result copied verbatim into `payload.detail` or `payload.data`)
- * never exhausts the durable journal budget by itself.
- */
 const JOURNAL_STRING_LEAF_BUDGET_BYTES = 64 * 1024;
 
-/**
- * Shrink every string leaf inside a runtime event payload to the per-leaf
- * budget, recursing through records and arrays. Non-string leaves are kept:
- * they are either small structural fields or values with no safe truncation.
- */
 export const shrinkRuntimeEventStrings = (value: unknown): unknown => {
   if (typeof value === "string") {
     return truncateUtf8ToBytes(value, JOURNAL_STRING_LEAF_BUDGET_BYTES);
@@ -85,11 +56,9 @@ export const shrinkRuntimeEventStrings = (value: unknown): unknown => {
     return value.map(shrinkRuntimeEventStrings);
   }
   if (value !== null && typeof value === "object") {
-    const shrunk: Record<string, unknown> = {};
-    for (const [key, leaf] of Object.entries(value as Record<string, unknown>)) {
-      shrunk[key] = shrinkRuntimeEventStrings(leaf);
-    }
-    return shrunk;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, leaf]) => [key, shrinkRuntimeEventStrings(leaf)]),
+    );
   }
   return value;
 };
@@ -105,29 +74,48 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
       return { event, eventJson };
     }
 
-    // Shrink oversized string leaves so one huge tool output no longer strands
-    // the live item in quarantine. The raw payload is replaced by a forensics
-    // marker (its own copy of the tool output would otherwise re-blow the
-    // budget), while source/method/messageType survive for diagnostics.
+    const raw = event.raw && {
+      source: event.raw.source,
+      ...(event.raw.method !== undefined ? { method: event.raw.method } : {}),
+      ...(event.raw.messageType !== undefined ? { messageType: event.raw.messageType } : {}),
+      payload: {
+        synaraTruncated: true,
+        reason: "provider runtime event exceeded the durable journal size limit",
+        originalBytes,
+      },
+    };
+    if (raw) {
+      const canonical = { ...event, raw };
+      const json = yield* encodeEvent(canonical).pipe(
+        Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
+      );
+      if (Buffer.byteLength(json, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES) {
+        return { event: canonical, eventJson: json };
+      }
+    }
+    if (event.type === "request.opened") {
+      const { detail } = event.payload;
+      const request = normalizeOptionalRuntimeDetail({
+        ...event,
+        ...(raw ? { raw } : {}),
+        payload: {
+          ...event.payload,
+          detail: detail && truncateUtf8ToBytes(detail, JOURNAL_STRING_LEAF_BUDGET_BYTES),
+        },
+      });
+      const json = yield* encodeEvent(request).pipe(
+        Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
+      );
+      if (Buffer.byteLength(json, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES)
+        return { event: request, eventJson: json };
+    }
+
     const compactedEvent = {
-      ...event,
-      payload: shrinkRuntimeEventStrings(event.payload),
-      ...(event.raw !== undefined
-        ? {
-            raw: {
-              source: event.raw.source,
-              ...(event.raw.method !== undefined ? { method: event.raw.method } : {}),
-              ...(event.raw.messageType !== undefined
-                ? { messageType: event.raw.messageType }
-                : {}),
-              payload: {
-                synaraTruncated: true,
-                reason: "provider runtime event exceeded the durable journal size limit",
-                originalBytes,
-              },
-            },
-          }
-        : {}),
+      ...normalizeOptionalRuntimeDetail({
+        ...event,
+        payload: shrinkRuntimeEventStrings(event.payload),
+      } as ProviderRuntimeEvent),
+      ...(raw ? { raw } : {}),
     } as ProviderRuntimeEvent;
     const compactedJson = yield* encodeEvent(compactedEvent).pipe(
       Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
@@ -147,7 +135,7 @@ const make = Effect.gen(function* () {
 
   const append: ProviderRuntimeEventRepositoryShape["append"] = (event) =>
     Effect.gen(function* () {
-      const persistable = yield* encodePersistableEvent(event);
+      const persistable = yield* encodePersistableEvent(normalizeOptionalRuntimeDetail(event));
       const persistedEvent = persistable.event;
       const eventJson = persistable.eventJson;
       const appendResult = yield* sql
@@ -357,23 +345,7 @@ const make = Effect.gen(function* () {
       });
     };
 
-  // Exclusive lower bound for the next ingestion retention sweep. After a sweep
-  // through X, every surviving row at or below `tailFloor = min(tail) - 1` is
-  // outside the diagnostic tail, so it survived only because its turn is open
-  // or the checkpoint cursor still protects it. Neither changes silently:
-  //   - a settling turn forces a full sweep (from 0) in the same transaction;
-  //   - out-of-band open-turn pruning resets the floor to 0;
-  //   - a checkpoint ACK lowers the floor to the previous checkpoint cursor,
-  //     since only rows above it can lose checkpoint protection.
-  // So a sweep may start above the floor without missing a deletable row, and
-  // the rows of a long running turn are not rescanned every interval (measured:
-  // 31 ms per sweep at 100k retained rows, all on the event loop). The one
-  // release this does not track is a turnless or already-settled file_change
-  // notification superseded by a later one; it is deleted by the next full
-  // sweep or checkpoint prune pass, which scan from the start.
-  // Process-local on purpose: a restart starts at 0 and rescans once.
-  // `sweepFloorEpoch` changes on every lowering so a sweep that was already
-  // running never raises the floor over a lowering it did not observe.
+  // Exclusive lower bound for the next sweep; process-local, and lowered whenever a settle, prune or checkpoint ACK could free older rows.
   let sweepFloorSequence = 0;
   let sweepFloorEpoch = 0;
 
@@ -382,20 +354,9 @@ const make = Effect.gen(function* () {
     sweepFloorEpoch += 1;
   };
 
-  // Open-turn rows keep their whole event range on the startup replay path
-  // (`rebuildAcceptedOpenTurnState`, which runs before the server listens), so
-  // rows that can never produce output again must not survive: settled turns,
-  // turns of purged or deleted threads, and turns of archived threads that the
-  // projection does not consider running (archiving neither interrupts a turn
-  // nor is permanent, so a still-running turn on an archived thread stays).
-  // Pruning is one-way: once a turn's row is gone, its journal rows become
-  // eligible for the retention sweep below, so every criterion here must
-  // describe a turn that can no longer emit output.
+  // Startup replay rebuilds every open-turn row, and pruning is one-way, so only turns that can never emit again may be pruned.
   const pruneSettledOpenTurns: ProviderRuntimeEventRepositoryShape["pruneSettledOpenTurns"] =
-    Effect.sync(
-      // Rows of any turn pruned here become sweepable wherever they are.
-      () => lowerSweepFloor(0),
-    ).pipe(
+    Effect.sync(() => lowerSweepFloor(0)).pipe(
       Effect.andThen(sql`
       DELETE FROM provider_runtime_open_turns
       WHERE EXISTS (
@@ -405,6 +366,11 @@ const make = Effect.gen(function* () {
           AND turn.turn_id = provider_runtime_open_turns.turn_id
           AND turn.state IN ('interrupted', 'completed', 'error')
       )
+      OR EXISTS (${selectTurnRemoval(
+        sql,
+        sql.literal("provider_runtime_open_turns.thread_id"),
+        sql.literal("provider_runtime_open_turns.turn_id"),
+      )})
       OR NOT EXISTS (
         SELECT 1
         FROM projection_threads AS thread
@@ -487,8 +453,6 @@ const make = Effect.gen(function* () {
   const isThreadTerminalEventType = (eventType: string) =>
     eventType === "session.exited" || eventType === "runtime.error";
 
-  // Open-turn bookkeeping for one accepted row. Runs inside the caller's
-  // transaction, in journal order.
   const recordAckedOpenTurn = (event: AckedEventRow, updatedAt: string) =>
     Effect.gen(function* () {
       const isTerminalTurnEvent = isTerminalTurnEventType(event.eventType);
@@ -530,11 +494,6 @@ const make = Effect.gen(function* () {
       return isTerminalTurnEvent || isThreadTerminalEvent;
     });
 
-  // Pending rows are above the cursor. Accepted rows for an open turn remain
-  // replayable until its terminal output is accepted; all other accepted
-  // history is bounded to a diagnostic tail. The checkpoint consumer skips a
-  // file notification superseded by a newer one before turn completion, so
-  // only the newest of such a burst stays protected by its cursor.
   const deleteAcceptedHistoryBetween = (
     fromSequenceExclusive: number,
     throughSequence: number,
@@ -575,9 +534,6 @@ const make = Effect.gen(function* () {
       )
   `;
 
-  // Runs inside the caller's transaction. A settling ACK scans from 0; any
-  // other sweep starts at the floor left by the previous committed sweep. The
-  // returned floor is only a candidate: the caller applies it after commit.
   const sweepAcceptedHistoryThrough = (throughSequence: number, settlesOpenTurns: boolean) =>
     Effect.gen(function* () {
       const epoch = sweepFloorEpoch;
@@ -607,24 +563,16 @@ const make = Effect.gen(function* () {
       }
     });
 
-  // Highest cursor position whose retention scan has already run. Process-local
-  // on purpose: it is a "do not rescan yet" hint, never a durability record. A
-  // restart resets it to 0, which makes the next cursor advance scan — the safe
-  // direction, since the only effect of losing it is pruning sooner.
+  // Process-local "do not rescan yet" hint; a restart resets it to 0, which only means pruning sooner.
   let lastRetentionScanSequence = 0;
 
   const rememberRetentionScan = (retentionScanSequence: number | null) =>
-    // Only a committed scan may move the hint forward; a rolled back
-    // transaction leaves it where it was so the next advance rescans.
     Effect.sync(() => {
       if (retentionScanSequence !== null) {
         lastRetentionScanSequence = Math.max(lastRetentionScanSequence, retentionScanSequence);
       }
     });
 
-  // Same process-local hint for checkpoint ACK pruning: each pass is bounded,
-  // and the ingestion sweep still honors the live checkpoint cursor, so an
-  // amortized pass only delays reclaiming rows, never retains them forever.
   let lastCheckpointPruneSequence = 0;
 
   const rememberCheckpointPrune = (pruneSequence: number | null) =>
@@ -655,8 +603,6 @@ const make = Effect.gen(function* () {
       RETURNING last_acked_sequence AS sequence
     `.pipe(Effect.map((rows) => rows.length === 1));
 
-  // Release at most one bounded batch per ACK/owned maintenance pass. The
-  // ingestion cursor remains the deletion boundary and owns open-turn state.
   const pruneCheckpointAcceptedHistory = sql.withTransaction(
     Effect.gen(function* () {
       const ingestionCursor = yield* readConsumerCursorForUpdate(
@@ -699,9 +645,7 @@ const make = Effect.gen(function* () {
           if (cursor === undefined) return false;
           if (cursor >= input.eventSequence) return true;
 
-          // Event ids are idempotent and SQLite may leave sequence gaps after a
-          // conflicting insert. Contiguity therefore means the exact next
-          // stored row, not arithmetic sequence + 1.
+          // Sequence gaps are possible after conflicting inserts, so contiguity means the next stored row, not sequence + 1.
           const nextRows = yield* sql<{ readonly sequence: number | null }>`
             SELECT MIN(sequence) AS sequence
             FROM provider_runtime_events
@@ -737,10 +681,6 @@ const make = Effect.gen(function* () {
           if (input.consumerName !== PROVIDER_RUNTIME_INGESTION_CONSUMER) return true;
           const settlesOpenTurns = yield* recordAckedOpenTurn(event, input.updatedAt);
 
-          // Nothing below the cursor can become deletable while a turn only
-          // grows, so the scan is worth running when a turn just settled (its
-          // whole backlog is releasable now) or when enough events have piled up
-          // since the last scan. See the interval constant for why this is safe.
           if (
             !settlesOpenTurns &&
             input.eventSequence - lastRetentionScanSequence <
@@ -764,10 +704,6 @@ const make = Effect.gen(function* () {
       );
   };
 
-  // Batch acknowledgement validates a stored target and moves its cursor in
-  // one transaction. Only ingestion rereads metadata for every accepted row to
-  // maintain open turns. Other consumers prove just the target, leaving that
-  // bookkeeping to ingestion; checkpoint retention remains protected by its ACK.
   const advanceConsumerCursorThrough: ProviderRuntimeEventRepositoryShape["advanceConsumerCursorThrough"] =
     (input) => {
       let retentionScanSequence: number | null = null;
@@ -780,8 +716,6 @@ const make = Effect.gen(function* () {
             if (cursor === undefined) return false;
             if (cursor >= input.throughSequence) return true;
 
-            // Only ingestion owns per-row turn bookkeeping. Every other
-            // consumer proves a stored target without materializing the range.
             if (input.consumerName !== PROVIDER_RUNTIME_INGESTION_CONSUMER) {
               const target = yield* sql<{
                 sequence: number;
@@ -812,8 +746,6 @@ const make = Effect.gen(function* () {
               WHERE sequence > ${cursor} AND sequence <= ${input.throughSequence}
               ORDER BY sequence ASC
             `;
-            // The target must be a stored row: a page always ends on one, so a
-            // miss means the journal changed underneath the caller.
             if (
               events.length === 0 ||
               events[events.length - 1]!.sequence !== input.throughSequence

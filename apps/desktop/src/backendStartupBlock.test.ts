@@ -244,7 +244,6 @@ describe("BackendStartupBlockDetector", () => {
 
     detector.push("SYNARA_MIGRATION_BACKUP_SPACE={not-json}\n");
 
-    // Never the invalid-block recovery flow: nothing here concerns the database.
     expect(detector.read()).toBeNull();
   });
 

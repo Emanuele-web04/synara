@@ -17,8 +17,6 @@ interface ResourceHandle {
   readonly expiresAt: number;
 }
 
-/** Handles identify resources, but Electron's trusted caller identity authorizes
- * them. A copied URL cannot be used by another window or embedded web page. */
 export function registerRemoteResourceBroker(options: {
   readonly trustedRenderer: () => WebContents | null;
   readonly trustedOrigin: () => string;
@@ -209,7 +207,8 @@ export function registerRemoteResourceBroker(options: {
       const cors = {
         "Access-Control-Allow-Origin": origin(options.trustedOrigin()),
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Range",
+        "Access-Control-Allow-Headers": "Content-Type, Range, If-Range",
+        "Access-Control-Expose-Headers": "ETag, Accept-Ranges, Content-Range",
         "Access-Control-Allow-Credentials": "true",
         "Cache-Control": "no-store",
       };
@@ -225,7 +224,7 @@ export function registerRemoteResourceBroker(options: {
       );
       url.searchParams.set("reference", JSON.stringify(handle.reference));
       const headers = new Headers({ authorization: `Bearer ${token}` });
-      for (const key of ["range", "content-type", "content-length"]) {
+      for (const key of ["range", "if-range", "content-type", "content-length"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
@@ -236,13 +235,14 @@ export function registerRemoteResourceBroker(options: {
         redirect: "error",
         signal: AbortSignal.any([request.signal, handle.lifetime.signal]),
       } as RequestInit);
-      if (response.status === 401) bearer = undefined; // No replay, including partial uploads.
+      if (response.status === 401) bearer = undefined;
       const resultHeaders = new Headers(cors);
       for (const key of [
         "content-type",
         "content-length",
         "content-range",
         "accept-ranges",
+        "etag",
         "content-disposition",
         "content-security-policy",
         "x-content-type-options",

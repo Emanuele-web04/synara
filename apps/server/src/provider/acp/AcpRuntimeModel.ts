@@ -44,7 +44,6 @@ export interface AcpToolCallState {
   readonly status?: "pending" | "inProgress" | "completed" | "failed";
   readonly command?: string;
   readonly detail?: string;
-  /** ACP extension metadata is kept separate from the provider-visible tool data. */
   readonly metadata?: Record<string, unknown>;
   readonly data: Record<string, unknown>;
 }
@@ -223,7 +222,6 @@ function normalizeToolCallStatus(
   }
 }
 
-// Converts ACP's unstable usage updates into Synara's context-window snapshot shape.
 function tokenUsageSnapshotFromAcpUsageUpdate(input: {
   readonly size: unknown;
   readonly used: unknown;
@@ -413,11 +411,7 @@ interface AcpSubagentToolInput {
 
 const ACP_SUBAGENT_TOOL_NAMES: ReadonlySet<string> = new Set(["task", "agent", "subagent"]);
 
-// Cursor's ACP bridge surfaces its `Task` subagent tool as a generic `other` tool call
-// whose rawInput carries the native tool name plus the task description/prompt. The
-// subagent streams nothing back over ACP until it finishes (only `cursor/task`, a
-// completion-only notification), so this detection is what lets the client render it
-// as a subagent run instead of an idle-looking generic tool.
+// Cursor surfaces its Task subagent as a generic "other" call and streams nothing until done, so detect it to render a subagent run.
 function parseSubagentToolInput(rawInput: unknown): AcpSubagentToolInput | undefined {
   if (!isRecord(rawInput)) {
     return undefined;
@@ -496,8 +490,6 @@ function makeToolCallState(
     return undefined;
   }
   const subagent = parseSubagentToolInput(input.rawInput);
-  // A subagent's own description ("Explore composer UI") is the row heading; the
-  // provider title ("Task: Explore composer UI") is only the fallback.
   const title = subagent?.description ?? (input.title?.trim() || undefined);
   const textContent = extractTextContentFromToolCallContent(input.content);
   const structuredContent = summarizeToolCallContent(input.content);
@@ -506,8 +498,6 @@ function makeToolCallState(
   const status = normalizeToolCallStatus(input.status, options?.fallbackStatus);
   const protocolKind = normalizeToolKind(input.kind);
   const nativeToolName = readNativeToolName(input.rawInput);
-  // A provider's native identifier wins over presentation. Bare exact titles are
-  // only a fallback for generic kinds with no native name, never approval policy.
   const imageGeneration =
     isImageGenerationToolName(nativeToolName) ||
     (nativeToolName === undefined &&
@@ -518,10 +508,7 @@ function makeToolCallState(
     : imageGeneration
       ? ACP_IMAGE_GENERATION_TOOL_KIND
       : (protocolKind ?? inferToolKindFromProviderTitle(title));
-  // Only execution-like calls carry a command. `extractToolCallCommand` also
-  // scrapes backticked paths out of titles ("Read `/home/x`"), which Grok
-  // emits for kind:"read" — without this gate the transcript rendered every
-  // file read as "Ran <path>" with the terminal icon.
+  // extractToolCallCommand scrapes backticked paths from titles (Grok kind "read"); gate it so file reads do not render as "Ran <path>".
   const command =
     subagent ||
     (kind !== undefined && kind !== "other" && kind !== "execute" && kind !== "terminal")
@@ -540,7 +527,6 @@ function makeToolCallState(
     data.kind = kind;
   }
   if (subagent) {
-    // Shape read by the web collab-action extractor (`item.tool` / `item.prompt`).
     data.tool = "task";
     if (subagent.prompt) {
       data.prompt = subagent.prompt;
@@ -549,8 +535,6 @@ function makeToolCallState(
   if (command) {
     data.command = command;
   }
-  // Native name fields identify the tool; provider titles are presentation only.
-  // Keep arguments intact in rawInput, never promote their values into a title.
   const computerToolName = canonicalSynaraComputerToolName(nativeToolName);
   if (computerToolName) {
     data.toolName = computerToolName;
@@ -568,8 +552,6 @@ function makeToolCallState(
     data.locations = input.locations;
   }
   const kindSpecificTitleIsGeneric = isProviderGenericToolTitle(title, kind);
-  // A healthy subagent row previews its prompt (from data), not a restated title or
-  // the bookkeeping rawOutput ({ durationMs, isBackground }); failures keep the detail.
   const fallbackDetail =
     subagent && status !== "failed"
       ? undefined
@@ -657,8 +639,6 @@ export function mergeToolCallState(
   next: AcpToolCallState,
 ): AcpToolCallState {
   const nextKind = typeof next.data.kind === "string" ? next.data.kind : undefined;
-  // Sparse completion updates often repeat ACP's generic kind without the native
-  // name. They describe the same call and must not erase its detected image kind.
   const kind =
     nextKind === "other" &&
     previous?.kind === ACP_IMAGE_GENERATION_TOOL_KIND &&

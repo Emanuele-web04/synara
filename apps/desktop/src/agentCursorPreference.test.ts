@@ -1,8 +1,3 @@
-// FILE: agentCursorPreference.test.ts
-// Purpose: Guards the agent cursor preference store: normalization at the
-//          renderer boundary, versioned round-trip, and the stock default
-//          leaving no overrides on disk.
-
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
@@ -44,8 +39,6 @@ describe("parseAgentCursorPreference", () => {
       version: 1,
       style: { fill: "#aabbcc" },
     });
-    // A stored payload whose channels all became unusable reads as stock,
-    // because the version is valid even though the style normalizes to null.
     expect(parseAgentCursorPreference({ version: 1, style: { fill: "bad" } })).toEqual({
       version: 1,
       style: null,
@@ -71,7 +64,6 @@ describe("agent cursor preference filesystem", () => {
       style: { fill: "#aabbcc", rim: "#112233" },
     });
 
-    // Stock removes the override rather than storing an empty one.
     writeAgentCursorPreference(filePath, null);
     expect(FS.existsSync(filePath)).toBe(false);
     expect(readAgentCursorPreference(filePath)).toBeNull();

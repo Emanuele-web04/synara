@@ -119,7 +119,6 @@ describe("files", () => {
       box("empty", 0, 0, 0),
       box("barely", 400, 90),
     ]).map((node) => node.id);
-    // "barely" overlaps the first row by 10%, under the 15% threshold.
     expect(order).toEqual(["left", "right", "barely", "below"]);
   });
 

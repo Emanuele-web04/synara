@@ -1,20 +1,9 @@
-// FILE: errorMessages.ts
-// Purpose: Normalizes nested Error-like values into readable messages.
-// Layer: Shared utility
-// Exports: collectErrorMessages, describeErrorMessage, sanitizeUserFacingErrorMessage, invariant markers
-
-// Stable phrase embedded in the server's "thread is not archived" orchestration
-// invariant message. Shared so the server (which builds the message) and the
-// client (which detects an Undo that raced another restore) reference one source
-// of truth and cannot silently drift apart when the wording is edited.
+// Shared so the server's message and the client's Undo-race detection cannot drift apart when the wording is edited.
 export const THREAD_NOT_ARCHIVED_INVARIANT_MARKER = "is not archived for command";
 
-// A duplicate approval can race the authoritative interaction update back to
-// the browser. The server still rejects the duplicate, while the client treats
-// this marker as an instruction to refresh the already-settled request.
+// A duplicate approval can race the authoritative update back to the browser; the client uses this marker to refresh the settled request.
 export const APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER = "was already answered.";
 
-// Keep readable provider failures in the transcript; full causes belong in logs.
 export function sanitizeUserFacingErrorMessage(message: string, fallback: string): string {
   const firstLine = message.trim().split("\n")[0]?.trim() ?? "";
   const withoutInlineStack = firstLine

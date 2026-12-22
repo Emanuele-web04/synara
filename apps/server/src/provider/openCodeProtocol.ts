@@ -1,4 +1,3 @@
-/** Detect the server contract before sending any mutating provider request. */
 export async function detectOpenCodeProtocol(input: {
   readonly baseUrl: string;
   readonly headers?: RequestInit["headers"];

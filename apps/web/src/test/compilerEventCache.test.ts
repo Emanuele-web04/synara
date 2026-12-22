@@ -54,7 +54,6 @@ describe("cachedCompilerEvents", () => {
     expect(second.run("export const a = 1")).toEqual(passing);
     expect(second.compiled).toEqual([]);
 
-    // One changed byte must reach the compiler; the old entry cannot answer for it.
     expect(second.run("export const a = 2", failing)).toEqual(failing);
     expect(second.compiled).toEqual(["export const a = 2"]);
     expect(entries(directory)).toHaveLength(2);
@@ -75,8 +74,6 @@ describe("cachedCompilerEvents", () => {
     const directory = scratch();
     cache(directory).run("export const a = 1", failing);
     const replay = cache(directory);
-    // The cache stores compile results, not verdicts: a replay fails the guard
-    // exactly as the compile it recorded did.
     expect(replay.run("export const a = 1", passing)).toEqual(failing);
     expect(replay.compiled).toEqual([]);
   });
@@ -95,7 +92,6 @@ describe("cachedCompilerEvents", () => {
       "",
       "null",
       JSON.stringify({ ...stored, format: "another-format" }),
-      // A valid entry for other bytes copied under this key's name.
       fs.readFileSync(path.join(directory, otherEntry), "utf8"),
       JSON.stringify({ ...stored, events: "[]" }),
       JSON.stringify({ ...stored, events: [{ kind: 1 }] }),
@@ -152,7 +148,6 @@ describe("cachedCompilerEvents", () => {
     const replayed = run();
     expect(compiles).toBe(1);
     expect(replayed).toEqual(fresh);
-    // The compiler's detail is a class whose reason is a getter; it must survive.
     const bailout = replayed.find((event) => event.kind === "CompileError");
     expect(bailout?.detail?.reason).toContain("Hooks");
     expect(replayed).toContainEqual(

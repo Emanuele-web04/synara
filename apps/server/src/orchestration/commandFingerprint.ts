@@ -58,8 +58,6 @@ function commandIntent(command: Command): Record<string, unknown> {
             };
           case "image":
           case "file":
-            // Name, MIME, and size are resolved from the managed server ledger. Only the
-            // attachment identity belongs to the idempotent client command intent.
             return { type: attachment.type, id: attachment.id };
         }
       }),
@@ -87,7 +85,6 @@ function tryBuildFastAssistantDeltaCanonicalJson(command: Command): string | nul
   ) {
     return null;
   }
-  // Exact same sorted-key JSON as `canonicalizeJson({ version, command: intent })`.
   let json = `{"command":{"createdAt":${JSON.stringify(createdAt)},"delta":${JSON.stringify(delta)},"messageId":${JSON.stringify(messageId)}`;
   if (segmentSequence !== undefined) {
     json += `,"segmentSequence":${segmentSequence}`;

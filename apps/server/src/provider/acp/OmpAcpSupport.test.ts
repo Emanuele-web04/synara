@@ -1,7 +1,3 @@
-// FILE: OmpAcpSupport.test.ts
-// Purpose: Verifies OMP ACP spawn, auth, mode, model, and discovery behavior.
-// Layer: Provider ACP support tests
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,7 +26,6 @@ function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeRe
 
 describe("buildOmpAcpSpawnInput", () => {
   it("honors a configured binary path without adding model flags", () => {
-    // omp reads model/thinking from session config options, never CLI flags.
     const spawn = buildOmpAcpSpawnInput({ binaryPath: "/usr/local/bin/omp" }, "/tmp/project");
     expect(spawn.command).toBe("/usr/local/bin/omp");
     expect(spawn.args).toEqual(["acp"]);
@@ -430,7 +425,6 @@ describe("parseOmpCliModelList", () => {
         upstreamProviderId: "commandcode",
       }),
     ]);
-    // A non-reasoning model (thinking: null) advertises no efforts.
     expect(models[1]).not.toHaveProperty("supportedReasoningEfforts");
   });
 

@@ -3,11 +3,21 @@ import * as Crypto from "node:crypto";
 
 const SESSION_COOKIE_NAME = "synara_session";
 
+/** Cookies are keyed by host, not port; a port-scoped name stranded a new cookie each launch, so desktop names it by install. */
 export function resolveSessionCookieName(input: {
   readonly mode: "web" | "desktop";
   readonly port: number;
+  readonly installName?: string | null;
 }): string {
-  return input.mode === "desktop" ? `${SESSION_COOKIE_NAME}_${input.port}` : SESSION_COOKIE_NAME;
+  if (input.mode !== "desktop") return SESSION_COOKIE_NAME;
+  const installName = input.installName?.trim();
+  return installName
+    ? `${SESSION_COOKIE_NAME}_${installName}`
+    : `${SESSION_COOKIE_NAME}_${input.port}`;
+}
+
+export function isLegacyDesktopSessionCookieName(name: string): boolean {
+  return /^synara_session_\d+$/u.test(name);
 }
 
 export function base64UrlEncode(input: string | Uint8Array): string {

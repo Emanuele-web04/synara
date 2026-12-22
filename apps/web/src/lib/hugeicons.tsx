@@ -1,9 +1,4 @@
-// FILE: hugeicons.tsx
-// Purpose: The Hugeicons the app uses (stroke · rounded), inlined as SVG so the icon
-//          package is not a dependency. Paths copied verbatim from
-//          @hugeicons/core-free-icons 4.3.5 (MIT, https://hugeicons.com). To add one, print
-//          its entry with `node apps/web/scripts/hugeicon-snippet.mjs <icon-name>`.
-// Layer: Icon registry (re-exported from ~/lib/icons)
+// Paths copied verbatim from @hugeicons/core-free-icons 4.3.5 (MIT, https://hugeicons.com); see apps/web/scripts/hugeicon-snippet.mjs.
 
 import type { SVGProps } from "react";
 
@@ -13,15 +8,11 @@ interface HugeiconPath {
   d: string;
   // Hugeicons leaves the cap off lines that meet the frame, so they stop flush with it.
   round?: boolean;
-  // Some paths round only the cap or only the join (the folders); `round` sets both.
   roundCap?: boolean;
   roundJoin?: boolean;
 }
 
-// Hugeicons draws a 1.5 stroke on a 24 grid, under 1px once shrunk to the 12–14px of
-// meta rows and menus; callers rendering one that small pass a heavier `strokeWidth`.
-// `mirror` flips the drawing left to right, then `rotate` turns it clockwise by that many degrees;
-// both pivot on the center of the grid.
+// A 1.5 stroke on a 24 grid is under 1px at 12-14px, so small callers pass a heavier strokeWidth; mirror then rotate pivot on the grid center.
 function createHugeicon(
   displayName: string,
   paths: readonly HugeiconPath[],
@@ -69,13 +60,11 @@ function createHugeicon(
 const ROUNDED_SQUARE =
   "M11 3H13C16.7712 3 18.6569 3 19.8284 4.17157C21 5.34315 21 7.22876 21 11V13C21 16.7712 21 18.6569 19.8284 19.8284C18.6569 21 16.7712 21 13 21H11C7.22876 21 5.34315 21 4.17157 19.8284C3 18.6569 3 16.7712 3 13V11C3 7.22876 3 5.34315 4.17157 4.17157C5.34315 3 7.22876 3 11 3Z";
 
-/** Sidebar on the right, collapsed to a slim handle (`layout-align-right`). */
 export const LayoutAlignRightIcon = createHugeicon("LayoutAlignRightIcon", [
   { d: ROUNDED_SQUARE, round: true },
   { d: "M16 8L16 16", round: true },
 ]);
 
-/** Sidebar on the left, open (`layout-left`). */
 export const LayoutLeftIcon = createHugeicon("LayoutLeftIcon", [
   {
     d: "M20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12C2.5 7.52166 2.5 5.28248 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088Z",
@@ -84,13 +73,11 @@ export const LayoutLeftIcon = createHugeicon("LayoutLeftIcon", [
   { d: "M9 21.5L9 2.5" },
 ]);
 
-/** Sidebar on the left, collapsed to a slim handle (`layout-align-left`). */
 export const LayoutAlignLeftIcon = createHugeicon("LayoutAlignLeftIcon", [
   { d: ROUNDED_SQUARE, round: true },
   { d: "M8.00488 16.0049L8.00488 8.00488", round: true },
 ]);
 
-/** Sidebar on the right, open (`layout-right`). */
 export const LayoutRightIcon = createHugeicon("LayoutRightIcon", [
   {
     d: "M3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124Z",
@@ -99,7 +86,6 @@ export const LayoutRightIcon = createHugeicon("LayoutRightIcon", [
   { d: "M15 2.5L15 21.5" },
 ]);
 
-/** Top panel with an open chevron (`panel-top-open`): the Environment panel toggle. */
 export const PanelTopOpenIcon = createHugeicon("PanelTopOpenIcon", [
   {
     d: "M2.49219 12C2.49219 7.52166 2.49219 5.28249 3.88343 3.89124C5.27467 2.5 7.51384 2.5 11.9922 2.5C16.4705 2.5 18.7097 2.5 20.1009 3.89124C21.4922 5.28249 21.4922 7.52166 21.4922 12C21.4922 16.4783 21.4922 18.7175 20.1009 20.1088C18.7097 21.5 16.4705 21.5 11.9922 21.5C7.51384 21.5 5.27467 21.5 3.88343 20.1088C2.49219 18.7175 2.49219 16.4783 2.49219 12Z",
@@ -108,12 +94,10 @@ export const PanelTopOpenIcon = createHugeicon("PanelTopOpenIcon", [
   { d: "M8.99219 13L11.9922 16L14.9922 13", round: true },
 ]);
 
-/** Plus (`plus-sign`): add actions in the top bar, matching the toggles beside them. */
 export const PlusSignIcon = createHugeicon("PlusSignIcon", [
   { d: "M12 4V20M20 12H4", round: true },
 ]);
 
-/** Expand (`expand`): grow a panel or card to its larger size. */
 export const ExpandIcon = createHugeicon("ExpandIcon", [
   {
     d: "M19 12L19 8.99996C19 7.11435 18.9999 6.17155 18.4142 5.58577C17.8284 4.99999 16.8856 4.99999 15 5L12 5.00001",
@@ -125,7 +109,6 @@ export const ExpandIcon = createHugeicon("ExpandIcon", [
   },
 ]);
 
-/** Collapse (`collapse`): return an expanded panel or card to its compact size. */
 export const CollapseIcon = createHugeicon("CollapseIcon", [
   {
     d: "M13 4L13 7.00002C13 8.88563 13.0001 9.82843 13.5858 10.4142C14.1716 11 15.1144 11 17 11L20 11",
@@ -137,10 +120,6 @@ export const CollapseIcon = createHugeicon("CollapseIcon", [
   },
 ]);
 
-/**
- * Merged pull request (`workflow-circle-06`): the PR-state glyph for "merged". Always a
- * small status glyph beside the heavier Central PR glyphs, so it defaults to their weight.
- */
 export const WorkflowCircle06Icon = createHugeicon(
   "WorkflowCircle06Icon",
   [
@@ -159,7 +138,6 @@ export const WorkflowCircle06Icon = createHugeicon(
   { strokeWidth: 1.75 },
 );
 
-/** Download (`download-01`): the rail's update button. */
 export const Download01Icon = createHugeicon("Download01Icon", [
   {
     d: "M2.99969 17.0002C2.99969 17.9302 2.99969 18.3952 3.10192 18.7767C3.37932 19.8119 4.18796 20.6206 5.22324 20.898C5.60474 21.0002 6.06972 21.0002 6.99969 21.0002L16.9997 21.0002C17.9297 21.0002 18.3947 21.0002 18.7762 20.898C19.8114 20.6206 20.6201 19.8119 20.8975 18.7767C20.9997 18.3952 20.9997 17.9302 20.9997 17.0002",
@@ -171,7 +149,6 @@ export const Download01Icon = createHugeicon("Download01Icon", [
   },
 ]);
 
-/** Hand off (`arrow-data-transfer-horizontal`): move a thread to another provider or worktree. */
 export const ArrowDataTransferHorizontalIcon = createHugeicon("ArrowDataTransferHorizontalIcon", [
   {
     d: "M19 9H6.65856C5.65277 9 5.14987 9 5.02472 8.69134C4.89957 8.38268 5.25517 8.01942 5.96637 7.29289L8.21091 5",
@@ -186,16 +163,13 @@ export const ArrowDataTransferHorizontalIcon = createHugeicon("ArrowDataTransfer
 const CHECKBOX_SQUARE =
   "M2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12Z";
 
-/** Unchecked box of an inline toggle such as the composer's Worktree option (`square`). */
 export const SquareIcon = createHugeicon("SquareIcon", [{ d: CHECKBOX_SQUARE }]);
 
-/** Checked twin of SquareIcon (`checkmark-square-02`). */
 export const CheckmarkSquare02Icon = createHugeicon("CheckmarkSquare02Icon", [
   { d: CHECKBOX_SQUARE },
   { d: "M8 12.5L10.5 15L16 9", round: true },
 ]);
 
-/** Hub (`dashboard-circle`, four circles together): related work gathered in one place. */
 export const DashboardCircleIcon = createHugeicon("DashboardCircleIcon", [
   {
     d: "M21 6.75C21 4.67893 19.3211 3 17.25 3C15.1789 3 13.5 4.67893 13.5 6.75C13.5 8.82107 15.1789 10.5 17.25 10.5C19.3211 10.5 21 8.82107 21 6.75Z",
@@ -211,7 +185,6 @@ export const DashboardCircleIcon = createHugeicon("DashboardCircleIcon", [
   },
 ]);
 
-/** The one closed folder: projects, paths, and file-tree rows (`folder-closed`). */
 export const FolderClosedIcon = createHugeicon("FolderClosedIcon", [
   {
     d: "M2 13C2.06427 12.3499 2.20951 11.9124 2.53777 11.5858C3.12654 11 4.07416 11 5.9694 11H18.0306C19.9258 11 20.8735 11 21.4622 11.5858C21.7905 11.9124 21.9357 12.3499 22 13",
@@ -223,7 +196,6 @@ export const FolderClosedIcon = createHugeicon("FolderClosedIcon", [
   },
 ]);
 
-/** The one open folder: an expanded project or directory, and "open in folder" actions (`folder-02`). */
 export const Folder02Icon = createHugeicon("Folder02Icon", [
   {
     d: "M2 19V7.54902C2 6.10516 2 5.38322 2.24332 4.81647C2.5467 4.10985 3.10985 3.5467 3.81647 3.24332C4.38322 3 5.09805 3 6.54902 3H7.04311C7.64819 3 8.22075 3.27394 8.60041 3.74509L10.4175 6M10.4175 6H16C17.4001 6 18.1002 6 18.635 6.27248C19.1054 6.51217 19.4878 6.89462 19.7275 7.36502C20 7.8998 20 8.59987 20 10V11M10.4175 6H7",
@@ -235,7 +207,6 @@ export const Folder02Icon = createHugeicon("Folder02Icon", [
   },
 ]);
 
-/** Stacked folders: the explorer / file tree and the Spaces rail item (`folder-library`). */
 export const FolderLibraryIcon = createHugeicon("FolderLibraryIcon", [
   {
     d: "M16.2627 10.5H7.73725C5.15571 10.5 3.86494 10.5 3.27143 11.3526C2.67793 12.2052 3.11904 13.4258 4.00126 15.867L5.08545 18.867C5.54545 20.1398 5.77545 20.7763 6.2889 21.1381C6.80235 21.5 7.47538 21.5 8.82143 21.5H15.1786C16.5246 21.5 17.1976 21.5 17.7111 21.1381C18.2245 20.7763 18.4545 20.1398 18.9146 18.867L19.9987 15.867C20.881 13.4258 21.3221 12.2052 20.7286 11.3526C20.1351 10.5 18.8443 10.5 16.2627 10.5Z",
@@ -250,7 +221,6 @@ export const FolderLibraryIcon = createHugeicon("FolderLibraryIcon", [
   },
 ]);
 
-/** Add a folder or project: ⌘K "Add project" and the folder pickers (`folder-add`). */
 export const FolderAddIcon = createHugeicon("FolderAddIcon", [
   {
     d: "M13 21H12C7.28595 21 4.92893 21 3.46447 19.5355C2 18.0711 2 15.714 2 11V7.94427C2 6.1278 2 5.21956 2.38032 4.53806C2.65142 4.05227 3.05227 3.65142 3.53806 3.38032C4.21956 3 5.1278 3 6.94427 3C8.10802 3 8.6899 3 9.19926 3.19101C10.3622 3.62712 10.8418 4.68358 11.3666 5.73313L12 7M8 7H16.75C18.8567 7 19.91 7 20.6667 7.50559C20.9943 7.72447 21.2755 8.00572 21.4944 8.33329C21.9796 9.05942 21.9992 10.0588 22 12",
@@ -259,7 +229,6 @@ export const FolderAddIcon = createHugeicon("FolderAddIcon", [
   { d: "M18 13V21M22 17H14", round: true },
 ]);
 
-/** Inbox: the sidebar nav entry and the rail's Inbox item (`inbox`). */
 export const InboxIcon = createHugeicon("InboxIcon", [
   {
     d: "M2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12Z",
@@ -271,7 +240,6 @@ export const InboxIcon = createHugeicon("InboxIcon", [
   },
 ]);
 
-/** Home: the rail's Home item (`home-07`). */
 export const Home07Icon = createHugeicon("Home07Icon", [
   {
     d: "M12.8924 2.80982L21.4876 9.59547C21.8112 9.85095 22 10.2405 22 10.6528C22 11.3969 21.3969 12 20.6528 12H20V15.5C20 18.3284 20 19.7426 19.1213 20.6213C18.2426 21.5 16.8284 21.5 14 21.5H10C7.17157 21.5 5.75736 21.5 4.87868 20.6213C4 19.7426 4 18.3284 4 15.5V12H3.34716C2.60315 12 2 11.3969 2 10.6528C2 10.2405 2.1888 9.85095 2.5124 9.59547L11.1076 2.80982C11.3617 2.60915 11.6761 2.5 12 2.5C12.3239 2.5 12.6383 2.60915 12.8924 2.80982Z",
@@ -283,7 +251,6 @@ export const Home07Icon = createHugeicon("Home07Icon", [
   },
 ]);
 
-/** Code review: the sidebar entry, the project row's shortcut, and the rail item (`git-compare-arrows`). */
 export const GitCompareArrowsIcon = createHugeicon("GitCompareArrowsIcon", [
   {
     d: "M5 9.00098C6.65685 9.00098 8 7.65783 8 6.00098C8 4.34412 6.65685 3.00098 5 3.00098C3.34315 3.00098 2 4.34412 2 6.00098C2 7.65783 3.34315 9.00098 5 9.00098Z",
@@ -311,13 +278,11 @@ export const GitCompareArrowsIcon = createHugeicon("GitCompareArrowsIcon", [
   },
 ]);
 
-/** Schedule: Automations everywhere they appear, plus snooze and scheduled sends (`clock-hour-7`). */
 export const ClockHour7Icon = createHugeicon("ClockHour7Icon", [
   { d: "M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z", round: true },
   { d: "M12 6V12L10 15.5", round: true },
 ]);
 
-/** Tasks: the sidebar nav entry and the rail's Tasks item (`apple-reminder`). */
 export const AppleReminderIcon = createHugeicon("AppleReminderIcon", [
   {
     d: "M3 12C3 7.75736 3 5.63604 4.31802 4.31802C5.63604 3 7.75736 3 12 3C16.2426 3 18.364 3 19.682 4.31802C21 5.63604 21 7.75736 21 12C21 16.2426 21 18.364 19.682 19.682C18.364 21 16.2426 21 12 21C7.75736 21 5.63604 21 4.31802 19.682C3 18.364 3 16.2426 3 12Z",
@@ -330,7 +295,6 @@ export const AppleReminderIcon = createHugeicon("AppleReminderIcon", [
   { d: "M11 8H17M11 12H17M11 16H17", round: true },
 ]);
 
-/** Worktree: where a thread runs in its own checkout, turned 90° right to read as a split to the right (`split`). */
 export const SplitIcon = createHugeicon(
   "SplitIcon",
   [
@@ -346,7 +310,6 @@ export const SplitIcon = createHugeicon(
   { rotate: 90 },
 );
 
-/** Editor view: the in-app editor workspace row in the Environment panel (`source-code-square`). */
 export const SourceCodeSquareIcon = createHugeicon("SourceCodeSquareIcon", [
   {
     d: "M16 10L17.2265 11.0572C17.7422 11.5016 18 11.7239 18 12C18 12.2761 17.7422 12.4984 17.2265 12.9428L16 14",
@@ -362,7 +325,6 @@ export const SourceCodeSquareIcon = createHugeicon("SourceCodeSquareIcon", [
   },
 ]);
 
-/** Computer use: the pointer an agent drives, mirrored so it leans left like a cursor (`navigation-03`). */
 export const Navigation03Icon = createHugeicon(
   "Navigation03Icon",
   [
@@ -373,7 +335,6 @@ export const Navigation03Icon = createHugeicon(
   { mirror: true },
 );
 
-/** Terminal: panes, tabs, thread rows, command output, and the "Open in terminal" action (`square-terminal`). */
 export const SquareTerminalIcon = createHugeicon("SquareTerminalIcon", [
   {
     d: "M7.49219 7.5L8.71873 8.55719C9.23437 9.00163 9.49219 9.22386 9.49219 9.5C9.49219 9.77614 9.23437 9.99836 8.71873 10.4428L7.49219 11.5",
@@ -386,7 +347,6 @@ export const SquareTerminalIcon = createHugeicon("SquareTerminalIcon", [
   },
 ]);
 
-/** Open outside the app: external links, Finder reveal, GitHub, and "Open PR in browser" (`link-square-02`). */
 export const LinkSquare02Icon = createHugeicon("LinkSquare02Icon", [
   {
     d: "M11.0991 3.00012C7.45013 3.00669 5.53932 3.09629 4.31817 4.31764C3.00034 5.63568 3.00034 7.75704 3.00034 11.9997C3.00034 16.2424 3.00034 18.3638 4.31817 19.6818C5.63599 20.9999 7.75701 20.9999 11.9991 20.9999C16.241 20.9999 18.3621 20.9999 19.6799 19.6818C20.901 18.4605 20.9906 16.5493 20.9972 12.8998",
@@ -398,7 +358,6 @@ export const LinkSquare02Icon = createHugeicon("LinkSquare02Icon", [
   },
 ]);
 
-/** Side chats: the dock pane, its launcher, and the ⌘K "new chat" action (a chat bubble with a plus). */
 export const SidechatIcon = createHugeicon("SidechatIcon", [
   {
     d: "M12 20.75C17.1086 20.75 21.25 16.8325 21.25 12C21.25 7.16751 17.1086 3.25 12 3.25C6.89137 3.25 2.75 7.16751 2.75 12C2.75 13.67 3.2446 15.2308 4.10279 16.5583C4.42077 17.0502 4.58903 17.6394 4.44147 18.2062C4.26303 18.8917 4.03461 19.5654 3.77778 20.2353C4.78011 20.1734 5.73649 20.0366 6.66503 19.8213C7.17064 19.7041 7.70044 19.7652 8.17727 19.9702C9.34243 20.471 10.6368 20.75 12 20.75Z",
@@ -407,7 +366,6 @@ export const SidechatIcon = createHugeicon("SidechatIcon", [
   { d: "M12 8.75V15.25M8.75 12H15.25", roundCap: true },
 ]);
 
-/** Full changelog and the gift picker option (`gift`). */
 export const GiftIcon = createHugeicon("GiftIcon", [
   {
     d: "M4 11V15C4 18.2998 4 19.9497 5.02513 20.9749C6.05025 22 7.70017 22 11 22H13C16.2998 22 17.9497 22 18.9749 20.9749C20 19.9497 20 18.2998 20 15V11",
@@ -428,7 +386,6 @@ export const GiftIcon = createHugeicon("GiftIcon", [
   { d: "M12 11L12 22", round: true },
 ]);
 
-/** Send feedback: the Help menu row (`message-edit-01`). */
 export const MessageEdit01Icon = createHugeicon("MessageEdit01Icon", [
   {
     d: "M21.9165 10.5001C21.9351 10.6557 21.9495 10.8127 21.9598 10.9708C22.0134 11.801 22.0134 12.6608 21.9598 13.491C21.6856 17.7333 18.3536 21.1126 14.1706 21.3906C12.7435 21.4855 11.2536 21.4853 9.8294 21.3906C9.33896 21.358 8.8044 21.241 8.34401 21.0514C7.83177 20.8404 7.5756 20.7349 7.44544 20.7509C7.31527 20.7669 7.1264 20.9062 6.74868 21.1847C6.08268 21.6758 5.24367 22.0286 3.99943 21.9983C3.37026 21.983 3.05568 21.9753 2.91484 21.7352C2.77401 21.4951 2.94941 21.1627 3.30021 20.4979C3.78674 19.5759 4.09501 18.5204 3.62791 17.6747C2.82343 16.4667 2.1401 15.0361 2.04024 13.491C1.98659 12.6608 1.98659 11.801 2.04024 10.9708C2.31441 6.7285 5.64639 3.34925 9.8294 3.07119C11.0318 2.99126 12.2812 2.97868 13.5 3.0338",
@@ -441,7 +398,6 @@ export const MessageEdit01Icon = createHugeicon("MessageEdit01Icon", [
   },
 ]);
 
-/** Docs: the Help menu row and the book picker option (`book-open-01`). */
 export const BookOpen01Icon = createHugeicon("BookOpen01Icon", [
   {
     d: "M7.99978 3.5H6.60021C4.43183 3.5 3.34764 3.5 2.67399 4.17362C2.00034 4.84724 2.00029 5.93144 2.00021 8.09982L2 13.3998C1.99992 15.5684 1.99987 16.6526 2.67353 17.3263C3.34719 18 4.43146 18 6.6 18H8.95042C10.4329 18 11.7092 19.0464 11.9999 20.5V5.5C11.0556 4.24097 9.99989 3.5 7.99978 3.5Z",
@@ -453,7 +409,6 @@ export const BookOpen01Icon = createHugeicon("BookOpen01Icon", [
   },
 ]);
 
-/** Customize this surface: Customize sidebar (`sliders-horizontal`). */
 export const SlidersHorizontalIcon = createHugeicon("SlidersHorizontalIcon", [
   { d: "M3.99963 5.00055L9.99963 5.00031", roundCap: true },
   { d: "M12.9996 5.00031L19.9996 5.00031", roundCap: true },
@@ -466,7 +421,6 @@ export const SlidersHorizontalIcon = createHugeicon("SlidersHorizontalIcon", [
   { d: "M3.99963 19.0005L8.99963 19.0003", roundCap: true },
 ]);
 
-/** Merge conflicts: the PR conflict state, the PR context card, and the Environment panel row (`git-merge-conflict`). */
 export const GitMergeConflictIcon = createHugeicon("GitMergeConflictIcon", [
   {
     d: "M12 6H13C14.8692 6 15.8038 6 16.5 6.40192C16.9561 6.66523 17.3348 7.04394 17.5981 7.5C18 8.19615 18 9.13077 18 11",
@@ -481,7 +435,6 @@ export const GitMergeConflictIcon = createHugeicon("GitMergeConflictIcon", [
   },
 ]);
 
-/** Pull request: the classic open-PR glyph, the PR state set, and the "View PR" action (`git-pull-request-arrow`). */
 export const GitPullRequestArrowIcon = createHugeicon("GitPullRequestArrowIcon", [
   {
     d: "M5 9C6.65685 9 8 7.65685 8 6C8 4.34315 6.65685 3 5 3C3.34315 3 2 4.34315 2 6C2 7.65685 3.34315 9 5 9Z",
@@ -498,7 +451,6 @@ export const GitPullRequestArrowIcon = createHugeicon("GitPullRequestArrowIcon",
   },
 ]);
 
-/** Create a pull request: the Create PR buttons and menu rows (`git-pull-request-create-arrow`). */
 export const GitPullRequestCreateArrowIcon = createHugeicon("GitPullRequestCreateArrowIcon", [
   {
     d: "M5 9C6.65685 9 8 7.65685 8 6C8 4.34315 6.65685 3 5 3C3.34315 3 2 4.34315 2 6C2 7.65685 3.34315 9 5 9Z",
@@ -512,7 +464,6 @@ export const GitPullRequestCreateArrowIcon = createHugeicon("GitPullRequestCreat
   { d: "M19 15V21M22 18H16", round: true },
 ]);
 
-/** Branch: the branch pickers, thread rows, and every branch/fork marker (`workflow-circle-05`). */
 export const WorkflowCircle05Icon = createHugeicon("WorkflowCircle05Icon", [
   {
     d: "M9 5C9 6.65685 7.65685 8 6 8C4.34315 8 3 6.65685 3 5C3 3.34315 4.34315 2 6 2C7.65685 2 9 3.34315 9 5Z",
@@ -530,7 +481,6 @@ export const WorkflowCircle05Icon = createHugeicon("WorkflowCircle05Icon", [
   },
 ]);
 
-/** Draft pull request, from the same family as the open glyph (`git-pull-request-draft`). */
 export const GitPullRequestDraftIcon = createHugeicon("GitPullRequestDraftIcon", [
   { d: "M6 8L6 16", round: true },
   { d: "M4 18A2 2 0 1 0 8 18A2 2 0 1 0 4 18Z" },
@@ -546,7 +496,6 @@ export const GitPullRequestDraftIcon = createHugeicon("GitPullRequestDraftIcon",
   },
 ]);
 
-/** Closed pull request, from the same family as the open glyph (`git-pull-request-closed`). */
 export const GitPullRequestClosedIcon = createHugeicon("GitPullRequestClosedIcon", [
   { d: "M6 8L6 16", round: true },
   { d: "M18 11L18 16", round: true },
@@ -556,7 +505,6 @@ export const GitPullRequestClosedIcon = createHugeicon("GitPullRequestClosedIcon
   { d: "M20 4L18 6M18 6L16 8M18 6L20 8M18 6L16 4", round: true },
 ]);
 
-/** TODO: Saved logins: the browser vault key (`key-01`). */
 export const Key01Icon = createHugeicon("Key01Icon", [
   {
     d: "M15.5 14.5C18.8137 14.5 21.5 11.8137 21.5 8.5C21.5 5.18629 18.8137 2.5 15.5 2.5C12.1863 2.5 9.5 5.18629 9.5 8.5C9.5 9.38041 9.68962 10.2165 10.0303 10.9697L2.5 18.5V21.5H5.5V19.5H7.5V17.5H9.5L13.0303 13.9697C13.7835 14.3104 14.6196 14.5 15.5 14.5Z",
@@ -565,7 +513,6 @@ export const Key01Icon = createHugeicon("Key01Icon", [
   { d: "M17.5 6.5L16.5 7.5", round: true },
 ]);
 
-/** TODO: Camera: copy a browser screenshot (`camera-01`). */
 export const Camera01Icon = createHugeicon("Camera01Icon", [
   {
     d: "M12.6974 3.5H11.303C10.5884 3.5 10.2311 3.5 9.91067 3.612C9.71499 3.68039 9.53113 3.77879 9.36568 3.90367C9.09474 4.10816 8.89655 4.40544 8.50018 5L8.50017 5.00001C8.29717 5.30453 7.99794 5.75337 7.87867 5.87871C7.58314 6.18927 7.19563 6.39666 6.77329 6.47029C6.60284 6.5 6.41985 6.5 6.05387 6.5C5.07379 6.5 4.58376 6.5 4.18307 6.61342C3.18074 6.89716 2.39734 7.68055 2.1136 8.68289C2.00018 9.08357 2.00018 9.57361 2.00018 10.5537V14.5C2.00018 17.3284 2.00018 18.7426 2.87886 19.6213C3.75754 20.5 5.17176 20.5 8.00018 20.5H16.0002C18.8286 20.5 20.2428 20.5 21.1215 19.6213C22.0002 18.7426 22.0002 17.3284 22.0002 14.5V10.5537C22.0002 9.57361 22.0002 9.08357 21.8868 8.68289C21.603 7.68055 20.8196 6.89716 19.8173 6.61342C19.4166 6.5 18.9266 6.5 17.9465 6.5C17.5805 6.5 17.3975 6.5 17.2271 6.47029C16.8047 6.39666 16.4172 6.18927 16.1217 5.87871C16.0024 5.75336 15.7032 5.30451 15.5002 5C15.1038 4.40544 14.9056 4.10816 14.6347 3.90367C14.4692 3.77879 14.2854 3.68039 14.0897 3.612C13.7693 3.5 13.412 3.5 12.6974 3.5Z",
@@ -581,7 +528,6 @@ export const Camera01Icon = createHugeicon("Camera01Icon", [
   },
 ]);
 
-/** TODO: Three dots: the browser actions menu (`more-horizontal`). */
 export const MoreHorizontalIcon = createHugeicon("MoreHorizontalIcon", [
   {
     d: "M6.00449 12.5V12M18.0045 12.5V12M12.0045 12.5V12M7.00449 12.5C7.00449 11.9477 6.55677 11.5 6.00449 11.5C5.4522 11.5 5.00449 11.9477 5.00449 12.5C5.00449 13.0523 5.4522 13.5 6.00449 13.5C6.55677 13.5 7.00449 13.0523 7.00449 12.5ZM19.0045 12.5C19.0045 11.9477 18.5568 11.5 18.0045 11.5C17.4522 11.5 17.0045 11.9477 17.0045 12.5C17.0045 13.0523 17.4522 13.5 18.0045 13.5C18.5568 13.5 19.0045 13.0523 19.0045 12.5ZM13.0045 12.5C13.0045 11.9477 12.5568 11.5 12.0045 11.5C11.4522 11.5 11.0045 11.9477 11.0045 12.5C11.0045 13.0523 11.4522 13.5 12.0045 13.5C12.5568 13.5 13.0045 13.0523 13.0045 12.5Z",
@@ -589,13 +535,11 @@ export const MoreHorizontalIcon = createHugeicon("MoreHorizontalIcon", [
   },
 ]);
 
-/** Steer: send a queued follow-up into the running turn (`corner-down-right`). */
 export const CornerDownRightIcon = createHugeicon("CornerDownRightIcon", [
   { d: "M19 15H12C8.22876 15 6.34315 15 5.17157 13.8284C4 12.6569 4 10.7712 4 7V4", round: true },
   { d: "M15 20C15 20 20 16.3176 20 15C20 13.6824 15 10 15 10", round: true },
 ]);
 
-/** Transcript thinking indicator (`ai-brain-01`). */
 export const AiBrain01Icon = createHugeicon("AiBrain01Icon", [
   {
     d: "M7 4.5C5.34315 4.5 4 5.84315 4 7.5C4 8.06866 4.15822 8.60037 4.43304 9.0535C3.04727 9.31855 2 10.537 2 12C2 13.463 3.04727 14.6814 4.43304 14.9465M7 4.5C7 3.11929 8.11929 2 9.5 2C10.8807 2 12 3.11929 12 4.5V19.5C12 20.8807 10.8807 22 9.5 22C8.11929 22 7 20.8807 7 19.5C5.34315 19.5 4 18.1569 4 16.5C4 15.9313 4.15822 15.3996 4.43304 14.9465M7 4.5C7 5.31791 7.39278 6.04408 8 6.50018M4.43304 14.9465C4.78948 14.3588 5.34207 13.9032 6 13.6707",
@@ -607,7 +551,6 @@ export const AiBrain01Icon = createHugeicon("AiBrain01Icon", [
   },
 ]);
 
-/** Live transcript work duration. */
 export const HammerIcon = createHugeicon("HammerIcon", [
   {
     d: "M12 8.5L3.12132 17.3787C2.72349 17.7765 2.5 18.3161 2.5 18.8787C2.5 20.0503 3.44975 21 4.62132 21C5.18393 21 5.72349 20.7765 6.12132 20.3787L15 11.5",
@@ -618,7 +561,6 @@ export const HammerIcon = createHugeicon("HammerIcon", [
   },
 ]);
 
-/** Transcript loading indicator. */
 export const Loading03Icon = createHugeicon("Loading03Icon", [
   { d: "M12 3V6", roundCap: true },
   { d: "M12 18V21", roundCap: true },
@@ -630,7 +572,6 @@ export const Loading03Icon = createHugeicon("Loading03Icon", [
   { d: "M7.75804 7.75804L5.63672 5.63672", roundCap: true },
 ]);
 
-/** Message delivery verification indicator. */
 export const MessageSearch01Icon = createHugeicon("MessageSearch01Icon", [
   {
     d: "M12 3.00366C11.4383 3.01203 10.3789 3.03449 9.8294 3.07102C5.64639 3.34908 2.31441 6.72832 2.04024 10.9707C1.98659 11.8009 1.98659 12.6606 2.04024 13.4908C2.1401 15.0359 2.82343 16.4665 3.62791 17.6746C4.09501 18.5203 3.78674 19.5758 3.30021 20.4978C2.94941 21.1625 2.77401 21.4949 2.91484 21.735C3.05568 21.9752 3.37026 21.9828 3.99943 21.9981C5.24367 22.0284 6.08268 21.6757 6.74868 21.1846C7.1264 20.906 7.31527 20.7668 7.44544 20.7508C7.5756 20.7347 7.83177 20.8403 8.34401 21.0512C8.8044 21.2408 9.33896 21.3579 9.8294 21.3905C11.2536 21.4851 12.7435 21.4853 14.1706 21.3905C18.3536 21.1124 21.6856 17.7332 21.9598 13.4908C21.9915 13.0001 22.0044 12.4991 21.9987 11.9999",
@@ -643,7 +584,6 @@ export const MessageSearch01Icon = createHugeicon("MessageSearch01Icon", [
   },
 ]);
 
-/** Activity: clear read chats from Priority. */
 export const EraserIcon = createHugeicon("EraserIcon", [
   {
     d: "M8.73792 7.78021L4.84693 11.7574C3.67722 12.953 3.09236 13.5508 3.01263 14.2802C2.99579 14.4343 2.99579 14.5899 3.01263 14.744C3.09236 15.4733 3.67722 16.0711 4.84693 17.2668L4.99601 17.4191C5.62049 18.0575 5.93274 18.3766 6.30638 18.5911C6.5236 18.7157 6.75482 18.8134 6.99505 18.882C7.40827 19 7.85149 19 8.73792 19C9.62436 19 10.0676 19 10.4808 18.882C10.721 18.8134 10.9522 18.7157 11.1695 18.5911C11.5431 18.3766 11.8554 18.0575 12.4798 17.4191L15.3239 14.5121M8.73792 7.78021L12.3199 4.12313C13.7065 2.70754 14.3997 1.99974 15.2627 2C16.1256 2.00026 16.8185 2.70846 18.2042 4.12487L18.9473 4.8845C20.3159 6.28342 21.0002 6.98288 21 7.85008C20.9997 8.71728 20.315 9.41633 18.9456 10.8144L15.3239 14.5121M8.73792 7.78021L15.3239 14.5121",
@@ -652,11 +592,6 @@ export const EraserIcon = createHugeicon("EraserIcon", [
   { d: "M10 22L21 22", round: true },
 ]);
 
-// ── Design canvas ─────────────────────────────────────────────────────────
-// The canvas editor, its library and page icons, and the canvas entry points. Shared concepts
-// (folder, plus, more, expand/collapse, the side-panel glyphs) reuse the entries above.
-
-/** Canvas, wherever it is named: rail, sidebar, header, dock tab, library, chat (`paint-board`). */
 export const PaintBoardIcon = createHugeicon("PaintBoardIcon", [
   {
     d: "M22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C12.8417 22 14 22.1163 14 21C14 20.391 13.6832 19.9212 13.3686 19.4544C12.9082 18.7715 12.4523 18.0953 13 17C13.6667 15.6667 14.7778 15.6667 16.4815 15.6667C17.3334 15.6667 18.3334 15.6667 19.5 15.5C21.601 15.1999 22 13.9084 22 12Z",
@@ -669,7 +604,6 @@ export const PaintBoardIcon = createHugeicon("PaintBoardIcon", [
   },
 ]);
 
-/** Canvas Move tool (V): select and move layers (`cursor-01`). */
 export const Cursor01Icon = createHugeicon("Cursor01Icon", [
   {
     d: "M5.10772 14.3857L5.58594 7.91256C5.61875 7.46854 5.64642 7.05187 5.67232 6.66186C5.85017 3.98379 5.94481 2.55876 7.04807 2.10979C8.15132 1.66082 9.2022 2.61969 11.1771 4.42168C11.4647 4.68413 11.772 4.96446 12.1018 5.26093L16.9102 9.58273C18.2626 10.7983 18.9389 11.4062 18.9934 11.9885C19.0309 12.3882 18.9067 12.7862 18.6489 13.0924C18.2733 13.5385 17.3734 13.6473 15.5737 13.8647C14.8156 13.9563 14.4365 14.0021 14.2073 14.2038C14.0479 14.344 13.9376 14.5321 13.8925 14.7404C13.8277 15.0399 13.9707 15.3964 14.2567 16.1095L15.7394 19.8058C15.9107 20.2328 15.9963 20.4464 15.995 20.6429C15.9932 20.9078 15.8865 21.1609 15.6986 21.3462C15.5591 21.4837 15.3471 21.57 14.9232 21.7425C14.4993 21.915 14.2873 22.0013 14.0921 22C13.8292 21.9982 13.5778 21.8907 13.3939 21.7015C13.2574 21.561 13.1717 21.3475 13.0004 20.9204L11.5177 17.2241C11.2317 16.5111 11.0887 16.1545 10.8355 15.9844C10.6595 15.8662 10.4503 15.8081 10.239 15.8187C9.935 15.834 9.63074 16.0663 9.02224 16.5308C7.57763 17.6337 6.85532 18.1851 6.27746 18.1269C5.88085 18.0871 5.51701 17.8877 5.26831 17.574C4.90595 17.1169 4.9732 16.2065 5.10772 14.3857Z",
@@ -677,7 +611,6 @@ export const Cursor01Icon = createHugeicon("Cursor01Icon", [
   },
 ]);
 
-/** Canvas Hand tool (H): pan the canvas (`hand`). */
 export const HandIcon = createHugeicon("HandIcon", [
   {
     d: "M18.5 11.5V8.75C18.5 7.7835 19.2835 7 20.25 7C21.2165 7 22 7.7835 22 8.75V14.8C22 18.7765 18.7764 22 14.8 22H12.0588M8 14L5.61507 11.2176C5.22468 10.7621 4.65476 10.5 4.05489 10.5H3.91898C2.85916 10.5 2 11.3592 2 12.419C2 12.7978 2.11214 13.1682 2.32229 13.4834L5.7812 18.6718C7.16738 20.7511 9.50102 22 12 22",
@@ -694,13 +627,11 @@ export const HandIcon = createHugeicon("HandIcon", [
   { d: "M11.5 10V5.75C11.5 4.7835 10.7165 4 9.75 4C8.7835 4 8 4.7835 8 5.75V14", round: true },
 ]);
 
-/** Canvas Frame tool (F), and frame rows in the layers panel and inspector (`frame`). */
 export const FrameIcon = createHugeicon("FrameIcon", [
   { d: "M2 6H22M2 18H22", round: true },
   { d: "M6 22L6 2M18 22V2", round: true },
 ]);
 
-/** Canvas Rectangle tool (R), and container rows in the layers panel (`rectangular`). */
 export const RectangularIcon = createHugeicon("RectangularIcon", [
   {
     d: "M2 12C2 9.19974 2 7.79961 2.54497 6.73005C3.02433 5.78924 3.78924 5.02433 4.73005 4.54497C5.79961 4 7.19974 4 10 4H14C16.8003 4 18.2004 4 19.27 4.54497C20.2108 5.02433 20.9757 5.78924 21.455 6.73005C22 7.79961 22 9.19974 22 12C22 14.8003 22 16.2004 21.455 17.27C20.9757 18.2108 20.2108 18.9757 19.27 19.455C18.2004 20 16.8003 20 14 20H10C7.19974 20 5.79961 20 4.73005 19.455C3.78924 18.9757 3.02433 18.2108 2.54497 17.27C2 16.2004 2 14.8003 2 12Z",
@@ -708,7 +639,6 @@ export const RectangularIcon = createHugeicon("RectangularIcon", [
   },
 ]);
 
-/** Canvas Text tool (T), and text rows in the layers panel and inspector (`text`). */
 export const TextIcon = createHugeicon("TextIcon", [
   { d: "M15 21.001H9", round: true },
   {
@@ -717,7 +647,6 @@ export const TextIcon = createHugeicon("TextIcon", [
   },
 ]);
 
-/** Canvas images: insert image, image layers, cover marker, Image page icon (`image-01`). */
 export const Image01Icon = createHugeicon("Image01Icon", [
   { d: "M6 7.5A1.5 1.5 0 1 0 9 7.5A1.5 1.5 0 1 0 6 7.5Z", round: true },
   {
@@ -726,7 +655,6 @@ export const Image01Icon = createHugeicon("Image01Icon", [
   { d: "M5 21C9.37246 15.775 14.2741 8.88406 21.4975 13.5424" },
 ]);
 
-/** Canvas Comment tool (C) (`comment-01`). */
 export const Comment01Icon = createHugeicon("Comment01Icon", [
   { d: "M8 13.5H16M8 8.5H12", round: true },
   {
@@ -735,7 +663,6 @@ export const Comment01Icon = createHugeicon("Comment01Icon", [
   },
 ]);
 
-/** Canvas undo (`undo-03`). */
 export const Undo03Icon = createHugeicon("Undo03Icon", [
   { d: "M3 8H15C18.3137 8 21 10.6863 21 14C21 17.3137 18.3137 20 15 20H11", round: true },
   {
@@ -744,7 +671,6 @@ export const Undo03Icon = createHugeicon("Undo03Icon", [
   },
 ]);
 
-/** Canvas redo (`redo-03`). */
 export const Redo03Icon = createHugeicon("Redo03Icon", [
   { d: "M21 8H9C5.68629 8 3 10.6863 3 14C3 17.3137 5.68629 20 9 20H13", round: true },
   {
@@ -753,7 +679,6 @@ export const Redo03Icon = createHugeicon("Redo03Icon", [
   },
 ]);
 
-/** Canvas vectors: inline SVG layers and the Vector page icon (`pen-tool-03`). */
 export const PenTool03Icon = createHugeicon("PenTool03Icon", [
   { d: "M9.5 14.5L2.5 21.5", round: true },
   {
@@ -770,7 +695,6 @@ export const PenTool03Icon = createHugeicon("PenTool03Icon", [
   },
 ]);
 
-/** Canvas layer shown (click to hide) (`view`). */
 export const ViewIcon = createHugeicon("ViewIcon", [
   {
     d: "M21.544 11.045C21.848 11.4713 22 11.6845 22 12C22 12.3155 21.848 12.5287 21.544 12.955C20.1779 14.8706 16.6892 19 12 19C7.31078 19 3.8221 14.8706 2.45604 12.955C2.15201 12.5287 2 12.3155 2 12C2 11.6845 2.15201 11.4713 2.45604 11.045C3.8221 9.12944 7.31078 5 12 5C16.6892 5 20.1779 9.12944 21.544 11.045Z",
@@ -780,7 +704,6 @@ export const ViewIcon = createHugeicon("ViewIcon", [
   },
 ]);
 
-/** Canvas layer hidden (`view-off-slash`). */
 export const ViewOffSlashIcon = createHugeicon("ViewOffSlashIcon", [
   {
     d: "M19.439 15.439C20.3636 14.5212 21.0775 13.6091 21.544 12.955C21.848 12.5287 22 12.3155 22 12C22 11.6845 21.848 11.4713 21.544 11.045C20.1779 9.12944 16.6892 5 12 5C11.0922 5 10.2294 5.15476 9.41827 5.41827M6.74742 6.74742C4.73118 8.1072 3.24215 9.94266 2.45604 11.045C2.15201 11.4713 2 11.6845 2 12C2 12.3155 2.15201 12.5287 2.45604 12.955C3.8221 14.8706 7.31078 19 12 19C13.9908 19 15.7651 18.2557 17.2526 17.2526",
@@ -793,7 +716,6 @@ export const ViewOffSlashIcon = createHugeicon("ViewOffSlashIcon", [
   { d: "M3 3L21 21", round: true },
 ]);
 
-/** Canvas layer or frame locked (`square-lock-02`). */
 export const SquareLock02Icon = createHugeicon("SquareLock02Icon", [
   {
     d: "M12 14.5V17.5M13 14.5C13 15.0523 12.5523 15.5 12 15.5C11.4477 15.5 11 15.0523 11 14.5C11 13.9477 11.4477 13.5 12 13.5C12.5523 13.5 13 13.9477 13 14.5Z",
@@ -809,7 +731,6 @@ export const SquareLock02Icon = createHugeicon("SquareLock02Icon", [
   },
 ]);
 
-/** Canvas layer unlocked (click to lock) (`square-unlock-02`). */
 export const SquareUnlock02Icon = createHugeicon("SquareUnlock02Icon", [
   {
     d: "M12 14.5V17.5M13 14.5C13 15.0523 12.5523 15.5 12 15.5C11.4477 15.5 11 15.0523 11 14.5C11 13.9477 11.4477 13.5 12 13.5C12.5523 13.5 13 13.9477 13 14.5Z",
@@ -822,7 +743,6 @@ export const SquareUnlock02Icon = createHugeicon("SquareUnlock02Icon", [
   },
 ]);
 
-/** Canvas inspector: resize to fit the content (`arrow-shrink`). */
 export const ArrowShrinkIcon = createHugeicon("ArrowShrinkIcon", [
   {
     d: "M14.2297 17.9947C14.2192 17.2447 13.704 14.7612 14.2305 14.2347C14.7571 13.7083 17.2398 14.2247 17.9895 14.2355M20.9995 20.9981L14.6147 14.6146",
@@ -842,7 +762,6 @@ export const ArrowShrinkIcon = createHugeicon("ArrowShrinkIcon", [
   },
 ]);
 
-/** Canvas inspector: resize to fill the parent (`arrow-expand`). */
 export const ArrowExpandIcon = createHugeicon("ArrowExpandIcon", [
   {
     d: "M8.00001 3.09779C8.00001 3.09779 4.03375 2.74194 3.38784 3.38785C2.74192 4.03375 3.09784 8 3.09784 8",
@@ -866,7 +785,6 @@ export const ArrowExpandIcon = createHugeicon("ArrowExpandIcon", [
   { d: "M13.9795 14.0024L20.5279 20.4983", round: true },
 ]);
 
-/** Canvas inspector: align left edges (`align-left`). */
 export const AlignLeftIcon = createHugeicon("AlignLeftIcon", [
   {
     d: "M8.00232 7.5C8.00232 6.65611 7.91895 5.68211 8.75232 5.20096C9.10039 5 9.5677 5 10.5023 5H11.5023C12.4369 5 12.9042 5 13.2523 5.20096C14.0857 5.68211 14.0023 6.65611 14.0023 7.5C14.0023 8.34389 14.0857 9.31789 13.2523 9.79904C12.9042 10 12.4369 10 11.5023 10H10.5023C9.5677 10 9.10039 10 8.75232 9.79904C7.91895 9.31789 8.00232 8.34389 8.00232 7.5Z",
@@ -879,7 +797,6 @@ export const AlignLeftIcon = createHugeicon("AlignLeftIcon", [
   { d: "M4 2V22", round: true },
 ]);
 
-/** Canvas inspector: align horizontal centers (`align-horizontal-center`). */
 export const AlignHorizontalCenterIcon = createHugeicon("AlignHorizontalCenterIcon", [
   { d: "M12 19L12 22", round: true },
   { d: "M12 10L12 14", round: true },
@@ -894,7 +811,6 @@ export const AlignHorizontalCenterIcon = createHugeicon("AlignHorizontalCenterIc
   },
 ]);
 
-/** Canvas inspector: align right edges (`align-right`). */
 export const AlignRightIcon = createHugeicon("AlignRightIcon", [
   {
     d: "M10.0004 7.5C10.0004 6.65611 9.91699 5.68211 10.7504 5.20096C11.0984 5 11.5657 5 12.5004 5H13.5004C14.435 5 14.9023 5 15.2504 5.20096C16.0837 5.68211 16.0004 6.65611 16.0004 7.5C16.0004 8.34389 16.0837 9.31789 15.2504 9.79904C14.9023 10 14.435 10 13.5004 10H12.5004C11.5657 10 11.0984 10 10.7504 9.79904C9.91699 9.31789 10.0004 8.34389 10.0004 7.5Z",
@@ -907,7 +823,6 @@ export const AlignRightIcon = createHugeicon("AlignRightIcon", [
   { d: "M20 2V22", round: true },
 ]);
 
-/** Canvas inspector: align top edges (`align-top`). */
 export const AlignTopIcon = createHugeicon("AlignTopIcon", [
   {
     d: "M16.502 7.99988C17.3458 7.99988 18.3198 7.9165 18.801 8.74988C19.002 9.09795 19.002 9.56526 19.002 10.4999V11.4999C19.002 12.4345 19.002 12.9018 18.801 13.2499C18.3198 14.0832 17.3458 13.9999 16.502 13.9999C15.6581 13.9999 14.6841 14.0832 14.2029 13.2499C14.002 12.9018 14.002 12.4345 14.002 11.4999L14.002 10.4999C14.002 9.56526 14.002 9.09795 14.2029 8.74988C14.6841 7.9165 15.6581 7.99988 16.502 7.99988Z",
@@ -920,7 +835,6 @@ export const AlignTopIcon = createHugeicon("AlignTopIcon", [
   { d: "M22 4L2 4", round: true },
 ]);
 
-/** Canvas inspector: align vertical centers (`align-vertical-center`). */
 export const AlignVerticalCenterIcon = createHugeicon("AlignVerticalCenterIcon", [
   {
     d: "M16.5 8.00232C17.3439 8.00232 18.3179 7.91895 18.799 8.75232C19 9.10039 19 9.5677 19 10.5023V13.5023C19 14.4369 19 14.9042 18.799 15.2523C18.3179 16.0857 17.3439 16.0023 16.5 16.0023C15.6561 16.0023 14.6821 16.0857 14.201 15.2523C14 14.9042 14 14.4369 14 13.5023L14 10.5023C14 9.5677 14 9.10039 14.201 8.75232C14.6821 7.91895 15.6561 8.00232 16.5 8.00232Z",
@@ -935,7 +849,6 @@ export const AlignVerticalCenterIcon = createHugeicon("AlignVerticalCenterIcon",
   { d: "M22 12L19 12", round: true },
 ]);
 
-/** Canvas inspector: align bottom edges (`align-bottom`). */
 export const AlignBottomIcon = createHugeicon("AlignBottomIcon", [
   {
     d: "M16.502 10.0023C17.3458 10.0023 18.3198 9.91895 18.801 10.7523C19.002 11.1004 19.002 11.5677 19.002 12.5023V13.5023C19.002 14.4369 19.002 14.9042 18.801 15.2523C18.3198 16.0857 17.3458 16.0023 16.502 16.0023C15.6581 16.0023 14.6841 16.0857 14.2029 15.2523C14.002 14.9042 14.002 14.4369 14.002 13.5023L14.002 12.5023C14.002 11.5677 14.002 11.1004 14.2029 10.7523C14.6841 9.91895 15.6581 10.0023 16.502 10.0023Z",
@@ -948,7 +861,6 @@ export const AlignBottomIcon = createHugeicon("AlignBottomIcon", [
   { d: "M22 20L2 20", round: true },
 ]);
 
-/** Canvas inspector: rotation (layer and gradient angle) (`rotate-01`). */
 export const Rotate01Icon = createHugeicon("Rotate01Icon", [
   {
     d: "M20.0092 2V5.13219C20.0092 5.42605 19.6418 5.55908 19.4537 5.33333C17.6226 3.2875 14.9617 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12",
@@ -956,7 +868,6 @@ export const Rotate01Icon = createHugeicon("Rotate01Icon", [
   },
 ]);
 
-/** Canvas inspector: rotate 90° (`rotate-360`). */
 export const Rotate360Icon = createHugeicon("Rotate360Icon", [
   {
     d: "M20.4371 12.5061C23.4219 7.00258 22.0614 3.26685 16.9548 3C13.2433 3.07086 9.41471 5.07063 6.35871 8.16433C3.79408 10.7606 1.26891 14.479 2.1959 18.018C2.40059 18.7994 2.79969 19.3318 3.43015 19.8328C5.12441 21.1791 6.7874 21.2976 9.99031 20.5113C13.2339 19.5257 15.2448 18.0408 16.9404 16.5217M16.9404 16.5217C16.9421 16.5201 16.9439 16.5185 16.9457 16.5169C16.9489 16.5141 16.9468 16.5087 16.9425 16.5087C16.9393 16.5087 16.937 16.512 16.9381 16.515C16.9389 16.5173 16.9396 16.5195 16.9404 16.5217ZM16.9404 16.5217C17.3108 17.6169 17.0762 18.5944 16.4385 20.5113",
@@ -964,13 +875,11 @@ export const Rotate360Icon = createHugeicon("Rotate360Icon", [
   },
 ]);
 
-/** Canvas inspector: flex row direction (`arrow-right-02`). */
 export const ArrowRight02Icon = createHugeicon("ArrowRight02Icon", [
   { d: "M18.5 12L4.99997 12", round: true },
   { d: "M13 18C13 18 19 13.5811 19 12C19 10.4188 13 6 13 6", round: true },
 ]);
 
-/** Canvas inspector: flex column direction and the underline offset (`arrow-down-02`). */
 export const ArrowDown02Icon = createHugeicon("ArrowDown02Icon", [
   { d: "M12 18.502V5.00195", round: true },
   {
@@ -979,13 +888,11 @@ export const ArrowDown02Icon = createHugeicon("ArrowDown02Icon", [
   },
 ]);
 
-/** Canvas inspector: flex wrap (`corner-down-left`). */
 export const CornerDownLeftIcon = createHugeicon("CornerDownLeftIcon", [
   { d: "M5 15H12C15.7712 15 17.6569 15 18.8284 13.8284C20 12.6569 20 10.7712 20 7V4", round: true },
   { d: "M8.99996 20C8.99996 20 4.00001 16.3176 4 15C3.99999 13.6824 9 10 9 10", round: true },
 ]);
 
-/** Canvas inspector: gap between items in a row (`separator-vertical`). */
 export const SeparatorVerticalIcon = createHugeicon("SeparatorVerticalIcon", [
   { d: "M11.9923 3L11.9923 21", round: true },
   {
@@ -998,7 +905,6 @@ export const SeparatorVerticalIcon = createHugeicon("SeparatorVerticalIcon", [
   },
 ]);
 
-/** Canvas inspector: gap between items in a column (`separator-horizontal`). */
 export const SeparatorHorizontalIcon = createHugeicon("SeparatorHorizontalIcon", [
   { d: "M8 17C8 17 10.946 21 12 21C13.0541 21 16 17 16 17", round: true },
   { d: "M8 6.99997C8 6.99997 10.946 3.00001 12 3C13.0541 2.99999 16 7 16 7", round: true },
@@ -1011,31 +917,26 @@ const ARROW_LEFT_TO_LINE_PATHS: readonly HugeiconPath[] = [
   { d: "M12 7C12 7 7.00001 10.6824 7 12C6.99999 13.3176 12 17 12 17", round: true },
 ];
 
-/** Canvas inspector: left padding (`arrow-left-to-line`). */
 export const ArrowLeftToLineIcon = createHugeicon("ArrowLeftToLineIcon", ARROW_LEFT_TO_LINE_PATHS);
 
-/** Canvas inspector: right padding (`arrow-right-to-line`: arrow-left-to-line, mirrored). */
 export const ArrowRightToLineIcon = createHugeicon(
   "ArrowRightToLineIcon",
   ARROW_LEFT_TO_LINE_PATHS,
   { mirror: true },
 );
 
-/** Canvas inspector: top padding (`arrow-up-to-line`). */
 export const ArrowUpToLineIcon = createHugeicon("ArrowUpToLineIcon", [
   { d: "M12 8L12 21", round: true },
   { d: "M18 3L6 3", roundCap: true },
   { d: "M17 12C17 12 13.3176 7.00001 12 7C10.6824 6.99999 7 12 7 12", round: true },
 ]);
 
-/** Canvas inspector: bottom padding (`arrow-down-to-line`). */
 export const ArrowDownToLineIcon = createHugeicon("ArrowDownToLineIcon", [
   { d: "M12 16V3", round: true },
   { d: "M6 21H18", roundCap: true },
   { d: "M7 12C7 12 10.6824 17 12 17C13.3176 17 17 12 17 12", round: true },
 ]);
 
-/** Canvas inspector: per-side padding, shadow spread and outline offset (`arrow-all-direction`). */
 export const ArrowAllDirectionIcon = createHugeicon("ArrowAllDirectionIcon", [
   { d: "M11.9902 8.98595V3.31543", round: true },
   { d: "M11.9902 20.6705V15", round: true },
@@ -1059,7 +960,6 @@ export const ArrowAllDirectionIcon = createHugeicon("ArrowAllDirectionIcon", [
   },
 ]);
 
-/** Canvas inspector: corner radius, turned to each corner (`square-round-corner`). */
 export const SquareRoundCornerIcon = createHugeicon("SquareRoundCornerIcon", [
   {
     d: "M21 15C21 17.3389 21 18.5083 20.4635 19.3621C20.1838 19.8073 19.8073 20.1838 19.3621 20.4635C18.5083 21 17.3389 21 15 21H10C6.70017 21 5.05025 21 4.02513 19.9749C3 18.9497 3 17.2998 3 14V9C3 6.66111 3 5.49167 3.53647 4.63789C3.81621 4.19267 4.19267 3.81621 4.63789 3.53647C5.49167 3 6.66111 3 9 3",
@@ -1071,7 +971,6 @@ export const SquareRoundCornerIcon = createHugeicon("SquareRoundCornerIcon", [
   },
 ]);
 
-/** Canvas inspector: set each corner's radius (`border-none-02`). */
 export const BorderNone02Icon = createHugeicon("BorderNone02Icon", [
   {
     d: "M6.3 2.75143C5.26076 2.94471 4.49591 3.28657 3.89124 3.89124C3.28657 4.49591 2.94471 5.26076 2.75143 6.3M17.7 2.75143C18.7392 2.94471 19.5041 3.28657 20.1088 3.89124C20.7134 4.49591 21.0553 5.26076 21.2486 6.3M13.9 2.50495C13.3156 2.5 12.6839 2.5 12 2.5C11.3161 2.5 10.6844 2.5 10.1 2.50495M21.495 10.1C21.5 10.6844 21.5 11.3161 21.5 12C21.5 12.6839 21.5 13.3156 21.495 13.9001M2.50495 10.1C2.5 10.6844 2.5 11.3161 2.5 12C2.5 12.6839 2.5 13.3156 2.50496 13.9001M2.75143 17.7C2.94471 18.7392 3.28657 19.5041 3.89124 20.1088C4.49591 20.7134 5.26076 21.0553 6.3 21.2486M21.2486 17.7C21.0553 18.7392 20.7134 19.5041 20.1088 20.1088C19.5041 20.7134 18.7392 21.0553 17.7 21.2486M13.9 21.495C13.3156 21.5 12.6839 21.5 12 21.5C11.3162 21.5 10.6845 21.5 10.1002 21.495",
@@ -1079,12 +978,10 @@ export const BorderNone02Icon = createHugeicon("BorderNone02Icon", [
   },
 ]);
 
-/** Canvas inspector: border, outline and text stroke widths (`solid-line-01`). */
 export const SolidLine01Icon = createHugeicon("SolidLine01Icon", [
   { d: "M2.5 12L21.5002 12", round: true },
 ]);
 
-/** Canvas inspector: font size (`text-font`). */
 export const TextFontIcon = createHugeicon("TextFontIcon", [
   {
     d: "M14 19L11.1069 10.7479C9.76348 6.91597 9.09177 5 8 5C6.90823 5 6.23652 6.91597 4.89309 10.7479L2 19M4.5 12H11.5",
@@ -1096,7 +993,6 @@ export const TextFontIcon = createHugeicon("TextFontIcon", [
   },
 ]);
 
-/** Canvas inspector: line height (`paragraph-spacing`). */
 export const ParagraphSpacingIcon = createHugeicon("ParagraphSpacingIcon", [
   { d: "M3 2H21", round: true },
   { d: "M3 22H21", round: true },
@@ -1106,7 +1002,6 @@ export const ParagraphSpacingIcon = createHugeicon("ParagraphSpacingIcon", [
   },
 ]);
 
-/** Canvas inspector: letter spacing (`letter-spacing`). */
 export const LetterSpacingIcon = createHugeicon("LetterSpacingIcon", [
   { d: "M2 22V2", roundCap: true },
   { d: "M22 22V2", roundCap: true },
@@ -1116,7 +1011,6 @@ export const LetterSpacingIcon = createHugeicon("LetterSpacingIcon", [
   },
 ]);
 
-/** Canvas inspector: align text left (`text-align-left`). */
 export const TextAlignLeftIcon = createHugeicon("TextAlignLeftIcon", [
   { d: "M3 3H21", round: true },
   { d: "M3 9H11", round: true },
@@ -1124,7 +1018,6 @@ export const TextAlignLeftIcon = createHugeicon("TextAlignLeftIcon", [
   { d: "M3 21H11", round: true },
 ]);
 
-/** Canvas inspector: center text (`text-align-center`). */
 export const TextAlignCenterIcon = createHugeicon("TextAlignCenterIcon", [
   { d: "M3 3H21", round: true },
   { d: "M8 9H16", round: true },
@@ -1132,7 +1025,6 @@ export const TextAlignCenterIcon = createHugeicon("TextAlignCenterIcon", [
   { d: "M8 21H16", round: true },
 ]);
 
-/** Canvas inspector: align text right (`text-align-right`). */
 export const TextAlignRightIcon = createHugeicon("TextAlignRightIcon", [
   { d: "M3 3H21", round: true },
   { d: "M13 9H21", round: true },
@@ -1140,7 +1032,6 @@ export const TextAlignRightIcon = createHugeicon("TextAlignRightIcon", [
   { d: "M13 21H21", round: true },
 ]);
 
-/** Canvas inspector: justify text (`text-align-justify-center`). */
 export const TextAlignJustifyCenterIcon = createHugeicon("TextAlignJustifyCenterIcon", [
   { d: "M3 3H21", round: true },
   { d: "M3 9H21", round: true },
@@ -1148,7 +1039,6 @@ export const TextAlignJustifyCenterIcon = createHugeicon("TextAlignJustifyCenter
   { d: "M3 21H21", round: true },
 ]);
 
-/** Canvas inspector: text at the top of its box (`align-box-top-center`). */
 export const AlignBoxTopCenterIcon = createHugeicon("AlignBoxTopCenterIcon", [
   {
     d: "M3 11C3 7.25027 3 5.3754 3.95491 4.06107C4.26331 3.6366 4.6366 3.26331 5.06107 2.95491C6.3754 2 8.25027 2 12 2C15.7497 2 17.6246 2 18.9389 2.95491C19.3634 3.26331 19.7367 3.6366 20.0451 4.06107C21 5.3754 21 7.25027 21 11V13C21 16.7497 21 18.6246 20.0451 19.9389C19.7367 20.3634 19.3634 20.7367 18.9389 21.0451C17.6246 22 15.7497 22 12 22C8.25027 22 6.3754 22 5.06107 21.0451C4.6366 20.7367 4.26331 20.3634 3.95491 19.9389C3 18.6246 3 16.7497 3 13V11Z",
@@ -1157,7 +1047,6 @@ export const AlignBoxTopCenterIcon = createHugeicon("AlignBoxTopCenterIcon", [
   { d: "M16 7H8M13.5 12H10.5", round: true },
 ]);
 
-/** Canvas inspector: text in the middle of its box (`align-box-middle-center`). */
 export const AlignBoxMiddleCenterIcon = createHugeicon("AlignBoxMiddleCenterIcon", [
   {
     d: "M3 11C3 7.25027 3 5.3754 3.95491 4.06107C4.26331 3.6366 4.6366 3.26331 5.06107 2.95491C6.3754 2 8.25027 2 12 2C15.7497 2 17.6246 2 18.9389 2.95491C19.3634 3.26331 19.7367 3.6366 20.0451 4.06107C21 5.3754 21 7.25027 21 11V13C21 16.7497 21 18.6246 20.0451 19.9389C19.7367 20.3634 19.3634 20.7367 18.9389 21.0451C17.6246 22 15.7497 22 12 22C8.25027 22 6.3754 22 5.06107 21.0451C4.6366 20.7367 4.26331 20.3634 3.95491 19.9389C3 18.6246 3 16.7497 3 13V11Z",
@@ -1166,7 +1055,6 @@ export const AlignBoxMiddleCenterIcon = createHugeicon("AlignBoxMiddleCenterIcon
   { d: "M16 9.5L8 9.5M13.5 14.5H10.5", round: true },
 ]);
 
-/** Canvas inspector: text at the bottom of its box (`align-box-bottom-center`). */
 export const AlignBoxBottomCenterIcon = createHugeicon("AlignBoxBottomCenterIcon", [
   {
     d: "M3 11C3 7.25027 3 5.3754 3.95491 4.06107C4.26331 3.6366 4.6366 3.26331 5.06107 2.95491C6.3754 2 8.25027 2 12 2C15.7497 2 17.6246 2 18.9389 2.95491C19.3634 3.26331 19.7367 3.6366 20.0451 4.06107C21 5.3754 21 7.25027 21 11V13C21 16.7497 21 18.6246 20.0451 19.9389C19.7367 20.3634 19.3634 20.7367 18.9389 21.0451C17.6246 22 15.7497 22 12 22C8.25027 22 6.3754 22 5.06107 21.0451C4.6366 20.7367 4.26331 20.3634 3.95491 19.9389C3 18.6246 3 16.7497 3 13V11Z",
@@ -1175,7 +1063,6 @@ export const AlignBoxBottomCenterIcon = createHugeicon("AlignBoxBottomCenterIcon
   { d: "M16 12H8M13.5 17H10.5", round: true },
 ]);
 
-/** Canvas inspector: text formatting options (`paragraph`). */
 export const ParagraphIcon = createHugeicon("ParagraphIcon", [
   {
     d: "M15 3V21M15 3H10M15 3H21M10 12H7.5C5.01472 12 3 9.98528 3 7.5C3 5.01472 5.01472 3 7.5 3H10M10 12V3M10 12V21",
@@ -1183,7 +1070,6 @@ export const ParagraphIcon = createHugeicon("ParagraphIcon", [
   },
 ]);
 
-/** Canvas inspector: shadow blur (`blur`). */
 export const BlurIcon = createHugeicon("BlurIcon", [
   {
     d: "M12.5926 2.21C12.2371 1.93 11.7433 1.93 11.3877 2.21C9.51122 3.66 3.97049 8.39 4.00012 13.9C4.00012 18.36 7.58531 22 12.0001 22C16.4149 22 20 18.37 20 13.91C20.0099 8.48 14.4593 3.67 12.5926 2.21Z",
@@ -1192,7 +1078,6 @@ export const BlurIcon = createHugeicon("BlurIcon", [
   { d: "M12 19L20 15M12 14.1806L19 10.5M12 9.36145L16.5727 7", roundJoin: true },
 ]);
 
-/** Canvas inspector: pick a colour from the screen (`color-picker`). */
 export const ColorPickerIcon = createHugeicon("ColorPickerIcon", [
   {
     d: "M13.435 7L7.15915 13.2759M7.15915 13.2759L4.82728 15.6077C3.92569 16.5093 3.47489 16.9601 3.23745 17.5334C3 18.1066 3 18.7441 3 20.0192V21H3.98082C5.25586 21 5.89338 21 6.46663 20.7626C7.03988 20.5251 7.49068 20.0743 8.39227 19.1727L14.2891 13.2759M7.15915 13.2759H14.2891M14.2891 13.2759L17 10.565",
@@ -1204,12 +1089,10 @@ export const ColorPickerIcon = createHugeicon("ColorPickerIcon", [
   },
 ]);
 
-/** Canvas: close a comment, remove a colour or a style (`cancel-01`). */
 export const Cancel01Icon = createHugeicon("Cancel01Icon", [
   { d: "M18 6L6.00081 17.9992M17.9992 18L6 6.00085", round: true },
 ]);
 
-/** Canvas: copy a colour or the selection's code (`copy-01`). */
 export const Copy01Icon = createHugeicon("Copy01Icon", [
   {
     d: "M7.5 14.5C7.5 11.2002 7.5 9.55025 8.52513 8.52513C9.55025 7.5 11.2002 7.5 14.5 7.5C17.7998 7.5 19.4497 7.5 20.4749 8.52513C21.5 9.55025 21.5 11.2002 21.5 14.5C21.5 17.7998 21.5 19.4497 20.4749 20.4749C19.4497 21.5 17.7998 21.5 14.5 21.5C11.2002 21.5 9.55025 21.5 8.52513 20.4749C7.5 19.4497 7.5 17.7998 7.5 14.5Z",
@@ -1221,12 +1104,10 @@ export const Copy01Icon = createHugeicon("Copy01Icon", [
   },
 ]);
 
-/** Canvas: the current page, a copied value and a resolved comment (`tick-02`). */
 export const Tick02Icon = createHugeicon("Tick02Icon", [
   { d: "M5 14L8.5 17.5L19 6.5", round: true },
 ]);
 
-/** Canvas: resolve a comment thread (`checkmark-circle-02`). */
 export const CheckmarkCircle02Icon = createHugeicon("CheckmarkCircle02Icon", [
   {
     d: "M22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12Z",
@@ -1234,7 +1115,6 @@ export const CheckmarkCircle02Icon = createHugeicon("CheckmarkCircle02Icon", [
   { d: "M8 12.5L10.5 15L16 9", round: true },
 ]);
 
-/** Canvas: restore a turn's changes, reopen a resolved comment (`undo`). */
 export const UndoIcon = createHugeicon("UndoIcon", [
   {
     d: "M3 12C3 16.9706 7.02944 21 12 21C16.9706 21 21 16.9706 21 12C21 7.02944 16.9706 3 12 3C8.79275 3 5.97733 4.67765 4.38341 7.20327M3.29339 3.00076L3.46556 5.05452C3.58958 6.53384 3.65159 7.27349 4.13359 7.68914C4.61559 8.10479 5.32673 8.03185 6.74899 7.88595L8.79339 7.67625",
@@ -1242,10 +1122,8 @@ export const UndoIcon = createHugeicon("UndoIcon", [
   },
 ]);
 
-/** Canvas inspector: remove a row or a layout (`minus-sign`). */
 export const MinusSignIcon = createHugeicon("MinusSignIcon", [{ d: "M20 12L4 12", round: true }]);
 
-/** Canvas inspector: drag a fill, shadow or export row to reorder it (`drag-drop-vertical`). */
 export const DragDropVerticalIcon = createHugeicon("DragDropVerticalIcon", [
   {
     d: "M16 6C16 6.55228 15.5523 7 15 7C14.4477 7 14 6.55228 14 6C14 5.44772 14.4477 5 15 5C15.5523 5 16 5.44772 16 6Z",
@@ -1273,7 +1151,6 @@ export const DragDropVerticalIcon = createHugeicon("DragDropVerticalIcon", [
   },
 ]);
 
-/** Canvas font picker: favourite fonts (filled when on) (`star`). */
 export const StarIcon = createHugeicon("StarIcon", [
   {
     d: "M13.7276 3.44418L15.4874 6.99288C15.7274 7.48687 16.3673 7.9607 16.9073 8.05143L20.0969 8.58575C22.1367 8.92853 22.6167 10.4206 21.1468 11.8925L18.6671 14.3927C18.2471 14.8161 18.0172 15.6327 18.1471 16.2175L18.8571 19.3125C19.417 21.7623 18.1271 22.71 15.9774 21.4296L12.9877 19.6452C12.4478 19.3226 11.5579 19.3226 11.0079 19.6452L8.01827 21.4296C5.8785 22.71 4.57865 21.7522 5.13859 19.3125L5.84851 16.2175C5.97849 15.6327 5.74852 14.8161 5.32856 14.3927L2.84884 11.8925C1.389 10.4206 1.85895 8.92853 3.89872 8.58575L7.08837 8.05143C7.61831 7.9607 8.25824 7.48687 8.49821 6.99288L10.258 3.44418C11.2179 1.51861 12.7777 1.51861 13.7276 3.44418Z",
@@ -1281,13 +1158,11 @@ export const StarIcon = createHugeicon("StarIcon", [
   },
 ]);
 
-/** Canvas comments: send (`arrow-up-02`). */
 export const ArrowUp02Icon = createHugeicon("ArrowUp02Icon", [
   { d: "M12 5.5V19", round: true },
   { d: "M18 11C18 11 13.5811 5.00001 12 5C10.4188 4.99999 6 11 6 11", round: true },
 ]);
 
-/** Canvas: back to the library (`arrow-left-02`). */
 export const ArrowLeft02Icon = createHugeicon("ArrowLeft02Icon", [
   { d: "M5.5 12.002H19", round: true },
   {
@@ -1296,7 +1171,6 @@ export const ArrowLeft02Icon = createHugeicon("ArrowLeft02Icon", [
   },
 ]);
 
-/** Canvas comments: sort and filter (`filter`). */
 export const FilterIcon = createHugeicon("FilterIcon", [
   {
     d: "M8.85746 12.5061C6.36901 10.6456 4.59564 8.59915 3.62734 7.44867C3.3276 7.09253 3.22938 6.8319 3.17033 6.3728C2.96811 4.8008 2.86701 4.0148 3.32795 3.5074C3.7889 3 4.60404 3 6.23433 3H17.7657C19.396 3 20.2111 3 20.672 3.5074C21.133 4.0148 21.0319 4.8008 20.8297 6.37281C20.7706 6.83191 20.6724 7.09254 20.3726 7.44867C19.403 8.60062 17.6261 10.6507 15.1326 12.5135C14.907 12.6821 14.7583 12.9567 14.7307 13.2614C14.4837 15.992 14.2559 17.4876 14.1141 18.2442C13.8853 19.4657 12.1532 20.2006 11.226 20.8563C10.6741 21.2466 10.0043 20.782 9.93278 20.1778C9.79643 19.0261 9.53961 16.6864 9.25927 13.2614C9.23409 12.9539 9.08486 12.6761 8.85746 12.5061Z",
@@ -1304,7 +1178,24 @@ export const FilterIcon = createHugeicon("FilterIcon", [
   },
 ]);
 
-/** Canvas comments: the user's avatar when no initial is known (`user`). */
+export const FilterHorizontalIcon = createHugeicon("FilterHorizontalIcon", [
+  { d: "M3 7H6", round: true },
+  { d: "M3 17H9", round: true },
+  { d: "M18 17L21 17", round: true },
+  { d: "M15 7L21 7", round: true },
+  {
+    d: "M6 7C6 6.06812 6 5.60218 6.15224 5.23463C6.35523 4.74458 6.74458 4.35523 7.23463 4.15224C7.60218 4 8.06812 4 9 4C9.93188 4 10.3978 4 10.7654 4.15224C11.2554 4.35523 11.6448 4.74458 11.8478 5.23463C12 5.60218 12 6.06812 12 7C12 7.93188 12 8.39782 11.8478 8.76537C11.6448 9.25542 11.2554 9.64477 10.7654 9.84776C10.3978 10 9.93188 10 9 10C8.06812 10 7.60218 10 7.23463 9.84776C6.74458 9.64477 6.35523 9.25542 6.15224 8.76537C6 8.39782 6 7.93188 6 7Z",
+  },
+  {
+    d: "M12 17C12 16.0681 12 15.6022 12.1522 15.2346C12.3552 14.7446 12.7446 14.3552 13.2346 14.1522C13.6022 14 14.0681 14 15 14C15.9319 14 16.3978 14 16.7654 14.1522C17.2554 14.3552 17.6448 14.7446 17.8478 15.2346C18 15.6022 18 16.0681 18 17C18 17.9319 18 18.3978 17.8478 18.7654C17.6448 19.2554 17.2554 19.6448 16.7654 19.8478C16.3978 20 15.9319 20 15 20C14.0681 20 13.6022 20 13.2346 19.8478C12.7446 19.6448 12.3552 19.2554 12.1522 18.7654C12 18.3978 12 17.9319 12 17Z",
+  },
+]);
+
+export const TickDouble02Icon = createHugeicon("TickDouble02Icon", [
+  { d: "M2.5 13.8333L6 17.5L7.02402 16.4272M16.5 6.5L10.437 12.8517", round: true },
+  { d: "M7.5 13.8333L11 17.5L21.5 6.5", round: true },
+]);
+
 export const UserIcon = createHugeicon("UserIcon", [
   {
     d: "M20 21.0001C19.713 17.269 16.7289 14.3151 12.995 14.0662L12 13.9999C11.6446 14.0096 11.3134 14.0225 11.0008 14.0378C7.3 14.2192 4.28417 17.3057 4 21.0001",
@@ -1313,7 +1204,6 @@ export const UserIcon = createHugeicon("UserIcon", [
   { d: "M8 6.99988A4 4 0 1 0 16 6.99988A4 4 0 1 0 8 6.99988Z", round: true },
 ]);
 
-/** Canvas comments: an agent's avatar when its provider is unknown (`bot`). */
 export const BotIcon = createHugeicon("BotIcon", [
   {
     d: "M13 7H11C8.19108 7 6.78661 7 5.77772 7.67412C5.34096 7.96596 4.96596 8.34096 4.67412 8.77772C4 9.78661 4 11.1911 4 14C4 16.8089 4 18.2134 4.67412 19.2223C4.96596 19.659 5.34096 20.034 5.77772 20.3259C6.78661 21 8.19108 21 11 21H13C15.8089 21 17.2134 21 18.2223 20.3259C18.659 20.034 19.034 19.659 19.3259 19.2223C20 18.2134 20 16.8089 20 14C20 11.1911 20 9.78661 19.3259 8.77772C19.034 8.34096 18.659 7.96596 18.2223 7.67412C17.2134 7 15.8089 7 13 7Z",
@@ -1327,7 +1217,6 @@ export const BotIcon = createHugeicon("BotIcon", [
   { d: "M12 7C12 5.11438 12 4.17157 11.4142 3.58579C10.8284 3 9.88562 3 8 3", round: true },
 ]);
 
-/** Canvas library: grid view (`grid-view`). */
 export const GridViewIcon = createHugeicon("GridViewIcon", [
   {
     d: "M3.88884 9.66294C4.39329 10 5.09552 10 6.49998 10C7.90445 10 8.60668 10 9.11113 9.66294C9.32951 9.51702 9.51701 9.32952 9.66292 9.11114C9.99998 8.60669 9.99998 7.90446 9.99998 6.5C9.99998 5.09554 9.99998 4.39331 9.66292 3.88886C9.51701 3.67048 9.32951 3.48298 9.11113 3.33706C8.60668 3 7.90445 3 6.49998 3C5.09552 3 4.39329 3 3.88884 3.33706C3.67046 3.48298 3.48296 3.67048 3.33705 3.88886C2.99998 4.39331 2.99998 5.09554 2.99998 6.5C2.99998 7.90446 2.99998 8.60669 3.33705 9.11114C3.48296 9.32952 3.67046 9.51702 3.88884 9.66294Z",
@@ -1347,7 +1236,6 @@ export const GridViewIcon = createHugeicon("GridViewIcon", [
   },
 ]);
 
-/** Canvas library: list view (`left-to-right-list-bullet`). */
 export const LeftToRightListBulletIcon = createHugeicon("LeftToRightListBulletIcon", [
   { d: "M8 5.5L20 5.5", roundCap: true },
   { d: "M8 12.5L20 12.5", roundCap: true },
@@ -1366,7 +1254,6 @@ export const LeftToRightListBulletIcon = createHugeicon("LeftToRightListBulletIc
   },
 ]);
 
-/** Canvas page icon: Pen (`pencil-line`). */
 export const PencilLineIcon = createHugeicon("PencilLineIcon", [
   {
     d: "M3.49196 18.9853V20.5H5.00668C6.23293 20.5 6.84606 20.5 7.39737 20.2716C7.94868 20.0433 8.38223 19.6097 9.24932 18.7426L19.1133 8.87868C19.9958 7.99612 20.4371 7.55483 20.4859 7.01325C20.494 6.92372 20.494 6.83364 20.4859 6.74411C20.4371 6.20253 19.9958 5.76124 19.1133 4.87868C18.2307 3.99612 17.7894 3.55483 17.2479 3.50605C17.1583 3.49798 17.0682 3.49798 16.9787 3.50605C16.4371 3.55483 15.9958 3.99612 15.1133 4.87868L5.24932 14.7426C4.38223 15.6097 3.94868 16.0433 3.72032 16.5946C3.49196 17.1459 3.49196 17.759 3.49196 18.9853Z",
@@ -1376,7 +1263,6 @@ export const PencilLineIcon = createHugeicon("PencilLineIcon", [
   { d: "M12.4922 20.5H20.4922", round: true },
 ]);
 
-/** Canvas page icon: Table (`table`). */
 export const TableIcon = createHugeicon("TableIcon", [
   {
     d: "M3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088Z",
@@ -1388,7 +1274,6 @@ export const TableIcon = createHugeicon("TableIcon", [
   { d: "M12 21.5L12 9", roundCap: true },
 ]);
 
-/** Canvas page icon: Slides (`presentation-01`). */
 export const Presentation01Icon = createHugeicon("Presentation01Icon", [
   {
     d: "M2.5 11C2.5 13.8284 2.5 15.2426 3.37868 16.1213C4.25736 17 5.67157 17 8.5 17H15.5C18.3284 17 19.7426 17 20.6213 16.1213C21.5 15.2426 21.5 13.8284 21.5 11V8C21.5 5.17157 21.5 3.75736 20.6213 2.87868C19.7426 2 18.3284 2 15.5 2H8.5C5.67157 2 4.25736 2 3.37868 2.87868C2.5 3.75736 2.5 5.17157 2.5 8V11Z",
@@ -1397,7 +1282,6 @@ export const Presentation01Icon = createHugeicon("Presentation01Icon", [
   { d: "M12 17V22", roundCap: true },
 ]);
 
-/** Canvas page icon: Plan (`route-01`). */
 export const Route01Icon = createHugeicon("Route01Icon", [
   { d: "M15 5A3 3 0 1 0 21 5A3 3 0 1 0 15 5Z", round: true },
   { d: "M3 19A3 3 0 1 0 9 19A3 3 0 1 0 3 19Z", round: true },
@@ -1407,7 +1291,6 @@ export const Route01Icon = createHugeicon("Route01Icon", [
   },
 ]);
 
-/** Canvas page icon: Bar chart (`chart-column`). */
 export const ChartColumnIcon = createHugeicon("ChartColumnIcon", [
   { d: "M8 9V17", round: true },
   { d: "M13 5V17", round: true },
@@ -1415,7 +1298,6 @@ export const ChartColumnIcon = createHugeicon("ChartColumnIcon", [
   { d: "M3 3V13C3 16.7712 3 18.6569 4.17157 19.8284C5.34315 21 7.22876 21 11 21H21", round: true },
 ]);
 
-/** Canvas page icon: Line chart (`chart-line-data-01`). */
 export const ChartLineData01Icon = createHugeicon("ChartLineData01Icon", [
   {
     d: "M21 21H10C6.70017 21 5.05025 21 4.02513 19.9749C3 18.9497 3 17.2998 3 14V3",
@@ -1427,7 +1309,6 @@ export const ChartLineData01Icon = createHugeicon("ChartLineData01Icon", [
   },
 ]);
 
-/** Canvas page icon: Pie chart (`pie-chart`). */
 export const PieChartIcon = createHugeicon("PieChartIcon", [
   {
     d: "M20.5 15.8278C17.9985 21.756 9.86407 23.4835 5.20143 18.8641C0.629484 14.3347 2.04493 6.12883 8.05653 3.5",
@@ -1438,7 +1319,6 @@ export const PieChartIcon = createHugeicon("PieChartIcon", [
   },
 ]);
 
-/** Canvas page icon: Phone (`smart-phone-01`). */
 export const SmartPhone01Icon = createHugeicon("SmartPhone01Icon", [
   {
     d: "M13.5 2H10.5C8.14298 2 6.96447 2 6.23223 2.73223C5.5 3.46447 5.5 4.64298 5.5 7V17C5.5 19.357 5.5 20.5355 6.23223 21.2678C6.96447 22 8.14298 22 10.5 22H13.5C15.857 22 17.0355 22 17.7678 21.2678C18.5 20.5355 18.5 19.357 18.5 17V7C18.5 4.64298 18.5 3.46447 17.7678 2.73223C17.0355 2 15.857 2 13.5 2Z",
@@ -1450,7 +1330,6 @@ export const SmartPhone01Icon = createHugeicon("SmartPhone01Icon", [
   },
 ]);
 
-/** Canvas page icon: Dashboard (`dashboard-square-01`). */
 export const DashboardSquare01Icon = createHugeicon("DashboardSquare01Icon", [
   {
     d: "M13.6903 19.4567C13.5 18.9973 13.5 18.4149 13.5 17.25C13.5 16.0851 13.5 15.5027 13.6903 15.0433C13.944 14.4307 14.4307 13.944 15.0433 13.6903C15.5027 13.5 16.0851 13.5 17.25 13.5C18.4149 13.5 18.9973 13.5 19.4567 13.6903C20.0693 13.944 20.556 14.4307 20.8097 15.0433C21 15.5027 21 16.0851 21 17.25C21 18.4149 21 18.9973 20.8097 19.4567C20.556 20.0693 20.0693 20.556 19.4567 20.8097C18.9973 21 18.4149 21 17.25 21C16.0851 21 15.5027 21 15.0433 20.8097C14.4307 20.556 13.944 20.0693 13.6903 19.4567Z",
@@ -1470,7 +1349,6 @@ export const DashboardSquare01Icon = createHugeicon("DashboardSquare01Icon", [
   },
 ]);
 
-/** Canvas page icon: Components (`component`). */
 export const ComponentIcon = createHugeicon("ComponentIcon", [
   {
     d: "M9.19671 6.83999C9.33456 7.11818 9.59244 7.37605 10.1082 7.89181C10.6239 8.40756 10.8818 8.66544 11.16 8.80329C11.6893 9.06557 12.3107 9.06557 12.84 8.80329C13.1182 8.66544 13.3761 8.40756 13.8918 7.89181C14.4076 7.37605 14.6654 7.11818 14.8033 6.83999C15.0656 6.31071 15.0656 5.68929 14.8033 5.16001C14.6654 4.88182 14.4076 4.62395 13.8918 4.10819C13.3761 3.59244 13.1182 3.33456 12.84 3.19671C12.3107 2.93443 11.6893 2.93443 11.16 3.19671C10.8818 3.33456 10.6239 3.59244 10.1082 4.10819C9.59244 4.62395 9.33456 4.88182 9.19671 5.16001C8.93443 5.68929 8.93443 6.31071 9.19671 6.83999Z",
@@ -1490,7 +1368,6 @@ export const ComponentIcon = createHugeicon("ComponentIcon", [
   },
 ]);
 
-/** Canvas page icon: Sparkle (`sparkles`). */
 export const SparklesIcon = createHugeicon("SparklesIcon", [
   {
     d: "M15 2L15.5387 4.39157C15.9957 6.42015 17.5798 8.00431 19.6084 8.46127L22 9L19.6084 9.53873C17.5798 9.99569 15.9957 11.5798 15.5387 13.6084L15 16L14.4613 13.6084C14.0043 11.5798 12.4202 9.99569 10.3916 9.53873L8 9L10.3916 8.46127C12.4201 8.00431 14.0043 6.42015 14.4613 4.39158L15 2Z",
@@ -1502,7 +1379,6 @@ export const SparklesIcon = createHugeicon("SparklesIcon", [
   },
 ]);
 
-/** Canvas page icon: Archive (`archive-02`). */
 export const Archive02Icon = createHugeicon("Archive02Icon", [
   {
     d: "M7 21H16.9999C19.3569 21 20.5354 21 21.2677 20.2678C21.9999 19.5355 21.9999 18.357 21.9999 16C21.9999 13.643 21.9999 12.4645 21.2677 11.7322C20.5354 11 19.3569 11 16.9999 11H7C4.64302 11 3.46453 11 2.7323 11.7322C2.00007 12.4644 2.00005 13.6429 2 15.9999C1.99995 18.357 1.99993 19.5355 2.73217 20.2677C3.4644 21 4.64294 21 7 21Z",
@@ -1522,7 +1398,6 @@ export const Archive02Icon = createHugeicon("Archive02Icon", [
   },
 ]);
 
-/** Canvas: a page with no icon of its own (`file-02`). */
 export const File02Icon = createHugeicon("File02Icon", [
   { d: "M8 17H16", round: true },
   { d: "M8 13H12", round: true },
@@ -1532,7 +1407,6 @@ export const File02Icon = createHugeicon("File02Icon", [
   },
 ]);
 
-/** Canvas: delete a page (`delete-02`). */
 export const Delete02Icon = createHugeicon("Delete02Icon", [
   {
     d: "M19.5 5.5L18.8803 15.5251C18.7219 18.0864 18.6428 19.3671 18.0008 20.2879C17.6833 20.7431 17.2747 21.1273 16.8007 21.416C15.8421 22 14.559 22 11.9927 22C9.42312 22 8.1383 22 7.17905 21.4149C6.7048 21.1257 6.296 20.7408 5.97868 20.2848C5.33688 19.3626 5.25945 18.0801 5.10461 15.5152L4.5 5.5",
@@ -1546,7 +1420,6 @@ export const Delete02Icon = createHugeicon("Delete02Icon", [
   { d: "M14.5 16.5L14.5 10.5", roundCap: true },
 ]);
 
-/** Canvas: rename a page (`pencil-edit-02`). */
 export const PencilEdit02Icon = createHugeicon("PencilEdit02Icon", [
   {
     d: "M16.4249 4.60509L17.4149 3.6151C18.2351 2.79497 19.5648 2.79497 20.3849 3.6151C21.205 4.43524 21.205 5.76493 20.3849 6.58507L19.3949 7.57506M16.4249 4.60509L9.76558 11.2644C9.25807 11.772 8.89804 12.4078 8.72397 13.1041L8 16L10.8959 15.276C11.5922 15.102 12.228 14.7419 12.7356 14.2344L19.3949 7.57506M16.4249 4.60509L19.3949 7.57506",
@@ -1558,21 +1431,18 @@ export const PencilEdit02Icon = createHugeicon("PencilEdit02Icon", [
   },
 ]);
 
-/** Canvas inspector: left and right padding, and the scrub cursor (`arrow-horizontal`). */
 export const ArrowHorizontalIcon = createHugeicon("ArrowHorizontalIcon", [
   { d: "M5 9C4.39316 9.58984 2 11.1597 2 12C2 12.8403 4.39316 14.4102 5 15", round: true },
   { d: "M19 9C19.6068 9.58984 22 11.1597 22 12C22 12.8403 19.6068 14.4102 19 15", round: true },
   { d: "M2.42285 11.9795H21.868", round: true },
 ]);
 
-/** Canvas inspector: top and bottom padding (`arrow-vertical`). */
 export const ArrowVerticalIcon = createHugeicon("ArrowVerticalIcon", [
   { d: "M9 5C9.58984 4.39316 11.1597 2 12 2C12.8403 2 14.4102 4.39316 15 5", round: true },
   { d: "M9 19C9.58984 19.6068 11.1597 22 12 22C12.8403 22 14.4102 19.6068 15 19", round: true },
   { d: "M12 2.23145V21.769", round: true },
 ]);
 
-/** Canvas page icon: Swatch (`colors`). */
 export const ColorsIcon = createHugeicon("ColorsIcon", [
   {
     d: "M17.5798 9.71016C17.0765 9.57314 16.5468 9.5 16 9.5C13.4668 9.5 11.3002 11.0699 10.4202 13.2898M17.5798 9.71016C20.1271 10.4036 22 12.7331 22 15.5C22 18.8137 19.3137 21.5 16 21.5C14.4633 21.5 13.0615 20.9223 12 19.9722M17.5798 9.71016C17.851 9.02618 18 8.2805 18 7.5C18 4.18629 15.3137 1.5 12 1.5C8.68629 1.5 6 4.18629 6 7.5C6 8.2805 6.14903 9.02618 6.42018 9.71016M10.4202 13.2898C10.149 13.9738 10 14.7195 10 15.5C10 17.277 10.7725 18.8736 12 19.9722M10.4202 13.2898C8.59146 12.792 7.11029 11.451 6.42018 9.71016M6.42018 9.71016C3.87294 10.4036 2 12.7331 2 15.5C2 18.8137 4.68629 21.5 8 21.5C9.53671 21.5 10.9385 20.9223 12 19.9722",
@@ -1580,7 +1450,6 @@ export const ColorsIcon = createHugeicon("ColorsIcon", [
   },
 ]);
 
-/** Canvas: open the docked canvas full size, unlike the dock's maximize (`arrow-expand-01`). */
 export const ArrowExpand01Icon = createHugeicon("ArrowExpand01Icon", [
   {
     d: "M16.4999 3.26621C17.3443 3.25421 20.1408 2.67328 20.7337 3.26621C21.3266 3.85913 20.7457 6.65559 20.7337 7.5M20.5059 3.49097L13.5021 10.4961",
@@ -1592,7 +1461,6 @@ export const ArrowExpand01Icon = createHugeicon("ArrowExpand01Icon", [
   },
 ]);
 
-/** Canvas: return the full-size canvas to the chat's side pane (`arrow-shrink-02`). */
 export const ArrowShrink02Icon = createHugeicon("ArrowShrink02Icon", [
   {
     d: "M6.50232 13.2635C7.34673 13.2515 10.1432 12.6706 10.7361 13.2635C11.329 13.8564 10.7481 16.6529 10.7361 17.4973M13.2685 6.49733C13.2565 7.34173 12.6756 10.1382 13.2685 10.7311C13.8614 11.324 16.6579 10.7431 17.5023 10.7311M20.9991 2.99902L13.6103 10.3812M10.3691 13.6237L3 21.001",
@@ -1627,7 +1495,6 @@ export const ToolsIcon = createHugeicon("ToolsIcon", [
   },
 ]);
 
-/** Copy everywhere in the app (`copy-01`), mirrored so the front sheet sits top-left. */
 export const Copy01MirroredIcon = createHugeicon(
   "Copy01MirroredIcon",
   [
@@ -1643,7 +1510,6 @@ export const Copy01MirroredIcon = createHugeicon(
   { mirror: true },
 );
 
-/** File reads in the transcript: rows and collapsed read groups (`file-01`). */
 export const File01Icon = createHugeicon("File01Icon", [
   { d: "M8 7L16 7", round: true },
   { d: "M8 11L12 11", round: true },
@@ -1653,7 +1519,6 @@ export const File01Icon = createHugeicon("File01Icon", [
   },
 ]);
 
-/** A transcript tool-call group that mixes kinds (reads, commands, searches…) (`layers-01`). */
 export const Layers01Icon = createHugeicon("Layers01Icon", [
   {
     d: "M8.64298 3.14559L6.93816 3.93362C4.31272 5.14719 3 5.75397 3 6.75C3 7.74603 4.31272 8.35281 6.93817 9.56638L8.64298 10.3544C10.2952 11.1181 11.1214 11.5 12 11.5C12.8786 11.5 13.7048 11.1181 15.357 10.3544L17.0618 9.56638C19.6873 8.35281 21 7.74603 21 6.75C21 5.75397 19.6873 5.14719 17.0618 3.93362L15.357 3.14559C13.7048 2.38186 12.8786 2 12 2C11.1214 2 10.2952 2.38186 8.64298 3.14559Z",

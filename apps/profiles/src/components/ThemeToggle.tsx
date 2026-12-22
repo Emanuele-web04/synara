@@ -1,9 +1,5 @@
 "use client";
 
-// The light/dark toggle: writes the `synara-theme` localStorage key and
-// flips `.dark` on <html>. The only client component this app has —
-// everything else stays SSR.
-
 import { useEffect, useState } from "react";
 
 const THEME_KEY = "synara-theme";
@@ -13,9 +9,7 @@ function isDarkNow(): boolean {
 }
 
 export function ThemeToggle() {
-  // null until mounted: the server cannot know the theme, so the button
-  // renders both glyphs stacked and reveals the right one after hydration —
-  // avoiding a flash-of-wrong-icon without suppressing hydration checks.
+  // null until mounted: the server cannot know the theme, so both glyphs render stacked and the right one shows after hydration.
   const [dark, setDark] = useState<boolean | null>(null);
 
   useEffect(() => {

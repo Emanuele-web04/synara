@@ -9,7 +9,6 @@ export class RemoteUnaryRpcError extends Error {
   }
 }
 
-/** One request, no replay. Closing/aborting a stream leaves mutation outcomes uncertain. */
 export function remoteUnaryRpc(
   socket: WebSocket,
   tag: string,

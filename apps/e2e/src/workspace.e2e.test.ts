@@ -20,7 +20,6 @@ import { createE2eFixture } from "./harness/fixture";
 import { startWorkspace } from "./harness/workspace";
 import { requestLocalRemoteAccess } from "../../server/src/remotePairing/cli";
 
-// Explicit build-dependent qualification; the ordinary transport suite remains build-independent.
 it
   .skipIf(process.env.SYNARA_E2E_WORKSPACE !== "1")
   .each(["chats", "automations", "surfaces", "handoffs"] as const)(
@@ -45,7 +44,6 @@ it
         },
       }),
     );
-    // The viewing computer owns sidebar shortcuts even when the host uses different bindings.
     await fs.writeFile(
       path.join(fixture.baseDir, "userdata/keybindings.json"),
       JSON.stringify([{ key: "cmd+shift+p", command: "sidebar.search" }]),
@@ -146,7 +144,6 @@ it
       inviteId: preview.inviteId,
       rootFingerprint: invitation.rootFingerprint,
     });
-    // Install the rejection handler immediately while the independent owner polls.
     const paired = pairing.then(
       (value) => ({ value }),
       (error) => {
@@ -197,8 +194,6 @@ it
       },
     );
     try {
-      // Startup announcements can dismiss an open menu. Use the public route
-      // and exercise the real connection control after those dialogs settle.
       await page.goto(`${controller.origin}/settings?section=connections`);
       await page.getByRole("radio", { name: "Control other devices", exact: true }).click();
       await page.evaluate(() => {
@@ -273,7 +268,6 @@ it
       if (scenario === "surfaces") {
         await using local = await workspaceRpc(controller.origin);
         const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
-        // Browse owner-scoped surfaces through their actual UI, never a handcrafted remote URL.
         for (const [label, route] of [
           ["Inbox", "/inbox"],
           ["Code review", "/pull-requests"],
@@ -308,7 +302,6 @@ it
           )
           .toEqual(["Remote owner todo"]);
         expect((await local.request<TodoListResult>("todo.list")).todos).toEqual([]);
-        // The list/board switch must keep the execution host, including project IDs that collide.
         await remotePage.getByRole("button", { name: "Kanban", exact: true }).click();
         await expect.poll(() => new URL(page.url()).searchParams.get("path")).toBe("/kanban");
         await remotePage.getByRole("button", { name: "New task", exact: true }).click();
@@ -365,7 +358,6 @@ it
       if (scenario === "automations") {
         await using automationLocal = await workspaceRpc(controller.origin);
         const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
-        // Create through the controller UI, but persist on the selected computer.
         await page.getByRole("button", { name: "Automations", exact: true }).click();
         await page.getByRole("button", { name: "New automation", exact: true }).last().click();
         await page
@@ -383,7 +375,6 @@ it
             .inputValue(),
         ).toBe("Check the isolated remote checkout.");
         expect(page.url()).not.toContain("checkout");
-        // Returning to local and back must keep the draft without restoring the previous host's project.
         await remotePage.getByRole("button", { name: /^Run on: E2E host/ }).click();
         await remotePage.getByRole("menuitem", { name: /This computer/ }).click();
         await page.getByRole("button", { name: "Run on: This computer", exact: true }).waitFor();
@@ -411,7 +402,6 @@ it
         await page.getByRole("button", { name: /Remote scheduled fixture/ }).click();
         await remotePage.getByText(/Keep Synara running on that computer/).waitFor();
         expect(new URL(page.url()).searchParams.get("environment")).toBe(linked.row.environmentId);
-        // Bring the one-shot deadline forward without waiting for a wall-clock UI minute.
         await initialRemote.request("automation.update", {
           id: scheduled.id,
           schedule: { type: "once", runAt: new Date(Date.now() + 10_000).toISOString() },
@@ -427,7 +417,6 @@ it
         await controller.stop();
         expect((await listAutomations(initialRemote)).runs).toEqual([]);
         await fs.writeFile(path.join(host.baseDir, "finish-fixture-turn"), "finish");
-        // Only the host remains alive. Its real scheduler, database and provider adapter run the job.
         await expect
           .poll(
             async () =>
@@ -466,8 +455,6 @@ it
         ),
       ).toBe("same-renderer");
       const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
-      // The remote frame is hidden when creation begins: activating its old Home route
-      // must not supersede the project-specific draft navigation.
       await page.getByText("LOCAL checkout", { exact: true }).first().hover();
       await page
         .getByRole("button", { name: "Create new thread in LOCAL checkout", exact: true })
@@ -533,25 +520,19 @@ it
         .fill("Named remote project");
       await page.getByRole("button", { name: /^Project computer:/ }).click();
       await page.getByRole("menuitem", { name: /This computer/ }).click();
-      await page
-        .getByRole("textbox", { name: "Project folder path" })
-        .fill("/must-not-follow-the-computer");
+      await page.getByLabel("Project folder path").fill("/must-not-follow-the-computer");
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
       await page.getByRole("menuitem", { name: /E2E host/ }).click();
-      expect(await page.getByRole("textbox", { name: "Project folder path" }).inputValue()).toBe(
-        "",
-      );
+      expect(await page.getByLabel("Project folder path").inputValue()).toBe("");
       if (process.env.SYNARA_E2E_EVIDENCE)
         await page.getByRole("dialog", { name: "Create project", exact: true }).screenshot({
           path: path.join(process.env.SYNARA_E2E_EVIDENCE, "create-project-computer.png"),
         });
       await page.getByRole("button", { name: "Source folder", exact: true }).click();
-      await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(addedRoot);
+      await page.getByLabel("Folder path", { exact: true }).fill(addedRoot);
       await page.getByRole("button", { name: "Go", exact: true }).click();
       await expect
-        .poll(async () =>
-          page.getByRole("textbox", { name: "Folder path", exact: true }).inputValue(),
-        )
+        .poll(async () => page.getByLabel("Folder path", { exact: true }).inputValue())
         .toBe(addedRoot);
       await page.getByRole("button", { name: "Use folder", exact: true }).click();
       await page.getByRole("button", { name: "Create project", exact: true }).click();
@@ -586,7 +567,6 @@ it
         .getByRole("button", { name: /^REMOTE checkout, E2E host/ })
         .first()
         .waitFor();
-      // Move an already-linked Remote project out of Void through the same menu as local projects.
       const existingRemoteProject = page
         .getByRole("button", { name: /^REMOTE checkout, E2E host/ })
         .first();
@@ -711,7 +691,6 @@ it
         worktreePath: null,
         createdAt: new Date().toISOString(),
       });
-      // Search and row actions must preserve the owner even when both servers use the same IDs.
       await page.getByText("Local continuity fixture", { exact: true }).first().click();
       await page.keyboard.press("Meta+k");
       await page.getByPlaceholder("Search chats or run a command").fill("continuity");
@@ -729,7 +708,6 @@ it
         .toBe(linked.row.environmentId);
       await remotePage.locator('[contenteditable="true"]').first().focus();
       await page.keyboard.press("Meta+k");
-      // A shortcut originating inside the remote frame still opens the unified outer palette.
       await page.getByPlaceholder("Search chats or run a command").fill("continuity");
       await page.getByRole("option", { name: /Local continuity fixture/ }).click();
       await expect.poll(() => new URL(page.url()).pathname).toBe(`/${threadId}`);
@@ -858,7 +836,6 @@ it
       await page.getByRole("button", { name: "Switch to classic view", exact: true }).click();
       await page.getByText("Remote continuity fixture", { exact: true }).first().click();
       await remotePage.getByText("REMOTE STREAM STARTED", { exact: true }).waitFor();
-      // One sidebar control owns both the controller and its visible remote pane.
       await expect
         .poll(() =>
           remotePage.getByRole("button", { name: "Toggle thread sidebar", exact: true }).count(),
@@ -899,8 +876,6 @@ it
         .toBe(true);
       await page.getByText("Local continuity fixture", { exact: true }).first().click();
       expect(await localComposer.innerText()).toBe("LOCAL DRAFT stays here");
-      // The provider advances with the network down; automatic resubscription
-      // must recover this delta in the existing browser without replaying a turn.
       await fs.writeFile(path.join(host.baseDir, "connector-gap-fixture"), "emit");
       await expect
         .poll(async () =>
@@ -928,8 +903,6 @@ it
         fixture,
         controller.origin,
       );
-      // Recovery must restore durable intent without reloading the renderer,
-      // whose bootstrap would issue hosts.connect and mask a stopped supervisor.
       await using restartedLocal = await workspaceRpc(restartedController.origin);
       await expect
         .poll(
@@ -1030,7 +1003,6 @@ it
           return snapshot.thread.latestTurn?.state;
         })
         .toBe("interrupted");
-      // Separate provider turns must not reuse an item id and merge text rows.
       await remotePage
         .getByText(
           "REMOTE STREAM STARTED — RECOVERED AFTER CONNECTOR RESTART — COMPLETED WHILE CONTROLLER WAS STOPPED",
@@ -1046,7 +1018,6 @@ it
         await fs.mkdir(evidenceDir, { recursive: true });
         await page.screenshot({ path: path.join(evidenceDir, "workspace-remote.png") });
       }
-      // Activity requires a started chat. Archive its inactive remote row while local is open.
       await page
         .getByRole("button", { name: /^Remote navigation fixture, E2E host/ })
         .first()
@@ -1100,7 +1071,6 @@ it
         .toBe(true);
       await page.reload();
       await page.getByText("LOCAL checkout", { exact: true }).first().waitFor();
-      // Local navigation still works when a remote runtime cannot bootstrap.
       await page.getByText("Local continuity fixture", { exact: true }).first().click();
       expect(await page.locator('[contenteditable="true"]').first().innerText()).toBe(
         "LOCAL DRAFT stays here",

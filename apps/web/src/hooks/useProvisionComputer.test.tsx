@@ -1,15 +1,3 @@
-// FILE: useProvisionComputer.test.tsx
-// Purpose: Pin the one "Set up computer control" mutation both surfaces share —
-//          the cache write that repaints them, the ready callback, and who gets toasts.
-//
-// The bug that produced the hook: the chat card and the settings panel each
-// owned a private implementation, so they said different things about the same
-// server call and could fire it concurrently. What is checked here is the part
-// observable from outside React — the query cache, the toast manager, and the
-// RPC itself. The single-flight guard reads React state across renders, which
-// this lane (server rendering, no DOM) cannot drive; `isPending` is React
-// Query's own, and the words are pinned by `computerProvisioning.test.ts`.
-
 import type { ComputerProvisionResult, ComputerStatusResult } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,7 +48,6 @@ function blockedStatus(): ComputerStatusResult {
   });
 }
 
-/** Mounts the hook once and hands back the result it produced on that render. */
 function mountProvisionHook(
   queryClient: QueryClient,
   options?: Parameters<typeof useProvisionComputer>[0],
@@ -113,8 +100,6 @@ describe("useProvisionComputer", () => {
 
     mountProvisionHook(queryClient).provision();
 
-    // The call already answers with fresh status, so no surface has to race a
-    // refetch against a backend that has only just rebuilt its providers.
     await vi.waitFor(() => {
       expect(queryClient.getQueryData(serverQueryKeys.computerStatus())).toEqual(result.status);
     });
@@ -143,8 +128,6 @@ describe("useProvisionComputer", () => {
     await vi.waitFor(() => {
       expect(queryClient.getQueryData(serverQueryKeys.computerStatus())).toEqual(result.status);
     });
-    // A provision that did not finish the job must not tell the card it is done;
-    // the card re-derives "needs setup" from the status just written instead.
     expect(onReady).not.toHaveBeenCalled();
   });
 
@@ -158,8 +141,6 @@ describe("useProvisionComputer", () => {
     await vi.waitFor(() => {
       expect(queryClient.getQueryData(serverQueryKeys.computerStatus())).toBeDefined();
     });
-    // The settings panel renders the same account inline and would otherwise say
-    // everything twice.
     expect(toastAdd).not.toHaveBeenCalled();
   });
 
@@ -172,8 +153,6 @@ describe("useProvisionComputer", () => {
       missing: ["accessibility"],
     }).provision();
 
-    // Synchronously, because the call's visible effect is a macOS dialog
-    // appearing over Synara and the user needs to know Synara asked for it.
     expect(toastAdd).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(toastAdd).toHaveBeenCalledTimes(2));
   });

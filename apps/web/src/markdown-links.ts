@@ -2,6 +2,7 @@ import {
   isLocalAbsolutePath,
   isWorkspaceRelativePathSafe,
   localPathsEqual,
+  stripFileUrlDriveSlash,
   workspaceRelativePathOf,
 } from "@synara/shared/path";
 
@@ -15,6 +16,7 @@ const RELATIVE_FILE_PATH_PATTERN = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+(?::\d
 const RELATIVE_FILE_NAME_PATTERN = /^[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+(?::\d+){0,2}$/;
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+)?$/;
+const EMBEDDED_FILE_URI_PATTERN = /[\s,;]+file:/i;
 const POSIX_FILE_ROOT_PREFIXES = [
   "/Users/",
   "/home/",
@@ -56,9 +58,7 @@ function parseFileUrlHref(
     const rawPath = parsed.hostname ? `//${parsed.hostname}${parsed.pathname}` : parsed.pathname;
     if (rawPath.length === 0) return null;
 
-    // Browser URL parser encodes "C:/foo" as "/C:/foo" for file URLs.
-    const normalizedPath = /^\/[A-Za-z]:[\\/]/.test(rawPath) ? rawPath.slice(1) : rawPath;
-
+    const normalizedPath = stripFileUrlDriveSlash(rawPath);
     return {
       path: options?.decodePath === false ? normalizedPath : safeDecode(normalizedPath),
       hash: parsed.hash,
@@ -68,9 +68,15 @@ function parseFileUrlHref(
   }
 }
 
-// Encode literal filesystem names before Markdown treats percent/hash/query
-// characters as URL syntax. File URIs also preserve Windows drive paths through
-// the renderer's existing URL sanitization boundary.
+// Models sometimes pack several file URIs into one markdown href
+// ("file:///a.ts,file:///b.ts" — separators seen: ",", space, "%20").
+// Keep the first URI's path so the link still resolves to a real file.
+function firstFileUriPath(path: string): string {
+  const match = EMBEDDED_FILE_URI_PATTERN.exec(path);
+  return match ? path.slice(0, match.index) : path;
+}
+
+// Encode literal filesystem names before Markdown treats percent, hash and query characters as URL syntax.
 export function markdownFilePathHref(path: string): string {
   const normalized = path.replaceAll("\\", "/");
   const encoded = normalized
@@ -151,9 +157,6 @@ function pathBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// A candidate containing control characters is captured output (a command or
-// multi-line tool dump that happens to start with "/"), not a real path, so
-// it can never be a chip target or a join base.
 function isUsableKnownAbsolutePath(candidate: string): boolean {
   if (!isLocalAbsolutePath(candidate)) return false;
   for (const char of candidate) {
@@ -192,10 +195,6 @@ const BACKTICK_SPAN_PATTERN = /`([^`]+)`/g;
 const BARE_POSIX_ABSOLUTE_PATH_PATTERN =
   /(?:^|[\s(])(\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root)\/[^\s`'")]*)/g;
 
-/**
- * Absolute local files and directories already written in the markdown.
- * Used to join later relative chips (`scripts/foo.py`) onto `Dir: /abs`.
- */
 export function extractAbsoluteFilesystemPaths(text: string): string[] {
   const found = new Set<string>();
   const consider = (raw: string) => {
@@ -229,11 +228,6 @@ function uniqueJoinAgainstKnownDirectories(
   return matches.size === 1 ? ([...matches][0] ?? null) : null;
 }
 
-/**
- * If exactly one known absolute path already ends with this relative
- * reference, return that path. Zero or several matches return null so the
- * caller can keep the workspace cwd join.
- */
 export function resolveUniqueAbsoluteSuffixTarget(
   reference: string,
   knownAbsolutePaths: ReadonlyArray<string>,
@@ -290,7 +284,9 @@ export function resolveMarkdownFileLinkTarget(
     ? parseFileUrlHref(rawHref)
     : null;
   const source = fileUrlTarget ?? stripSearchAndHash(rawHref);
-  const decodedPath = fileUrlTarget ? source.path.trim() : safeDecode(source.path.trim());
+  const decodedPath = fileUrlTarget
+    ? firstFileUriPath(source.path.trim())
+    : safeDecode(source.path.trim());
   const decodedHash = safeDecode(source.hash.trim());
 
   if (decodedPath.length === 0) return null;
@@ -306,8 +302,6 @@ export function resolveMarkdownFileLinkTarget(
   const isExplicitRelativeDirectory =
     /[\\/]$/.test(pathWithoutPosition) &&
     isWorkspaceRelativePathSafe(pathWithoutPosition.replace(/[\\/]+$/, ""));
-  // Rewritten file URIs can contain forward-slash UNC paths. Use workspace
-  // containment to distinguish these from protocol-relative web links.
   const isWorkspacePath =
     cwd !== undefined &&
     (localPathsEqual(pathWithoutPosition, cwd) ||

@@ -117,6 +117,66 @@ function renderPanel() {
 }
 
 describe("LibraryPanel", () => {
+  it("finds a file before opening its folder and appends the next search page", async () => {
+    harness.rootEntries = [dirEntry("Reports")];
+    const { container } = await renderPanel();
+    await expect.element(page.getByText("Reports", { exact: true })).toBeVisible();
+    harness.api.projectAgent.library.list.mockImplementation(
+      async (input: { query?: string; cursor?: number }) => ({
+        root: "/library",
+        entries: input.query
+          ? [
+              fileEntry(
+                input.cursor ? "Guide.txt" : "Guide.md",
+                input.cursor ? "Reports/Guide.txt" : "Reports/Guide.md",
+              ),
+            ]
+          : harness.rootEntries,
+        nextCursor: input.cursor ? null : 1,
+        truncated: false,
+      }),
+    );
+    const search = container.querySelector("input:not([type=file])")!;
+    await page.elementLocator(search).fill("Guide");
+    await expect.element(page.getByText("Guide.md", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Load more results" }).click();
+    await expect.element(page.getByText("Guide.txt", { exact: true })).toBeVisible();
+    expect(harness.listCalls).not.toContain("Reports");
+    expect(harness.api.projectAgent.library.list).toHaveBeenCalledWith({
+      projectId,
+      query: "Guide",
+      cursor: 1,
+    });
+  });
+
+  it("keeps the search results and loaded pages when the library refreshes", async () => {
+    harness.rootEntries = [dirEntry("Reports")];
+    const { container } = await renderPanel();
+    await expect.element(page.getByText("Reports", { exact: true })).toBeVisible();
+    let name = "Guide";
+    harness.api.projectAgent.library.list.mockImplementation(
+      async (input: { query?: string; cursor?: number }) => {
+        const file = `${name}.${input.cursor ? "txt" : "md"}`;
+        return {
+          root: "/library",
+          entries: input.query ? [fileEntry(file, `Reports/${file}`)] : [...harness.rootEntries],
+          nextCursor: input.cursor ? null : 1,
+          truncated: false,
+        };
+      },
+    );
+    const search = container.querySelector("input:not([type=file])")!;
+    await page.elementLocator(search).fill("Guide");
+    await page.getByRole("button", { name: "Load more results" }).click();
+    await expect.element(page.getByText("Guide.txt", { exact: true })).toBeVisible();
+
+    name = "Guide v2";
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(page.getByText("Guide v2.md", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Guide v2.txt", { exact: true })).toBeVisible();
+    expect(page.getByText("Guide.txt", { exact: true }).query()).toBeNull();
+  });
+
   it("lists entries and toggles between list and grid views", async () => {
     harness.rootEntries = [dirEntry("Artifacts"), fileEntry("note.md")];
     const { container } = await renderPanel();
@@ -148,7 +208,6 @@ describe("LibraryPanel", () => {
     };
     await renderPanel();
 
-    // Artifacts is seeded expanded; deepen the tree once its children render.
     await expect.element(page.getByRole("button", { name: "deep" })).toBeVisible();
     await page.getByRole("button", { name: "deep" }).click();
     await expect.element(page.getByText("inner.md", { exact: true })).toBeVisible();
@@ -159,8 +218,6 @@ describe("LibraryPanel", () => {
       expect(harness.listCalls.length).toBeGreaterThanOrEqual(callsBeforeFocus + 3),
     );
 
-    // The root plus every already-loaded directory is re-listed — the deep
-    // listing is replaced in place, never cleared first.
     const refreshCalls = harness.listCalls.slice(callsBeforeFocus);
     expect(refreshCalls).toContain(undefined);
     expect(refreshCalls).toContain("Artifacts");
@@ -202,7 +259,6 @@ describe("LibraryPanel", () => {
     await page.getByRole("button", { name: "note.md" }).click();
     const back = page.getByRole("button", { name: "Back to library from note.md" });
     await expect.element(back).toBeVisible();
-    // The file name itself is part of the single back button.
     await expect.element(back).toHaveTextContent("note.md");
 
     await back.click();

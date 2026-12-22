@@ -1,14 +1,3 @@
-// FILE: EditProfileDialog.tsx
-// Purpose: "Edit profile" modal — edits the display name, @handle, avatar, accent color,
-// and (signed in) the optional social accounts shown on the public profile. Drafts are held locally and only committed on Save, with one exception: a photo
-// upload while signed in writes through the account immediately (the bytes have to land
-// somewhere), and only the source *selection* stays a draft.
-// Layer: web profile feature. Signed out, changes persist to localStorage via the parent
-// hooks and the photo is compressed on-device and stored locally. Signed in, the avatar is
-// account state: three choices — the identity provider's picture, an uploaded photo, or
-// the initials placeholder — where sso/placeholder commit through updateProfile on Save
-// and uploads go through account.uploadAvatar.
-
 import { type ReactNode, useRef, useState } from "react";
 import type { AccountProfileAvatarSource, AccountProfileSocialLinks } from "@synara/contracts";
 import { Dialog, DialogClose, DialogPopup, DialogTitle } from "~/components/ui/dialog";
@@ -45,9 +34,7 @@ import {
 import { parseSocialLinkDrafts, seedSocialLinkDrafts } from "./socialLinkDrafts";
 import { useTranslation } from "~/i18n";
 
-// Inputs and footer buttons share one fixed height + radius so every control in
-// the dialog reads as the same size. The visible border keeps the fields legible
-// even when unfocused (the default --input border is ~6% and reads as "no box").
+// The visible border keeps fields legible unfocused; the default --input border (~6%) reads as no box.
 const fieldControlClassName = "h-9 rounded-xl border-border";
 const dialogButtonClassName = "h-11 rounded-lg px-4";
 
@@ -59,17 +46,7 @@ interface EditProfileDialogProps {
   readonly handle: string;
   readonly avatarColor: string;
   readonly avatarImage: string | null;
-  /**
-   * The identity provider's picture (me.image), offered as the "Provider
-   * picture" avatar choice while signed in. Null when the provider has none
-   * (email OTP accounts), which hides that choice.
-   */
   readonly ssoImage?: string | null | undefined;
-  /**
-   * The account-backed profile, when signed in with one. Reveals "Public profile"
-   * visibility switch, and switches the avatar section from the local photo
-   * to the account's three-way source choice.
-   */
   readonly accountProfile: {
     readonly handle: string;
     readonly public?: boolean | undefined;
@@ -78,15 +55,8 @@ interface EditProfileDialogProps {
     readonly socialLinks?: AccountProfileSocialLinks | null | undefined;
     readonly accentColor?: string | null | undefined;
   } | null;
-  /**
-   * Uploads a compressed photo (a `compressAvatarImage` data URL) to the
-   * account, flipping the avatar source to "uploaded" server-side. Required
-   * whenever `accountProfile` is set; unused signed out.
-   */
   readonly onUploadPhoto?: ((dataUrl: string) => Promise<void>) | undefined;
-  /** Removes the uploaded photo from the account (the source reverts to "sso"). */
   readonly onRemoveUploadedPhoto?: (() => Promise<void>) | undefined;
-  /** Commits the draft. May reject (account write failure) — the dialog stays open and shows the error. */
   readonly onSave: (next: {
     name: string;
     handle: string;
@@ -116,9 +86,7 @@ export function EditProfileDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup showCloseButton={false} className="sm:max-w-[500px]">
-        {/* Draft state lives below DialogPopup, which unmounts its children on
-            close — every open re-seeds from the live values with no reset
-            effect. */}
+        {/* Draft state lives below DialogPopup, which unmounts on close, so each open re-seeds with no reset effect. */}
         <EditProfileDialogContent
           onOpenChange={onOpenChange}
           initials={initials}
@@ -161,22 +129,17 @@ function EditProfileDialogContent({
   );
   const [draftImage, setDraftImage] = useState<string | null>(accountProfile ? null : avatarImage);
   const [draftPublic, setDraftPublic] = useState(accountProfile?.public === true);
-  // The avatar source selection while signed in. "sso" and "placeholder" are
-  // drafts committed on Save; "uploaded" is only ever entered by a completed
-  // upload, which has already written the account.
+  // "sso" and "placeholder" are drafts committed on Save; "uploaded" is only set by a completed upload.
   const [draftSource, setDraftSource] = useState<AccountProfileAvatarSource>(
     accountProfile?.avatarSource ?? "sso",
   );
-  // Raw field text per platform; normalized (pasted URLs → usernames) on Save.
   const [draftLinks, setDraftLinks] = useState<Record<SocialLinkPlatform, string>>(() =>
     seedSocialLinkDrafts(accountProfile?.socialLinks),
   );
   const [invalidLinks, setInvalidLinks] = useState<readonly SocialLinkPlatform[]>([]);
   const [showEditor, setShowEditor] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The exact error the server gave when it refused to make the profile public
-  // without Alto. "See plans" shows only while that error is the one on screen, so
-  // any later message (a bad link, an upload failure) never inherits it.
+  // The exact server error for a refused public profile; See plans shows only while that error is on screen.
   const [planError, setPlanError] = useState<string | null>(null);
   const openPlan = useOpenSynaraPlan();
   const [processing, setProcessing] = useState(false);
@@ -185,10 +148,7 @@ function EditProfileDialogContent({
 
   const signedIn = accountProfile !== null;
 
-  // What the big preview circle shows for the current draft. Signed in, the
-  // sso choice previews from me.image (avatarUrl may still point at an
-  // uploaded object the user is drafting away from); the uploaded choice
-  // shows the account's resolved URL, which refreshes when an upload lands.
+  // The sso choice previews from me.image because avatarUrl may still point at an upload being drafted away from.
   const previewImage = signedIn
     ? draftSource === "placeholder"
       ? null
@@ -197,9 +157,6 @@ function EditProfileDialogContent({
         : (accountProfile.avatarUrl ?? null)
     : draftImage;
 
-  // Promise chains instead of async/try-catch in the handlers below: React
-  // Compiler does not yet support try/catch|finally and would skip this
-  // component (same reason as ShareDialog's handlers).
   const handlePickFile = (file: File | undefined) => {
     if (!file) {
       return Promise.resolve();
@@ -212,9 +169,7 @@ function EditProfileDialogContent({
           setDraftImage(dataUrl);
           return;
         }
-        // Signed in, the bytes go to the account right away — an upload is
-        // not draftable — and only then does the selection flip to
-        // "uploaded", so a failed upload leaves the previous choice intact.
+        // Bytes go to the account first, then the selection flips, so a failed upload leaves the previous choice intact.
         if (!onUploadPhoto) {
           throw new Error("Avatar upload is not wired for this dialog");
         }
@@ -244,8 +199,6 @@ function EditProfileDialogContent({
     setProcessing(true);
     return onRemoveUploadedPhoto()
       .then(() => {
-        // The service reverts the source to "sso"; mirror that here so the
-        // selection matches what a reopened dialog would seed.
         setDraftSource("sso");
       })
       .catch((cause: unknown) => {
@@ -280,8 +233,7 @@ function EditProfileDialogContent({
       ...(accountProfile
         ? { isPublic: draftPublic, accentColor: customAccent ? draftAccent : null }
         : {}),
-      // "uploaded" is never sent: the upload already claimed it server-side,
-      // and PUT /profile deliberately refuses to.
+      // "uploaded" is never sent: the upload already claimed it server-side, and PUT /profile refuses it.
       ...(accountProfile && draftSource !== "uploaded" ? { avatarSource: draftSource } : {}),
       ...(links ? { socialLinks: links.usernames } : {}),
     })
@@ -307,7 +259,6 @@ function EditProfileDialogContent({
       <DialogTitle className="px-4 pt-4 text-lg">{t("common:editProfile")}</DialogTitle>
 
       <div className="flex flex-col gap-4 px-4 pt-3">
-        {/* Avatar */}
         <div className="flex flex-col items-center gap-3">
           <div className="relative">
             <ProfileAvatar
@@ -397,7 +348,6 @@ function EditProfileDialogContent({
           )}
         </div>
 
-        {/* Fields */}
         <div className="divide-y divide-[color:var(--color-border)] overflow-hidden rounded-xl border border-[color:var(--color-border)]">
           <Field label={t("common:edit_displayName")}>
             <InputGroup className={fieldControlClassName}>
@@ -523,13 +473,6 @@ function EditProfileDialogContent({
   );
 }
 
-/**
- * The signed-in avatar editor: a three-way source choice — provider picture
- * (only offered when the identity provider supplied one), an uploaded photo,
- * and the initials placeholder — plus the accent swatches, which color the
- * placeholder. Sso/placeholder are draft selections committed on Save;
- * "Upload photo" writes through the account immediately.
- */
 function AccountAvatarEditor({
   draftSource,
   hasSsoImage,
@@ -610,7 +553,6 @@ function AccountAvatarEditor({
   );
 }
 
-/** The signed-out avatar editor: the local photo + accent swatches, unchanged. */
 function LocalAvatarEditor({
   draftImage,
   processing,

@@ -1,8 +1,3 @@
-// FILE: FileAttachmentChip.tsx
-// Purpose: Renders generic file attachments as compact pills or composer cards.
-// Layer: Chat attachment presentation
-// Depends on: shared byte formatting, chat attachment types, and compact chip styles.
-
 import { formatBytes } from "@synara/shared/formatBytes";
 
 import { basenameOfPath, getAttachmentIconName } from "~/file-icons";
@@ -60,8 +55,6 @@ interface FileAttachmentChipProps {
   variant?: FileAttachmentChipVariant;
 }
 
-// Builds the short sub-label shown on composer cards, preferring precise
-// extensions before MIME fallbacks so long vendor MIME strings never leak into UI.
 function fileAttachmentTypeLabel(file: ChatFileAttachment): string {
   const basename = basenameOfPath(file.name).trim();
   const extensionStart = basename.startsWith(".") ? -1 : basename.indexOf(".");
@@ -144,8 +137,6 @@ function FileAttachmentPillTrigger({
   );
 }
 
-// Text attachments (Markdown, plain text) wear the same page glyph as a pasted-text card,
-// so a dropped .md and a compacted paste read as the same kind of thing.
 const TEXT_ATTACHMENT_ICON_NAMES = new Set(["markdown", "file-text", "page-text"]);
 
 export function FileAttachmentChip({
@@ -171,8 +162,6 @@ export function FileAttachmentChip({
               pathValue={file.name}
               mimeType={file.mimeType}
               kind="file"
-              // Attachment cards keep a calm, uniform glyph: the shared icon tint,
-              // not the per-type colors used in the diff/editor file lists.
               colorMode="inherit"
               className="size-5"
             />

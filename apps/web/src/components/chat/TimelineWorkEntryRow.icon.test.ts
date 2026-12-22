@@ -39,8 +39,6 @@ describe("workEntryLeftIcon read/search glyphs", () => {
   });
 
   it("matches the title's first word for Grok-style read/search titles", () => {
-    // Grok sends kind:"read" + title "Read /home/gabriel" without a native name;
-    // the first word is the only identity left.
     expect(
       workEntryLeftIcon(entry({ itemType: "dynamic_tool_call", toolTitle: "Read /home/gabriel" })),
     ).toBe(FileReadIcon);

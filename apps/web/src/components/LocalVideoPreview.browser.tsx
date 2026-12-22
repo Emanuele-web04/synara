@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import ChatMarkdown from "./ChatMarkdown";
@@ -23,7 +24,6 @@ vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/hosts/workspaceFrame")>()),
   readWorkspaceFrame: vi.fn(),
 }));
-// A real VP8 WebM recorded in the test browser, so loadedmetadata is genuine.
 async function recordWebm(): Promise<Uint8Array> {
   const canvas = document.createElement("canvas");
   canvas.width = 320;
@@ -88,7 +88,6 @@ const worker = setupWorker(
     requests.push(url);
     const path = url.searchParams.get("path") ?? "";
     if (path.endsWith("broken-codec.mov")) {
-      // A container the browser cannot decode (e.g. ProRes): bytes arrive, playback fails.
       return videoResponse(request, new Uint8Array(256).fill(7), "video/quicktime");
     }
     const grant = url.searchParams.get("grant");
@@ -119,7 +118,6 @@ beforeEach(() => {
   nextGrant = 0;
   requests.length = 0;
   savedUrls.length = 0;
-  // Intercept only the final programmatic save, after real resource routing.
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
     function (this: HTMLAnchorElement) {
       savedUrls.push(this.href);
@@ -255,8 +253,6 @@ it("keeps playback on a renewed grant and adopts it only after the current URL f
     await screen.rerender(preview("second"));
     expect(videoElement()!.src).toBe(firstSrc);
 
-    // The first grant expires; the next range request fails and the player
-    // reconnects through the renewed grant instead of showing an error.
     grants.delete("first");
     videoElement()!.dispatchEvent(new Event("error"));
     await vi.waitFor(() =>
@@ -288,7 +284,6 @@ it("recovers a projectless file preview after the server invalidates its video g
     await vi.waitFor(() => expect(videoElement()?.readyState).toBeGreaterThanOrEqual(1));
     expect(videoElement()).toBe(video);
 
-    // A failed renewal must leave a real Retry action even without a project.
     const renewedGrant = new URL(video.src).searchParams.get("grant")!;
     grants.delete(renewedGrant);
     createLocalFilePreviewGrant.mockRejectedValueOnce(new Error("Preview host is reconnecting."));
@@ -320,6 +315,38 @@ it("shows a download card instead of streaming on desktop-frame hosts", async ()
     expect(requests).toHaveLength(1);
     expect(requests[0]!.searchParams.get("download")).toBe("1");
     expect(requests[0]!.searchParams.get("path")).toBe("out/clip.webm");
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("plays a linked file below its clickable name in an assistant reply", async () => {
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <ChatMarkdown
+        text="File: [clip.webm](out/clip.webm)"
+        cwd="/workspace"
+        directionMode="auto-blocks"
+        previewVideoLinks
+        shareParse
+      />
+    </QueryClientProvider>,
+  );
+  try {
+    const link = screen.getByRole("link", { name: "clip.webm" }).element();
+    await vi.waitFor(() => expect(inlineVideoWrapper()?.getAttribute("data-status")).toBe("ready"));
+    const video = videoElement()!;
+    expect(new URL(video.src).searchParams.get("path")).toBe("/workspace/out/clip.webm");
+    expect(video.closest("a")).toBeNull();
+    expect(video.getBoundingClientRect().top).toBeGreaterThan(link.getBoundingClientRect().bottom);
+    expect(video.getAttribute("aria-label")).toBe("clip.webm");
+    expect(video.controls).toBe(true);
+    expect(video.paused).toBe(true);
+    const onPlaying = vi.fn(() => video.pause());
+    video.addEventListener("playing", onPlaying, { once: true });
+    await userEvent.click(video);
+    await vi.waitFor(() => expect(onPlaying).toHaveBeenCalledOnce());
+    expect(video.paused).toBe(true);
   } finally {
     await screen.unmount();
   }

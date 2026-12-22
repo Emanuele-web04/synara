@@ -336,7 +336,6 @@ describe("ProviderModelPicker", () => {
     });
 
     try {
-      // The trigger names the account the selection runs in.
       const trigger = page.getByRole("button").element();
       expect(trigger.textContent).toContain("Work · GPT-5 Codex");
       expect(trigger.querySelector<HTMLElement>("[data-accent]")?.dataset.accent).toBe("#16a34a");
@@ -1017,9 +1016,6 @@ describe("ProviderModelPicker", () => {
   });
 });
 
-// Every way out of the open panel: picking a row, picking the row that is already
-// selected, clicking away, Escape, arrow keys, and an in-app navigation. A panel that
-// survives any of them leaves the composer blocked behind a popup the user cannot close.
 describe("ProviderModelPicker dismissal", () => {
   afterEach(() => {
     document.body.innerHTML = "";

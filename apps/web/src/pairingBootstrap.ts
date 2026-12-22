@@ -1,5 +1,3 @@
-// FILE: pairingBootstrap.ts
-// Purpose: Exchanges one-time remote pairing links before the application opens a WebSocket.
 import { t } from "~/i18n/bootTranslator";
 
 const PAIRING_PATH = "/pair";

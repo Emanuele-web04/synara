@@ -1,7 +1,3 @@
-// FILE: modelFavorites.ts
-// Purpose: Shared storage keys + readers for per-provider favorite model slugs.
-// Layer: Web local-storage helpers used by the model picker and model cycle shortcuts.
-
 import type { ProviderInstanceId, ProviderKind } from "@synara/contracts";
 import { Schema } from "effect";
 
@@ -37,7 +33,6 @@ function decodeFavoriteModelSlugs(raw: string): string[] | null {
   }
 }
 
-/** Preserve Kilo picker preferences after its provider data is migrated to OpenCode. */
 export function migrateLegacyKiloFavoriteModelSlugs(
   storage: Storage | null = getLocalStorage(),
 ): void {
@@ -53,9 +48,7 @@ export function migrateLegacyKiloFavoriteModelSlugs(
     const mergedFavorites = Array.from(new Set([...currentFavorites, ...legacyFavorites]));
     storage.setItem(FAVORITE_MODEL_STORAGE_KEYS.opencode, JSON.stringify(mergedFavorites));
     storage.removeItem(LEGACY_KILO_FAVORITE_MODEL_STORAGE_KEY);
-  } catch {
-    // Best-effort preference migration; leave the legacy value for a later retry.
-  }
+  } catch {}
 }
 
 export function supportsModelFavorites(provider: ProviderKind): provider is FavoriteModelProvider {
@@ -97,7 +90,6 @@ export function favoriteModelSlugsForInstance(
   );
 }
 
-// Read favorite slugs for cycle order. Failures (SSR, parse errors) return [].
 export function readFavoriteModelSlugs(
   provider: ProviderKind,
   instanceId: ProviderInstanceId = provider,

@@ -74,11 +74,9 @@ describe("release update policy", () => {
         RETIRED_BETA_RELEASE_ERROR,
       );
     }
-    // The bridge lane must not turn a beta tag into its own lane error either.
     expect(() =>
       resolveReleaseUpdatePolicy("0.4.2-beta.1", { ...cleanConfig, lane: "bridge" }),
     ).toThrow(RETIRED_BETA_RELEASE_ERROR);
-    // Only the first prerelease identifier selects the retired lane.
     expect(resolveReleaseUpdatePolicy("1.2.3-rc.1.beta", cleanConfig)).toMatchObject({
       channel: "synara",
       desktopFlavor: "production",

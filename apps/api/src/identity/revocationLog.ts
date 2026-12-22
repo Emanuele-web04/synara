@@ -6,13 +6,7 @@ import { revocationEvents } from "../db/schema";
 type RevocationWriter = Pick<NodePgDatabase<typeof schema>, "insert">;
 type RevocationEventInput = { hostId: string; kind: RevocationKind; subject?: string };
 
-/**
- * Writes events on the caller's transaction. Retention deliberately does NOT
- * run here: callers hold FOR UPDATE row locks and advisory locks, and a
- * backlog sweep inside their transaction would serialize unrelated host
- * mutations behind it. The host authorization snapshot reads recent
- * revocations directly.
- */
+/** Retention does not run here: callers hold row and advisory locks, and a backlog sweep would serialize unrelated host mutations. */
 export async function writeRevocationEvents(
   writer: RevocationWriter,
   values: readonly RevocationEventInput[],

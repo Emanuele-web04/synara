@@ -1,4 +1,3 @@
-// Visible measurement semantics: measured zero survives while absent field coverage stays unknown.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TurnBreakdownTable } from "./TurnBreakdownTable";

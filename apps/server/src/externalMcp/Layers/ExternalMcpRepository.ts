@@ -162,8 +162,6 @@ export const makeExternalMcpRepository = Effect.gen(function* () {
       FROM external_mcp_integrations
       ORDER BY created_at DESC, integration_id DESC
     `.pipe(
-      // One grouped read of the project scope table instead of a query per
-      // integration; the per-row `hydrateIntegration` path stays for point reads.
       Effect.flatMap((rows) =>
         rows.length === 0
           ? Effect.succeed([] as ExternalMcpIntegrationRecord[])
@@ -568,11 +566,6 @@ export const makeExternalMcpRepository = Effect.gen(function* () {
           `;
           if (completed.length > 0) return "completed" as const;
 
-          // Revocation or expiry must still reject the final commit. Keep the
-          // task non-terminal until the coordinator has attempted cleanup; the
-          // capacity view conservatively owns its slot throughout compensation.
-          // Returning the failure after the transaction commits lets the
-          // coordinator compensate already-created resources.
           const compensating = yield* sql<{ readonly operationId: string }>`
             UPDATE external_mcp_operations
             SET status = 'compensating', result_json = NULL,

@@ -5,7 +5,6 @@ import type { ServerConfigShape } from "../config";
 import { isLoopbackHost } from "../startupAccess";
 import { AuthError, type AuthenticatedSession } from "./Services/ServerAuth";
 
-/** The current private startup secret is positive local proof; a missing token is not. */
 export function isTrustedLocalServerToken(
   config: Pick<ServerConfigShape, "authToken" | "host" | "publicUrl">,
   token: string | null | undefined,
@@ -18,11 +17,6 @@ export function isTrustedLocalServerToken(
   );
 }
 
-/**
- * Answers with the current billing policy. An idle host refreshes that policy
- * first, but only when the policy can change this answer, so requests it
- * cannot affect never wait on the account service.
- */
 export function decideWithBillingPolicy<A extends boolean | string>(
   registry: RemoteSessionRegistry,
   decide: (remoteBillingEnforced: boolean) => A,
@@ -34,7 +28,6 @@ export function decideWithBillingPolicy<A extends boolean | string>(
   );
 }
 
-/** A verified session is local only when its trusted issuance recorded that fact. */
 export function requireRemoteSessionAdmission<A extends Pick<AuthenticatedSession, "accessOrigin">>(
   registry: RemoteSessionRegistry,
   session: A,
@@ -49,7 +42,6 @@ export function requireRemoteSessionAdmission<A extends Pick<AuthenticatedSessio
   );
 }
 
-/** Pause a remote stream on lease loss without retiring its durable credential or device trust. */
 export function runWithRemoteAdmission<A, E, R>(
   registry: RemoteSessionRegistry,
   session: Pick<AuthenticatedSession, "accessOrigin">,

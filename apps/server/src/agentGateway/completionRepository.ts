@@ -23,15 +23,11 @@ export interface GatewayCompletionWake {
   readonly latestUserMessageAt: string | null;
   readonly childThreadIdsJson: string;
   readonly createdAt: string;
-  /** 1 when the creator already holds every result of the wave. */
   readonly allConsumed: number;
-  /** The turn that created the wave; waves of one turn resume the creator together. */
   readonly callerTurnId: string | null;
-  /** Children of that turn's other armed waves whose initial runs are still unfinished. */
   readonly unfinishedSiblingChildIdsJson: string;
 }
 
-/** Durable outbox and provider-send assignments, sharing the command ledger's transaction. */
 export const makeCompletionRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const isOutputSettled = (childThreadId: string) =>
@@ -62,12 +58,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
     WHERE stream_id = ${childThreadId} AND event_type = 'thread.meta-updated' AND occurred_at <= ${completedAt}
       AND length(trim(COALESCE(json_extract(payload_json, '$.goal'), ''))) > 0
   `.pipe(Effect.map((rows) => (rows[0]?.count ?? 0) > 0));
-  /**
-   * The session ending before the initial run's provider turn started, or null. A
-   * provider session can close during startup and be recovered for the same request
-   * (resumed or started fresh), so an end only counts once nothing restarted the
-   * session for this request and it happened at or before `settledBefore`.
-   */
   const initialFailure = (childThreadId: string, messageId: string, settledBefore: string) =>
     sql<{ status: string; error: string | null; completedAt: string }>`
     SELECT json_extract(terminal.payload_json, '$.session.status') AS status,
@@ -106,7 +96,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
     UPDATE agent_gateway_completions SET delivery_state = ${available ? "delivered" : "unavailable"}
     WHERE child_thread_id = ${childThreadId}`.pipe(Effect.asVoid);
 
-  // Only waves whose initial runs all have durable receipts can resume the creator.
   const pendingWakes = () =>
     sql<GatewayCompletionWake>`
     SELECT op.operation_id AS "operationId", op.caller_thread_id AS "threadId",
@@ -145,8 +134,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
     sql`UPDATE agent_gateway_operations SET resume_context_json = NULL
       WHERE operation_id = ${operationId}`.pipe(Effect.asVoid);
 
-  // The creator took a newer turn while the wave ran. Freeze the turn the wake now
-  // follows, and its timestamp, so a replay dispatches the identical command.
   const repinWake = (
     operationId: string,
     pin: {
@@ -162,9 +149,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
         '$.createdAt', ${pin.createdAt})
       WHERE operation_id = ${operationId} AND resume_context_json IS NOT NULL`.pipe(Effect.asVoid);
 
-  // A creator that read a child's terminal result itself already holds it: delivering it
-  // again as context, or resuming for it, would repeat the same work. A thread read counts
-  // only once the result is stored, so reading a child that is still running changes nothing.
   const markReadByCreator = (
     creatorThreadId: string,
     childThreadIds: ReadonlyArray<string>,
@@ -194,7 +178,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
             AND NOT EXISTS (SELECT 1 FROM agent_gateway_completions AS assigned
               WHERE assigned.context_event_sequence = ${eventSequence})))
         ORDER BY created_at, child_thread_id`;
-        // Results beyond one send's capacity wait for the next one.
         const taken = rows.slice(0, delegatedResultCapacity(maxChars));
         const blocks = renderDelegatedResults(
           taken.map((row) => row.resultJson ?? ""),
@@ -212,9 +195,6 @@ export const makeCompletionRepository = Effect.gen(function* () {
       }),
     );
 
-  // Settle consumption and the existing provider-command receipt atomically.
-  // Rejection releases the results; safe retries retain the exact assignment.
-  // Uncertain sends remain held behind the existing reconciliation gate.
   const settleContext = <E, R>(
     eventSequence: number,
     accepted: boolean,

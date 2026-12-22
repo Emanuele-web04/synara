@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.sessionLifecycle.test.ts
-// Purpose: ProviderCommandReactor cases for provider instances, resume cursors, transcript recaps, Stop and interrupt routing, and user-input responses.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import type { ModelSelection, OrchestrationSession } from "@synara/contracts";
 import {
   CommandId,
@@ -48,6 +40,38 @@ describe("ProviderCommandReactor", () => {
     emitHarnessTurnTerminal,
     seedQueuedTurnBehindLiveTurn,
   } = useProviderCommandReactorHarness();
+
+  it.each([
+    { provider: "codex", model: "gpt-5-codex" },
+    { provider: "claudeAgent", model: "claude-fable-5-1" },
+  ] as const)(
+    "waits for $provider tasks to finish before applying the compaction setting",
+    async (threadModelSelection) => {
+      const harness = await createHarness({ threadModelSelection });
+      const send = async (index: number) => {
+        await dispatchHarnessUserTurn(harness, {
+          messageId: `compact-${index}`,
+          text: "continue",
+          createdAt: new Date().toISOString(),
+        });
+        await waitFor(() => harness.sendTurn.mock.calls.length === index);
+        await harness.drain();
+      };
+      await send(1);
+      const [session] = await Effect.runPromise(harness.listSessions());
+      await Effect.runPromise(
+        harness.serverSettings.updateSettings({ backgroundCompactionEnabled: true }),
+      );
+      harness.hasLiveRuntimeTasks.mockImplementation(() => Effect.succeed(true));
+      await send(2);
+      expect(harness.startSession).toHaveBeenCalledTimes(1);
+      harness.hasLiveRuntimeTasks.mockImplementation(() => Effect.succeed(false));
+      await send(3);
+      expect(harness.startSession).toHaveBeenCalledTimes(2);
+      expect(session?.resumeCursor).toBeDefined();
+      expect(harness.startSession.mock.calls[1]?.[1].resumeCursor).toEqual(session?.resumeCursor);
+    },
+  );
 
   it("restarts sessions when server-resolved instance options change", async () => {
     const harness = await createHarness({
@@ -758,7 +782,6 @@ describe("ProviderCommandReactor", () => {
         ),
       ),
     );
-    // Stop the source runtime while the replacement is still starting.
     expect(harness.stopRuntimeSession).toHaveBeenCalledWith({ threadId });
     expect(harness.clearSessionResumeCursor).not.toHaveBeenCalled();
     expect(harness.startSession.mock.calls).toHaveLength(2);
@@ -777,7 +800,6 @@ describe("ProviderCommandReactor", () => {
       sourceModelSelection: { provider: "codex", instanceId: "codex" },
       targetModelSelection: { provider: "codex", instanceId: "codex_work" },
     });
-    // The provider alone would read the same on both sides, so the target names its account.
     expect(handoffActivity?.summary).toBe(
       "Handed off from Codex (gpt-5-codex) to Codex · Work (gpt-5.4)",
     );
@@ -804,7 +826,6 @@ describe("ProviderCommandReactor", () => {
           failFirstTeardown: false,
           serverSettings,
           failStart: starts,
-          // The target can start before the adapter has a native cursor to persist.
           startResumeCursor: (input) =>
             input.providerInstanceId === targetAccountId
               ? undefined
@@ -1003,9 +1024,6 @@ describe("ProviderCommandReactor", () => {
     const currentSession = (await readHarnessThread(harness))?.session;
     expect(currentSession).toBeDefined();
     if (!currentSession) throw new Error("Expected an established provider session");
-    // A failed rebind used to project the requested mode without changing the
-    // process. A later dispatch must consult the actual runtime even if such
-    // stale state has already been persisted.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -1066,9 +1084,6 @@ describe("ProviderCommandReactor", () => {
   ] as const)(
     "reports the permissions of a context kept after $name",
     async ({ provider, model, staleProjection, switchTo }) => {
-      // Through the real ProviderService and adapter registry. The teardown of
-      // the old context fails, so the service keeps it out of the live listing
-      // while its process may still run with the permissions it started with.
       const harness = await createHarness({
         threadModelSelection: { provider, model },
         providerServiceLayer: createRetainingRestartProviderServiceLayer(),
@@ -1109,12 +1124,9 @@ describe("ProviderCommandReactor", () => {
           }),
         );
       if (staleProjection) {
-        // An earlier failed rebind can leave the projection claiming the
-        // requested mode, so only the process listing knows the real one.
         await setSession("retained-rebind-stale", { ...settled, runtimeMode: "approval-required" });
       }
       if (switchTo) {
-        // A switch saved while a turn runs waits for the next turn start.
         await setSession("retained-rebind-running", {
           ...settled,
           status: "running",
@@ -1152,9 +1164,6 @@ describe("ProviderCommandReactor", () => {
   );
 
   it("reports the live session's permissions when the thread also keeps a retained context", async () => {
-    // A failed stop of a stale context on another adapter is only logged, so a
-    // thread can have a live session and a retained context at once. Its turns
-    // run on the live session.
     const threadId = ThreadId.makeUnsafe("thread-1");
     const now = new Date().toISOString();
     const harness = await createHarness({
@@ -1680,7 +1689,6 @@ describe("ProviderCommandReactor", () => {
       expect(followUpInput.input).toContain("The retained codename is heliotrope.");
       expect(followUpInput.input?.match(/What is the retained codename\?/g)).toHaveLength(1);
       if (provider === "codex") {
-        // Codex's acknowledgement accepts the recap; no terminal event is needed.
         expect(harness.completePriorTranscriptBootstrap).toHaveBeenCalledTimes(1);
       } else {
         expect(harness.completePriorTranscriptBootstrap).not.toHaveBeenCalled();
@@ -3045,7 +3053,6 @@ describe("ProviderCommandReactor", () => {
         await Effect.runPromise(provider.sendTurn({ threadId, input: "Replacement" }));
         replacementTarget = await Effect.runPromise(readRuntime({ threadId }));
         expect(replacementTarget.lifecycleGeneration).not.toBe(originalTarget.lifecycleGeneration);
-        // The new runtime deliberately reuses the exact same provider turn ID.
         await Effect.runPromise(
           harness.engine.dispatch({
             type: "thread.session.set",
@@ -3062,8 +3069,6 @@ describe("ProviderCommandReactor", () => {
         );
       }
       if (newQueuedWork) {
-        // Real command admission while Stop is retrying: the future turn is not
-        // allowed to bypass its owning delivery, and must survive its cleanup.
         await Effect.runPromise(
           harness.engine.dispatch({
             type: "thread.turn.start",
@@ -3364,8 +3369,6 @@ describe("ProviderCommandReactor", () => {
           createdAt: now,
         }),
       );
-      // "ready": the provider already ended the turn (or was retired by the
-      // interrupt) while its terminal event is still on its way.
       harness.setRuntimeSessionTurnState({
         threadId: "thread-1",
         status: runtimeStatus,
@@ -3461,8 +3464,6 @@ describe("ProviderCommandReactor", () => {
       );
       await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
 
-      // The next runtime turn already finished, but its terminal event is still
-      // pending. Absence of a live turn alone must not settle its projection.
       const replacementTurnId = replacement === "turn" ? "turn-replacement" : "turn-interrupted";
       if (replacement === "turn") await setProjectedTurn(replacementTurnId);
       harness.setRuntimeSessionTurnState({ threadId, status: "ready" });
@@ -4173,7 +4174,6 @@ describe("ProviderCommandReactor", () => {
         threadId: ThreadId.makeUnsafe("thread-1"),
         requestId: asApprovalRequestId("user-input-request-1"),
         lifecycleGeneration: "user-input-generation-1",
-        // Single, array, and mixed answer shapes all reach the provider unchanged.
         answers: {
           sandbox_mode: "workspace-write",
           features: ["CLI scaffolding", "Type checking"],
@@ -4750,7 +4750,6 @@ describe("ProviderCommandReactor", () => {
       );
       expect(resolvedActivity).toBeUndefined();
 
-      // Explicit invalidation is terminal, unlike an ambiguous delivery failure.
       harness.respondToUserInput.mockImplementation(() => Effect.void);
       await Effect.runPromise(
         harness.engine.dispatch({
@@ -4984,9 +4983,6 @@ describe("ProviderCommandReactor", () => {
         }),
       );
 
-      // A response carrying a lifecycle generation the durable row does not have
-      // can never claim it. This used to be dropped with no activity and no
-      // resolution, leaving the prompt permanently stuck.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.user-input.respond",
@@ -5065,7 +5061,6 @@ describe("ProviderCommandReactor", () => {
         goalStartBehavior: "defer",
       }),
     );
-    // Recovery has already settled its old turn. No adapter terminal event remains.
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -5439,7 +5434,6 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
-    // Explicit stop keeps the provider binding: only the runtime is stopped.
     expect(harness.stopSession).not.toHaveBeenCalled();
     const input = harness.sendTurn.mock.calls[0]?.[0] as { input?: string } | undefined;
     expect(input?.input).not.toContain("<sidechat_context>");
@@ -5726,8 +5720,6 @@ describe("ProviderCommandReactor", () => {
     expect(changedThread?.runtimeMode).toBe("full-access");
     expect(changedThread?.session?.runtimeMode).toBe("approval-required");
     expect(changedThread?.session?.activeTurnId).toBe("turn-mode-active");
-    // The in-flight turn must survive the mode change: ensuring the session
-    // now would restart the provider and kill the running turn.
     expect(harness.startSession.mock.calls.length).toBe(0);
     expect(harness.stopSession.mock.calls.length).toBe(0);
 
@@ -5763,8 +5755,6 @@ describe("ProviderCommandReactor", () => {
       );
       return state.pipe(Option.getOrThrow).lastAckedSequence >= settled.sequence;
     });
-    // Settling the turn does not make permission selection start a session.
-    // The desired mode waits for the next turn in both cases.
     expect(harness.startSession.mock.calls.length).toBe(0);
     expect((await readHarnessThread(harness))?.runtimeMode).toBe("approval-required");
     expect((await readHarnessThread(harness))?.session?.runtimeMode).toBe("full-access");

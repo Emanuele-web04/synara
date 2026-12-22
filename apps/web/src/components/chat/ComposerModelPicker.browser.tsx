@@ -18,6 +18,7 @@ import {
   useComposerThreadDraft,
   useEffectiveComposerModelState,
 } from "../../composerDraftStore";
+import { computedColorAlpha } from "../../lib/glassOverlayCutout";
 import { STARRED_MODELS_STORAGE_KEY, type StarredModel } from "../../lib/starredModels";
 import { type ProviderModelOption } from "../../providerModelOptions";
 import {
@@ -69,7 +70,6 @@ function readyProvider(provider: ProviderKind): ServerProviderStatus {
 
 const GPT_5_WORK = "gpt-5-work" as ModelSlug;
 
-// A default Codex account plus a second one, each with its own model catalog.
 const CODEX_ACCOUNTS: ReadonlyArray<ProviderModelPickerInstance> = [
   { instanceId: "codex", provider: "codex", label: "Codex", enabled: true, isDefault: true },
   { instanceId: "codex_work", provider: "codex", label: "Work", enabled: true, isDefault: false },
@@ -165,7 +165,6 @@ async function mountPicker(
   return screen;
 }
 
-// Returns whether the event was cancelled, i.e. the menu was kept from scrolling.
 function wheelOver(element: Element, deltaY: number): boolean {
   const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
   element.dispatchEvent(event);
@@ -483,7 +482,6 @@ describe("ComposerModelPicker", () => {
     try {
       const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
-      // The slider card owns effort and speed, so their rows are gone.
       expect(page.getByRole("menuitem", { name: /^Effort/u }).elements()).toHaveLength(0);
       expect(page.getByRole("menuitem", { name: /^Speed/u }).elements()).toHaveLength(0);
 
@@ -523,7 +521,6 @@ describe("ComposerModelPicker", () => {
         }
         expect(stickyCodexEffort()).toBe("low");
 
-        // Pinch-zoom passes through untouched.
         const pinch = new WheelEvent("wheel", {
           bubbles: true,
           cancelable: true,
@@ -546,7 +543,6 @@ describe("ComposerModelPicker", () => {
       options: { reasoningEffort: "medium" },
     });
     const root = document.documentElement;
-    // Like the composer footer: a flex row that centers the trigger and the bars.
     const screen = await render(
       <div className="flex items-center">
         <Harness showEffortBars />
@@ -558,7 +554,6 @@ describe("ComposerModelPicker", () => {
       await expect.element(bars).toBeVisible();
 
       const measure = () => {
-        // A zero-height inline-block sits on its line's baseline, so its bottom is it.
         const label = trigger.element().querySelector("[data-composer-model-label]")!;
         const probe = document.createElement("span");
         probe.style.display = "inline-block";
@@ -576,7 +571,6 @@ describe("ComposerModelPicker", () => {
         root.style.setProperty("--app-font-size-ui-sm", fontSize);
         await new Promise(requestAnimationFrame);
         const { baseline, barBottoms } = measure();
-        // GPT-5.5: Low, Medium, High, Extra High.
         expect(barBottoms).toHaveLength(4);
         for (const bottom of barBottoms) {
           expect(Math.abs(bottom - baseline)).toBeLessThanOrEqual(0.5);
@@ -608,7 +602,6 @@ describe("ComposerModelPicker", () => {
   });
 
   it("keeps the panel open after switching model in slider mode so the slider stays usable", async () => {
-    // Mirror the app: a picked model lands in the draft store and flows back as props.
     const onProviderModelChange = vi.fn((_provider: ProviderKind, model: ModelSlug) => {
       useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
         provider: "codex",
@@ -622,7 +615,6 @@ describe("ComposerModelPicker", () => {
     );
     try {
       const otherModel = page.getByRole("menuitem", { name: /GPT-5\.4/u });
-      // Slider mode drops the per-row effort side block: the footer slider owns effort.
       await otherModel.hover();
       expect(page.getByRole("menuitemradio").elements()).toHaveLength(0);
 
@@ -632,7 +624,6 @@ describe("ComposerModelPicker", () => {
       await expect.element(slider).toBeVisible();
       await expect.element(otherModel).toHaveAttribute("aria-current", "true");
 
-      // Picking the model that is already current is the "done" gesture.
       await otherModel.click();
       await expect.element(slider).not.toBeInTheDocument();
     } finally {
@@ -652,16 +643,12 @@ describe("ComposerModelPicker", () => {
       const closedWidth = trigger.element().getBoundingClientRect().width;
       await trigger.click();
 
-      // The covered label keeps sizing the pill; a resize under the cursor would make
-      // Base UI cancel the open on mouseup.
       await expect.element(page.getByText("Select effort")).toBeVisible();
       const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       expect(trigger.element().getBoundingClientRect().width).toBeCloseTo(closedWidth, 1);
 
-      // The panel still settles its own focus right after open and can steal it
-      // back mid-typing, so step the thumb directly; each step must commit before
-      // the next, since back-to-back keydowns would read the stale value.
+      // The panel settles its own focus after open and can steal it mid-typing; step the thumb directly, one commit at a time (stale value).
       slider
         .element()
         .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
@@ -714,11 +701,18 @@ describe("ComposerModelPicker", () => {
       },
     };
     const screen = await mountPicker(props);
+    const { dataset } = document.documentElement;
+    const previousMaterial = dataset.windowMaterial;
+    dataset.windowMaterial = "translucent";
     try {
       const speed = page.getByRole("menuitem", { name: "Speed", exact: true });
       await speed.click();
       await expect.element(page.getByText("2x speed, increased usage")).toBeVisible();
       const ultrafast = page.getByRole("menuitemradio", { name: "Ultrafast", exact: true });
+      const popup = ultrafast.element().closest('[data-slot="menu-sub-content"]')!;
+      expect(computedColorAlpha(getComputedStyle(popup).backgroundColor)).toBeGreaterThanOrEqual(
+        0.95,
+      );
       await ultrafast.click();
       await expect.element(speed).toHaveAttribute("aria-description", "Ultrafast");
 
@@ -731,6 +725,8 @@ describe("ComposerModelPicker", () => {
       await expect.element(page.getByRole("button", { name: "Fast mode" })).toBeVisible();
       await expect.element(speed).not.toBeInTheDocument();
     } finally {
+      if (previousMaterial === undefined) delete dataset.windowMaterial;
+      else dataset.windowMaterial = previousMaterial;
       await screen.unmount();
     }
   });
@@ -845,15 +841,12 @@ describe("ComposerModelPicker with several accounts", () => {
       const defaultTab = page.getByRole("tab", { name: "Codex", exact: true });
       const workTab = page.getByRole("tab", { name: "Codex · Work", exact: true });
       await expect.element(defaultTab).toHaveAttribute("aria-selected", "true");
-      // Only the open tab spells its account out; the other stays icon-sized.
       expect(defaultTab.element().textContent).toBe("Codex");
       expect(workTab.element().textContent).toBe("");
       await workTab.click();
       expect(workTab.element().textContent).toBe("Work");
       expect(defaultTab.element().textContent).toBe("");
-      // A disabled account is managed in settings, not offered in the picker.
       expect(page.getByRole("tab", { name: /Old/u }).elements()).toHaveLength(0);
-      // Claude has a single account, so its icon says it all.
       expect(page.getByRole("tab", { name: "Claude" }).element().textContent).toBe("");
     } finally {
       await screen.unmount();
@@ -887,14 +880,12 @@ describe("ComposerModelPicker with several accounts", () => {
     try {
       const trigger = page.getByRole("button", { name: "Change model and reasoning" });
       const triggerElement = trigger.element();
-      // Only the colored dot stays on screen; the name moves to the title and assistive tech.
       expect(triggerElement.querySelector("[data-accent]")).not.toBeNull();
       expect(trigger.getByText("Work", { exact: true }).elements()).toHaveLength(0);
       await expect
         .element(trigger.getByText("Codex · Work", { exact: true }))
         .toHaveClass("sr-only");
       await expect.element(trigger).toHaveAttribute("title", "Codex · Work");
-      // The model and effort names never collapse.
       const modelLabel = triggerElement.querySelector<HTMLElement>("[data-composer-model-label]");
       expect(modelLabel?.textContent).toBeTruthy();
       expect(modelLabel?.classList.contains("sr-only")).toBe(false);
@@ -953,17 +944,14 @@ describe("ComposerModelPicker with several accounts", () => {
         const stripRect = strip.getBoundingClientRect();
         return tabRect.left >= stripRect.left - 1 && tabRect.right <= stripRect.right + 1;
       };
-      // The shortcut to provider settings sits outside the strip and never scrolls away.
       const addProviders = page.getByRole("button", { name: "Add providers" }).element();
       expect(strip.contains(addProviders)).toBe(false);
 
-      // A vertical mouse wheel scrolls the strip sideways.
       strip.dispatchEvent(
         new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }),
       );
       expect(strip.scrollLeft).toBeGreaterThan(0);
 
-      // Walking the tabs with the keyboard brings each newly opened one into view.
       strip.scrollLeft = 0;
       for (let step = 0; step < 9; step += 1) {
         await userEvent.keyboard("{Tab}");
@@ -1082,13 +1070,11 @@ describe("ComposerModelPicker with several accounts", () => {
     });
     try {
       await page.getByRole("tab", { name: "Codex · Work", exact: true }).click();
-      // The picker signs the account in itself instead of sending the user to Settings.
       await expect.element(page.getByText("Sign in to Codex · Work")).toBeVisible();
       await expect
         .element(page.getByRole("button", { name: "Sign in", exact: true }))
         .toBeVisible();
       expect(page.getByRole("button", { name: "Open provider setup" }).elements()).toHaveLength(0);
-      // Its catalog is not offered while it cannot run.
       expect(page.getByRole("menuitem", { name: /GPT-5 Work/u }).elements()).toHaveLength(0);
     } finally {
       await screen.unmount();
@@ -1172,7 +1158,6 @@ describe("Claude composer budget suffix", () => {
       );
       const button = page.getByRole("button", { name: "Change model and reasoning" });
       expect(button.element().textContent).toBe(expected);
-      // A narrow footer hides only "1M"; the model and effort names stay on screen.
       await expect.element(button.getByText(name, { exact: true })).toBeVisible();
       await expect.element(button.getByText("High", { exact: true })).toBeVisible();
       const contextWindow = button.getByText(label, { exact: true }).element();
@@ -1180,7 +1165,6 @@ describe("Claude composer budget suffix", () => {
       if (compact) {
         await expect.element(button).toHaveAttribute("title", label);
       }
-      // The effort bars go together with "1M".
       expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(
         compact ? 0 : 1,
       );

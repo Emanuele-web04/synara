@@ -82,11 +82,12 @@ describe("evaluateOwnTaskRecap", () => {
     expect(evaluate({ nowSeconds: 130 })[0]).toMatchObject({ mustSpeak: true, due: false });
   });
 
-  it("counts a visible reply in a turn that started after the task ended as spoken", () => {
+  it("counts a visible reply from the Hub wake after the task ended as spoken", () => {
     const wake = turn({
       turnId: "turn-wake",
       pendingMessageId: "message-wake",
       requestedAt: at(110),
+      hubWake: true,
     });
     const groups = evaluate({
       turns: [turn(), wake],
@@ -96,6 +97,27 @@ describe("evaluateOwnTaskRecap", () => {
       ],
     });
     expect(groups[0]).toMatchObject({ spoken: true, mustSpeak: false, due: false });
+  });
+
+  it("keeps the recap owed through unrelated replies and distinguishes similar URLs", () => {
+    const outcomeLink = "https://github.com/acme/app/pull/12";
+    const chat = turn({
+      turnId: "turn-chat",
+      pendingMessageId: "message-chat",
+      requestedAt: at(110),
+    });
+    const evaluateReply = (text: string) =>
+      evaluate({
+        items: [item({ outcomeLinks: [outcomeLink] })],
+        turns: [turn(), chat],
+        messages: [reply({ turnId: "turn-chat", text, createdAt: at(120) })],
+      })[0];
+    expect(evaluateReply("It's Tuesday.")).toMatchObject({ spoken: false, due: true });
+    expect(evaluateReply(`The other fix is in ${outcomeLink}3.`)).toMatchObject({ spoken: false });
+    expect(evaluateReply(`The picker fix is in [PR #12](${outcomeLink}).`)).toMatchObject({
+      spoken: true,
+      due: false,
+    });
   });
 
   it("does not count a SILENT wake, or a reply from a turn that started before the task ended", () => {
@@ -205,11 +227,9 @@ describe("evaluateOwnTaskRecap", () => {
         state,
       });
     const silent = (turnId: string) => reply({ text: "SILENT", turnId, createdAt: at(180) });
-    // One silent recap turn: another turn, not the fallback.
     expect(
       evaluate({ turns: [turn(), recap(0)], messages: [reply(), silent("turn-r0")] })[0],
     ).toMatchObject({ due: true, fallbackDue: false });
-    // The second recap turn still running: wait for it.
     expect(
       evaluate({ turns: [turn(), recap(0), recap(1, "running")], nowSeconds: 400 })[0],
     ).toMatchObject({ due: false, fallbackDue: false });
@@ -222,7 +242,6 @@ describe("evaluateOwnTaskRecap", () => {
     expect(both.fallbackMessageId).toBe(
       ownRecapFallbackMessageId({ sourceMessageId: "message-user", endedIds: ["task-a"] }),
     );
-    // Once written, the message is a visible reply after the task ended: nothing is owed.
     const written = evaluate({
       turns: [turn(), recap(0), recap(1)],
       messages: [
@@ -262,7 +281,6 @@ describe("evaluateOwnTaskRecap", () => {
       nowSeconds: 400,
     });
     expect(before.map((group) => group.fallbackDue)).toEqual([true, true]);
-    // The sweep wrote the fallback for the first group only (no turn, so its own time counts).
     const after = evaluate({
       items: [taskA, taskB],
       turns: [turn(), ...recaps],
@@ -293,7 +311,6 @@ describe("evaluateOwnTaskRecap", () => {
       nowSeconds: 400,
     });
     expect(before.map((group) => group.due)).toEqual([true, true]);
-    // The sweep started a recap turn for the first group only, and the mate answered it.
     const recapA = turn({
       turnId: "turn-recap-a",
       pendingMessageId: before[0]!.nextMessageId,
@@ -320,9 +337,8 @@ describe("evaluateOwnTaskRecap", () => {
   });
 
   it("gives a follow-up's new completion of the same task its own recap", () => {
-    const first = item({ admittedAt: at(10), updatedAt: at(100) });
+    const first = item({ workerCompletion: { turnId: "worker-first", at: at(100) } });
     const recapped = evaluate({ items: [first], nowSeconds: 400 })[0]!;
-    // That completion was recapped (its recap turn answered).
     const turns = [
       turn(),
       turn({
@@ -336,13 +352,48 @@ describe("evaluateOwnTaskRecap", () => {
       reply({ text: "Fix the picker is done.", turnId: "turn-recap", createdAt: at(415) }),
     ];
     expect(evaluate({ items: [first], turns, messages, nowSeconds: 500 })[0]!.spoken).toBe(true);
-    // A follow-up in the task's chat reuses the record: a new admission, a new completion.
-    const again = item({ admittedAt: at(600), updatedAt: at(700) });
+    const again = item({
+      updatedAt: at(700),
+      workerCompletion: { turnId: "worker-followup", at: at(700) },
+    });
     const next = evaluate({ items: [again], turns, messages, nowSeconds: 1_000 })[0]!;
     expect(next.spoken).toBe(false);
     expect(next.due).toBe(true);
     expect(next.attempt).toBe(0);
     expect(next.nextMessageId).not.toBe(recapped.nextMessageId);
+  });
+
+  it("keeps legacy fallbacks and stopped recaps scoped to the completion they belonged to", () => {
+    const old = item({ workerCompletion: { turnId: "worker-first", at: at(100) } });
+    const next = item({
+      updatedAt: at(300),
+      workerCompletion: { turnId: "worker-followup", at: at(300) },
+    });
+    const legacy = { sourceMessageId: "message-user", endedIds: ["task-a"] };
+    const fallback = reply({
+      id: ownRecapFallbackMessageId(legacy),
+      turnId: null,
+      createdAt: at(190),
+    });
+    const stopped = turn({
+      turnId: "stopped-recap",
+      pendingMessageId: ownRecapMessageId({ ...legacy, attempt: 0 }),
+      requestedAt: at(160),
+      state: "interrupted",
+      stoppedByUser: true,
+    });
+    expect(evaluate({ items: [old], messages: [fallback] })[0]).toMatchObject({ spoken: true });
+    expect(evaluate({ items: [old], turns: [stopped] })[0]).toMatchObject({ declined: true });
+    expect(
+      evaluate({ items: [old], turns: [{ ...stopped, stoppedByUser: false }] })[0],
+    ).toMatchObject({
+      attempt: 1,
+      due: true,
+      nextMessageId: ownRecapMessageId({ ...legacy, attempt: 1 }),
+    });
+    expect(
+      evaluate({ items: [next], messages: [fallback], turns: [stopped], nowSeconds: 400 })[0],
+    ).toMatchObject({ spoken: false, declined: false, attempt: 0, due: true });
   });
 
   it("starts afresh when another task of the request ends later", () => {
@@ -398,7 +449,6 @@ describe("ownRecapMessageId", () => {
     const id = ownRecapFallbackMessageId({ sourceMessageId: "m", endedIds: ["b", "a"] });
     expect(id).toBe(ownRecapFallbackMessageId({ sourceMessageId: "m", endedIds: ["a", "b"] }));
     expect(id.startsWith(OWN_RECAP_FALLBACK_MESSAGE_PREFIX)).toBe(true);
-    // The web hides report-prefixed messages; this one is for the user.
     expect(id.startsWith(MATE_REPORT_MESSAGE_PREFIX)).toBe(false);
   });
 
@@ -453,7 +503,6 @@ describe("ownRecapMessageId", () => {
         nowSeconds: 400,
       })[0],
     ).toMatchObject({ declined: true, attempt: 2, fallbackDue: false });
-    // A recap turn interrupted by anything else (a crash, a restart) still counts as a try.
     expect(evaluate({ turns: [turn(), recap], nowSeconds: 400 })[0]).toMatchObject({
       declined: false,
       attempt: 1,

@@ -1,14 +1,3 @@
-// FILE: PendingCards.tsx
-// Purpose: A question the mate's thread waits on the user for (`ask_user`), as HoloBot's
-//          QuestionCard at its end: a page per question, lettered answers with their
-//          descriptions (one to pick, or several: "Choose all that apply" then Next or Done),
-//          Back between pages, dots for where it is, × to skip them all; Synara's composer
-//          answers in words instead. It runs on ChatView's own pending interactions (its
-//          transcript slot input). A question's letters answer only while its card has focus.
-//          A pending approval is SynMate's one approval card (ApprovalCard.tsx).
-// Layer: SynMate thread UI
-// Exports: QuestionCard
-
 import { useTranslation } from "~/i18n";
 
 import { CapsuleButton, IconButton } from "../kit/controls";
@@ -35,7 +24,6 @@ export function QuestionCard({
       pending.onToggleOption(question.id, row.id);
       return;
     }
-    // One answer to pick: the click is the answer (and moves on).
     pending.onAdvance({ [question.id]: { selectedOptionLabels: [row.id] } });
   };
   const rows: ChoiceRow[] = question.options.map((option) => ({
@@ -58,8 +46,6 @@ export function QuestionCard({
       />
     </ChoiceHead>
   );
-  // One question with two short answers: the question and two buttons (an answer with its own
-  // description keeps the lettered rows, where the description shows).
   const describes = rows.some((row) => row.detail);
   if (!paged && !question.multiSelect && question.options.length === 2 && !describes) {
     return (

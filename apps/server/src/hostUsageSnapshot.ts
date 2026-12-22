@@ -1,5 +1,3 @@
-// Product-consent host execution snapshots, frozen once per completed UTC day.
-// Reuses the former Beta turn grouping; health diagnostics remain a separate owner.
 import {
   HOST_USAGE_MAX_COUNTER,
   HOST_USAGE_MAX_ROWS,
@@ -43,7 +41,6 @@ const validCount = (value: unknown): value is number =>
   value >= 0 &&
   value <= HOST_USAGE_MAX_COUNTER;
 
-/** A field is measured only when every entry provides it; an explicit zero remains measured. */
 function tokenMeasurements(raw: string | null) {
   const result: {
     inputTokens: number | null;
@@ -74,13 +71,10 @@ function tokenMeasurements(raw: string | null) {
       }
       if (measured) result[field] = sum;
     }
-  } catch {
-    /* Missing/corrupt usage never becomes a measured zero. */
-  }
+  } catch {}
   return result;
 }
 
-/** Bounded, finite grouping with independent token denominators and explicit truncation. */
 function aggregateTurns(turns: readonly TurnRow[]) {
   const groups = new Map<string, { row: HostUsageRow; overflow: Set<string> }>();
   let tokenTruncatedTurns = 0;
@@ -146,7 +140,6 @@ function aggregateTurns(turns: readonly TurnRow[]) {
   };
 }
 
-/** Generates only unsent, completed days in the current local consent generation. */
 export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -179,7 +172,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
     const hasCurrentConsent = Effect.gen(function* () {
       const current = yield* readJson(path.join(root, HOST_USAGE_POLICY_FILE));
       if (current?.policyId !== policy.policyId || current?.enabled !== true) return false;
-      // A failed policy unlink must not override a separately persisted opt-out.
       if (yield* fs.exists(consentPath)) {
         const consent = yield* readJson(consentPath);
         if (consent?.enabled !== true) return false;
@@ -223,16 +215,40 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
       const file = path.join(root, HOST_USAGE_DIRECTORY, `${policy.policyId}-${day}.json`);
       if (delivered.has(day) || (yield* fs.exists(file))) continue;
       const coveredFrom = new Date(Math.max(start, since)).toISOString();
-      // Counts and sampled rows share one read transaction; projection writes cannot split their view.
       const [counts, turns] = yield* sql.withTransaction(
         Effect.gen(function* () {
           const counts = yield* sql<{ eligible: number; missing: number }>`SELECT
       SUM(CASE WHEN julianday(completed_at) >= julianday(${windowStart}) AND julianday(completed_at) < julianday(${windowEnd}) THEN 1 ELSE 0 END) AS eligible,
       SUM(CASE WHEN julianday(completed_at) IS NULL AND julianday(requested_at) >= julianday(${windowStart}) AND julianday(requested_at) < julianday(${windowEnd}) THEN 1 ELSE 0 END) AS missing
       FROM projection_turns WHERE state IN ('completed', 'error', 'interrupted') AND julianday(requested_at) >= julianday(${sinceIso})`;
-          const turns = yield* sql<TurnRow>`SELECT t.state,
-      json_extract(e.payload_json, '$.modelSelection.provider') AS provider,
-      json_extract(e.payload_json, '$.modelSelection.model') AS model,
+          const turns = yield* sql<TurnRow>`WITH sampled AS MATERIALIZED (
+        SELECT thread_id, turn_id, pending_message_id, state, started_at, completed_at FROM projection_turns t
+        WHERE t.state IN ('completed', 'error', 'interrupted') AND julianday(t.requested_at) >= julianday(${sinceIso})
+        AND julianday(t.completed_at) >= julianday(${windowStart}) AND julianday(t.completed_at) < julianday(${windowEnd})
+        ORDER BY julianday(t.completed_at), t.thread_id, t.turn_id LIMIT ${HOST_USAGE_MAX_TURNS}
+      ), starts AS (
+        SELECT stream_id, json_extract(payload_json, '$.messageId') AS message_id, event_id,
+          ROW_NUMBER() OVER (PARTITION BY stream_id, json_extract(payload_json, '$.messageId')
+            ORDER BY stream_version DESC) AS position
+        FROM orchestration_events
+        WHERE event_type = 'thread.turn-start-requested' AND json_valid(payload_json)
+          AND stream_id IN (SELECT thread_id FROM sampled WHERE pending_message_id IS NOT NULL)
+      ), completions AS (
+        SELECT thread_id, turn_id, activity_id,
+          ROW_NUMBER() OVER (PARTITION BY thread_id, turn_id ORDER BY created_at DESC, activity_id DESC) AS position
+        FROM projection_thread_activities
+        WHERE kind = 'turn.completed' AND thread_id IN (SELECT thread_id FROM sampled)
+      )
+      SELECT t.state,
+      -- Some provider-native turns lack a linked start. Only their own completion
+      -- can identify the provider and an unambiguous single model. Never substitute
+      -- the thread's current selection or override an explicitly requested model.
+      CASE WHEN e.event_id IS NULL THEN json_extract(done.payload_json, '$.provider')
+           ELSE json_extract(e.payload_json, '$.modelSelection.provider') END AS provider,
+      CASE WHEN e.event_id IS NULL AND json_type(done.payload_json, '$.modelUsage') = 'object'
+        THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(key) END
+              FROM json_each(done.payload_json, '$.modelUsage'))
+        ELSE json_extract(e.payload_json, '$.modelSelection.model') END AS model,
       COALESCE(json_extract(e.payload_json, '$.modelSelection.options.effort'),
         json_extract(e.payload_json, '$.modelSelection.options.reasoningEffort'),
         json_extract(e.payload_json, '$.modelSelection.options.thinkingLevel'),
@@ -241,16 +257,13 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
       json_extract(e.payload_json, '$.runtimeMode') AS runtimeMode,
       json_extract(e.payload_json, '$.dispatchOrigin') AS origin,
       CASE WHEN t.started_at IS NOT NULL THEN (julianday(t.completed_at) - julianday(t.started_at)) * 86400000 END AS durationMs,
-      (SELECT json_extract(a.payload_json, '$.modelUsage') FROM projection_thread_activities a
-       WHERE a.kind = 'turn.completed' AND a.thread_id = t.thread_id AND a.turn_id = t.turn_id
-       ORDER BY a.created_at DESC, a.activity_id DESC LIMIT 1) AS usage
-      FROM projection_turns t LEFT JOIN orchestration_events e ON e.event_id = (
-        SELECT r.event_id FROM orchestration_events r WHERE r.event_type = 'thread.turn-start-requested'
-          AND r.stream_id = t.thread_id AND json_extract(r.payload_json, '$.messageId') = t.pending_message_id
-        ORDER BY r.stream_version DESC LIMIT 1)
-      WHERE t.state IN ('completed', 'error', 'interrupted') AND julianday(t.requested_at) >= julianday(${sinceIso})
-        AND julianday(t.completed_at) >= julianday(${windowStart}) AND julianday(t.completed_at) < julianday(${windowEnd})
-      ORDER BY julianday(t.completed_at), t.thread_id, t.turn_id LIMIT ${HOST_USAGE_MAX_TURNS}`;
+      json_extract(done.payload_json, '$.modelUsage') AS usage
+      FROM sampled t
+      LEFT JOIN starts s ON s.stream_id = t.thread_id AND s.message_id = t.pending_message_id AND s.position = 1
+      LEFT JOIN orchestration_events e ON e.event_id = s.event_id
+      LEFT JOIN completions c ON c.thread_id = t.thread_id AND c.turn_id = t.turn_id AND c.position = 1
+      LEFT JOIN projection_thread_activities done ON done.activity_id = c.activity_id AND json_valid(done.payload_json)
+      ORDER BY julianday(t.completed_at), t.thread_id, t.turn_id`;
           return [counts, turns] as const;
         }),
       );
@@ -271,7 +284,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
         filePath: file,
         contents: `${JSON.stringify(snapshot)}\n`,
       });
-      // Opt-out can also clear the spool during the atomic write; remove only this generation.
       if (!(yield* hasCurrentConsent)) {
         yield* fs.remove(file, { force: true });
         return;
@@ -279,7 +291,6 @@ export const writeHostUsageSnapshots = (homeDir: string, now = Date.now()) =>
     }
   });
 
-/** A missing/disabled policy does no projection work, including on Stable and CLI hosts. */
 export const startHostUsageSnapshotJob = (homeDir: string) =>
   Effect.gen(function* () {
     while (true) {

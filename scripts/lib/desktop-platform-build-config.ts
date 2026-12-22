@@ -1,8 +1,3 @@
-// FILE: desktop-platform-build-config.ts
-// Purpose: Builds platform-specific electron-builder config fragments for desktop artifacts.
-// Layer: Release/build helper
-// Depends on: Desktop packaging policy and electron-builder config shape.
-
 import { fileURLToPath } from "node:url";
 
 import { UI_LOCALES } from "@synara/contracts/uiLocale";
@@ -21,7 +16,6 @@ export const MICROPHONE_USAGE_DESCRIPTION =
   "Synara needs microphone access so you can record voice notes and transcribe them into the chat composer, and, if you turn it on, to move the chat message trail with your voice.";
 export const AUDIO_CAPTURE_USAGE_DESCRIPTION =
   "Synara reads how loud your Mac's audio is to animate the chat message trail. The audio itself is never recorded.";
-// Bundle metadata uses the product version; electron-updater compares Darwin releases.
 export const MAC_MINIMUM_SYSTEM_VERSION = "13.0";
 export const MAC_MINIMUM_DARWIN_VERSION = "22.0.0";
 export const MAC_ENTITLEMENTS_PATH = "apps/desktop/resources/entitlements.mac.plist";
@@ -31,7 +25,6 @@ export const MAC_APPSNAP_HELPER_STAGE_PATH =
   "apps/desktop/native/appsnap/build/synara-appsnap-helper";
 export const MAC_APPSNAP_HELPER_ASAR_EXCLUSION = "!apps/desktop/native/appsnap/build/**";
 export const MAC_APPSNAP_HELPER_BUNDLE_PATH = "Contents/Helpers/synara-appsnap-helper";
-// In-process Node-API addon for the adjustable window blur (apps/desktop/native/window-material).
 export const MAC_WINDOW_MATERIAL_ADDON_STAGE_PATH =
   "apps/desktop/native/window-material/build/synara-window-material.node";
 export const MAC_WINDOW_MATERIAL_ADDON_ASAR_EXCLUSION = "!apps/desktop/native/window-material/**";
@@ -39,27 +32,15 @@ export const MAC_WINDOW_MATERIAL_ADDON_BUNDLE_PATH =
   "Contents/Frameworks/synara-window-material.node";
 export const MAC_DEVICE_HELPER_STAGE_PATH = "apps/server/dist/device-helper";
 export const MAC_DEVICE_HELPER_RESOURCE_PATH = "Resources/device-helper";
-// electron-builder NSIS `guid` for Stable. The uninstall registry key is the raw
-// GUID (no braces — see app-builder-lib NsisTarget / multiUser.nsh).
+// electron-builder NSIS `guid` for Stable; the uninstall registry key is the raw GUID without braces.
 export const WINDOWS_INSTALLER_GUID = "368107a8-afe6-5db5-ab3b-d4f331684868";
-// Remote must install alongside Stable without owning its uninstaller. The
-// retired Synara Beta registered a8e63b48-d4f3-4db5-9e12-368107afe65d, which
-// stays reserved so no flavor takes over an installed Beta's uninstaller.
+// Remote must install alongside Stable; the retired Beta's GUID a8e63b48-d4f3-4db5-9e12-368107afe65d stays reserved.
 const REMOTE_WINDOWS_INSTALLER_GUID = "7639a24e-c753-4f4c-b4e3-37b259bdc793";
-// Asset catalog name and deployment target of the compiled Icon Composer icon,
-// shared with the dependency-free release catalog fingerprint.
 export { MAC_ICON_ASSET_NAME, MAC_ICON_COMPOSER_DEPLOYMENT_TARGET };
 export const MAC_ICON_ASSETS_CAR_STAGE_PATH = "apps/desktop/resources/Assets.car";
 export const MAC_ICON_ASSETS_CAR_BUNDLE_PATH = "Resources/Assets.car";
 const MAC_DMG_ICON_PATH = "icon.icns";
-// electron-builder signs every file it classifies as binary, one `codesign`
-// call at a time, each with its own request to Apple's timestamp server. The
-// walk follows Electron Framework's `Versions/Current` and top-level symlinks,
-// so the 223 Chromium `.pak` data files alone accounted for 669 of about 724
-// calls. A `.pak` is a resource, not code: the signature of the enclosing
-// framework seals its hash, so its own signature added nothing that
-// `codesign --verify --deep --strict`, Gatekeeper or notarization check.
-// Every Mach-O file, helper app and framework is still signed.
+// Signing the 223 Chromium .pak files took 669 of ~724 codesign calls; the framework signature already seals their hash.
 export const MAC_SIGN_IGNORE_PATTERNS = ["\\.pak$"] as const;
 const NODE_PTY_ASAR_UNPACK_GLOBS = ["node_modules/node-pty/**"] as const;
 
@@ -91,7 +72,6 @@ export interface CreateDesktopPlatformBuildConfigInput {
   readonly platform: "linux" | "mac" | "win";
   readonly target: string;
   readonly signed?: boolean;
-  /** Seal isolated local bundles without selecting a release certificate. */
   readonly adHocSign?: boolean;
   readonly windowsAzureSignOptions?: Record<string, string>;
   readonly flavor?: SynaraPackagedDesktopFlavor | undefined;
@@ -137,29 +117,21 @@ export function createDesktopPlatformBuildConfig(
     electronLanguages: electronLanguagesForFlavor(),
     files,
     extraResources: [connectorResources],
-    // TypeScript reads these declarations at runtime in the intelligence worker.
-    // electron-builder otherwise removes every dependency .d.ts file.
+    // TypeScript reads these declarations at runtime in the intelligence worker, but electron-builder removes dependency .d.ts files.
     onNodeModuleFile: fileURLToPath(new URL("./desktop-runtime-files.cjs", import.meta.url)),
   };
 
   if (input.platform === "mac") {
     const mac = {
-      // The finalizer creates the updater ZIP with ditto after notarization.
-      // Asking electron-builder for a ZIP too compresses the app twice and
-      // generates a blockmap that finalization immediately discards.
+      // The finalizer creates the updater ZIP with ditto after notarization; a builder ZIP would compress twice and yield a discarded blockmap.
       target: [input.target],
       icon: MAC_DMG_ICON_PATH,
       category: "public.app-category.developer-tools",
-      // The bundled Claude and Cua native executables require macOS 13.
-      // Keep the app's launch metadata consistent with its complete payload.
+      // The bundled Claude and Cua native executables require macOS 13, so launch metadata must match.
       minimumSystemVersion: MAC_MINIMUM_SYSTEM_VERSION,
       hardenedRuntime: input.signed === true,
-      // The mandatory afterSign hook splits Apple upload/wait timings and
-      // staples the app before electron-builder creates either container.
       notarize: false,
-      // Use electron-builder's per-file signing pass, including the inherited
-      // entitlements. Leaving only Electron's linker signature does not bind
-      // the app's actual identity or seal its Info.plist and resources.
+      // Use electron-builder's per-file signing with entitlements; the linker signature alone does not seal Info.plist or resources.
       ...(input.adHocSign === true && input.signed !== true
         ? { identity: "-", timestamp: "none" }
         : {}),
@@ -172,8 +144,7 @@ export function createDesktopPlatformBuildConfig(
         "Contents/Resources/cua-driver/cua-driver",
         "Contents/Resources/cloudflared/cloudflared",
       ],
-      // The universal build stages the same pre-lipo'd helper and addon in both app trees.
-      // @electron/universal needs this pattern to preserve those existing fat binaries.
+      // The universal build stages the same pre-lipo'd helper and addon in both trees; @electron/universal needs this pattern to keep them.
       x64ArchFiles:
         "Contents/{Helpers/synara-appsnap-helper,Frameworks/synara-window-material.node,Resources/cua-driver/cua-driver,Resources/cloudflared/cloudflared}",
       extendInfo: {
@@ -202,14 +173,11 @@ export function createDesktopPlatformBuildConfig(
         window: { width: 642, height: 406 },
         iconSize: 128,
         contents: [
-          // Omit path so electron-builder uses the packaged app and its actual filename.
           { x: 172, y: 135, type: "file" },
           { x: 514, y: 241, type: "link", path: "/Applications" },
         ],
         sign: input.signed === true,
-        // The signed release flow notarizes and staples the DMG after electron-builder exits.
-        // Do not emit a blockmap/update entry whose hashes would describe the pre-stapled image;
-        // macOS auto-updates use the separately finalized ZIP artifact.
+        // The DMG is notarized and stapled after electron-builder exits, so a blockmap now would hash the pre-stapled image.
         writeUpdateInfo: false,
       },
       files: [
@@ -233,8 +201,7 @@ export function createDesktopPlatformBuildConfig(
           from: MAC_DEVICE_HELPER_STAGE_PATH,
           to: MAC_DEVICE_HELPER_RESOURCE_PATH,
         },
-        // electron-builder only knows how to place an ICNS; the compiled asset
-        // catalog has to be copied into Contents/Resources by hand.
+        // electron-builder only places an ICNS, so the compiled asset catalog is copied into Contents/Resources by hand.
         {
           from: MAC_ICON_ASSETS_CAR_STAGE_PATH,
           to: MAC_ICON_ASSETS_CAR_BUNDLE_PATH,
@@ -245,14 +212,10 @@ export function createDesktopPlatformBuildConfig(
   }
 
   if (input.platform === "linux") {
-    // One name per flavor for the executable, the `.desktop` file, its `Icon=` and
-    // `StartupWMClass`, and the packaged `desktopName` (see desktop-artifact-identity.ts).
     const linuxName = synaraDesktopIdentity(input.flavor ?? "production").userDataDirectoryName;
     return {
       ...nativePackaging,
-      // The driver is spawned by path; an executable inside app.asar cannot
-      // serve that path. Keep the staged copy outside the archive and omit
-      // both source and runtime-resource copies from the application bundle.
+      // The driver is spawned by path and cannot run from inside app.asar, so keep the staged copy outside the archive.
       files: [
         ...files,
         "!apps/desktop/resources/cua-driver/**",
@@ -278,8 +241,6 @@ export function createDesktopPlatformBuildConfig(
 
   return {
     ...nativePackaging,
-    // Keep the Windows product registration stable while the public app ID changes.
-    // This lets NSIS updates replace the existing installation and own its uninstaller.
     nsis: {
       guid: input.flavor === "remote" ? REMOTE_WINDOWS_INSTALLER_GUID : WINDOWS_INSTALLER_GUID,
     },

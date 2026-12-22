@@ -10,10 +10,7 @@ import { collectSsh, spawnSsh, type SshRoute } from "./sshTransport";
 
 const FRAME = "SYNARA_SSH_V1 ";
 
-// Every action runs a runtime a desktop copied over SSH; the host's own Node/npm are unused.
-// A login shell keeps the PATH the user's provider CLIs (claude, codex) are installed on.
-// "ensure" prefers the caller's version and falls back to the one saved with the route, and
-// never restarts a server that is already running: that would stop its agents' work.
+// Login shell keeps the user's provider CLIs on PATH; never restart a running server, it would stop agents
 function withHostLock(timeout: number, body: string): string {
   return `set -eu
 umask 077
@@ -151,9 +148,7 @@ printf 'SYNARA_SSH_V1 {"running":"%s","preferredInstalled":%s,"platform":"%s"}\n
 `,
 );
 
-// Unpacks the archive streamed on stdin into a private staging folder, checks that its Node
-// runs here, then swaps it in. Other versions are removed only after 14 days without use
-// (every start touches last-used) and never while the running server came from them.
+// Other runtime versions are removed only after 14 days unused and never while the running server uses them
 export const installRuntimeScript = withHostLock(
   60,
   String.raw`
@@ -194,7 +189,6 @@ printf 'SYNARA_SSH_V1 true\n'
 `,
 );
 
-/** Slow uplinks need time: the archive is copied once per version. */
 export const SSH_RUNTIME_UPLOAD_TIMEOUT_MS = 55 * 60_000;
 
 const EXIT_MESSAGES: Readonly<Record<number, string>> = {
@@ -206,7 +200,6 @@ const EXIT_MESSAGES: Readonly<Record<number, string>> = {
   255: "Could not connect with OpenSSH. Check the alias, authentication and known host key in your terminal.",
 };
 
-/** Stream this desktop's runtime archive to the host and install it for the SSH user. */
 export async function uploadSshRuntime(
   route: SshRoute,
   scopeKey: string,
@@ -325,7 +318,6 @@ function runStartScript(
   );
 }
 
-/** Stop the host's server and start `preferredVersion`. Running agents on the host stop. */
 export function restartSshHost(
   route: SshRoute,
   scopeKey: string,
@@ -335,11 +327,6 @@ export function restartSshHost(
   return runStartScript(route, scopeKey, preferredVersion, "restart", signal);
 }
 
-/**
- * Start (or reuse) the host's server, preferring `preferredVersion` when it is installed and
- * falling back to the route's version. Reports whether the preferred version is installed so
- * the caller can copy it for the next start.
- */
 export function ensureSshHost(
   route: SshRoute,
   scopeKey: string,
@@ -370,7 +357,6 @@ exit 0
 
 const PROBE_LINE =
   /^SYNARA_SSH_PROBE (system|arch|libc|os|tar|gzip|flock|lockf|mktemp|installed)=(.*)$/;
-/** The runtime's node-pty is built against Debian 11's glibc. */
 const MIN_GLIBC: readonly [number, number] = [2, 31];
 
 /** `getconf GNU_LIBC_VERSION` prints "glibc 2.36"; musl and others print nothing. */
@@ -381,7 +367,6 @@ export function glibcSupported(report: string | undefined): boolean {
   return major > MIN_GLIBC[0] || (major === MIN_GLIBC[0] && minor >= MIN_GLIBC[1]);
 }
 
-/** Map an OpenSSH failure to the one fix the user can apply. Diagnostics stay on this machine. */
 export function classifySshFailure(stderr: string): SshProbeProblem {
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key for .* has changed/i.test(stderr))
     return "host-key-changed";
@@ -391,7 +376,6 @@ export function classifySshFailure(stderr: string): SshProbeProblem {
   return "unreachable";
 }
 
-/** Read-only check that the host is reachable and can run the bundled Synara runtime. */
 export async function probeSshHost(
   route: SshRoute,
   scopeKey: string,
@@ -401,7 +385,6 @@ export async function probeSshHost(
     .map(quoteExternalMcpShellArgument)
     .join(" ");
   const result = await collectSsh(route.alias, [], command, { signal, timeoutMs: 20_000 });
-  // OpenSSH reserves 255 for its own failures; anything else came from the host's shell.
   if (result.code === 255) return { kind: "ssh-probe", problem: classifySshFailure(result.stderr) };
   const values = new Map<string, string>();
   for (const line of result.stdout.split(/\r?\n/)) {
@@ -435,10 +418,6 @@ export async function probeSshHost(
 
 export type SshRuntimeCopyPhase = "download" | "copy";
 
-/**
- * Make sure the host has this route's runtime version: probe it, download the verified
- * archive once on this desktop, and stream it over SSH. Safe to cancel; nothing is linked.
- */
 export async function copySshRuntime(options: {
   readonly route: SshRoute;
   readonly scopeKey: string;
@@ -476,7 +455,6 @@ export async function copySshRuntime(options: {
   );
 }
 
-/** Replace the host's SSH capability so a copy read before now stops working. */
 export async function rotateSshCapability(
   route: SshRoute,
   scopeKey: string,
@@ -500,7 +478,6 @@ file="$HOME/.synara-ssh/$1/ssh-capability"
 printf 'SYNARA_SSH_V1 "%s"\n' "$(head -n 1 "$file")"
 `;
 
-/** Read the host's SSH capability over the verified SSH connection. Kept in memory only. */
 export async function readSshCapability(
   route: SshRoute,
   scopeKey: string,

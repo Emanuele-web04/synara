@@ -1,8 +1,3 @@
-// FILE: worker.test.ts
-// Purpose: Unit coverage for ingest validation, server-side redaction, and
-// dashboard session auth. Runs in plain vitest (no workerd pool): the tested
-// helpers are pure functions over plain inputs.
-
 import { describe, expect, it } from "vitest";
 
 import worker, {
@@ -214,6 +209,9 @@ describe("normalizeProductEvent", () => {
 
   it.each([
     ["bad channel", { channel: "other" }],
+    ["array-shaped surface", { surface: ["desktop"] }],
+    ["array-shaped platform", { platform: ["darwin"] }],
+    ["anonymous event with installation identity", { event: "app.crash" }],
     ["bad event", { event: "custom.event" }],
     ["bad outcome", { outcome: "unknown" }],
     ["bad feature", { feature: "free text" }],
@@ -296,7 +294,6 @@ describe("normalizeProductEvent", () => {
         ),
       ).toMatchObject({ event, failure: "subscription_required", network: null, route: null });
     }
-    // Network and route also describe attempts that started or succeeded.
     expect(
       normalizeProductEvent(
         { ...attempt, outcome: "succeeded", network: "wifi", route: "local" },
@@ -306,7 +303,6 @@ describe("normalizeProductEvent", () => {
     expect(normalizeProductEvent(attempt, now)).toMatchObject({ network: null, route: null });
     for (const patch of [
       { outcome: "failed", failure: "connection refused by 203.0.113.7" },
-      // Each event family keeps its own category set.
       { outcome: "failed", failure: "edge_blocked" },
       { outcome: "succeeded", failure: "timeout" },
       { outcome: "cancelled", failure: "timeout" },
@@ -397,8 +393,6 @@ describe("trusted forwarder rate-limit keys", () => {
 });
 
 describe("retired Beta diagnostics ingest", () => {
-  // Installed Beta apps keep uploading; any 2xx clears their queue, so the worker
-  // acknowledges these batches and discards the Beta-flavor lines.
   const betaLine = (event: Record<string, unknown>) =>
     JSON.stringify({
       ...baseEvent,
@@ -473,7 +467,6 @@ describe("usage + install events", () => {
       payload: { kind: "lifecycle", osVersion: "macOS 15.3.1 beta", locale: "EN-US" },
     });
     expect(bad).toMatchObject({ osVersion: "", locale: "" });
-    // Windows-style three-part versions drop to nothing rather than truncate.
     const win = normalizeEvent({
       ...baseEvent,
       payload: { kind: "lifecycle", osVersion: "10.0.22621" },
@@ -489,7 +482,6 @@ describe("usage + install events", () => {
         payload: { kind: "beta", outcome: "fresh" },
       }),
     ).toMatchObject({ event: "beta.installed", flavor: "remote", outcome: "fresh" });
-    // Remote never imports, so the former Beta import outcomes are rejected.
     for (const outcome of ["imported", "import-failed", undefined]) {
       expect(
         normalizeEvent({
@@ -549,7 +541,6 @@ describe("releaseHealth bands", () => {
   });
 });
 
-// Records every query; canned results keep the handler paths exercised.
 const makeEnv = (allResults: { match: string; results: Record<string, unknown>[] }[] = []) => {
   const calls: { sql: string; binds: unknown[] }[] = [];
   const db = {
@@ -598,19 +589,13 @@ describe("dashboard API", () => {
     });
     expect(body.previous).not.toHaveProperty("errors");
     expect(body.previous).not.toHaveProperty("crashes");
-    // The previous-window queries cover the rolling [now-14d, now-7d) —
-    // the same length as the current window, ending at its start.
     const prevQueries = calls.filter((c) => c.sql.includes("ts >= ? AND ts < ?"));
     expect(prevQueries.length).toBeGreaterThanOrEqual(3);
     for (const call of prevQueries) {
       const [lo, hi] = call.binds as string[];
       expect(Date.parse(hi) - Date.parse(lo)).toBeCloseTo(7 * 86_400_000, -3);
-      // Upper bound equals the current range's rolling lower bound: some
-      // metric query uses it as its `ts >= ?` bind.
       expect(calls.some((c) => !c.sql.includes("ts < ?") && c.binds[0] === hi)).toBe(true);
     }
-    // Rolling stats keep the clock time; day-bucketed queries are midnight-
-    // aligned and emit exactly `days` daily buckets ending today.
     const rollingBind = prevQueries[0]!.binds[1] as string;
     expect(rollingBind).not.toContain("T00:00:00.000Z");
     const bucketed = calls.find((c) => c.sql.includes("GROUP BY day, event"))!;
@@ -635,7 +620,6 @@ describe("dashboard API", () => {
       newIssues: null,
       updateFailures: null,
     });
-    // No previous-window queries run at all.
     expect(calls.some((c) => c.sql.includes("ts >= ? AND ts < ?"))).toBe(false);
     const timeseries = body.timeseries;
     expect(timeseries.length).toBe(365);
@@ -681,17 +665,13 @@ describe("dashboard API", () => {
         }),
     };
     const env = { DB: db, ASSETS: assets, DASHBOARD_SESSION_KEY: "k" } as unknown as Env;
-    // Public files answer without a session.
     const icon = await worker.fetch(new Request("http://x/beta.png"), env);
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toBe("image/png");
-    // Everything else still goes through the gate: /index.html redirects to
-    // login, extensioned non-allowlisted paths don't serve the shell either.
     const index = await worker.fetch(new Request("http://x/index.html"), env);
     expect(index.status).toBe(302);
     const other = await worker.fetch(new Request("http://x/secret.png"), env);
     expect(other.status).toBe(302);
-    // API paths are untouched by the allowlist.
     const api = await worker.fetch(new Request("http://x/api/x.png"), env);
     expect(api.status).toBe(401);
   });
@@ -739,7 +719,6 @@ describe("dashboard API", () => {
       issueKey: "crash:backend:code=1",
       title: "Backend exited with code 1",
     });
-    // The query is capped and filtered to the activity event set.
     const sql = calls.find((c) => c.sql.includes("ORDER BY ts DESC"))!.sql;
     expect(sql).toContain("LIMIT 15");
     expect(sql).toContain("'beta.installed'");
@@ -957,8 +936,6 @@ describe("parseApiFilters", () => {
   });
 
   it("keeps rolling and bucketed windows distinct across midnight", () => {
-    // 30 minutes after UTC midnight: a 7d range is 7 calendar buckets ending
-    // today, while stats and deltas roll back exactly 7x24h and 14x24h.
     const now = Date.parse("2026-09-24T00:30:00.000Z");
     const f = parseApiFilters(new URL("http://x/api/overview?days=7"), now);
     expect(f.since).toBe("2026-09-17T00:30:00.000Z");
@@ -969,8 +946,6 @@ describe("parseApiFilters", () => {
     expect(days).toHaveLength(7);
     expect(days[0]).toBe("2026-09-18");
     expect(days[days.length - 1]).toBe("2026-09-24");
-    // An event at 23:59 yesterday lands in the rolling window AND yesterday's
-    // bucket — the two windows disagree only at the edges.
     expect(Date.parse("2026-09-17T00:29:00.000Z")).toBeLessThan(Date.parse(f.since));
   });
 });
@@ -1020,9 +995,7 @@ describe("issue key + status endpoint validation", () => {
     expect((await get(encodeURIComponent("err:abcdef12"))).status).toBe(404);
     expect((await get(encodeURIComponent("crash:renderer:oom"))).status).toBe(404);
     expect((await get(encodeURIComponent("update:download"))).status).toBe(404);
-    // Backend exit reasons keep validated numeric codes, never arbitrary text.
     expect((await get(encodeURIComponent("crash:backend:code=1"))).status).toBe(404);
-    // 404 means the key validated and no events matched; bad keys get 400.
     expect((await get(encodeURIComponent("../x"))).status).toBe(400);
     expect((await get(encodeURIComponent("err:bad\x1fkey"))).status).toBe(400);
     expect((await get(encodeURIComponent(`err:${"a".repeat(200)}`))).status).toBe(400);

@@ -3,13 +3,7 @@ import { JWT_CLOCK_TOLERANCE_SECONDS } from "@synara/contracts";
 export class JwtReplayCache {
   readonly #entries = new Map<string, number>();
 
-  /**
-   * Remembers a jti until the token can no longer be accepted. Verification
-   * allows `clockTolerance` past `exp`, so an entry retained only to `exp`
-   * is swept while the JWT is still valid — and the token replays in that
-   * window. Retention therefore extends by the same tolerance the verifier
-   * grants, matching the shipped relay's cache.
-   */
+  /** Retain a jti through exp plus the verifier's clock tolerance, or the token replays after being swept */
   consume(
     jti: string,
     expiresAtSeconds: number,

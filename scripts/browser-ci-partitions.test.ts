@@ -12,7 +12,6 @@ async function collectPartitions(config: string) {
     return specifications.map((specification) => ({
       file: specification.moduleId,
       project: specification.project.name,
-      // Vitest applies the root pattern as a runtime override of each project.
       pattern:
         vitest.getGlobalTestNamePattern() ?? specification.project.serializedConfig.testNamePattern,
       fileParallelism: specification.project.config.browser.fileParallelism,
@@ -22,11 +21,8 @@ async function collectPartitions(config: string) {
   }
 }
 
-// Expected independently of the config under test: the slices CI runs per project.
 const CHAT_SLICES = { "chat-follow": 2, "chat-projects": 3, "chat-workflows": 3 } as const;
 
-// Resolve the same configuration as each GitHub browser process: one project
-// with one slice. Other projects resolved with that slice are not run by CI.
 async function collectChatSlices() {
   const slices: (Awaited<ReturnType<typeof collectPartitions>>[number] & { slice: string })[] = [];
   try {
@@ -99,7 +95,6 @@ describe("browser CI partitions", () => {
           ["does not rearm detached reading for non-message activity", "chat-follow"],
           ["keeps the surviving non-route chat mounted when a split collapses", "chat-follow"],
           ["closes only the inactive ordinary source pane", "chat-follow"],
-          // Follow keywords keep precedence over the projects group.
           [
             `${geometry} keeps subagents out of the sidebar while navigating ('click', scroll takeover: false)`,
             "chat-follow",
@@ -117,22 +112,28 @@ describe("browser CI partitions", () => {
           ],
           ["a newly added case", "chat-workflows"],
         ] as const) {
-          // Expected membership must not come from the config being checked.
           const selected = owners.filter(({ pattern }) => pattern?.test(name));
           expect(
             selected.map(({ project }) => project),
             name,
           ).toEqual([`${lane} (chromium)`]);
-          // Exactly one process of the owning project runs the case: a case in
-          // no slice would be missing from a green gate, a case in two is wasted.
           const sliceOwners = ciOwners.filter(({ pattern }) => pattern?.test(name));
           expect(
             sliceOwners.map(({ project }) => project),
             name,
           ).toEqual([`${lane} (chromium)`]);
-          expect(sliceOwners[0]!.slice, name).toBe(
-            `${(name.length % CHAT_SLICES[lane]) + 1}/${CHAT_SLICES[lane]}`,
-          );
+          const expected = {
+            "chat-follow": [1, 2, 2, 1],
+            "chat-projects": [1, 2, 3],
+            "chat-workflows": [1, 2, 3, 3, 1, 2, 3, 2, 1],
+          }[lane];
+          for (let i = 0; i < expected.length; i++) {
+            const sample = name + "🧪" + "x".repeat(i);
+            expect(
+              ciOwners.filter(({ pattern }) => pattern?.test(sample)).map(({ slice }) => slice),
+              sample,
+            ).toEqual([`${expected[sample.length % expected.length]}/${CHAT_SLICES[lane]}`]);
+          }
           const quarantined = `[geometry:linux] ${name}`;
           expect(
             owners.filter(({ pattern }) => pattern?.test(quarantined)),
@@ -150,7 +151,7 @@ describe("browser CI partitions", () => {
 
   it("rejects a slice that is not one of a project's processes", async () => {
     try {
-      for (const slice of ["a", "0/3", "4/3", "1/10", "1"]) {
+      for (const slice of ["a", "0/3", "4/3", "1/10", "1/4", "1"]) {
         vi.stubEnv("VITEST_BROWSER_CHAT_SLICE", slice);
         await expect(collectPartitions("vitest.browser.ci.config.ts"), slice).rejects.toThrow(
           /Invalid VITEST_BROWSER_CHAT_SLICE/,
@@ -179,6 +180,9 @@ describe("browser CI partitions", () => {
       "src/components/canvas/editor/CanvasCamera.browser.tsx": 10,
       "src/components/chat/project/ProjectPanel.browser.tsx": 10,
       "src/components/SidebarSearchPalette.browser.tsx": 10,
+      "src/components/canvas/CanvasDockPane.browser.tsx": 7,
+      "src/lib/contextMenuFallback.browser.ts": 2,
+      "src/components/mates/thread/ApprovalCard.browser.tsx": 8,
     };
     for (const [file, index] of Object.entries(expectedPins)) {
       expect(shards[index - 1]!.configured).toContain(file);

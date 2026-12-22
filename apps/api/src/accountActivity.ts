@@ -14,7 +14,6 @@ function lockActivity(tx: Transaction, key: string) {
   return tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
 }
 
-/** One short-lived receipt per account. The dedicated key cannot join product events. */
 export function createAccountActivity(db: Database, secret: string) {
   if (!/^[0-9a-f]{64}$/i.test(secret)) throw new Error("Invalid account activity key");
   const secretBytes = Buffer.from(secret, "hex");

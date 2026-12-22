@@ -35,6 +35,11 @@ type ActivityRow = {
   last_payload: string | null;
   attempts: number;
 };
+type DeliveryRow = Omit<ActivityRow, "id" | "notification_source" | "ended" | "request"> & {
+  request: Omit<ActivityRow["request"], "preview"> & {
+    preview?: Pick<CompletionPreviewRecipient, "key">;
+  };
+};
 const fail = (message: string) => {
   throw new HostAuthDomainError(403, "unauthorized", message);
 };
@@ -43,19 +48,10 @@ const key = (source: { threadId: string; turnId: string }) =>
 const sourceIdentity = ({ hostId, threadId, turnId }: LiveActivitySource) =>
   JSON.stringify([hostId, threadId, turnId]);
 const swiftEpoch = 978307200;
-/**
- * How old a membership or billing read made before the row transaction may be
- * when it is used to decide the send, counted from that read's own answer. The
- * reads normally precede it by milliseconds; one that aged past this (a slow
- * sibling read, a transaction that waited for a pooled connection) is made
- * again inside, so removal still stops a push as promptly as it did.
- */
+/** A provider read older than this is repeated inside the row transaction, so removal still stops a push as promptly as before. */
 const PROVIDER_READ_MAX_AGE_MS = 2_000;
 
-/** Durable, coalescing outbox: each activity owns the newest desired snapshot.
- * APNs is at-least-once. A row lock serializes sends, revision fences registration,
- * and a monotonic APNs timestamp keeps delayed/retried updates from winning.
- */
+/** APNs is at-least-once: a row lock serializes sends, revision fences registration, a monotonic timestamp stops stale retries winning. */
 export function createLiveActivityService(options: {
   pool: pg.Pool;
   environment: "sandbox" | "production" | "both";
@@ -117,7 +113,6 @@ export function createLiveActivityService(options: {
       );
       if (hosts.rowCount !== hostIds.length) fail("Activity computers must belong to this account");
       const boundRequest = {
-        // Copy only the public registration; delivery tombstones are server-owned.
         activityId: request.activityId,
         deviceJkt: request.deviceJkt,
         revision: request.revision,
@@ -133,12 +128,10 @@ export function createLiveActivityService(options: {
         hostGenerations: Object.fromEntries(
           hosts.rows.map((host) => [host.id, host.key_generation]),
         ),
-        // Server-owned metadata: a new exact-turn watch needs its own first-report window.
         sourcesRegisteredAt: Object.fromEntries(
           request.sources.map((source) => [sourceIdentity(source), Date.now()]),
         ),
       };
-      // An ordinary device token legitimately owns several exact-turn watches.
       if (kind === "liveactivity") {
         const collision = await db.query(
           "SELECT id FROM live_activities WHERE delivery_kind='liveactivity' AND NOT ended AND request->>'token'=$1 AND id<>$2",
@@ -170,7 +163,6 @@ export function createLiveActivityService(options: {
           )
         )
           fail("Host identity changed");
-        // A different UUID/reconnect cannot resend an already delivered exact turn.
         if (previous.ended || previous.expires_at.getTime() <= Date.now()) {
           if (kind === "notification") return;
           fail("Activity has ended");
@@ -179,14 +171,12 @@ export function createLiveActivityService(options: {
         const previousSources = new Set(previous.request.sources.map(sourceIdentity));
         for (const source of request.sources) {
           const identity = sourceIdentity(source);
-          // Rotation, aliases or another source changing must not renew this watch.
           if (previousSources.has(identity)) {
             boundRequest.sourcesRegisteredAt[identity] =
               previous.request.sourcesRegisteredAt?.[identity] ?? previous.created_at.getTime();
           }
         }
-        // A key proof is signed over the canonical watch ID; a duplicate UUID
-        // can refresh the generic watch but cannot authorize its preview.
+        // A key proof is signed over the canonical watch ID; a duplicate UUID can refresh the generic watch but cannot authorize its preview.
         const { preview, ...genericRequest } = boundRequest;
         const nextRequest = {
           ...genericRequest,
@@ -251,7 +241,6 @@ export function createLiveActivityService(options: {
     id: string,
     kind: ActivityRow["delivery_kind"] = "liveactivity",
   ) {
-    // Keep a tombstone until expiry; a late registration cannot resurrect a dismissed activity.
     await pool.query(
       `UPDATE live_activities SET ended=true, request=jsonb_set(request-'preview','{token}','""')
       WHERE id=$1 AND user_id=$2 AND org_id=$3 AND session_id=$4 AND delivery_kind=$5`,
@@ -259,8 +248,6 @@ export function createLiveActivityService(options: {
     );
   }
 
-  // Logout/forget need one bounded revocation request, independent of how many
-  // exact turns the phone watched before suspension.
   async function removeNotifications(owner: Owner, request: RemoveTurnNotifications) {
     await pool.query(
       `UPDATE live_activities a SET ended=true,request=jsonb_set(request-'preview','{token}','""')
@@ -279,54 +266,69 @@ export function createLiveActivityService(options: {
     );
   }
 
-  async function watches(
-    host: HostRecord,
-  ): Promise<readonly Pick<LiveActivitySource, "threadId" | "turnId">[]> {
-    const rows = await pool.query<{ source: LiveActivitySource }>(
-      `SELECT DISTINCT source FROM live_activities a,
-      LATERAL jsonb_array_elements(a.request->'sources') source
-      WHERE NOT a.ended AND a.expires_at>now() AND a.user_id=$1 AND a.org_id=$2 AND source->>'hostId'=$3 LIMIT 257`,
-      [host.ownerUserId, host.ownerOrgId, host.id],
-    );
-    if (rows.rows.length > 256) fail("Too many watched turns");
-    return rows.rows.map(({ source }) => ({ threadId: source.threadId, turnId: source.turnId }));
-  }
-
-  async function previewWatches(host: HostRecord): Promise<readonly CompletionPreviewWatch[]> {
-    const rows = await pool.query<{
+  async function watches(host: HostRecord) {
+    type Turn = Pick<LiveActivitySource, "threadId" | "turnId">;
+    type PreviewRow = {
       id: string;
-      device_jkt: string;
+      jkt: string;
       source: LiveActivitySource;
       preview: CompletionPreviewRecipient;
-    }>(
-      `SELECT a.id,d.jkt AS device_jkt,a.request->'sources'->0 AS source,a.request->'preview' AS preview
-      FROM live_activities a
-      JOIN devices d ON d.id=a.device_id AND d.user_id=a.user_id AND d.revoked_at IS NULL
-      JOIN device_account_sessions s ON s.device_id=a.device_id AND s.user_id=a.user_id
-        AND s.session_id=a.session_id AND s.revoked_at IS NULL
-      WHERE NOT a.ended AND a.expires_at>now() AND a.user_id=$1 AND a.org_id=$2
-        AND a.delivery_kind='notification' AND a.request ? 'preview'
-        AND a.request->'sources'->0->>'hostId'=$3
-        AND a.request->'hostGenerations'->>$3=$4
-      ORDER BY a.created_at,a.id LIMIT 64`,
-      [host.ownerUserId, host.ownerOrgId, host.id, String(host.keyGeneration)],
-    );
-    return rows.rows.map(({ id, device_jkt, source, preview }) => ({
-      notificationId: id,
-      deviceJkt: device_jkt,
-      threadId: source.threadId,
-      turnId: source.turnId,
-      displayId: source.displayId,
-      preview,
-    }));
+    };
+    type WatchRow = (Turn & { recipients: null }) | { recipients: PreviewRow[] };
+    const { rows } = await pool.query<WatchRow>({
+      name: "synara-live-watches-v1",
+      text: `WITH active AS (
+        SELECT id, created_at, device_id, session_id, delivery_kind, request
+        FROM live_activities
+        WHERE NOT ended AND expires_at>now() AND user_id=$1 AND org_id=$2
+      ), turns AS (
+        SELECT DISTINCT source FROM active a,
+          LATERAL jsonb_array_elements(a.request->'sources') source
+        WHERE source->>'hostId'=$3
+        LIMIT 257
+      ), previews AS (
+        SELECT a.id, a.created_at, d.jkt, a.request->'sources'->0 AS source, a.request->'preview' AS preview
+        FROM active a
+        JOIN devices d ON d.id=a.device_id AND d.user_id=$1 AND d.revoked_at IS NULL
+        JOIN device_account_sessions s ON s.device_id=a.device_id AND s.user_id=$1
+          AND s.session_id=a.session_id AND s.revoked_at IS NULL
+        WHERE a.delivery_kind='notification' AND a.request ? 'preview'
+          AND a.request->'sources'->0->>'hostId'=$3
+          AND a.request->'hostGenerations'->>$3=$4
+        ORDER BY a.created_at,a.id LIMIT 64
+      )
+      SELECT source->>'threadId' AS "threadId",source->>'turnId' AS "turnId",
+        NULL::json AS recipients FROM turns
+      UNION ALL
+      SELECT NULL,NULL,json_agg(p ORDER BY p.created_at,p.id) FROM previews p HAVING count(*)>0`,
+      values: [host.ownerUserId, host.ownerOrgId, host.id, String(host.keyGeneration)],
+    });
+    const turns: Turn[] = [];
+    const previews: CompletionPreviewWatch[] = [];
+    for (const row of rows) {
+      if (row.recipients === null) {
+        if (turns.length === 256) fail("Too many watched turns");
+        turns.push({ threadId: row.threadId, turnId: row.turnId });
+      } else {
+        for (const { id, jkt, source, preview } of row.recipients) {
+          previews.push({
+            notificationId: id,
+            threadId: source.threadId,
+            turnId: source.turnId,
+            deviceJkt: jkt,
+            displayId: source.displayId,
+            preview,
+          });
+        }
+      }
+    }
+    return { turns, previews };
   }
 
   async function publish(host: HostRecord, snapshot: LiveActivityHostSnapshot) {
-    // Keep unknown fields, including any accidental cleartext, out of durable snapshots.
     const validatedSnapshot = Schema.decodeUnknownSync(LiveActivityHostSnapshot)(snapshot);
     await transaction(async (db) => {
-      // Recheck the verified generation under this transaction's host lock; the
-      // proof verifier uses a separate transaction, so never hold its lock here.
+      // Recheck under this transaction's host lock; the proof verifier uses a separate transaction, so never hold its lock here.
       const current = await db.query(
         `SELECT id FROM hosts WHERE id=$1 AND key_generation=$2
       AND owner_user_id=$3 AND owner_org_id=$4 AND public_key_jwk IS NOT NULL FOR UPDATE`,
@@ -354,11 +356,8 @@ export function createLiveActivityService(options: {
 
   async function deliver(due: { id: string; user_id: string; org_id: string }) {
     const { id } = due;
-    // Provider reads (live membership, billing) run before the row transaction,
-    // so a slow WorkOS or Polar answer never holds a pooled connection and the
-    // row lock. Their results are applied below at the same points and with
-    // the same precedence as before; the send and its bookkeeping stay inside
-    // the row-locked transaction, serialized per activity.
+    // Provider reads (membership, billing) run before the row transaction so a slow WorkOS or Polar answer
+    // never holds a pooled connection and the row lock.
     const [membership, remoteAccess] = await Promise.all([
       Promise.resolve()
         .then(() => options.isMember(due.user_id, due.org_id))
@@ -366,7 +365,6 @@ export function createLiveActivityService(options: {
           (value) => ({ ok: true as const, value, at: performance.now() }),
           (error: unknown) => ({ ok: false as const, error, at: performance.now() }),
         ),
-      // Commercial outages must not send with a stale entitlement.
       options.isRemoteAccessAllowed
         ? Promise.resolve()
             .then(() => options.isRemoteAccessAllowed!(due.user_id))
@@ -376,23 +374,23 @@ export function createLiveActivityService(options: {
     ]);
     await transaction(async (db) => {
       const activity = (
-        await db.query<ActivityRow>(
-          `SELECT * FROM live_activities
-        WHERE id=$1 AND NOT ended AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED`,
+        await db.query<DeliveryRow>(
+          `SELECT delivery_kind, user_id, org_id, session_id, device_id,
+            CASE WHEN delivery_kind='notification'
+              THEN (request #- '{preview,proof}') - 'sourcesRegisteredAt'
+              ELSE request END AS request,
+            created_at, expires_at, last_timestamp, last_payload, attempts
+          FROM live_activities
+          WHERE id=$1 AND NOT ended AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED`,
           [id],
         )
       ).rows[0];
       if (!activity) return;
-      // Reads made for another owner do not apply, and a read is not fresh
-      // enough to send on once it has aged: each one from its own answer, up
-      // to the moment it is used, so neither a slow sibling read nor a wait
-      // for a connection is overlooked. Ask again in both cases, as before.
       const sameOwner = activity.user_id === due.user_id && activity.org_id === due.org_id;
       const usable = (read: { readonly at: number }) =>
         sameOwner && performance.now() - read.at <= PROVIDER_READ_MAX_AGE_MS;
       const isMember = async () => {
         if (!usable(membership)) return options.isMember(activity.user_id, activity.org_id);
-        // A membership lookup failure still fails this attempt, after the device check.
         if (!membership.ok) throw membership.error;
         return membership.value;
       };
@@ -417,10 +415,17 @@ export function createLiveActivityService(options: {
         snapshot: LiveActivityHostSnapshot | null;
         updated_at: Date | null;
       }>(
-        `SELECT h.id,h.key_generation,s.snapshot,s.updated_at
+        `SELECT h.id,h.key_generation,
+          CASE WHEN $4::boolean THEN s.snapshot ELSE s.snapshot - 'previews' END AS snapshot,
+          s.updated_at
         FROM hosts h LEFT JOIN live_activity_hosts s ON s.host_id=h.id AND s.key_generation=h.key_generation
         WHERE h.id=ANY($1::uuid[]) AND h.owner_user_id=$2 AND h.owner_org_id=$3 AND h.public_key_jwk IS NOT NULL`,
-        [hostIds, activity.user_id, activity.org_id],
+        [
+          hostIds,
+          activity.user_id,
+          activity.org_id,
+          activity.delivery_kind === "notification" && !!activity.request.preview,
+        ],
       );
       if (
         rows.rowCount !== hostIds.length ||
@@ -433,8 +438,6 @@ export function createLiveActivityService(options: {
       }
       const now = Math.floor(Date.now() / 1000);
       const expired = activity.expires_at.getTime() <= Date.now();
-      // Billing pauses delivery without revoking a device or extending its watch.
-      // Ownership and key-generation checks above still retire revoked access.
       if (options.isRemoteAccessAllowed) {
         let allowed = false;
         try {
@@ -442,9 +445,7 @@ export function createLiveActivityService(options: {
             remoteAccess && usable(remoteAccess)
               ? remoteAccess.allowed
               : await options.isRemoteAccessAllowed(activity.user_id);
-        } catch {
-          // Commercial outages must not send with a stale entitlement.
-        }
+        } catch {}
         if (!allowed) {
           if (expired) await stop();
           else
@@ -456,8 +457,6 @@ export function createLiveActivityService(options: {
         }
       }
       if (activity.delivery_kind === "notification") {
-        // Missing/offline reports are never invented completions. Keep the
-        // one-shot watch durable while the phone is suspended, up to its TTL.
         const source = activity.request.sources[0]!;
         const host = rows.rows.find((row) => row.id === source.hostId)!;
         const fresh = host.updated_at && Date.now() - host.updated_at.getTime() < 90000;
@@ -480,8 +479,6 @@ export function createLiveActivityService(options: {
           threadId: source.threadId,
           turnId: turn.effectiveTurnId ?? source.turnId,
         };
-        // The original suspended-phone watch and a newer foreground registration
-        // can both own this completion. Serialize their one-shot delivery together.
         await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
           JSON.stringify([
             "turn-notification",
@@ -647,8 +644,6 @@ export function createLiveActivityService(options: {
         try {
           await deliver(activity);
         } catch {
-          // A failed membership lookup or transient database/send failure for one
-          // account must not starve other recipients. Keep data out of logs.
           await pool.query(
             "UPDATE live_activities SET next_attempt_at=now()+interval '30 seconds' WHERE id=$1",
             [id],
@@ -660,11 +655,6 @@ export function createLiveActivityService(options: {
     });
     return flushing;
   }
-  /**
-   * Retention, a day past expiry or the last host report. Not part of the
-   * 5 s push sweep: these rows are long dead, so the 30 s maintenance sweep
-   * removes them without two extra statements every few seconds.
-   */
   async function prune(): Promise<void> {
     await pool.query("DELETE FROM live_activities WHERE expires_at<now()-interval '1 day'");
     await pool.query("DELETE FROM live_activity_hosts WHERE updated_at<now()-interval '1 day'");
@@ -675,7 +665,6 @@ export function createLiveActivityService(options: {
     remove,
     removeNotifications,
     watches,
-    previewWatches,
     publish,
     flush,
     prune,

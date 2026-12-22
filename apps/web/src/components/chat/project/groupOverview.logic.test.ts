@@ -11,6 +11,7 @@ import {
   collectGroupAutomations,
   collectGroupPullRequestRows,
   collectGroupThreadSummaries,
+  createGroupAttentionCountSelector,
   createGroupNeedsAttentionSelector,
   firstLineOf,
   groupThreadNeedsAttention,
@@ -191,7 +192,7 @@ describe("resolveGroupThreadState", () => {
     ).toBe("idle");
   });
 
-  it("resolves merged/closed PRs, archived threads, and finished tasks", () => {
+  it("keeps live requests visible even after task completion", () => {
     expect(
       resolveGroupThreadState({
         ...base,
@@ -211,7 +212,7 @@ describe("resolveGroupThreadState", () => {
         thread: makeThread({ hasPendingApprovals: true }),
         task: makeTask({ status: "done" }),
       }),
-    ).toBe("resolved");
+    ).toBe("waiting");
     expect(resolveGroupThreadState({ ...base, thread: makeThread(), indexArchived: true })).toBe(
       "resolved",
     );
@@ -414,6 +415,36 @@ function stateWith(summaries: Record<string, SidebarThreadSummary>) {
     sidebarThreadSummaryById: summaries,
   };
 }
+
+it("counts a linked worker once and ignores its unrelated neighbors and the coordinator", () => {
+  const worker = makeThread({
+    projectId: LINKED_ID,
+    hasPendingApprovals: true,
+    hasPendingUserInput: true,
+  });
+  const other = makeThread({
+    id: ThreadId.makeUnsafe("neighbor"),
+    projectId: LINKED_ID,
+    hasPendingApprovals: true,
+  });
+  const coordinator = makeThread({ id: COORDINATOR_THREAD_ID, hasPendingUserInput: true });
+  const count = createGroupAttentionCountSelector({
+    projectId: GROUP_ID,
+    coordinatorThreadId: COORDINATOR_THREAD_ID,
+    memberThreadIds: new Set([worker.id]),
+  });
+  const summaries = { [worker.id]: worker, [other.id]: other, [coordinator.id]: coordinator };
+  expect(count(stateWith(summaries))).toBe(1);
+  expect(count(stateWith(summaries))).toBe(1);
+  expect(
+    count(
+      stateWith({
+        ...summaries,
+        [worker.id]: { ...worker, hasPendingApprovals: false, hasPendingUserInput: false },
+      }),
+    ),
+  ).toBe(0);
+});
 
 describe("createGroupNeedsAttentionSelector", () => {
   it("flags the hub when a member thread waits, excluding the coordinator", () => {

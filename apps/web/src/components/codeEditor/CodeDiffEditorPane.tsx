@@ -1,9 +1,4 @@
 import { useTranslation } from "~/i18n";
-// FILE: CodeDiffEditorPane.tsx
-// Purpose: The editable diff surface over the same native document model as
-//          the file editor, with the shared boundary and save chord.
-// Layer: Web editor UI
-// Exports: CodeDiffEditorPane, CodeDiffEditorPaneProps
 
 import type { RefObject } from "react";
 

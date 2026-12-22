@@ -1,5 +1,3 @@
-// FILE: installerDownloads.test.ts
-// Purpose: Protects the marketing total contract shared with analytics artifact selection.
 import { describe, expect, it } from "vitest";
 
 import { countInstallerDownloads } from "./installerDownloads";

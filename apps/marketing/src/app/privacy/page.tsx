@@ -1,12 +1,3 @@
-// FILE: privacy/page.tsx
-// Purpose: Full privacy page — the detailed, honest account of what Synara does
-//          (and doesn't do) with your data. Linked from the homepage + footer.
-// Layer: App Router page (static)
-// Depends on: Navbar, SiteFooter, react-icons/lu
-// Note: Claims verified against the synara codebase. Keep them in sync with the
-//       app: local workspaces, optional account features, explicit feedback,
-//       product analytics choices and Remote diagnostics.
-
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { LuCheck, LuX, LuArrowDownToLine } from "react-icons/lu";
@@ -207,15 +198,18 @@ export default function PrivacyPage() {
 
         <Section title="Feedback you choose to send">
           <p>
-            The in-app <strong>Feedback Synara</strong> dialog sends only when you press Submit. It
-            includes the text you wrote, app version, operating system, provider and model, runtime
-            modes, and session/turn status so we can understand the conditions around a problem.
+            The in-app <strong>Feedback Synara</strong> dialog sends your selected category and the
+            details you enter when you send feedback. With diagnostics sharing enabled, Synara
+            Remote bug reports attach up to 40 errors from this window in the 30 minutes before the
+            first send attempt, when available. A retry of that report can reuse the same snapshot.
+            The log contains predefined operation names, error categories, line and column numbers,
+            and seconds since the window loaded. It excludes exception text, chat content, file
+            paths and account identifiers.
           </p>
           <p>
-            Feedback context excludes chat messages, prompts, project paths, repository contents,
-            session logs and screenshots. Feedback reports are delivered through our website and
-            email provider to the Synara maintainer for support and product improvement, rather than
-            being added to an analytics profile.
+            Feedback reports are delivered through our website and email provider to the Synara
+            maintainer for support and product improvement, rather than being added to an analytics
+            profile.
           </p>
         </Section>
 

@@ -1,8 +1,3 @@
-// FILE: runtimeModelCapabilities.ts
-// Purpose: Bridges runtime-discovered model metadata into composer capabilities without replacing static defaults wholesale.
-// Layer: Chat composer helpers
-// Exports: runtime model lookup and Codex capability overrides derived from provider discovery responses.
-
 import type {
   EffortOption,
   ModelCapabilities,
@@ -48,7 +43,6 @@ function runtimeEffortLabel(value: string): string {
   }
 }
 
-// Matches persisted support metadata to the model that will actually be sent.
 export function matchesPersistedClaudeModel(
   storedModel: string,
   selectedModel: string,
@@ -62,7 +56,6 @@ export function matchesPersistedClaudeModel(
   return resolved === selectedModel;
 }
 
-// Matches the selected model to its runtime descriptor after provider-specific normalization.
 export function resolveRuntimeModelDescriptor(input: {
   provider: ProviderKind;
   model: string | null | undefined;
@@ -103,16 +96,13 @@ export function resolveRuntimeModelDescriptor(input: {
     return exactMatch;
   }
 
-  // The Claude picker hides context qualifiers and may replace an alias with
-  // a newer resolved id. Use the same projection to recover its metadata,
-  // while preserving exact matches and explicitly qualified selections above.
+  // The Claude picker hides context qualifiers and may swap an alias for a newer resolved id, so match with the same projection.
   return runtimeModels.find(
     (candidate) => normalizeClaudeModelOptionSlug(candidate) === normalizedModel,
   );
 }
 
-// Older hosts publish Claude effort descriptors without a default. Composer normalization
-// drops the default level, so without it an unset effort reads as the first level.
+// Older hosts publish Claude effort descriptors without a default, so an unset effort would read as the first level.
 function withClaudeEffortDefault(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   defaultEffort: string | null,
@@ -133,14 +123,12 @@ function withClaudeEffortDefault(
   );
 }
 
-// Reuses static capability flags but lets runtime-discovered models override exposed effort menus.
 export function getRuntimeAwareModelCapabilities(input: {
   provider: ProviderKind;
   model: string | null | undefined;
   runtimeModel?: ProviderModelDescriptor | undefined;
 }): ModelCapabilities {
   const staticCapabilities = getModelCapabilities(input.provider, input.model);
-  // Runtime discovery is authoritative when available; the static table is only a startup fallback.
   const supportsFastMode =
     input.provider === "claudeAgent"
       ? (input.runtimeModel?.supportsFastMode ?? staticCapabilities.supportsFastMode)
@@ -158,14 +146,12 @@ export function getRuntimeAwareModelCapabilities(input: {
     })) ?? staticCapabilities.contextWindowOptions;
   const optionDescriptors =
     input.runtimeModel?.optionDescriptors ?? staticCapabilities.optionDescriptors;
-  // Ignore the synthetic choice left in catalogs from the previous adapter.
   const runtimeEfforts =
     input.provider === "claudeAgent"
       ? input.runtimeModel?.supportedReasoningEfforts?.filter(
           (effort) => effort.value !== "default",
         )
       : input.runtimeModel?.supportedReasoningEfforts;
-  // Providers with dynamic catalogs, including Droid, expose model-specific effort ladders here.
   if (
     (input.provider !== "claudeAgent" &&
       input.provider !== "codex" &&

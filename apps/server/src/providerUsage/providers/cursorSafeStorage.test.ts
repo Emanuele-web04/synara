@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/cursorSafeStorage.test.ts
-// Purpose: Cursor safe-storage envelope detection, bounded "Cursor Safe Storage" keychain
-// reads, and os_crypt v10 token decryption — all with synthetic fixtures, never real
-// credentials or a real keychain.
-
 import * as childProcess from "node:child_process";
 import { createCipheriv, pbkdf2Sync } from "node:crypto";
 
@@ -32,7 +27,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Run only our fake CLI, never an OS credential utility, on every host.
 function fakeCli(script: string) {
   let child: childProcess.ChildProcess | undefined;
   const spy = vi.mocked(childProcess.execFile).mockImplementation(((
@@ -56,7 +50,6 @@ function fakeCli(script: string) {
   return { spy, child: () => child };
 }
 
-// Synthetic Cursor >= 3.27 cell: "cursor-safe-storage:v1:" + base64("v10" + AES-128-CBC).
 function sealToken(plaintext: string | Buffer, password: string): string {
   const key = pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1");
   const cipher = createCipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));

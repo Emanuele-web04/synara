@@ -24,8 +24,6 @@ function installMemoryLocalStorage() {
   });
 }
 
-// Each test must import the module fresh so the resetModules in beforeEach
-// rebuilds the zustand persist layer against the stubbed localStorage.
 const loadStore = async () => (await import("./kanbanUiStore")).useKanbanUiStore as KanbanUiStore;
 
 function persistApi(store: KanbanUiStore) {

@@ -1,10 +1,3 @@
-// FILE: RunningChatsQuitDialog.tsx
-// Purpose: Confirms a desktop quit while chats are running, and lets the person
-//          stop being asked.
-// Layer: Root web overlay
-// Depends on: Base UI alert-dialog primitives, the ⌘P palette surface, the shared running spinner,
-// and the persisted quit app settings.
-
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useId, useRef, type Ref } from "react";
 
@@ -30,13 +23,11 @@ import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
 export interface RunningChatsQuitDecision {
-  /** Remember the listed chats and continue them automatically on the next launch. */
   readonly resume: boolean;
 }
 
 export interface RunningChatsQuitDialogProps {
   readonly chats: ReadonlyArray<RunningChatQuitSummary> | null;
-  /** Quit was confirmed and is being finalized; the dialog stays visible but inert. */
   readonly quitting?: boolean;
   readonly quietQuit: boolean;
   readonly onQuietQuitChange: (checked: boolean) => void;
@@ -46,9 +37,6 @@ export interface RunningChatsQuitDialogProps {
 
 const uiFont = "font-[family-name:var(--font-ui-family)]";
 
-// Same surface as the ⌘P palette: the body sits on the palette's list background and the footer
-// shows the popup's lighter overlay through, separated by a hairline — mirroring CommandPanel +
-// CommandFooter without the palette's scroll chrome.
 const BODY_CLASS =
   "relative rounded-t-[calc(var(--radius-2xl)-1px)] border-b border-[color:var(--color-border-light)] bg-[var(--color-background-surface-under)] px-4 pt-3 pb-3.5";
 const FOOTER_CLASS = "relative flex items-center gap-2 px-3 py-2";
@@ -91,9 +79,7 @@ export function RunningChatsQuitDialog({
               ) {
                 return;
               }
-              // Chromium does not activate a button on Command-Return. Plain
-              // Return keeps the native behavior of an explicitly focused button,
-              // but a focused checkbox has no Return action of its own.
+              // Chromium does not activate a button on Command-Return; a focused checkbox has no Return action of its own.
               const onCheckbox =
                 event.target instanceof Element &&
                 event.target.closest('[role="checkbox"]') != null;
@@ -105,7 +91,6 @@ export function RunningChatsQuitDialog({
             className={cn(
               commandDialogPopupClassName,
               uiFont,
-              // Keep the palette's hairline border but drop its inner top highlight/shadow.
               "w-[520px] max-w-[calc(100vw-2rem)] max-h-full text-ui before:shadow-none dark:before:shadow-none",
             )}
           >
@@ -148,7 +133,6 @@ function QuitCheckbox(props: {
   );
 }
 
-// Mounted only while the dialog is open so the settings subscription costs nothing otherwise.
 function RunningChatsQuitDialogContent({
   chats,
   copy,

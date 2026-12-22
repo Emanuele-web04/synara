@@ -1,7 +1,3 @@
-// FILE: CursorAdapter.test.ts
-// Purpose: Characterizes Cursor terminal-event account identity.
-// Layer: Provider adapter tests
-
 import {
   EventId,
   type ProviderInstanceId,

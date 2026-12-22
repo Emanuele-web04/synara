@@ -1,8 +1,3 @@
-// FILE: ComposerVoiceRecorderBar.browser.tsx
-// Purpose: Verifies recorder controls and responsive waveform coverage.
-// Layer: Browser UI test
-// Depends on: vitest browser rendering and ComposerVoiceRecorderBar.
-
 import "../../index.css";
 
 import { page } from "vitest/browser";

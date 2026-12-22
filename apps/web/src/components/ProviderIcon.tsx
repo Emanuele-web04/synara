@@ -1,11 +1,3 @@
-/**
- * ProviderIcon - shared provider glyphs for chat, sidebar, and picker surfaces.
- *
- * The glyph artwork itself lives in @synara/profile-ui/provider-icon (shared with the
- * public profile page); this wrapper adds the app-only pieces — the Central-asset
- * dark-mode swap for opencode (a public/ asset the package cannot ship) and the
- * contracts-typed map — so new providers still need only one registration.
- */
 import { type ProviderKind } from "@synara/contracts";
 import {
   PROVIDER_GLYPHS,
@@ -20,10 +12,7 @@ import type { Icon } from "./Icons";
 
 export { providerIconToneClassName, type ProviderIconTone };
 
-// The bundled SVG has a dark outer fill, so dark mode swaps to the reversed Central asset.
-// React's SVGProps has no `title`, so accept it via an explicit prop type and forward it
-// only to CentralIcon (an HTML span, which supports `title`); the light-mode SVG conveys
-// its accessible name through aria-label instead.
+// The bundled SVG has a dark outer fill, so dark mode swaps to the reversed Central asset; SVGProps has no `title`.
 const OpenCodeProviderIcon = ({
   className,
   style,

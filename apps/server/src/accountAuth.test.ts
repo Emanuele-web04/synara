@@ -68,6 +68,58 @@ afterAll(() => {
   }
 });
 
+describe("readAccountFile failure evidence", () => {
+  it("answers absent for an unparseable file and logs why, once", async () => {
+    const baseDir = makeBaseDir();
+    fs.writeFileSync(accountCredentialsPath(baseDir), "{ not json");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("[account] session credentials_unreadable", {
+        failure: "parse",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("answers absent for an unreadable file and logs the errno, without secrets", async () => {
+    const baseDir = makeBaseDir();
+    fs.writeFileSync(accountCredentialsPath(baseDir), JSON.stringify(credentials()));
+    fs.chmodSync(accountCredentialsPath(baseDir), 0o000);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      if (process.getuid?.() === 0) return;
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith("[account] session credentials_unreadable", {
+        failure: "read",
+        code: "EACCES",
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("refresh");
+    } finally {
+      fs.chmodSync(accountCredentialsPath(baseDir), 0o600);
+      warn.mockRestore();
+    }
+  });
+
+  it("still answers absent silently for a pre-WorkOS file", async () => {
+    const baseDir = makeBaseDir();
+    fs.writeFileSync(
+      accountCredentialsPath(baseDir),
+      JSON.stringify({ deviceToken: "legacy-token" }),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(readAccountFile(baseDir)).resolves.toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 function makeStdout() {
   const chunks: string[] = [];
   return {
@@ -96,7 +148,6 @@ const host: AccountHost = {
 
 const ORGANIZATION = { id: "org_1", name: "Personal — ada@example.com" };
 
-/** What `/me` returns for a caller acting inside {@link ORGANIZATION}. */
 function meResponse(overrides: Record<string, unknown> = {}) {
   return {
     id: "user_1",
@@ -120,7 +171,6 @@ function unimplemented(name: string) {
 const CLIENT_ID = "client_01ABC";
 const WORKOS_API_URL = "https://api.workos.example";
 
-/** A credentials file with a live session, as `synara auth` leaves it. */
 function base64UrlJson(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
@@ -233,17 +283,11 @@ function unauthorized(): AccountApiError {
   return new AccountApiError({ code: "unauthorized", status: 401, message: "Unauthorized" });
 }
 
-/**
- * Renewal backs off on timers and measures its cooldown on the monotonic
- * clock. Fake both, with jitter pinned to its midpoint so every delay is its
- * nominal value (1s, 2s, 4s between attempts; 5s, then 10s, of cooldown).
- */
 function useFakeRenewalClock() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   vi.spyOn(Math, "random").mockReturnValue(0.5);
 }
 
-/** Settles `promise`, letting real file I/O finish and skipping each backoff sleep it schedules. */
 async function settleSkippingSleeps<A>(promise: Promise<A>): Promise<A> {
   const progress = { settled: false };
   const tracked = promise.finally(() => {
@@ -310,12 +354,6 @@ describe("account credential store", () => {
     expect(await readAccountCredentials(baseDir)).toBeUndefined();
   });
 
-  /**
-   * A v2 file predates organizations. Its refresh token is still live, but
-   * every token minted from it would be org-less and refused by the account,
-   * so it is treated as signed out — the same as a v1 file, and for the same
-   * reason: re-authenticating is the only thing that fixes it.
-   */
   it("treats a v2 credentials file with no organizationId as not signed in", async () => {
     const baseDir = makeBaseDir();
     await fsp.writeFile(
@@ -332,7 +370,6 @@ describe("account credential store", () => {
     );
 
     expect(await readAccountCredentials(baseDir)).toBeUndefined();
-    // An incomplete public-key link is ignored.
     expect(await readAccountFile(baseDir)).not.toHaveProperty("hostId");
   });
 
@@ -459,7 +496,6 @@ describe("withFreshAccessToken", () => {
           upload,
         );
       await expect(attempt()).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
-      // A background poller repeating the refused call logs the fence once.
       await expect(attempt()).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
       expect(upload).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledExactlyOnceWith("[account] session identity_fence", {
@@ -490,10 +526,6 @@ describe("withFreshAccessToken", () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials({ linkedHost: true }));
 
-    // Read back inside the retry, not after it: a helper that wrote the new
-    // pair only once `fn` resolved would still pass an after-the-fact
-    // assertion while leaving a window where the spent token is all that is
-    // on disk.
     let onDiskDuringRetry: unknown;
     const attempts: string[] = [];
     const result = await withFreshAccessToken(
@@ -501,8 +533,6 @@ describe("withFreshAccessToken", () => {
         baseDir,
         client: makeClient({
           refreshAccessToken: (options) => {
-            // The organization must ride along on every renewal: without it
-            // the provider mints an org-less token and the very next call 403s.
             expect(options).toEqual({
               refreshToken: "refresh-1",
               organizationId: ORGANIZATION.id,
@@ -549,7 +579,6 @@ describe("withFreshAccessToken", () => {
     });
 
     it("keeps sending a token the wall clock calls expired when the account accepts it", async () => {
-      // This machine's clock runs an hour ahead: by its clock the token expired long ago.
       const baseDir = makeBaseDir();
       const token = jwt(Math.floor(Date.now() / 1_000) - 3_600);
       await writeAccountCredentials(baseDir, credentials({ accessToken: token }));
@@ -584,8 +613,6 @@ describe("withFreshAccessToken", () => {
       expect(refreshAccessToken).toHaveBeenCalledOnce();
     });
 
-    // Waking a laptop renews before sending; being offline for that moment
-    // must not cost the session.
     it.each([
       { name: "this machine is offline", offline: transportFailure() },
       {
@@ -698,8 +725,6 @@ describe("withFreshAccessToken", () => {
       vi.useRealTimers();
     });
 
-    // WorkOS answers a replay of the just-rotated token with the same pair, so
-    // a lost reply is recovered by presenting the same token again.
     it("replays the same refresh token after a lost rotation response and keeps the session", async () => {
       useFakeRenewalClock();
       const reports = vi.spyOn(reliability, "reportReliabilityIssue").mockImplementation(() => {});
@@ -771,8 +796,6 @@ describe("withFreshAccessToken", () => {
       });
     });
 
-    // The failure must reach the caller unchanged: reporting it as an expired
-    // session would send the user to re-authenticate over an outage.
     it.each([
       { name: "a transport failure", error: transportFailure() },
       {
@@ -827,8 +850,6 @@ describe("withFreshAccessToken", () => {
       useFakeRenewalClock();
       const baseDir = makeBaseDir();
       await writeAccountCredentials(baseDir, credentials());
-      // The account service answers but its identity provider does not, so a
-      // caller it just answered has no reason to expect a different outcome.
       const outage = new AccountApiError({
         code: "internal_error",
         status: 502,
@@ -848,13 +869,11 @@ describe("withFreshAccessToken", () => {
       await expect(operation()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(4);
 
-      // Pollers arriving during the cooldown fail fast without a request.
       await expect(operation()).rejects.toBe(outage);
       vi.advanceTimersByTime(4_999);
       await expect(operation()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(4);
 
-      // The next series runs once it passes, and a second failure doubles the wait.
       vi.advanceTimersByTime(1);
       await expect(operation()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(8);
@@ -883,7 +902,6 @@ describe("withFreshAccessToken", () => {
         .fn<AccountClient["refreshAccessToken"]>()
         .mockRejectedValue(outage);
       const client = makeClient({ refreshAccessToken });
-      // The service answering 401 is what makes the renewal run.
       const answered = () =>
         settleSkippingSleeps(
           withFreshAccessToken({ baseDir, client }, (accessToken) =>
@@ -894,16 +912,13 @@ describe("withFreshAccessToken", () => {
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(4);
 
-      // Still inside the cooldown, the service answers this caller: one early series.
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(8);
-      // That early series is spent; later callers wait out the (doubled) cooldown.
       await expect(answered()).rejects.toBe(outage);
       vi.advanceTimersByTime(9_999);
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(8);
 
-      // The next ordinary series fails too, which allows one early series again.
       vi.advanceTimersByTime(1);
       await expect(answered()).rejects.toBe(outage);
       expect(refreshAccessToken).toHaveBeenCalledTimes(12);
@@ -1120,17 +1135,10 @@ describe("withFreshAccessToken", () => {
     });
   });
 
-  // The double-spend race: WorkOS refresh tokens are single-use, so two
-  // concurrent expired-token operations that both consumed the stored token
-  // must not both redeem it — and the loser must not clear the winner's
-  // rotated pair off disk. Renewal is serialized and compare-and-swapped, so
-  // the loser re-reads and rides the winner's stored pair instead.
   it("lets concurrent expired-token operations share one rotation instead of double-spending", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials({ linkedHost: true }));
 
-    // Single-use semantics, as WorkOS enforces them: only the stored token
-    // redeems, exactly once.
     let liveRefreshToken = "refresh-1";
     let refreshCalls = 0;
     const client = makeClient({
@@ -1154,8 +1162,6 @@ describe("withFreshAccessToken", () => {
       },
     });
 
-    // Both operations reject their first (stale) token, forcing both into
-    // renewal with the same consumed refresh token.
     const operation = () =>
       withFreshAccessToken({ baseDir, client }, (accessToken) =>
         accessToken === "access-1" ? Promise.reject(unauthorized()) : Promise.resolve(accessToken),
@@ -1165,17 +1171,12 @@ describe("withFreshAccessToken", () => {
 
     expect(first).toBe("access-2");
     expect(second).toBe("access-2");
-    // Exactly one redemption: the loser saw the rotated pair on re-read and
-    // never presented the spent token.
     expect(refreshCalls).toBe(1);
     expect(await readAccountCredentials(baseDir)).toEqual(
       credentials({ accessToken: "access-2", refreshToken: "refresh-2", linkedHost: true }),
     );
   });
 
-  // A caller that decided "this session is dead" from a stale snapshot must
-  // not clear the fresh session another caller stored since: the clear is
-  // compare-and-swapped on the refresh token it consumed.
   it("does not let a stale workspace-changed clear overwrite a newly rotated session", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials({ linkedHost: true }));
@@ -1185,13 +1186,10 @@ describe("withFreshAccessToken", () => {
       releaseFn = reject;
     });
 
-    // Operation A: stalls inside `fn` holding the stale snapshot, then fails
-    // with the workspace-changed refusal.
     const stale = withFreshAccessToken({ baseDir, client: makeClient({}) }, () => gate).catch(
       (error: unknown) => error,
     );
 
-    // Meanwhile the session rotates and a host link is stored.
     await writeAccountCredentials(
       baseDir,
       credentials({
@@ -1206,8 +1204,6 @@ describe("withFreshAccessToken", () => {
     const caught = await stale;
     expect(caught).toBeInstanceOf(WorkspaceAccessChangedError);
 
-    // The stale clear was skipped: the rotated session and its host fields
-    // survive untouched.
     expect(await readAccountCredentials(baseDir)).toEqual(
       credentials({
         accessToken: "access-2",
@@ -1224,10 +1220,6 @@ describe("selectOrganization", () => {
     await expect(selectOrganization([ORGANIZATION])).resolves.toEqual(ORGANIZATION);
   });
 
-  // V1 is personal-org-only, matching the in-app flow: several workspaces
-  // fail closed with the same classified error, so the CLI and desktop paths
-  // are indistinguishable — no interactive picker until workspace selection
-  // ships for both.
   it("fails closed when the account offers several workspaces", async () => {
     const caught = await selectOrganization([ORGANIZATION, { id: "org_2", name: "Acme" }]).catch(
       (error: unknown) => error,
@@ -1246,11 +1238,6 @@ describe("selectOrganization", () => {
 });
 
 describe("withFreshAccessToken and workspace access", () => {
-  /**
-   * Membership revoked mid-session. Renewing would mint another token for the
-   * same dead organization, so the refresh is skipped entirely — a retry here
-   * would be a guaranteed second failure and a spent refresh token.
-   */
   it.each([
     { when: "on the original request", renewed: false },
     { when: "after renewal", renewed: true },
@@ -1279,8 +1266,6 @@ describe("withFreshAccessToken and workspace access", () => {
       organizations: 0,
     });
     expect(await readAccountCredentials(baseDir)).toBeUndefined();
-    // The host registration survives, and so does everything but the session
-    // — including the now-meaningless organization choice.
     expect(await readAccountFile(baseDir)).toEqual({
       accountUrl: "https://accounts.example.com",
       workosClientId: CLIENT_ID,
@@ -1314,8 +1299,6 @@ describe("withFreshAccessToken and workspace access", () => {
       },
     );
 
-    // Losing it here would leave the next command unable to refresh into the
-    // workspace this machine's hosts actually belong to.
     expect(await readAccountCredentials(baseDir)).toEqual(
       credentials({ accessToken: "access-2", refreshToken: "refresh-2" }),
     );
@@ -1342,9 +1325,6 @@ describe("resolveEnvironmentId", () => {
     expect(await resolveEnvironmentId(baseDir)).toBe(generated);
   });
 
-  // First-time creation is exclusive: `synara auth` and a starting server can
-  // both see the file missing, and last-writer-wins would leave one of them
-  // registering a host under an id nobody persisted (a phantom host).
   it("resolves concurrent first-time callers to one persisted id", async () => {
     const baseDir = makeBaseDir();
     const ids = await Promise.all(Array.from({ length: 8 }, () => resolveEnvironmentId(baseDir)));
@@ -1353,7 +1333,6 @@ describe("resolveEnvironmentId", () => {
       .readFileSync(path.join(baseDir, "userdata", "environment-id"), "utf8")
       .trim();
     expect(persisted).toMatch(/^[0-9a-f-]{36}$/u);
-    // Every caller — winners and losers alike — got the persisted id.
     expect(new Set(ids)).toEqual(new Set([persisted]));
   });
 });
@@ -1373,8 +1352,6 @@ describe("resolveAccountUrl", () => {
 });
 
 describe("resolveAuthLoginAccountUrl", () => {
-  // The signed-in session already recorded which service minted its tokens;
-  // `synara auth` must use it even with no env/flag configured at all.
   it("uses the persisted session's accountUrl when no explicit URL is given", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials());
@@ -1393,8 +1370,6 @@ describe("resolveAuthLoginAccountUrl", () => {
     ).resolves.toBe("https://accounts.example.com");
   });
 
-  // Sending the stored token to a DIFFERENT service is exactly what this
-  // resolution exists to prevent: refuse loudly, do not pick either side.
   it("refuses a conflicting explicit URL instead of sending the stored token elsewhere", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials());
@@ -1415,8 +1390,6 @@ describe("resolveAuthLoginAccountUrl", () => {
     ).resolves.toBeUndefined();
   });
 
-  // A session-less file (host fields only, or expired session) is not a
-  // session: the explicit-URL requirement stays in force.
   it("ignores a stored file that carries no usable session", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, {
@@ -1435,8 +1408,6 @@ describe("resolveAuthLoginAccountUrl", () => {
 });
 
 describe("runAuthLogin", () => {
-  // Sign-in is app-only now: with no stored session there is nothing to link
-  // a host with, and the CLI must say where sign-in actually lives.
   it("points a signed-out user at the Synara app instead of signing in", async () => {
     const baseDir = makeBaseDir();
     const stdout = makeStdout();
@@ -1453,8 +1424,6 @@ describe("runAuthLogin", () => {
     expect(await readAccountFile(baseDir)).toBeUndefined();
   });
 
-  // A file with host fields but no session is still signed out: the app must
-  // sign in first, and the stored registration is left exactly as found.
   it("treats a session-less file with host fields as not signed in", async () => {
     const baseDir = makeBaseDir();
     const stored = {
@@ -1614,8 +1583,6 @@ describe("runAuthLogin", () => {
     });
 
     expect(tokens).toEqual(["access-1", "access-2"]);
-    // The rotated pair must survive: writing the host fields back over a
-    // captured pre-refresh copy would spend the session for nothing.
     expect(await readAccountCredentials(baseDir)).toEqual(
       credentials({
         accessToken: "access-2",
@@ -1830,8 +1797,6 @@ describe("runAuthLogout", () => {
 
     await runAuthLogout({ baseDir, stdout: stdout.write, client: makeClient({}) });
 
-    // The legacy host link cannot authenticate against the new API, so the
-    // host record is the user's to clean up — but the file must still go.
     expect(fs.existsSync(accountCredentialsPath(baseDir))).toBe(false);
     expect(stdout.text()).toContain("stale credentials");
     expect(stdout.text()).toContain("manual removal");
@@ -1852,10 +1817,6 @@ describe("runAuthLogout", () => {
     await persistTestHostIdentity(baseDir);
     await writeAccountCredentials(baseDir, credentials({ linkedHost: true, hostId: "host_1" }));
 
-    // A slow refresh/host-registration holding the lock mid-flight. If logout
-    // deleted the file without the lock, this holder's write would land after
-    // the deletion and silently recreate the credentials logout just reported
-    // deleted.
     let releaseHolder!: () => void;
     const released = new Promise<void>((resolve) => {
       releaseHolder = resolve;
@@ -1892,8 +1853,6 @@ describe("runAuthLogout", () => {
       }),
     });
 
-    // While the holder owns the lock, logout must be queued behind it — no
-    // host teardown, no file deletion mid-flight.
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(deleted).toEqual([]);
     expect(fs.existsSync(accountCredentialsPath(baseDir))).toBe(true);
@@ -1901,8 +1860,6 @@ describe("runAuthLogout", () => {
     releaseHolder();
     await Promise.all([holder, logout]);
 
-    // Logout re-read inside the lock, so the host it tore down is the one the
-    // holder committed — not the stale pre-rotation snapshot.
     expect(deleted).toHaveLength(1);
     expect(deleted[0]?.[1]).toBe("host_2");
     expect(fs.existsSync(accountCredentialsPath(baseDir))).toBe(false);
@@ -2002,8 +1959,6 @@ describe("runStatus", () => {
     });
 
     expect(stdout.text()).toContain("Ada Lovelace");
-    // The listHosts call that follows must use the rotated token, not the one
-    // the account just rejected.
     expect(tokensSeen).toEqual(["access-1", "access-2", "access-2"]);
     expect(await readAccountCredentials(baseDir)).toEqual(
       credentials({ accessToken: "access-2", refreshToken: "refresh-2" }),
@@ -2036,9 +1991,6 @@ describe("runStatus", () => {
     expect(stdout.text()).toContain("sign in again from the Synara app");
   });
 
-  // Distinct advice from an expired session: the refresh token may be fine,
-  // and telling the user their session expired would not explain why signing
-  // in again is nonetheless the fix.
   it("reports a changed workspace distinctly from an expired session", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials());
@@ -2075,12 +2027,7 @@ describe("runStatus", () => {
 });
 
 describe("refreshHostRegistration", () => {
-  /**
-   * A client that records every method reached instead of rejecting. The
-   * default `makeClient` mock rejects, which `refreshHostRegistration`'s own
-   * catch swallows — so a "must not call" assertion built on rejection would
-   * still pass with the guard deleted. Only an explicit record proves it.
-   */
+  /** Records reached methods; a rejecting mock is swallowed by the catch, so a must-not-call check would pass. */
   function makeRecordingClient(): { client: AccountClient; reached: string[] } {
     const reached: string[] = [];
     const record =
@@ -2170,8 +2117,6 @@ describe("refreshHostRegistration", () => {
       }),
     ).rejects.toThrow("Host proof invalid");
 
-    // Without this the test would also pass if the refresh never ran at all,
-    // which is the opposite of what it is meant to prove.
     expect(attempted).toBe(true);
   });
 

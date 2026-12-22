@@ -1,7 +1,3 @@
-// FILE: DiffPanelFileList.tsx
-// Purpose: Multi-file diff list for the review panel, including per-file actions and previews.
-// Layer: Diff panel UI
-
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import {
   isSupportedLocalImagePath,
@@ -43,9 +39,6 @@ export interface DiffFileChatActions {
 
 const DIFF_FILE_ACTIONS_MENU_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground";
 
-// Per-file actions menu rendered in the custom header's trailing slot, left of
-// the collapse chevron. Marked with data-diff-header-menu so header clicks on
-// it do not toggle the file collapse state.
 function DiffFileHeaderActionsMenu(props: {
   filePath: string;
   canEditFile: boolean;
@@ -147,14 +140,11 @@ const DiffPanelFileRow = function DiffPanelFileRow(props: {
   const filePath = resolveFileDiffPath(props.fileDiff);
   const fileKey = buildFileDiffRenderKey(props.fileDiff);
   const { chatActions, isCollapsed } = props;
-  // A deleted file no longer exists in the working tree, binary previews
-  // (images, videos, PDFs) are rejected by the text read, and symlinks or submodule
-  // entries cannot be written as the text shown here.
+  // Deleted files, binary previews and symlinks/submodules cannot be written as the text shown.
   const canEditFile =
     props.fileDiff.type !== "deleted" &&
     !isSupportedLocalPreviewFilePath(filePath) &&
     !hasUneditableGitMode(props.fileDiff);
-  // Renames keep the base-side content under the old path.
   const basePath = resolveFileDiffPrevPath(props.fileDiff);
   const shouldPreviewImage =
     !isCollapsed && props.workspaceRoot !== null && isSupportedLocalImagePath(filePath);
@@ -176,9 +166,7 @@ const DiffPanelFileRow = function DiffPanelFileRow(props: {
   const { onBlameLine } = props;
   const handleLineClick = onBlameLine
     ? (line: DiffLineClickProps) => {
-        // Deletion lines blame the tree that still has the content: for a
-        // rename that is the old path, since the new name does not exist at
-        // the blame revision.
+        // Deletion lines blame the tree that still has the content; for a rename that is the old path.
         const blamePath =
           line.lineType === "change-deletion"
             ? (resolveFileDiffPrevPath(props.fileDiff) ?? filePath)
@@ -190,7 +178,6 @@ const DiffPanelFileRow = function DiffPanelFileRow(props: {
   const handleClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     const nativeEvent = event.nativeEvent;
     const composedPath = nativeEvent.composedPath?.() ?? [];
-    // Clicks on the per-file actions menu must not toggle collapse.
     const clickedHeaderMenu = composedPath.some(
       (node: EventTarget) => node instanceof Element && node.hasAttribute("data-diff-header-menu"),
     );
@@ -211,7 +198,6 @@ const DiffPanelFileRow = function DiffPanelFileRow(props: {
   return (
     <div
       data-diff-file-path={filePath}
-      // Not a control: the capture handler only routes clicks on the file card's own header.
       role="presentation"
       className="diff-render-file mb-2 rounded-md first:mt-2 last:mb-0"
       onClickCapture={handleClickCapture}
@@ -265,8 +251,7 @@ export const DiffPanelFileList = function DiffPanelFileList(props: {
     <FileDiffSurface className="h-full min-h-0 overflow-auto px-2 pb-2">
       {props.renderableFiles.map((fileDiff) => {
         const fileKey = buildFileDiffRenderKey(fileDiff);
-        // Include render mode so @pierre/diffs remounts when stacked ↔ split changes
-        // (diffStyle is effectively mount-time config on FileDiff).
+        // Include render mode so @pierre/diffs remounts when stacked/split changes (diffStyle is mount-time config).
         const themedFileKey = `${fileKey}:${props.resolvedTheme}:${props.diffRenderMode}`;
         return (
           <DiffPanelFileRow

@@ -26,6 +26,11 @@ describe("Synara harness policy", () => {
   it("never advertises gateway mutation to providers without scoped MCP", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
     assert.include(policy, "Synara MCP control is unavailable");
+    assert.notInclude(policy, "synara_write_artifact");
+    assert.include(
+      renderSynaraHarnessPolicy({ gatewayControlAvailable: true }),
+      "synara_write_artifact",
+    );
     assert.notInclude(policy, "Use synara_create_threads for each exact batch");
   });
 
@@ -37,7 +42,6 @@ describe("Synara harness policy", () => {
     );
     assert.isNull(takeSynaraHarnessPolicyForSession(state, { gatewayControlAvailable: true }));
 
-    // The text-part form ACP adapters inject obeys the same once-per-session latch.
     const partState: { harnessPolicyDelivered?: boolean } = {};
     const input = { provider: "cursor", scopedGatewayConnectionAvailable: true } as const;
     assert.include(
@@ -61,7 +65,6 @@ describe("Synara harness policy", () => {
   });
 
   it("keeps the gateway policy below its prompt budget", () => {
-    // Role guidance adds one line; keep the optional visual guidance in its own budget.
     assert.isAtMost(renderSynaraHarnessPolicy({ gatewayControlAvailable: true }).length, 6_250);
     assert.isAtMost(
       renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: true }).length,
@@ -71,6 +74,13 @@ describe("Synara harness policy", () => {
 
   it("points to synara_show_visual only when the session can call it", () => {
     const visualLine = "call synara_show_visual and place its block in your reply";
+    const sites = renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: true });
+    assert.include(sites, "website=local");
+    assert.include(sites, "website=share");
+    assert.notInclude(
+      renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: false }),
+      "synara_show_visual",
+    );
     assert.include(
       renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: true }),
       visualLine,
@@ -85,7 +95,6 @@ describe("Synara harness policy", () => {
   it("withholds device guidance from sessions with no gateway control", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
 
-    // Promising tools this session cannot reach would be a lie.
     assert.notInclude(policy, "device_list");
     assert.notInclude(policy, "device_describe_ui");
   });

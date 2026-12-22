@@ -49,8 +49,6 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
-/** Capture only numeric counters, protocol event names and tool identities from
- * the same bounded diagnostic pages used by the packaged measurement harness. */
 async function measure(
   trace: NativeArmTrace,
   diagnostics: DiagnosticToolCaller,
@@ -214,7 +212,6 @@ async function measure(
     const tool =
       owned && native ? native : isToolLifecycleItemType(call.tool) ? call.tool : "other_tool";
     if (native && owned && !native.startsWith("computer_browser_")) {
-      // An unmatched start alias leaves the boundary unknown, including for equal timestamp receipts.
       firstNativeSequence = Math.min(
         firstNativeSequence,
         (call.startedAt ? toolStartSequences.get(call.callId) : undefined) ?? 0,
@@ -444,7 +441,6 @@ export async function runSynaraTrial(options: TrialOptions): Promise<NativeArmTr
       await dispatch("thread.turn.interrupt", { threadId }).catch(() =>
         trace.issues.push("turn-interrupt-failed"),
       );
-      // Confirm teardown even when the operator stopped the trial.
       settled = await waitForTerminal(performance.now() + 15_000).catch(() => false);
       if (!settled) trace.issues.push("turn-stop-unconfirmed");
     }

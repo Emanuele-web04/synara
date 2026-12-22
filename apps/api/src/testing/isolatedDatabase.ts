@@ -1,4 +1,3 @@
-// Billing fixtures own a fresh database, so parallel files cannot erase one another.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { runMigrations } from "../db/migrate";
@@ -19,7 +18,6 @@ export async function createIsolatedTestDatabase(sourceUrl: string) {
   return {
     url: target.href,
     async close() {
-      // Callers close their own pools first; never terminate another test's sessions.
       try {
         await admin.query(`DROP DATABASE "${name}"`);
       } finally {

@@ -1,14 +1,7 @@
-// FILE: MateFace.tsx
-// Purpose: A mate's mascot and state wherever its face appears in SynMate.
-//          A mate that was removed shows as the gray pebble.
-// Layer: SynMate UI primitive
-// Exports: MateFace, mateMood, taskMood, delegationMood
-
 import type { Mate, MateDelegationState, HubWorkState } from "@synara/contracts";
 
 import { MateMascot, PebbleMascot, type MascotMood, type MascotSize } from "./kit/Mascot";
 
-/** What a mate's face shows for its status. */
 export function mateMood(status: Mate["status"] | undefined): MascotMood {
   switch (status) {
     case "working":
@@ -20,7 +13,6 @@ export function mateMood(status: Mate["status"] | undefined): MascotMood {
   }
 }
 
-/** What a task's mate shows: running, waiting for the user, or done when it finished. */
 export function taskMood(state: HubWorkState): MascotMood {
   switch (state) {
     case "starting":
@@ -35,7 +27,6 @@ export function taskMood(state: HubWorkState): MascotMood {
   }
 }
 
-/** Animate hand-offs while they are pending or running; settlement alone has no verdict. */
 export function delegationMood(state: MateDelegationState): MascotMood {
   switch (state) {
     case "awaiting-start":
@@ -58,7 +49,6 @@ export function MateFace({
   readonly mate: Pick<Mate, "id" | "kind" | "mascot"> | null | undefined;
   readonly size: MascotSize;
   readonly mood?: MascotMood | undefined;
-  /** No motion (pickers, previews). */
   readonly still?: boolean | undefined;
 }) {
   if (!mate) return <PebbleMascot size={size} />;

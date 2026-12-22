@@ -1,10 +1,3 @@
-// FILE: useSettingsRestoreDefaults.ts
-// Purpose: Settings › Restore defaults — which settings differ from their defaults (named
-//          in the confirmation), and resetting all of them, theme packs and the desktop
-//          title bar included. Bumps `resetEpoch` so panels can drop local drafts.
-// Layer: Settings hook
-// Exports: useSettingsRestoreDefaults
-
 import { sameAppSnapShortcut } from "@synara/shared/appSnapShortcut";
 import { useState } from "react";
 
@@ -58,7 +51,6 @@ export function useSettingsRestoreDefaults({
 
   const changedSettingLabels = [
     ...(theme !== "system" ? ["onboarding:changed_theme"] : []),
-    // resetAllThemes() restores both theme packs and the system-font preference.
     ...(!isDefaultThemePack("dark") ? ["settings:darkThemePack"] : []),
     ...(!isDefaultThemePack("light") ? ["settings:lightThemePack"] : []),
     ...(!systemUiFont ? ["settings:useSystemUIFont"] : []),
@@ -73,6 +65,9 @@ export function useSettingsRestoreDefaults({
       ? ["settings:moveSentMessagesToTop"]
       : []),
     ...(settings.showOpenThreadTabs !== defaults.showOpenThreadTabs ? ["settings:threadTabs"] : []),
+    ...(settings.fetchBeforeCreatingWorktree !== defaults.fetchBeforeCreatingWorktree
+      ? ["settings:worktrees_fetchBeforeCreating"]
+      : []),
     ...(settings.archiveDeletesOrphanedWorktree !== defaults.archiveDeletesOrphanedWorktree
       ? ["settings:deleteWorktreeOnArchive"]
       : []),
@@ -164,6 +159,9 @@ export function useSettingsRestoreDefaults({
       ? ["settings:followUpBehavior"]
       : []),
     ...(settings.sidechatExpiry !== defaults.sidechatExpiry ? ["settings:sideChatExpiry"] : []),
+    ...(settings.backgroundCompactionEnabled !== defaults.backgroundCompactionEnabled
+      ? ["settings:backgroundCompaction"]
+      : []),
     ...(settings.threadTitleMaxWords !== defaults.threadTitleMaxWords
       ? ["settings:maxTitleWords"]
       : []),
@@ -267,7 +265,6 @@ export function useSettingsRestoreDefaults({
     if (customTitleBar.roundedCornersDirty) {
       const state = await customTitleBar.persistRoundedCorners(defaults.useRoundedWindowCorners);
       if (state === null) {
-        // The title bar default may already be on disk; keep the setting in step with it.
         if (customTitleBar.preferenceDirty) {
           updateSettings({ useCustomTitleBar: defaults.useCustomTitleBar });
         }

@@ -1,10 +1,3 @@
-// FILE: InboxTasks.tsx
-// Purpose: The Inbox's to-do tile: the tasks that count today (due, overdue, or with an
-//          agent), the ones finished today, and a line to add one for today. The list
-//          scrolls inside the tile once it is tall; the rest of the backlog is on Tasks.
-// Layer: Inbox UI
-// Exports: InboxTasks
-
 import { cn } from "~/lib/utils";
 import { COARSE_HIT_AREA_TALL_CLASS_NAME } from "~/touchTargetStyles";
 import type { TodoDueDate } from "@synara/contracts";
@@ -28,7 +21,6 @@ export function InboxTasks({
   onOpenTasks,
 }: {
   tasks: InboxTaskRows;
-  /** The working day's date: a task added here is due today, so it stays on this page. */
   today: TodoDueDate;
   now: Date;
   selection: TaskSelection;

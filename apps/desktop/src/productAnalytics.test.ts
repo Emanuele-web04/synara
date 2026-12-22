@@ -110,7 +110,6 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   expect(secondInstallId).not.toBe(firstInstallId);
   analytics.track({ event: "turn.completed", outcome: "succeeded", inputTokens: 120 });
 
-  // Current-version durable rows are rebuilt, not trusted even after the identity migration.
   const currentQueuePath = join(homeDir, "product-analytics", "events.json");
   const currentQueue = JSON.parse(readFileSync(currentQueuePath, "utf8"));
   currentQueue[0].accountHash = "aabeca326019f52e2e13cbab8574fcac";
@@ -322,8 +321,6 @@ it("sends a turn failure category and HTTP status only for turns that ended badl
     fetcher,
   });
   analytics.setEnabled(true);
-  // Unknown categories, out-of-range statuses, a status without a category, and a
-  // category on a successful turn never enter the queue.
   analytics.track({ event: "turn.completed", outcome: "failed", failure: "invented" } as never);
   analytics.track({
     event: "turn.completed",
@@ -688,14 +685,12 @@ it("shares Remote usage by default until the user opts out, and reports daily ac
 
   analytics.start();
   analytics.track({ event: "connection.connect", outcome: "failed", reason: "not_accepting" });
-  // A cause belongs to a failure only.
   analytics.track({ event: "chat.request", outcome: "succeeded", reason: "timeout" });
   expect(queued().map((event) => [event.event, event.channel, event.reason])).toEqual([
     ["app.active", "remote", undefined],
     ["connection.connect", "remote", "not_accepting"],
   ]);
 
-  // Same UTC day: no second heartbeat. Next day: one more.
   vi.advanceTimersByTime(60_000);
   expect(queued().filter((event) => event.event === "app.active")).toHaveLength(1);
   vi.setSystemTime(new Date("2026-10-18T00:00:30.000Z"));
@@ -760,7 +755,6 @@ it("rotates legacy account-linked identity and discards unsent legacy telemetry"
 
 it("keeps an unreadable recorded choice off instead of falling back to the default", () => {
   const homeDir = makeRoot();
-  // A directory in place of the consent file makes the read fail without ENOENT.
   mkdirSync(join(homeDir, "product-analytics", "consent.json"), { recursive: true });
   const analytics = createPrimaryAnalytics({
     homeDir,
@@ -969,7 +963,6 @@ it("prefers a durable replacement entry over valid stale cohort state after rest
     expect(entries.some((event) => event.cohortDay === "2026-07-09")).toBe(true),
   );
   replacement.dispose();
-  // Crash snapshot: the real replacement queue survived, but the previous state bytes remained.
   writeFileSync(cohortPath, priorState);
   expect(JSON.parse(readFileSync(cohortPath, "utf8")).day).toBe("2026-07-01");
   expect(
@@ -1005,7 +998,6 @@ it("emits the independent shared native UUID vectors from the real desktop sende
   const analyticsDir = join(homeDir, "product-analytics");
   mkdirSync(analyticsDir, { recursive: true });
   writeFileSync(join(analyticsDir, "install-id"), String(fixture.events[0]!.installId));
-  // The shared vector represents an established identity, including the privacy reset version.
   writeFileSync(join(analyticsDir, "identity-version"), "2\n");
   const emitted: Array<Record<string, unknown>> = [];
   const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -1028,7 +1020,6 @@ it("emits the independent shared native UUID vectors from the real desktop sende
       fetcher,
     });
     analytics.start();
-    // Settle immediate receipts without moving the fixture's event clock forward.
     await vi.advanceTimersByTimeAsync(0);
     expect(emitted.some((event) => event.cohortStage === expected.cohortStage)).toBe(true);
     analytics.dispose();

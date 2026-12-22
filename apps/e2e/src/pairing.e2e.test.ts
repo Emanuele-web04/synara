@@ -9,7 +9,6 @@ import type { HostConnection } from "@synara/contracts";
 import { requestLocalRemoteAccess } from "../../server/src/remotePairing/cli";
 
 async function settings(page: Page, origin: string) {
-  // First-run surfaces can open over Settings at any time; dismiss them when they appear.
   for (const name of [/^Skip intro$/, /^Get started/, /^(Skip|Close) tour$/, /^Not now$/]) {
     await page.addLocatorHandler(page.getByRole("button", { name }), async (button) => {
       await button.click();
@@ -80,8 +79,6 @@ it.skipIf(process.env.SYNARA_E2E_WORKSPACE !== "1")(
           fullPage: true,
         });
       }
-      // A redeemed code must survive a failed dial: users should be able to
-      // retry the same reviewed identity after connectivity returns.
       await fixture.stopConnector();
       await controllerPage.getByRole("button", { name: "Request access", exact: true }).click();
       await controllerPage.getByRole("alert").waitFor();

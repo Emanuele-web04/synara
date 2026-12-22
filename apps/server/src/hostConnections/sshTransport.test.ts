@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { classifySshFailure } from "./sshBootstrap";
-import { listSshAliases } from "./sshTransport";
+import { listSshAliases, newSshRoute } from "./sshTransport";
 
 describe("SSH controller availability", () => {
   afterEach(() => {
@@ -74,6 +74,16 @@ describe("listSshAliases", () => {
   it("returns nothing when there is no SSH config", async () => {
     await rm(join(home, ".ssh"), { recursive: true });
     expect(await listSshAliases()).toEqual([]);
+  });
+});
+
+describe("SSH routes", () => {
+  it("preserves a direct user@IP destination for later reconnects", () => {
+    expect(newSshRoute("deploy@192.0.2.10", "0000", "1.0.0")).toEqual({
+      alias: "deploy@192.0.2.10",
+      port: 49152,
+      version: "1.0.0",
+    });
   });
 });
 

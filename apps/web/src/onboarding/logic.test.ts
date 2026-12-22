@@ -89,7 +89,6 @@ describe("onboarding steps", () => {
     });
     expect(nextOnboardingStep(signedOut, "account")).toBe("ready");
     expect(previousOnboardingStep(signedOut, "ready")).toBe("account");
-    // Signing out on the pairing step drops it from the list; navigation still resolves.
     expect(nextOnboardingStep(signedOut, "pair")).toBe("ready");
     expect(previousOnboardingStep(signedOut, "pair")).toBe("account");
   });
@@ -111,7 +110,6 @@ describe("onboarding steps", () => {
       offerImport: true,
     });
     expect(withImport).toEqual(["welcome", "agents", "import", "tasks", "ready"]);
-    // A scan that ends empty while the step is open moves on to the next step.
     expect(
       nextOnboardingStep(
         resolveOnboardingSteps({
@@ -149,7 +147,6 @@ describe("resolveOnboardingGate", () => {
 
   it("hides when either completion marker is set", () => {
     expect(resolveOnboardingGate({ ...GATE_BASE, serverCompletedAt: COMPLETED_AT })).toBe("hidden");
-    // A local marker covers a completion whose server write failed.
     expect(resolveOnboardingGate({ ...GATE_BASE, localCompletedAt: COMPLETED_AT })).toBe("hidden");
   });
 });
@@ -242,7 +239,6 @@ describe("classifyProviderSetup", () => {
   });
 
   it("tells an installed but unusable CLI apart from a missing one", () => {
-    // A broken provider home, a failed health check, a timed-out probe: the CLI is there.
     expect(
       classifyProviderSetup({
         status: { available: false, authStatus: "unknown" },

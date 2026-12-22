@@ -48,7 +48,6 @@ async function settleSelection() {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-/** Text extents of a draft paragraph or the placeholder, measured against its own box. */
 function textExtents(element: HTMLElement) {
   const paragraph = element.querySelector<HTMLElement>("p") ?? element;
   const box = paragraph.getBoundingClientRect();
@@ -206,7 +205,6 @@ describe("ComposerPromptEditor focus ownership", () => {
     onChange.mockClear();
 
     mounted.ref.current?.claimFocusAtEnd();
-    // Focus is synchronous: text typed in the next task must already reach the editor.
     expect(document.activeElement).toBe(mounted.editor);
     await settleSelection();
 
@@ -223,7 +221,6 @@ const field = () =>
   document.querySelector<HTMLElement>('[data-testid="composer-editor"]')!.parentElement!;
 const footer = () => document.querySelector<HTMLElement>('[data-testid="composer-footer"]')!;
 
-/** Mounts the editor at a fixed width with a stand-in for the controls below it. */
 async function mountPredictionEditor(
   props: Partial<EditorProps>,
   options: { readonly width?: number } = {},
@@ -279,7 +276,6 @@ function ghostParts() {
   return { box, chip, lastTextRow: textRows[textRows.length - 1]! };
 }
 
-/** The chip is fully inside the ghost and sits after the last word, never over it. */
 function expectChipAttachedToText() {
   const { box, chip, lastTextRow } = ghostParts();
   const boxRect = box.getBoundingClientRect();
@@ -305,7 +301,6 @@ describe("ComposerPromptEditor prediction overlay", () => {
     expect(overlay()?.querySelector('kbd[aria-label="Tab"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("Write a message");
     expect(mounted.editor.getAttribute("aria-placeholder")).toBe(prediction);
-    // Drawn in the editor's cell only: the document and the draft stay empty.
     expect(mounted.editor.textContent).toBe("");
     expect(mounted.ref.current?.readSnapshot().value).toBe("");
   });

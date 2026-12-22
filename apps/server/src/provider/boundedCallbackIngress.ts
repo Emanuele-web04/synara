@@ -1,11 +1,3 @@
-/**
- * boundedCallbackIngress - A synchronous admission bridge for callback APIs.
- *
- * Callback-style providers cannot await Effect Queue backpressure. Starting one
- * Promise per Queue.offer only moves an unbounded backlog outside the queue.
- * This bridge admits synchronously into a fixed count/byte budget and runs one
- * serial Effect consumer. Reserved capacity protects terminal lifecycle events.
- */
 import { Cause, Effect, Fiber, Option, Scope } from "effect";
 
 export type BoundedCallbackIngressOfferResult =
@@ -26,11 +18,8 @@ export interface BoundedCallbackIngressStatus {
 }
 
 export interface BoundedCallbackIngress<A> {
-  /** Synchronous and allocation-bounded; safe to call from EventEmitter/SDK callbacks. */
   readonly offer: (item: A) => BoundedCallbackIngressOfferResult;
-  /** Stop admission and wait until every accepted item has been processed. */
   readonly stop: Effect.Effect<void>;
-  /** Release queued work when the owning scope and downstream consumer are closing. */
   readonly abort: Effect.Effect<void>;
   readonly status: () => BoundedCallbackIngressStatus;
 }
@@ -41,10 +30,8 @@ export interface BoundedCallbackIngressOptions<A, P = never> {
   readonly terminalReserve: number;
   readonly isTerminal: (item: A) => boolean;
   readonly sizeOf: (item: A) => number;
-  /** Prepare small metadata only. Do not retain payloads after eviction; publication stays serial. */
   readonly prepare?: (item: A) => Promise<P>;
   readonly prepareConcurrency?: number;
-  /** Coalesce pending metadata checks by origin. A running check never validates later arrivals. */
   readonly prepareKey?: (item: A) => object | undefined;
 }
 
@@ -81,20 +68,19 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
     const normalCapacity = Math.max(0, capacity - terminalReserve);
     const buffer: Array<BufferedItem<A, P>> = [];
     let queuedBytes = 0;
-    let accepting = true;
+    let phase: "accepting" | "draining" | "aborted" = "accepting";
     let waiter: ResumeTake<A, P> | undefined;
     let accepted = 0;
     let dropped = 0;
     let evictedForTerminal = 0;
     let terminalOverflow = 0;
-    let aborted = false;
     const preparing = new Set<Preparation<A, P>>();
     const waitingPreparation = new Set<Preparation<A, P>>();
     const pendingByKey = new Map<object, Preparation<A, P>>();
     const activeKeys = new Set<object>();
     const prepareConcurrency = normalizedPositiveInt(options.prepareConcurrency ?? 1, 1);
     const pumpPreparation = () => {
-      if (!options.prepare || aborted) return;
+      if (!options.prepare || phase === "aborted") return;
       for (const group of waitingPreparation) {
         if (preparing.size >= prepareConcurrency) break;
         if (group.key && activeKeys.has(group.key)) continue;
@@ -103,11 +89,9 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
         if (group.key) activeKeys.add(group.key);
         void Promise.resolve()
           .then(async () => {
-            // Keep this group joinable until the check actually starts. All its
-            // events were admitted before this point; later arrivals need a new check.
             if (group.key && pendingByKey.get(group.key) === group) pendingByKey.delete(group.key);
             const buffered = group.items.values().next().value;
-            if (aborted || !buffered || buffered.discarded) return;
+            if (phase === "aborted" || !buffered || buffered.discarded) return;
             try {
               const metadata = await options.prepare!(buffered.item as A);
               group.resolve({ metadata });
@@ -162,7 +146,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
         resume(Effect.succeed(Option.some(buffered)));
         return;
       }
-      if (!accepting) {
+      if (phase !== "accepting") {
         resume(Effect.succeed(Option.none()));
         return;
       }
@@ -192,9 +176,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
               ).pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterruptsOnly(cause)
-                    ? // An interrupts-only cause carries no E failures, so it is safe to
-                      // repropagate from a never-error consumer.
-                      Effect.failCause(cause as Cause.Cause<never>)
+                    ? Effect.failCause(cause as Cause.Cause<never>)
                     : Effect.logError("bounded callback ingress item failed", {
                         cause: Cause.pretty(cause),
                       }),
@@ -208,7 +190,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
     const worker = yield* Effect.forkScoped(run);
 
     const offer = (item: A): BoundedCallbackIngressOfferResult => {
-      if (!accepting) {
+      if (phase !== "accepting") {
         return "closed";
       }
 
@@ -269,24 +251,21 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
       return evicted ? "evicted-for-terminal" : "accepted";
     };
 
-    let stopRequested = false;
     const stop = Effect.suspend(() => {
-      if (!stopRequested) {
-        stopRequested = true;
-        accepting = false;
+      if (phase === "accepting") {
+        phase = "draining";
         if (buffer.length === 0 && waiter !== undefined) {
           const resume = waiter;
           waiter = undefined;
           resume(Effect.succeed(Option.none()));
         }
       }
-      return Fiber.join(worker).pipe(Effect.asVoid);
+      // Deliver the exit as a value before propagating interruption; joining directly can unregister a waiter and skip the next stop observer.
+      return Fiber.await(worker).pipe(Effect.flatten);
     });
 
     const abort = Effect.suspend(() => {
-      accepting = false;
-      aborted = true;
-      stopRequested = true;
+      phase = "aborted";
       for (const buffered of buffer) discard(buffered);
       for (const group of preparing) for (const buffered of group.items) discard(buffered);
       waitingPreparation.clear();
@@ -303,7 +282,7 @@ export const makeBoundedCallbackIngress = <A, E, R, P = never>(
       stop,
       abort,
       status: () => ({
-        accepting,
+        accepting: phase === "accepting",
         queued: buffer.length,
         queuedBytes,
         accepted,

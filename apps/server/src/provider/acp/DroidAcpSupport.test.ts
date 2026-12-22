@@ -1,7 +1,3 @@
-// FILE: DroidAcpSupport.test.ts
-// Purpose: Verifies Droid ACP spawn, auth, mode, model, and discovery behavior.
-// Layer: Provider ACP support tests
-
 import { Effect, Layer } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import type * as Acp from "@agentclientprotocol/sdk";

@@ -1,4 +1,3 @@
-// Prepares an isolated Claude copy and records its native ID before publishing it.
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -42,7 +41,6 @@ async function readImportReceipt(input: ClaudeImportCopyIdentity, directory: str
   return { sessionId: receipt.sessionId };
 }
 
-/** Publish only after the provider binding owns the copy ID durably. */
 export async function publishPreparedClaudeImportCopy(
   input: ClaudeImportCopyIdentity & { readonly sessionId: string },
 ): Promise<void> {
@@ -73,8 +71,6 @@ export function claudeImportCopy(
   return {
     recover: () => readImportReceipt(input, directory),
     async prepare(upToMessageId: string, sourceMessages: ReadonlyArray<SessionMessage>) {
-      // A retry can discard an unpublished staging directory. The source store
-      // is untouched until the repaired copy and its receipt both exist.
       await cleanup();
       const source = await findClaudeSessionTranscriptPath({
         sessionId: input.sourceSessionId,

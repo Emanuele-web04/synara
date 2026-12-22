@@ -1,8 +1,11 @@
 import { ProjectId, type ModelSelection } from "@synara/contracts";
+import { MATE_TEMPLATES } from "@synara/shared/mates";
 import { describe, expect, it } from "vitest";
 
-import { blankMateEditorForm } from "./mateEditor.logic";
+import { blankMateEditorForm, mateCreateInput } from "./mateEditor.logic";
 import {
+  fillMateIdentity,
+  mateIdentity,
   newMateEngineProvider,
   newMateStepIssue,
   newMateSteps,
@@ -76,24 +79,85 @@ const web = ProjectId.makeUnsafe("web");
 const api = ProjectId.makeUnsafe("api");
 
 describe("newMateSteps", () => {
-  it("asks for the computer only when there is more than one", () => {
-    expect(newMateSteps(true)).toEqual(["computer", "mate", "start"]);
-    expect(newMateSteps(false)).toEqual(["mate", "start"]);
+  it("opens on the mate itself, after the computer only when there is more than one", () => {
+    expect(newMateSteps(true)).toEqual(["computer", "mate"]);
+    expect(newMateSteps(false)).toEqual(["mate"]);
   });
 });
 
 describe("newMateStepIssue", () => {
-  it("lets the computer step through and holds the mate step until it has a name", () => {
+  it("lets the computer step through and holds Create until the mate has a name", () => {
     expect(newMateStepIssue("computer", blank)).toBeNull();
     expect(newMateStepIssue("mate", blank)).toBe("name-required");
+    expect(newMateStepIssue("mate", { ...blank, name: "  " })).toBe("name-required");
     expect(newMateStepIssue("mate", { ...blank, name: "Web" })).toBeNull();
   });
 
-  it("holds the mate step on the name only, and the last step on chosen projects too", () => {
+  it("holds Create while no project is chosen", () => {
     const noProjects = { ...blank, name: "Web", scopeMode: "chosen" as const, projectIds: [] };
-    expect(newMateStepIssue("mate", noProjects)).toBeNull();
-    expect(newMateStepIssue("start", noProjects)).toBe("projects-required");
-    expect(newMateStepIssue("start", { ...noProjects, projectIds: [web] })).toBeNull();
+    expect(newMateStepIssue("mate", noProjects)).toBe("projects-required");
+    expect(newMateStepIssue("mate", { ...noProjects, projectIds: [web] })).toBeNull();
+  });
+});
+
+describe("fillMateIdentity", () => {
+  const [frontend, backend] = MATE_TEMPLATES;
+  if (!frontend || !backend) throw new Error("expected the Frontend and Backend presets");
+  const empty = mateIdentity(blank);
+
+  it("fills a blank mate from a preset, and Blank empties it again", () => {
+    const picked = fillMateIdentity(blank, empty, frontend);
+    expect(mateIdentity(picked.form)).toEqual(mateIdentity(frontend));
+    const back = fillMateIdentity(picked.form, picked.filled, empty);
+    expect(mateIdentity(back.form)).toEqual(empty);
+    expect(back.filled).toEqual(empty);
+  });
+
+  it("keeps what the user typed and fills only the rest", () => {
+    const typed = { ...blank, name: "Billing", instructions: "Only touch apps/billing." };
+    const picked = fillMateIdentity(typed, empty, frontend);
+    expect(picked.form).toMatchObject({
+      name: "Billing",
+      role: frontend.role,
+      mascot: frontend.mascot,
+      instructions: "Only touch apps/billing.",
+    });
+  });
+
+  it("moves from one preset to another, but not over a field the user changed since", () => {
+    const first = fillMateIdentity(blank, empty, frontend);
+    const edited = { ...first.form, role: "Checkout screens" };
+    const second = fillMateIdentity(edited, first.filled, backend);
+    expect(second.form).toMatchObject({
+      name: backend.name,
+      role: "Checkout screens",
+      mascot: backend.mascot,
+      instructions: backend.instructions,
+    });
+  });
+
+  it("never touches where it works, its engine or what it does with new work", () => {
+    const chosen = {
+      ...blank,
+      scopeMode: "chosen" as const,
+      projectIds: [web],
+      autonomy: "ask" as const,
+    };
+    const picked = fillMateIdentity(chosen, empty, frontend).form;
+    expect(picked).toMatchObject({
+      scopeMode: "chosen",
+      projectIds: [web],
+      modelSelection: engine,
+      autonomy: "ask",
+    });
+  });
+
+  it("creates with the user's own values, not the preset's, once they are changed", () => {
+    const picked = fillMateIdentity(blank, empty, frontend).form;
+    const custom = { ...picked, name: "Pixel", role: "Design QA", instructions: "" };
+    const input = mateCreateInput(custom, "request-1");
+    expect(input).toMatchObject({ name: "Pixel", role: "Design QA", autonomy: "auto" });
+    expect(input).not.toHaveProperty("instructions");
   });
 });
 

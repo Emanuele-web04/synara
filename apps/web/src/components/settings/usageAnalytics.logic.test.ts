@@ -8,7 +8,6 @@ import {
   usageAnalyticsWindow,
 } from "./usageAnalytics.logic";
 
-/** An instant `hours` after local midnight of `day` (YYYY-MM-DD), as the server's UTC hour. */
 function localHour(day: string, hours: number): string {
   const [year, month, date] = day.split("-").map(Number);
   return new Date(year!, month! - 1, date!, hours).toISOString();

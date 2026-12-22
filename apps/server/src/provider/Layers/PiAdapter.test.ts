@@ -1,8 +1,3 @@
-// FILE: PiAdapter.test.ts
-// Purpose: Verifies Pi adapter model discovery respects auth and SDK-supported thinking levels.
-// Layer: Provider adapter tests
-// Depends on: PiAdapter discovery helpers and Pi model metadata shapes.
-
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
@@ -12,7 +7,7 @@ import path from "node:path";
 
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SYNARA_COMPUTER_TOOL_NAMES } from "../../agentGateway/computerToolPermission.ts";
 import {
   applyPiRuntimeApiKeysFromEnvironment,
@@ -485,8 +480,6 @@ describe("Pi native Synara gateway tools", () => {
     connection.bearerToken = "revoked";
     const off = await projection();
     expect(off.map((tool) => tool.name)).toEqual([ordinaryTool.name]);
-    // A tool closure already issued to an earlier turn still reaches the
-    // authoritative gateway refusal; no idle model-facing stub is needed.
     await expect(
       on[1]!.execute("stale", { x: 1 }, undefined, undefined, {} as never),
     ).rejects.toThrow("capability_denied");
@@ -719,8 +712,6 @@ describe("getPiDiscoverableModels", () => {
           throw new Error("unused in discovery test");
         },
       });
-      // Drain the background refresh fired by registerNativeProvider while the
-      // provider is still unconfigured so the snapshot starts empty and quiet.
       await initialRefreshEntered;
       await runtime.refresh({ allowNetwork: false });
       providerConfigured = true;
@@ -728,8 +719,6 @@ describe("getPiDiscoverableModels", () => {
       const discovery = getPiDiscoverableModels(runtime);
       await discoveryEntered;
 
-      // Start a second availability refresh while discovery is in flight so
-      // ModelRuntime's snapshot sequence advances before discovery settles.
       supersedingRefreshStarted = true;
       supersedingRefresh = runtime.refresh({ allowNetwork: false });
       await supersedingEntered;
@@ -1208,6 +1197,34 @@ describe("getPiDiscoverableModels", () => {
     },
   );
 
+  it("registers the legacy Azure alias offline during runtime startup", async () => {
+    const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-azure-start-"));
+    try {
+      vi.stubEnv("PI_OFFLINE", "1");
+      const runtime = await ModelRuntime.create({
+        authPath: path.join(agentDir, "auth.json"),
+        modelsPath: path.join(agentDir, "models.json"),
+      });
+      vi.spyOn(ModelRuntime, "create").mockResolvedValueOnce(runtime);
+      const snapshot = await runtime.refresh({ allowNetwork: false });
+      let registrationFinished = false;
+      const refresh = vi.spyOn(runtime, "refresh").mockResolvedValue(snapshot);
+      refresh.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        registrationFinished = true;
+        return snapshot;
+      });
+      const ready = await createTestPiModelRuntime(agentDir, { ModelRuntime });
+      expect(ready.getProvider("azure-openai-responses")).toBeDefined();
+      expect(registrationFinished).toBe(true);
+      expect(refresh).toHaveBeenCalledExactlyOnceWith({ allowNetwork: false });
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
   it("preserves legacy Azure profiles and model selections alongside the renamed provider", async () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-azure-"));
     const legacyProvider = "azure-openai-responses";
@@ -1294,7 +1311,6 @@ describe("getPiDiscoverableModels", () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-chatgpt-"));
     const otherAgentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-chatgpt-other-"));
     try {
-      // Shape written by Pi's /login openai; it does not use openai-codex's store key.
       writeFileSync(
         path.join(agentDir, "auth.json"),
         JSON.stringify({

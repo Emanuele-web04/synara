@@ -423,9 +423,6 @@ describe("AcpRuntimeModel", () => {
   ] as const)(
     "does not promote a backticked $kind title fragment into data.command",
     ({ kind, title }) => {
-      // Grok wraps targets in backticks ("Read `/home/gabriel`"); for non-execute
-      // kinds that fragment is a path, not a command — the transcript rendered
-      // "Ran /home/gabriel" until the extraction was gated.
       const parsed = parseSessionUpdateEvent({
         sessionId: "session-1",
         update: {
@@ -693,8 +690,6 @@ describe("AcpRuntimeModel", () => {
       },
     });
 
-    // Cursor's completion update carries only bookkeeping output; the merged state
-    // must keep the subagent kind/title and not surface that output as detail.
     const completed = parseSessionUpdateEvent({
       sessionId: "session-1",
       update: {

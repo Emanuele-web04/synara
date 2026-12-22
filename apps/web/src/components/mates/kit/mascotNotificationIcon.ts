@@ -1,38 +1,22 @@
-// FILE: mascotNotificationIcon.ts
-// Purpose: A mate's notification picture: its mascot alone (baked body and eyes, in its shape and
-//          colour), cropped to fill the image, as a PNG data URL, so a system notification from
-//          the mate reads as coming from the mate. One image per shape and tone, drawn once per
-//          window and reused.
-// Layer: SynMate kit
-// Exports: mascotIconSpec, createMascotIconCache, mateNotificationIcon, MascotIconSpec
-
 import type { Mate, MateMascotShape } from "@synara/contracts";
 
+import { mascotEyePath } from "./mascotEyes";
 import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated";
 import { mascotImageUrl } from "./mascotImages";
 import { MASCOT_EYES, MATES_TONES, mascotToneKey } from "./mascotTones";
 
-/** Image side in pixels, sharp at the sizes notification centres use. */
 const ICON_PX = 256;
-/** Room left around the figure once it is cropped to fill the image. */
 const ICON_PADDING = 0.02;
-/** Alpha above which a pixel belongs to the figure (its soft edge included). */
 const FIGURE_ALPHA = 8;
 
 export interface MascotIconSpec {
   readonly shape: MateMascotShape;
-  /** The baked body's tone: a palette key, or SynMate's "ink"/"paper". */
   readonly tone: string;
   readonly eyes: string;
 }
 
 type MateIconSource = Pick<Mate, "mascot">;
 
-/**
- * What a mate's notification icon draws. SynMate is the theme's inverse like on the page (ink on
- * light, paper on dark), so it reads on the notification; an unknown shape draws as a circle,
- * like the live mascot.
- */
 export function mascotIconSpec(mate: MateIconSource, dark: boolean): MascotIconSpec {
   const shape = mate.mascot.shape in MASCOT_FACES ? mate.mascot.shape : "circle";
   if (shape === "synara") {
@@ -42,7 +26,6 @@ export function mascotIconSpec(mate: MateIconSource, dark: boolean): MascotIconS
   return { shape, tone: mascotToneKey(mate.mascot.color), eyes: MASCOT_EYES };
 }
 
-/** Draws each spec once; a failed drawing is forgotten so the next notification retries it. */
 export function createMascotIconCache(
   render: (spec: MascotIconSpec) => Promise<string | null>,
 ): (spec: MascotIconSpec) => Promise<string | null> {
@@ -62,7 +45,6 @@ export function createMascotIconCache(
   };
 }
 
-/** The live mascot's figure (Mascot.tsx's body and face) in the `size` box at `origin`. */
 function drawMascot(
   context: CanvasRenderingContext2D,
   body: HTMLImageElement,
@@ -72,7 +54,6 @@ function drawMascot(
 ): void {
   context.save();
   context.drawImage(body, origin, origin, size, size);
-  // The face's 100 x 100 box, placed as Mascot.tsx's <Face> places it.
   const face = MASCOT_FACES[spec.shape];
   context.translate(origin, origin);
   context.scale(size / 100, size / 100);
@@ -80,19 +61,16 @@ function drawMascot(
   context.scale(FIGURE_SCALE * face.fit, FIGURE_SCALE * face.fit);
   context.translate(-50, -50);
   context.fillStyle = spec.eyes;
-  for (const eye of face.eyes) {
+  face.eyes.forEach((eye, index) => {
     context.save();
     context.translate(eye.x, eye.y);
     context.rotate((eye.turn * Math.PI) / 180);
-    context.beginPath();
-    context.ellipse(eye.cx, eye.cy, eye.rx, eye.ry, 0, 0, Math.PI * 2);
-    context.fill();
+    context.fill(new Path2D(mascotEyePath(eye, index as 0 | 1)));
     context.restore();
-  }
+  });
   context.restore();
 }
 
-/** The opaque part of `canvas`: the figure's box, or null when nothing was drawn. */
 function figureBounds(
   canvas: HTMLCanvasElement,
 ): { x: number; y: number; width: number; height: number } | null {
@@ -128,8 +106,6 @@ async function renderMascotIcon(spec: MascotIconSpec): Promise<string | null> {
   const body = new Image();
   body.src = url;
   await body.decode();
-  // The figure as the app draws it, then cropped so it fills the picture: a notification shows
-  // it small, and the baked image keeps room around the body for its motion.
   const figure = squareCanvas();
   const figureContext = figure.getContext("2d");
   if (!figureContext) return null;
@@ -164,7 +140,6 @@ function prefersDark(): boolean {
   );
 }
 
-/** `mate`'s notification picture as a PNG data URL, or null when it cannot be drawn. */
 export function mateNotificationIcon(mate: MateIconSource): Promise<string | null> {
   return cachedMascotIcon(mascotIconSpec(mate, prefersDark()));
 }

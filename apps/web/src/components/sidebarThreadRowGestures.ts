@@ -1,11 +1,3 @@
-// FILE: sidebarThreadRowGestures.ts
-// Purpose: Single source for the pointer gestures every sidebar thread row shares —
-//          double-click (plus touch double-tap) rename and right-click context menu —
-//          so the classic list, the pinned list, and the activity feed behave alike.
-// Layer: Sidebar UI helper
-// Exports: createSidebarThreadRowGestures, SidebarRowContextMenuPosition,
-//          SidebarThreadRowGestureProps
-
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 
 import type { ThreadId } from "@synara/contracts";
@@ -18,11 +10,6 @@ export type SidebarThreadRowGestureProps = {
   onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
 };
 
-/**
- * Builds the gesture props for one thread row. Both gestures stop propagation so a
- * row nested inside a project/group block never opens two menus (or renames while
- * its container also reacts).
- */
 export function createSidebarThreadRowGestures({
   threadId,
   onRename,
@@ -31,7 +18,6 @@ export function createSidebarThreadRowGestures({
 }: {
   threadId: ThreadId;
   onRename: (threadId: ThreadId) => void;
-  /** Touch/pen double-tap fallback: pointer events, not dblclick, on touch devices. */
   onRenamePointerUp: (event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => void;
   onContextMenu: (threadId: ThreadId, position: SidebarRowContextMenuPosition) => void;
 }): SidebarThreadRowGestureProps {

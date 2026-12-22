@@ -1,7 +1,13 @@
 import { Schema } from "effect";
 import { OtpAuthenticateRequest } from "./account";
 
-/** Billing is separate from account ownership and device authorization. */
+export const ALTO_ACCESS_ERROR_CODES = {
+  "subscription-required": "SUBSCRIPTION_REQUIRED",
+  "sign-in-required": "SIGN_IN_REQUIRED",
+  "billing-pending": "BILLING_PENDING",
+  "billing-unavailable": "BILLING_UNAVAILABLE",
+} as const;
+
 export const AccountBillingEnvironment = Schema.Literals(["sandbox", "production"]);
 export type AccountBillingEnvironment = typeof AccountBillingEnvironment.Type;
 export const AccountBillingInterval = Schema.Literals(["month", "year"]);
@@ -16,7 +22,6 @@ export const AccountWebCheckoutRequest = Schema.Struct({
 });
 export const AccountBillingPlan = Schema.Struct({
   interval: AccountBillingInterval,
-  /** Integer in the currency's smallest unit; never a formatted display price. */
   amountMinor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   currency: Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/)),
 });

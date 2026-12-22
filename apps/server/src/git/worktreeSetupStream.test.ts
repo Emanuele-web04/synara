@@ -28,7 +28,6 @@ describe("makeDetachedWorktreeSetupStream", () => {
             log.push("create:done");
             return result;
           }),
-        // Same shape as wsRpc's refreshGitStatusInBackground: detached and failure-swallowing.
         refreshStatusInBackground: Effect.sync(() => log.push("refresh:start")).pipe(
           Effect.andThen(Deferred.succeed(refreshStarted, undefined)),
           Effect.andThen(Deferred.await(refreshRelease)),
@@ -48,13 +47,10 @@ describe("makeDetachedWorktreeSetupStream", () => {
         { kind: "phase_started", progressId: "progress-1", phase: "copy-changes" },
         { kind: "completed", progressId: "progress-1", result },
       ]);
-      // The stream ended without waiting for the refresh, which began only after
-      // the creation finished and is still blocked.
       yield* Deferred.await(refreshStarted);
       expect(log).toEqual(["create:done", "refresh:start"]);
       expect(yield* Deferred.isDone(refreshFinished)).toBe(false);
 
-      // Ending the stream did not interrupt the detached refresh.
       yield* Deferred.succeed(refreshRelease, undefined);
       yield* Deferred.await(refreshFinished);
     }).pipe(Effect.runPromise);

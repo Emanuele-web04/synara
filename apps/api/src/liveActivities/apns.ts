@@ -54,7 +54,6 @@ function serializeNotification(delivery: NotificationDelivery): string {
   return JSON.stringify(generic);
 }
 
-/** One bounded HTTP/2 request. No credentials or Apple response bodies escape this boundary. */
 export function createApnsSender(config: ApnsConfig) {
   const key = importPKCS8(config.privateKey, "ES256");
   const productionKey = config.productionCredentials
@@ -87,8 +86,7 @@ export function createApnsSender(config: ApnsConfig) {
       cached[delivery.environment] = credential;
     }
     const authorization = credential.jwt;
-    // Each persisted subscription retains its signing environment; TestFlight
-    // must not redirect existing development tokens to the production gateway.
+    // Each persisted subscription keeps its signing environment; TestFlight must not redirect development tokens to the production gateway.
     const origin =
       delivery.environment === "sandbox"
         ? "https://api.sandbox.push.apple.com"
@@ -132,9 +130,7 @@ export function createApnsSender(config: ApnsConfig) {
           let reason: unknown;
           try {
             reason = (JSON.parse(body) as { reason?: string }).reason;
-          } catch {
-            /* No raw response logging. */
-          }
+          } catch {}
           finish(
             status === 200
               ? "delivered"

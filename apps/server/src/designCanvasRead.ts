@@ -1,9 +1,3 @@
-// FILE: designCanvasRead.ts
-// Purpose: Cheap agent reads of a frame's layer forest: a compact indented tree and a
-//          bounded search by text, layer name or tag.
-// Layer: Canvas server, pure (no I/O); sizes come from an open window when it measured them.
-// Exports: planDesignLayerTree, formatDesignLayerTree, findDesignLayers
-
 import type { DesignFrame, DesignLayer } from "@synara/contracts";
 import {
   designTextBlockKind,
@@ -20,7 +14,6 @@ export const DESIGN_TREE_DEFAULT_DEPTH = 6;
 export const DESIGN_TREE_MAX_DEPTH = 20;
 export const DESIGN_TREE_MAX_LINES = 400;
 
-/** One line of design text: whitespace collapsed, quoted and escaped, never a line break. */
 const preview = (text: string, length = PREVIEW_CHARS) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return JSON.stringify(flat.length > length ? `${flat.slice(0, length - 1)}…` : flat);
@@ -36,7 +29,6 @@ function indexFrame(frame: Pick<DesignFrame, "layers">) {
   return { nodes, parents };
 }
 
-/** The children a reader cares about: everything but whitespace between elements. */
 function visibleChildren(node: ElementLayer, nodes: ReadonlyMap<string, DesignLayer>) {
   return node.children.flatMap((id) => {
     const child = nodes.get(id);
@@ -49,13 +41,9 @@ type TreeLine =
       kind: "element";
       level: number;
       node: ElementLayer;
-      /** The element's only content is this text layer: shown on the element's line. */
       text: TextLayer | null;
-      /** Children beyond the depth limit. */
       hidden: number;
-      /** An inline SVG shown as one line: the layers inside it (read it by layerId to list them). */
       svgLayers?: number;
-      /** A rich text block shown as one line: its text and how many styled spans it holds. */
       richText?: { text: string; spans: number };
     }
   | { kind: "text"; level: number; node: TextLayer };
@@ -66,16 +54,10 @@ export type DesignLayerTreePlan = {
   parentId: string | null;
   depth: number;
   lines: TreeLine[];
-  /** Layers below the start that the line limit left out. */
   omitted: number;
-  /** Element layers on the lines, which an open window can measure. */
   elementIds: string[];
 };
 
-/**
- * The lines a tree read shows: from the frame's roots (or one layer) down `depth` levels,
- * at most `maxLines`. Throws when `layerId` is not in the frame.
- */
 export function planDesignLayerTree(
   frame: DesignLayerTreePlan["frame"],
   options: { layerId?: string | undefined; depth?: number | undefined; maxLines?: number } = {},
@@ -107,7 +89,6 @@ export function planDesignLayerTree(
       lines.push({ kind: "text", level, node });
       return;
     }
-    // An inline SVG is one layer, as on the canvas; reading it by layerId lists its inside.
     if (node.tag === "svg" && id !== rootLayerId) {
       lines.push({
         kind: "element",
@@ -119,8 +100,6 @@ export function planDesignLayerTree(
       });
       return;
     }
-    // A text block with styled spans is one text layer, as on the canvas; reading it by
-    // layerId lists its spans and their text layers.
     const spans = id === rootLayerId ? [] : designTextRangeSpans(nodes, id);
     if (spans.length > 0) {
       lines.push({
@@ -160,11 +139,6 @@ export function planDesignLayerTree(
 const sizeText = (size: Size | undefined) =>
   size ? `${Math.round(size.width)}×${Math.round(size.height)}` : "?";
 
-/**
- * The compact tree: tag, layer name, layer ID, measured size (`?` when no window measured
- * it), a short text preview with the text layer ID that set_text targets, and a child count
- * where the depth limit stopped. Text and names are quoted design content.
- */
 export function formatDesignLayerTree(
   plan: DesignLayerTreePlan,
   sizes: ReadonlyMap<string, Size> | null,
@@ -217,7 +191,6 @@ export type DesignLayerQuery = {
   tag?: string | undefined;
 };
 
-/** Case-insensitive; with `*` the pattern is anchored to the whole value, else a substring. */
 function matcher(pattern: string): (value: string) => boolean {
   const needle = pattern.trim().toLocaleLowerCase();
   if (!needle.includes("*")) return (value) => value.toLocaleLowerCase().includes(needle);
@@ -230,7 +203,6 @@ function matcher(pattern: string): (value: string) => boolean {
     if (!text.startsWith(prefix) || !text.endsWith(suffix)) return false;
     const end = text.length - suffix.length;
     let offset = prefix.length;
-    // Each literal's earliest match leaves the most space for those that follow.
     for (const literal of middle) {
       const index = text.indexOf(literal, offset);
       if (index === -1 || index + literal.length > end) return false;
@@ -245,22 +217,12 @@ export type DesignLayerMatch = {
   layerId: string;
   tag: string;
   name?: string;
-  /**
-   * The layer set_text edits: the text layer an element holds directly, or a rich text block's
-   * own ID (set_text there makes the whole block plain text).
-   */
   textLayerId?: string;
   text?: string;
-  /** A rich text block: the styled spans it holds. */
   styledSpans?: number;
-  /** Ancestors from the frame root, nearest last. */
   path: string;
 };
 
-/**
- * Element layers whose tag, layer name (`data-name`) and directly held text match every
- * given criterion, in document order. `scope` limits the search to one frame or subtree.
- */
 export function findDesignLayers(
   frames: readonly Pick<DesignFrame, "id" | "layers">[],
   query: DesignLayerQuery,
@@ -293,7 +255,6 @@ export function findDesignLayers(
         const layer = nodes.get(child);
         return layer?.type === "text" && layer.text.trim() ? [layer] : [];
       });
-      // A rich text block holds its spans' text too, and is found as one layer.
       const spans = designTextRangeSpans(nodes, id);
       const ownText =
         spans.length > 0
@@ -324,8 +285,6 @@ export function findDesignLayers(
             path: pathOf(node.id),
           });
       }
-      // An inline SVG and a rich text block are one layer each: their inside is found through
-      // them, not on its own.
       const leaf =
         (node.tag === "svg" || designTextBlockKind(nodes, id) === "rich") &&
         node.id !== options.layerId;

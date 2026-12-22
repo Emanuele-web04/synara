@@ -1,5 +1,3 @@
-// Purpose: Protects updater handoff ordering, client confirmation, and owned-child fencing.
-// Layer: Desktop lifecycle boundary tests; no Electron app or installer is launched.
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 

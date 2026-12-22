@@ -1,14 +1,23 @@
-// FILE: Mascot.tsx
-// Purpose: SynMate's mascots: a soft 3D body baked ahead of time into an image
-//          (scripts/generate-mates-mascots.ts), a live SVG face on top, both moved with CSS
-//          transforms only. No WebGL or per-frame script runs in the app.
-// Layer: SynMate kit
-// Exports: MateMascot, PebbleMascot, MascotSize, MascotMood
-
 import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
-import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+
+import {
+  IDLE_GLANCE,
+  mascotEyePath,
+  mascotWorkingEyePath,
+  WORKING_EYE_PATH,
+  WORKING_LOOKS,
+} from "./mascotEyes";
+import {
+  CSS_PATH_MOTION,
+  type EyeMotion,
+  IDLE_TURN,
+  smilTimeline,
+  WORKING_READ,
+} from "./mascotEyeMotion";
+import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 import { mascotImageUrl } from "./mascotImages";
 import { mascotToneKey } from "./mascotTones";
 import type { MascotMood } from "./mood";
@@ -17,7 +26,6 @@ import "./holobot.css";
 export type MascotSize = "tile" | "row" | "pill" | "card" | number;
 export type { MascotMood } from "./mood";
 
-/** Css pixels per named slot (holobot.css sizes the slot; this only picks the image). */
 const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
   tile: 62,
   row: 44,
@@ -25,7 +33,6 @@ const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
   card: 18,
 };
 
-/** Below this a mate holds still: motion would not read and lists can hold many of them. */
 const MIN_MOVING_PX = 32;
 
 function frame(size: MascotSize): { className: string; style?: CSSProperties; px: number } {
@@ -34,7 +41,6 @@ function frame(size: MascotSize): { className: string; style?: CSSProperties; px
     : { className: `hb-mascot hb-mascot--${size}`, px: SLOT_PX[size] };
 }
 
-/** Staggers the mates' blinks and glances by id. */
 function matePhase(seed: string): number {
   let hash = 2166136261;
   for (let index = 0; index < seed.length; index += 1) {
@@ -43,9 +49,113 @@ function matePhase(seed: string): number {
   return ((hash >>> 0) % 8000) / 1000;
 }
 
-/** The two eyes, placed where they sit on the baked body. A happy mate also carries the ^ ^
- * arcs; holobot.css shows them in place of the round eyes. */
-function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happy: boolean }) {
+interface MotionTrack {
+  readonly attribute: string;
+  readonly poses: ReadonlyArray<string | number>;
+}
+
+function SmilMotion({
+  motion,
+  tracks,
+  phase,
+}: {
+  readonly motion: EyeMotion;
+  readonly tracks: ReadonlyArray<MotionTrack>;
+  readonly phase: number;
+}) {
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  if (reduced) return null;
+  return tracks.map((track) => (
+    <animate
+      key={track.attribute}
+      attributeName={track.attribute}
+      {...smilTimeline(motion, (pose) => track.poses[pose]!)}
+      begin={`${-phase}s`}
+      repeatCount="indefinite"
+    />
+  ));
+}
+
+function LogoEye({
+  eye,
+  index,
+  glances,
+  smilPhase,
+}: {
+  readonly eye: MascotEye;
+  readonly index: 0 | 1;
+  readonly glances: boolean;
+  readonly smilPhase: number | null;
+}) {
+  const ahead = mascotEyePath(eye, index);
+  if (!glances) return <path className="hb-mate__eye" d={ahead} />;
+  const aside = mascotEyePath(eye, index, IDLE_GLANCE);
+  const style = {
+    "--hb-mate-eye-ahead": `path("${ahead}")`,
+    "--hb-mate-eye-aside": `path("${aside}")`,
+  } as CSSProperties;
+  return (
+    <path className="hb-mate__eye" d={ahead} style={style}>
+      {smilPhase === null ? null : (
+        <SmilMotion
+          motion={IDLE_TURN}
+          tracks={[{ attribute: "d", poses: [ahead, aside] }]}
+          phase={smilPhase}
+        />
+      )}
+    </path>
+  );
+}
+
+const WORKING_LOOK_STROKES = [10, 9, 11] as const;
+
+function WorkingEye({
+  eye,
+  smilPhase,
+}: {
+  readonly eye: MascotEye;
+  readonly smilPhase: number | null;
+}) {
+  const strokeWidth = (20 * eye.rx) / eye.ry;
+  const looks = WORKING_LOOKS.map((look) => mascotWorkingEyePath(eye, look));
+  const style: Record<string, string> = {
+    "--hb-mate-eye-ahead": `path("${WORKING_EYE_PATH}")`,
+    "--hb-mate-eye-stroke": `${strokeWidth}px`,
+  };
+  looks.forEach((look, index) => {
+    style[`--hb-mate-eye-look-${index + 1}`] = `path("${look}")`;
+  });
+  return (
+    <path
+      className="hb-mate__eye"
+      transform={`scale(${eye.ry / 10})`}
+      d={WORKING_EYE_PATH}
+      strokeWidth={strokeWidth}
+      style={style as CSSProperties}
+    >
+      {smilPhase === null ? null : (
+        <SmilMotion
+          motion={WORKING_READ}
+          tracks={[
+            { attribute: "d", poses: [WORKING_EYE_PATH, ...looks] },
+            { attribute: "stroke-width", poses: [strokeWidth, ...WORKING_LOOK_STROKES] },
+          ]}
+          phase={smilPhase}
+        />
+      )}
+    </path>
+  );
+}
+
+function Face({
+  shape,
+  mood,
+  smilPhase,
+}: {
+  readonly shape: MateMascotShape;
+  readonly mood: MascotMood;
+  readonly smilPhase: number | null;
+}) {
   const face = MASCOT_FACES[shape] ?? MASCOT_FACES.circle;
   return (
     <svg className="hb-mate__face" viewBox="0 0 100 100" aria-hidden>
@@ -53,13 +163,22 @@ function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happ
         transform={`translate(50 ${50 + FIGURE_DROP}) scale(${FIGURE_SCALE * face.fit}) translate(-50 -50)`}
       >
         <g className="hb-mate__eyes">
-          {face.eyes.map((eye) => (
+          {face.eyes.map((eye, index) => (
             <g
               key={`${eye.x}/${eye.y}`}
               transform={`translate(${eye.x} ${eye.y}) rotate(${eye.turn})`}
             >
-              <ellipse className="hb-mate__eye" cx={eye.cx} cy={eye.cy} rx={eye.rx} ry={eye.ry} />
-              {happy ? (
+              {mood === "working" ? (
+                <WorkingEye eye={eye} smilPhase={smilPhase} />
+              ) : (
+                <LogoEye
+                  eye={eye}
+                  index={index as 0 | 1}
+                  glances={mood === "idle"}
+                  smilPhase={smilPhase}
+                />
+              )}
+              {mood === "happy" ? (
                 <path
                   className="hb-mate__smile"
                   d={smileArc(eye)}
@@ -74,7 +193,6 @@ function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happ
   );
 }
 
-/** An upturned arc as wide as the eye, sitting where the eye's lower half was. */
 function smileArc(eye: {
   readonly cx: number;
   readonly cy: number;
@@ -140,21 +258,31 @@ export function MateMascot({
               draggable={false}
             />
           )}
-          <Face shape={known} happy={mood === "happy"} />
+          <Face shape={known} mood={mood} smilPhase={alive && !CSS_PATH_MOTION ? phase : null} />
         </span>
       </span>
     </span>
   );
 }
 
-/** A removed mate uses a neutral placeholder, without any motion. */
+const PEBBLE_EYES: readonly [MascotEye, MascotEye] = [
+  { x: 44, y: 45, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },
+  { x: 62, y: 43, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },
+];
+
 export function PebbleMascot({ size }: { readonly size: MascotSize }) {
   const box = frame(size);
   return (
     <svg className={box.className} style={box.style} viewBox="0 0 100 100" aria-hidden>
       <ellipse cx="50" cy="50" rx="39" ry="35" fill="#8e8e93" />
-      <ellipse cx="44" cy="45" rx="5.5" ry="10" fill="#f6f3ee" />
-      <ellipse cx="62" cy="43" rx="5.5" ry="10" fill="#f6f3ee" />
+      {PEBBLE_EYES.map((eye, index) => (
+        <path
+          key={`${eye.x}/${eye.y}`}
+          transform={`translate(${eye.x} ${eye.y})`}
+          d={mascotEyePath(eye, index as 0 | 1)}
+          fill="#f6f3ee"
+        />
+      ))}
     </svg>
   );
 }

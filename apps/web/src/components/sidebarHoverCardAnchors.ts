@@ -1,13 +1,3 @@
-// FILE: sidebarHoverCardAnchors.ts
-// Purpose: Virtual anchors and display helpers for sidebar thread/project hover cards.
-// Layer: Sidebar UI utility
-// Exports: createThreadHoverCardAnchor, createProjectHoverCardAnchor,
-//          abbreviateHomePath
-// Depends on: DOM geometry available in the browser
-
-// Anchors a sidebar hover card flush against the sidebar's right edge at the
-// hovered row's vertical position. Rows are inset inside the sidebar, so the
-// virtual rect combines the sidebar shell edge with the row's top and height.
 function createSidebarEdgeRowAnchor(rowSelector: string) {
   return {
     getBoundingClientRect: () => {
@@ -23,8 +13,7 @@ function createSidebarEdgeRowAnchor(rowSelector: string) {
   };
 }
 
-// Ids are escaped: a remote chat's id carries quotes and brackets
-// (`workspace:["env","id"]`), which would otherwise break the selector.
+// Ids are escaped: a remote chat's id carries quotes and brackets (`workspace:["env","id"]`) that would break the selector.
 export function createThreadHoverCardAnchor(anchorId: string) {
   return createSidebarEdgeRowAnchor(`[data-thread-hover-anchor="${CSS.escape(anchorId)}"]`);
 }

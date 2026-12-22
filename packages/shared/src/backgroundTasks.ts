@@ -1,28 +1,14 @@
-/**
- * Thread-wide outstanding background tasks, folded from a thread's activity log.
- *
- * Shared by the server (authoritative `pendingBackgroundTaskCount` on thread
- * shells) and the web client so both apply exactly the same rules.
- */
-
-/** Minimal activity shape the fold reads; full thread activities satisfy it. */
 export interface BackgroundTaskActivity {
   readonly kind: string;
   readonly payload: unknown;
 }
 
-/** Provider notice ("Moved to background") that lists newly backgrounded tasks. */
 export const BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE = "background_tasks_changed";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
-/**
- * True for activities that can change the outstanding background-task set:
- * a task status patch, a task's end, or a "Moved to background" notice.
- * Task progress and other runtime warnings never change it.
- */
 export function isBackgroundTaskActivity(activity: BackgroundTaskActivity): boolean {
   if (activity.kind === "task.updated" || activity.kind === "task.completed") {
     return true;
@@ -33,15 +19,7 @@ export function isBackgroundTaskActivity(activity: BackgroundTaskActivity): bool
   );
 }
 
-/**
- * Background tasks still running anywhere in the thread, folded over
- * `activities` in the order given (callers sort by sequence first).
- *
- * Not scoped to the latest turn: once a finished subagent wakes the agent into
- * a new turn, the subagents launched by the earlier turn are still outstanding.
- * Claude announces backgrounded work with a "Moved to background" notice, so
- * both that notice and an `isBackgrounded` patch count.
- */
+/** Not scoped to the latest turn: earlier subagents stay outstanding after a new turn starts; Claude's "Moved to background" notice counts too. */
 export function foldOutstandingBackgroundTaskIds(
   activities: Iterable<BackgroundTaskActivity>,
 ): string[] {
@@ -80,11 +58,6 @@ export function foldOutstandingBackgroundTaskIds(
   return [...outstanding];
 }
 
-/**
- * Session statuses that can still finish background work. A stopped or failed
- * session cannot, so its tasks stop counting. A thread without a session has
- * no live work either.
- */
 export function canSessionFinishBackgroundTasks(status: string | null | undefined): boolean {
   return status !== null && status !== undefined && status !== "stopped" && status !== "error";
 }

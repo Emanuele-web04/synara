@@ -173,7 +173,6 @@ it("starts a wave as one line and opens it into a row per thread", async () => {
   const screen = await render(
     <SynaraThreadCreationCard creation={wave} onOpenThread={onOpenThread} />,
   );
-  // The dots on the logos carry the status; the counts are spoken only.
   const header = screen.getByRole("button", { name: /^2 threads ?, 1 running, 1 done/ });
   await expect.element(header).toBeVisible();
   const dots = [...header.element().querySelectorAll("[data-delegated-thread-status]")].map((dot) =>
@@ -181,7 +180,6 @@ it("starts a wave as one line and opens it into a row per thread", async () => {
   );
   expect(dots).toEqual(["running", "done"]);
   await expect.element(header).toHaveAttribute("aria-expanded", "false");
-  // Closed, the rows are out of reach: hidden from assistive technology and inert.
   const row = screen.getByRole("button", { name: /Backfill invoice totals/ });
   expect(row.query()).toBeNull();
 

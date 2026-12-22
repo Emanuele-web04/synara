@@ -1,8 +1,3 @@
-// FILE: providerInstancePresentation.ts
-// Purpose: How a provider account (instance) is named, marked, and told apart in pickers
-//   and settings, including the explicit state of a selection whose account is gone.
-// Layer: Web presentation helper
-
 import { t } from "~/i18n";
 import type { ProviderInstanceId, ProviderKind, ServerProviderStatus } from "@synara/contracts";
 
@@ -19,7 +14,6 @@ export function resolveProviderInstanceLabel(
 
 const ACCENT_COLOR_PATTERN = /^#[0-9a-f]{6}$/iu;
 
-/** Swatches offered when picking an account's accent color. */
 export const PROVIDER_ACCENT_COLOR_SWATCHES = [
   "#2563eb",
   "#16a34a",
@@ -29,13 +23,11 @@ export const PROVIDER_ACCENT_COLOR_SWATCHES = [
   "#0891b2",
 ] as const;
 
-// Only `#rrggbb` is an accent; anything else stored in settings counts as unset.
 export function normalizeProviderAccentColor(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed && ACCENT_COLOR_PATTERN.test(trimmed) ? trimmed.toLowerCase() : undefined;
 }
 
-// "Codex · Work" unless the account name already carries the provider name.
 export function providerAccountQualifiedLabel(providerLabel: string, accountLabel: string): string {
   return accountLabel.toLowerCase().includes(providerLabel.toLowerCase())
     ? accountLabel
@@ -56,8 +48,6 @@ export function providerAccountIdentityLabel(
 
 const ACCOUNT_ID_SLUG_MAX_CHARS = 48;
 
-// Routing id proposed for a new account from its label: "Work laptop" on Claude ->
-// "claude_work_laptop". Empty when the label has nothing usable.
 export function deriveProviderAccountId(provider: ProviderKind, label: string): string {
   const slug = label
     .trim()
@@ -72,7 +62,6 @@ export function deriveProviderAccountId(provider: ProviderKind, label: string): 
 const ACCOUNT_ID_MAX_CHARS = 64;
 const ACCOUNT_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/u;
 
-/** Why an account id cannot be used, or null when it can. */
 export function validateProviderAccountId(
   accountId: string,
   existingIds: ReadonlySet<string>,

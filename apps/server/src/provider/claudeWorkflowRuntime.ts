@@ -1,19 +1,8 @@
-// Live per-agent runtime state for Claude dynamic workflows, polled from the
-// run's transcript directory while it is running. `journal.jsonl` records each
-// agent's start/result ({type, key, agentId} lines); `agent-<id>.jsonl` is the
-// agent's transcript whose assistant lines carry `message.model`, a top-level
-// `effort`, and `message.usage` (latest usage line = current context
-// footprint) plus tool_use blocks. Everything here is incremental (byte offsets at line
-// boundaries) and best-effort: parse failures and fs errors degrade to "no
-// update", never to a thrown error.
-
 import { Effect, FileSystem } from "effect";
 import type { WorkflowAgentRuntimeSnapshot } from "@synara/contracts";
 
 import { WORKFLOW_PROMPT_PREVIEW_CHARS } from "./claudeWorkflowScript.ts";
 
-// Workflow transcripts and settled output files share one runaway-file limit;
-// transcript growth beyond the per-tick cap is caught up on later ticks.
 export const MAX_CLAUDE_WORKFLOW_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_CHUNK_BYTES = 512 * 1024;
 const RECENT_TOOL_NAMES = 3;
@@ -37,7 +26,6 @@ export interface ClaudeWorkflowAgentAccum {
 export interface ClaudeWorkflowRuntimeState {
   journalOffset: number;
   journalSkipped: boolean;
-  // Insertion order is journal start order; it is what labels zip against.
   readonly agents: Map<string, ClaudeWorkflowAgentAccum>;
 }
 
@@ -81,7 +69,6 @@ function makeAgentAccum(agentId: string): ClaudeWorkflowAgentAccum {
   };
 }
 
-// Journal lines: {"type":"started"|"result","key":"v2:<hash>","agentId":"..."}.
 export function applyClaudeWorkflowJournalLines(
   state: ClaudeWorkflowRuntimeState,
   lines: ReadonlyArray<string>,
@@ -110,8 +97,6 @@ export function applyClaudeWorkflowJournalLines(
   return changed;
 }
 
-// Agent transcript lines (Claude session jsonl shape): the first plain-string
-// user line is the prompt; assistant lines carry model/usage/tool_use blocks.
 export function applyClaudeWorkflowAgentTranscriptLines(
   agent: ClaudeWorkflowAgentAccum,
   lines: ReadonlyArray<string>,
@@ -202,10 +187,6 @@ export function applyClaudeWorkflowAgentTranscriptLines(
   return changed;
 }
 
-// Labels come from the workflow's own progress descriptions ("<phase>: <label>")
-// in first-seen order; journal starts arrive in the same order, so zipping by
-// index is the best available live join (settled runs are corrected by the
-// output file's authoritative label/agentId pairs).
 export function claudeWorkflowRuntimeSnapshots(
   state: ClaudeWorkflowRuntimeState,
   labels: ReadonlyArray<string>,
@@ -228,9 +209,7 @@ export function claudeWorkflowRuntimeSnapshots(
   });
 }
 
-// Reads complete lines appended past `offset`. Only whole lines are consumed
-// ('\n' is a single byte in UTF-8, so scanning bytes is safe); the trailing
-// partial line stays unconsumed until a later tick.
+// Only whole lines are consumed (a newline is one byte in UTF-8, so byte scanning is safe); a partial tail waits for a later tick.
 export const readAppendedLines = (
   fileSystem: FileSystem.FileSystem,
   path: string,
@@ -263,7 +242,6 @@ export const readAppendedLines = (
     Effect.orElseSucceed(() => undefined),
   );
 
-// Reads the settled workflow output within the same safety bound as live transcripts.
 export const readClaudeWorkflowOutputText = (
   fileSystem: FileSystem.FileSystem,
   path: string,
@@ -282,8 +260,6 @@ export const readClaudeWorkflowOutputText = (
     Effect.orElseSucceed(() => undefined),
   );
 
-// One poll tick: fold new journal lines and per-agent transcript tails into
-// `state`. Returns true when anything observable changed.
 export const collectClaudeWorkflowRuntime = (
   fileSystem: FileSystem.FileSystem,
   transcriptDir: string,

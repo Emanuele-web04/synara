@@ -162,7 +162,6 @@ export function ContextWindowMeter(props: {
               {display.tokenUsageLabel} {t("chat:tokensUsedSoFar")}
             </div>
           )}
-          {/* The usage line already ends in the limit ("30k / 367k"). */}
           {usage.maxTokens !== null && !display.hasReliableTokenRatio ? (
             <div className="text-ui leading-snug text-muted-foreground">
               {t("chat:activeContextLimit")} {formatContextWindowTokens(usage.maxTokens)}{" "}

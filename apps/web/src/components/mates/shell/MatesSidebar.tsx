@@ -10,23 +10,26 @@
 //          you" (derived: a row returns to
 //          its place when the wait ends; a waiting tile keeps its place and its amber dot);
 //          "More unreads" floats at the foot
-//          while an unread row is out of view below. Mates on other connected computers sit with
-//          these (their frames publish them), each with its computer's name; one opens on its
-//          own computer. A mate's actions
+//          while an unread row is out of view below. The sidebar lists one computer's mates at a
+//          time, so a mate never lists twice: while another connected computer publishes mates
+//          (through its frame), a filter over the list (This computer, each computer; an amber
+//          dot where a mate waits) picks which. A mate opens on its own computer. A mate's actions
 //          (Open, Edit, Pin or Unpin, Mark as read or unread, Stop while it works, Remove) open
 //          in Synara's context menu
 //          (native on desktop) from a right-click, the keyboard's menu key or the row's "…"
 //          button. Rows and tiles take the main sidebar's row styles (sidebarRowStyles.ts) and
-//          hover strip (RowHoverActions); another computer's name is its meta chip
-//          (SidebarMetaChip), the "Needs you" label the sidebar's section label
-//          (SidebarSectionLabel). New mate is the + beside the title; the foot shows Stop all (the
-//          composer's stop button and how much runs) only while there is something to stop. While
-//          the mates load it shows placeholder rows; a failed load offers Retry.
+//          hover strip (RowHoverActions); the filter is the shared pill group (FilterPillGroup),
+//          the labels the sidebar's own (SidebarListSection). A SynMate with
+//          no mate yet has a New mate tile beside it and a line offering a team; "No mates yet"
+//          shows only with no mate at all. New mate is the + beside the title; the foot is one row that
+//          opens Settings › Connectors on this computer, reading "MCP connected" only while a
+//          connector is connected. While the mates load it shows placeholder rows; a failed load
+//          offers Retry.
 // Layer: SynMate UI (rendered by Sidebar while the SynMate route is active)
 // Exports: MatesSidebar
 
 import type { Mate, ContextMenuItem } from "@synara/contracts";
-import { useLocation, useSearch } from "@tanstack/react-router";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   memo,
   useCallback,
@@ -43,7 +46,7 @@ import {
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import { AddPlusIcon, EllipsisIcon, GlobeIcon } from "~/lib/icons";
+import { AddPlusIcon, EllipsisIcon } from "~/lib/icons";
 import type { WorkspaceMateNotice } from "~/lib/hosts/workspaceFrame";
 import {
   readAvailableWorkspaceNavigation,
@@ -64,41 +67,34 @@ import {
 import { useStore } from "~/store";
 import { latestMateActivityAt, latestMatePreview } from "~/mates/matePreview.logic";
 import {
+  type MatesComputerScope,
   type SidebarMateEntry,
+  type SidebarMateLayout,
   openRemoteMate,
   remoteSelection,
-  sidebarMateOrder,
+  sidebarMateLayout,
 } from "~/mates/remoteMates.logic";
+import { useMatesSidebarView } from "~/mates/matesSidebarView";
 import { isMateUnread, latestMateReplyAt } from "~/mates/mateUnread.logic";
-import {
-  askToRemoveMate,
-  askToStopAllMates,
-  setMatePinned,
-  setMateUnread,
-  stopMates,
-} from "~/mates/matesActions";
+import { askToRemoveMate, setMatePinned, setMateUnread, stopMates } from "~/mates/matesActions";
 import {
   delegationBrief,
-  orderedMates,
   selectedMate,
   sidebarRowLine,
   sidebarRowMark,
-  matesRunningCount,
   tasksForMate,
 } from "~/mates/matesState.logic";
 import { retryMatesLoad, useMatesStore } from "~/mates/matesStore";
 import { COARSE_HIT_AREA_TALL_CLASS_NAME } from "~/touchTargetStyles";
 
 import { describeMatesError } from "../matesErrors";
+import { FilterPillGroup } from "../../FilterPillGroup";
 import { RowHoverActions } from "../../RowHoverActions";
 import { SidebarIconButton } from "../../SidebarIconButton";
 import { SidebarSectionLabel } from "../../SidebarListSection";
-import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
-import { ComposerStopButton } from "../../chat/ComposerStopButton";
 import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { StatusDot } from "../../ui/status-chip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
@@ -111,15 +107,12 @@ import { useMateStatusLine } from "../useMateStatusLine";
 import { useMateUnread } from "../useMateUnread";
 import "./shell.css";
 
-/** Placeholder rows while the mates load. */
 const SKELETON_ROWS = 3;
 
 type MateMenuAction = "open" | "edit" | "toggle-pin" | "toggle-unread" | "stop" | "remove";
 
 type MenuPoint = { readonly x: number; readonly y: number };
 
-/** Where a mate's menu opens: at the pointer, or under the control for the keyboard's menu key
- * (its event has no pointer position) and the "…" button. */
 function menuPoint(event: MouseEvent<HTMLElement>, below: boolean): MenuPoint {
   if (!below && (event.clientX !== 0 || event.clientY !== 0)) {
     return { x: event.clientX, y: event.clientY };
@@ -128,8 +121,6 @@ function menuPoint(event: MouseEvent<HTMLElement>, below: boolean): MenuPoint {
   return below ? { x: rect.left, y: rect.bottom } : { x: rect.left, y: rect.top + rect.height / 2 };
 }
 
-/** What a mate's menu needs: the mate as listed, whether it reads unread (null where its
- * computer keeps no read marks), and what each action does on the mate's computer. */
 interface MateMenuTarget {
   readonly mate: Pick<Mate, "id" | "kind" | "name" | "pinned" | "status">;
   readonly unread: boolean | null;
@@ -141,7 +132,6 @@ interface MateMenuTarget {
   readonly remove: () => void;
 }
 
-/** A mate's actions in Synara's context menu (native on desktop), for a mate on any computer. */
 function useMateMenuFor() {
   const { t } = useTranslation();
   return useCallback(
@@ -220,14 +210,12 @@ function useMateMenuFor() {
   );
 }
 
-/** This computer's mate's menu. */
 function useMateMenu() {
   const openMate = useOpenMate();
   const openEdit = useMateEditor((store) => store.openEdit);
   const showMenu = useMateMenuFor();
   return useCallback(
     (mate: Mate, at: MenuPoint) => {
-      // Read marks only exist on a host that keeps them.
       const unread = useMatesStore.getState().data.messageState
         ? isMateUnread(mate, latestMateReplyAt(useStore.getState(), mate))
         : null;
@@ -240,7 +228,6 @@ function useMateMenu() {
           setPinned: (pinned) => setMatePinned(mate, pinned),
           setUnread: (next) => setMateUnread(mate, next),
           stop: () => stopMates(mate),
-          // The confirmation leaves its chat for SynMate's when it was open.
           remove: () => askToRemoveMate(mate),
         },
         at,
@@ -254,8 +241,6 @@ function showNotices(notices: readonly WorkspaceMateNotice[]): void {
   for (const notice of notices) toastManager.add(notice);
 }
 
-/** Another computer's mate's menu: the actions run on that computer; Edit and Remove show
- * there, on its Mates page. */
 function useRemoteMateMenu() {
   const { t } = useTranslation();
   const showMenu = useMateMenuFor();
@@ -278,7 +263,6 @@ function useRemoteMateMenu() {
             openThere();
             mates.edit(mate.id);
           },
-          // The other computer's frame may be hidden: its toasts show here.
           setPinned: (pinned) => actions().setPinned(mate.id, pinned).then(showNotices),
           setUnread: (unread) => actions().setUnread(mate.id, unread).then(showNotices),
           stop: () => actions().stop(mate.id).then(showNotices),
@@ -295,8 +279,6 @@ function useRemoteMateMenu() {
   );
 }
 
-/** The row's or tile's "…": the same actions as a right-click, for touch and the keyboard. It
- * shows on the main sidebar's hover strip (RowHoverActions), always on a touch screen. */
 function MateMoreButton({
   name,
   className,
@@ -326,8 +308,6 @@ function MateMoreButton({
   );
 }
 
-/** A tile's or row's two ways into its mate's menu: a right-click (or the keyboard's menu key) on
- * it, and its "…" button. */
 function menuTriggers(name: string, moreClassName: string, onMenu: (at: MenuPoint) => void) {
   return {
     onContextMenu: (event: MouseEvent<HTMLButtonElement>) => {
@@ -339,13 +319,11 @@ function menuTriggers(name: string, moreClassName: string, onMenu: (at: MenuPoin
   };
 }
 
-/** What a mate's dot says: waiting for the user, working, or neither. */
 type StatusTone = "attention" | "active" | "muted";
 
 const statusTone = (status: Mate["status"]): StatusTone =>
   status === "waiting" ? "attention" : status === "working" ? "active" : "muted";
 
-/** The dot beside a mate: amber while it waits for the user, blue while it works (kit tones). */
 function MateStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }) {
   return (
     <StatusDot
@@ -355,7 +333,6 @@ function MateStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }
   );
 }
 
-/** The blue unread dot of a row (HoloBot's list). */
 function UnreadDot({ label }: { readonly label: string }) {
   return (
     <StatusDot
@@ -366,27 +343,26 @@ function UnreadDot({ label }: { readonly label: string }) {
   );
 }
 
-/** The computer a mate is on, when it is another one: the main sidebar's meta chip (a globe with
- * the computer's name as its tooltip, as remote chats show theirs). */
-function HostChip({ host }: { readonly host: string }) {
+/** A mate's face, SynMate's with its star. */
+function StarredFace({
+  mate,
+  size,
+}: {
+  readonly mate: Pick<Mate, "id" | "kind" | "mascot" | "name" | "status">;
+  readonly size: "tile" | "row";
+}) {
   return (
-    <>
-      <SidebarMetaChipStack
-        chips={[
-          {
-            id: "host",
-            tooltip: host,
-            icon: <GlobeIcon className="text-sky-600 dark:text-sky-400" aria-hidden />,
-          },
-        ]}
-      />
-      <span className="sr-only">{host}</span>
-    </>
+    <span className="tile__mascot shrink-0">
+      <MateFace mate={mate} size={size} mood={mateMood(mate.status)} />
+      {mate.kind === "main" ? (
+        <span className="tile__star" aria-hidden>
+          <Icon name="star" size="xs" />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
-/** Shared hover, selected and focus styling of the main sidebar's rows (sidebarRowStyles.ts),
- * on a row's or tile's frame; `group/thread-row` reveals its "…" (RowHoverActions). */
 const rowFrameClassName = (selected: boolean) =>
   cn(
     "group/thread-row relative transition-colors",
@@ -394,27 +370,22 @@ const rowFrameClassName = (selected: boolean) =>
     selected ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : SIDEBAR_ROW_HOVER_CLASS_NAME,
   );
 
-/** The row's and tile's own button: the frame's radius and the sidebar's focus ring. */
 const ROW_BUTTON_CLASS_NAME = cn(
   "w-full min-w-0 cursor-pointer border-0 bg-transparent text-inherit",
   SIDEBAR_ROW_RADIUS_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
 );
 
-/** Fades a resting dot while the row shows its "…" in the same place. */
 const HIDE_ON_ROW_HOVER_CLASS_NAME = sidebarHoverRevealHideClassName("thread-row");
 
-/** A waiting mate's status line: what it last said, when it said something. */
 const waitingLine = (t: ReturnType<typeof useTranslation>["t"], preview: string | null) =>
   preview ? t("mates:waitingOnYouLine", { line: preview }) : t("mates:status_waiting");
 
-/** A tile's look: the face (SynMate's with its star), the name, the dot, and the computer it is
- * on when that is another one. */
+/** A tile's look: the face (SynMate's with its star), the name and the dot. */
 function TileView({
   mate,
   selected,
   unread,
-  host,
   onOpen,
   onContextMenu,
   more,
@@ -422,7 +393,6 @@ function TileView({
   readonly mate: Pick<Mate, "id" | "kind" | "mascot" | "name" | "status">;
   readonly selected: boolean;
   readonly unread: boolean;
-  readonly host?: string | undefined;
   readonly onOpen: () => void;
   readonly onContextMenu?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
   readonly more?: ReactNode;
@@ -437,7 +407,7 @@ function TileView({
       : unread
         ? t("mates:unread")
         : undefined;
-  const label = [mate.name, host, state].filter(Boolean).join(", ");
+  const label = [mate.name, state].filter(Boolean).join(", ");
   return (
     <div className={cn("tile", rowFrameClassName(selected))}>
       <button
@@ -449,14 +419,7 @@ function TileView({
         onClick={onOpen}
         onContextMenu={onContextMenu}
       >
-        <span className="tile__mascot">
-          <MateFace mate={mate} size="tile" mood={mateMood(mate.status)} />
-          {mate.kind === "main" ? (
-            <span className="tile__star" aria-hidden>
-              <Icon name="star" size="xs" />
-            </span>
-          ) : null}
-        </span>
+        <StarredFace mate={mate} size="tile" />
         <span className="tile__name">
           <span className="tile__label">{mate.name}</span>
           {waiting || busy ? (
@@ -465,13 +428,29 @@ function TileView({
             <SidebarUnreadCompletionGlyph label={t("mates:unread")} />
           ) : null}
         </span>
-        {host ? (
-          <span className="tile__host">
-            <HostChip host={host} />
-          </span>
-        ) : null}
       </button>
       {more}
+    </div>
+  );
+}
+
+/** The tile beside a SynMate that works alone: New mate, where its first mate will sit. */
+function AddMateTile({ onCreate }: { readonly onCreate: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className={cn("tile", rowFrameClassName(false))}>
+      <button
+        type="button"
+        className={cn("tile__main text-muted-foreground", ROW_BUTTON_CLASS_NAME)}
+        onClick={onCreate}
+      >
+        <span className="tile__add" aria-hidden>
+          <AddPlusIcon className="size-4" />
+        </span>
+        <span className="tile__name">
+          <span className="tile__label">{t("mates:newMate")}</span>
+        </span>
+      </button>
     </div>
   );
 }
@@ -498,26 +477,18 @@ function Tile({
   );
 }
 
-/** A tile's "…" sits in its top corner; a row's on its right, over the dot it hides. */
 const TILE_MORE_CLASS_NAME = "top-1 right-1 bottom-auto my-0";
 const ROW_MORE_CLASS_NAME = "right-2";
 
-/** Marks a row the "More unreads" pill looks for. */
 const ROW_ATTRIBUTE = "data-mate-row";
 
-/** A two-line row: the main sidebar's density, roomier for the 32 px face. */
 const ROW_LAYOUT_CLASS_NAME =
   "flex w-full items-center gap-[calc(var(--app-density-row-gap,0.5rem)+4px)] px-2 py-[calc(var(--app-density-row-padding-y,0.125rem)+6px)]";
 
-/** The name over the status line, close together as in a messages list. */
 const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px leading-tight";
 
-/** The rows' clock: the times move on once a minute, so a memoized row re-renders at most once
- * a minute (as the Activity view's rows do). */
 const ROW_CLOCK_MS = 60_000;
 
-/** When the mate last did something, at the row's top right ("5m", "2h"): Synara's compact
- * relative time, as on the main sidebar's hover card. */
 function ActivityTime({ at, now }: { readonly at: string; readonly now: number }) {
   return (
     <time
@@ -535,7 +506,6 @@ function ConversationRow({
   role,
   activityAt,
   now,
-  host,
   status,
   tone,
   mark,
@@ -546,16 +516,11 @@ function ConversationRow({
 }: {
   readonly face: ReactNode;
   readonly title: string;
-  /** The mate's role, in full in a tooltip over the row (none when empty). */
   readonly role?: string | undefined;
-  /** When the mate last did something; no time when unknown. */
   readonly activityAt?: string | null | undefined;
   readonly now: number;
-  /** The computer the mate is on, when it is another one. */
-  readonly host?: string | undefined;
   readonly status: string;
   readonly tone: StatusTone;
-  /** The one mark at the far right (sidebarRowMark): waiting on the user, or unread news. */
   readonly mark: "waiting" | "unread" | null;
   readonly selected: boolean;
   readonly more?: ReactNode;
@@ -570,7 +535,6 @@ function ConversationRow({
         ROW_BUTTON_CLASS_NAME,
         ROW_LAYOUT_CLASS_NAME,
         "text-left select-none",
-        // The "…" covers the row's right end while it shows (always on touch).
         "group-focus-within/thread-row:pr-8 group-hover/thread-row:pr-8 pointer-coarse:pr-8",
       )}
       aria-current={selected || undefined}
@@ -579,18 +543,13 @@ function ConversationRow({
     >
       {face}
       <span className={ROW_TEXT_CLASS_NAME}>
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-ui font-medium">{title}</span>
-          {host ? <HostChip host={host} /> : null}
           {activityAt ? <ActivityTime at={activityAt} now={now} /> : null}
         </span>
-        {/* The last word alone (HoloBot's list), then the row's one mark: amber while the
-              mate waits for you, else the blue unread dot. */}
         <span
           className={cn(
             "flex min-w-0 items-center gap-2 text-ui-sm",
-            // Waiting for you: amber text dark enough to read on the sidebar (the dot keeps
-            // the bright amber).
             tone === "attention" ? "text-[var(--hb-tone-attention-text)]" : "text-muted-foreground",
           )}
         >
@@ -644,7 +603,6 @@ const MateRow = memo(function MateRow({
   const statusLine = useMateStatusLine();
   const data = useMatesStore((store) => store.data);
   const tasks = useMemo(() => tasksForMate(data, mate.id), [mate.id, data]);
-  // A hand-off's preview prefers the live delegation's brief to the one read from its prompt.
   const briefOf = useCallback(
     (id: string) => delegationBrief(data.delegations, id),
     [data.delegations],
@@ -678,7 +636,6 @@ const MateRow = memo(function MateRow({
   );
 });
 
-/** The rows' shape while the mates load. */
 function SkeletonRows({ label }: { readonly label: string }) {
   return (
     <div className="conversations" role="status" aria-busy="true" aria-label={label}>
@@ -695,7 +652,6 @@ function SkeletonRows({ label }: { readonly label: string }) {
   );
 }
 
-/** The nearest ancestor that scrolls: Synara's sidebar scroll, where the panel sits. */
 function scrollParent(el: HTMLElement | null): HTMLElement | null {
   let view = el?.parentElement ?? null;
   while (view && !/(auto|scroll)/.test(getComputedStyle(view).overflowY)) {
@@ -704,8 +660,6 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return view;
 }
 
-/** The panel sits in Synara's scrolling sidebar: it is at least as tall as the scroll's view,
- * so the foot rests at the bottom as HoloBot's does. */
 function useFillScrollView() {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -725,7 +679,6 @@ function useFillScrollView() {
   return root;
 }
 
-/** The first unread row below the sidebar's view, if any: "More unreads" scrolls to it. */
 function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | null {
   const [below, setBelow] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -739,6 +692,8 @@ function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | 
       const rows = el.querySelectorAll<HTMLElement>(`[${ROW_ATTRIBUTE}][data-unread]`);
       let next: HTMLElement | null = null;
       for (const row of rows) {
+        // A folded computer's rows are off screen wherever they measure.
+        if (row.closest("[inert]")) continue;
         if (row.getBoundingClientRect().top >= bottom - 8) {
           next = row;
           break;
@@ -754,7 +709,11 @@ function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | 
     const resize = new ResizeObserver(schedule);
     resize.observe(view);
     const mutations = new MutationObserver(schedule);
-    mutations.observe(el, { subtree: true, childList: true, attributeFilter: ["data-unread"] });
+    mutations.observe(el, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["data-unread", "inert"],
+    });
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
       view.removeEventListener("scroll", schedule);
@@ -765,10 +724,7 @@ function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | 
   return below ? () => below.scrollIntoView({ block: "center", behavior: "smooth" }) : null;
 }
 
-/** A mate on another connected computer, as that computer's frame published it. */
 type RemoteMate = Extract<SidebarMateEntry, { readonly where: "remote" }>;
-
-const isRemote = (entry: SidebarMateEntry): entry is RemoteMate => entry.where === "remote";
 
 function isRemoteSelected(
   entry: RemoteMate,
@@ -795,7 +751,6 @@ function RemoteTile({
       mate={entry.mate}
       selected={selected}
       unread={entry.mate.unread}
-      host={entry.host}
       onOpen={() => openRemoteMate(entry)}
       {...menuTriggers(entry.mate.name, TILE_MORE_CLASS_NAME, (at) => onMenu(entry, at))}
     />
@@ -823,12 +778,12 @@ function RemoteMateRow({
         : (mate.preview ?? mate.role);
   return (
     <ConversationRow
-      face={<MateFace mate={mate} size="row" mood={mateMood(mate.status)} />}
+      face={<StarredFace mate={mate} size="row" />}
       title={mate.name}
       role={mate.role}
-      // Another computer's summary carries no activity time: its row shows none.
+      // None from a computer whose Synara does not publish it yet.
+      activityAt={mate.activityAt}
       now={now}
-      host={entry.host}
       status={status}
       tone={statusTone(mate.status)}
       mark={sidebarRowMark(mate.status, mate.unread)}
@@ -836,6 +791,43 @@ function RemoteMateRow({
       onSelect={() => openRemoteMate(entry)}
       {...menuTriggers(mate.name, ROW_MORE_CLASS_NAME, (at) => onMenu(entry, at))}
     />
+  );
+}
+
+/** The computer filter: this computer, or one connected computer; an amber dot marks where a
+ * mate waits on the user. It shows only while another computer publishes mates. */
+function ComputerFilter({ layout }: { readonly layout: SidebarMateLayout }) {
+  const { t } = useTranslation();
+  const setScope = useMatesSidebarView((store) => store.setScope);
+  const waiting = (
+    <>
+      <MateStatusDot tone="attention" />
+      <span className="sr-only">{t("mates:needsYou")}</span>
+    </>
+  );
+  const options: { value: MatesComputerScope; label: string; mark?: ReactNode }[] = [
+    {
+      value: "here",
+      label: t("mates:thisComputer"),
+      ...(layout.hereNeedsYou ? { mark: waiting } : {}),
+    },
+    ...layout.computers.map((computer) => ({
+      value: computer.scope,
+      label: computer.host,
+      ...(computer.needsYou ? { mark: waiting } : {}),
+    })),
+  ];
+  return (
+    // The pills' text lines up with the panel title's.
+    <div className="px-1.5 pb-2">
+      <FilterPillGroup
+        value={layout.scope}
+        options={options}
+        onChange={setScope}
+        ariaLabel={t("mates:computerFilter")}
+        className="flex-wrap"
+      />
+    </div>
   );
 }
 
@@ -849,23 +841,23 @@ export function MatesSidebar() {
   const openCreate = useMateEditor((store) => store.openCreate);
   const showMenu = useMateMenu();
   const showRemoteMenu = useRemoteMateMenu();
-  const { main, pinned } = orderedMates(data.mates);
   const location = useLocation({
     select: (current) => ({ pathname: current.pathname, searchStr: current.searchStr }),
   });
   const remote = remoteSelection(location.pathname, location.searchStr);
-  // The page shows the same mate: a stale `?mate=` highlights SynMate, as the page opens it. On
-  // another computer's page, none of this computer's mates is the one shown.
   const activeMateId =
     location.pathname === "/remote" ? null : (selectedMate(data, search.mate)?.id ?? null);
-  const tiles = main ? [main, ...pinned] : pinned;
-  // Every connected computer's mates sit with this one's, as the classic sidebar lists every
-  // computer's projects: its SynMate and pinned mates as tiles, the rest as rows.
+  // One computer's mates at a time, through the filter: the same mate never lists twice.
   const sessions = useWorkspaceSessions();
-  const order = useMemo(() => sidebarMateOrder(data.mates, sessions), [data.mates, sessions]);
-  const remoteTiles = order.tiles.filter(isRemote);
-  const running = matesRunningCount(data);
-  const clockMs = useNowMs(order.rows.length > 0, ROW_CLOCK_MS);
+  const scope = useMatesSidebarView((store) => store.scope);
+  const layout = useMemo(
+    () => sidebarMateLayout(data.mates, sessions, { scope }),
+    [data.mates, sessions, scope],
+  );
+  const severalComputers = layout.computers.length > 0;
+  const listedComputer = layout.computers.find((computer) => computer.scope === layout.scope);
+  const rowCount = layout.needsYou.length + layout.rest.length;
+  const clockMs = useNowMs(rowCount > 0, ROW_CLOCK_MS);
   const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
   const renderRow = (entry: SidebarMateEntry) =>
     entry.where === "here" ? (
@@ -885,10 +877,38 @@ export function MatesSidebar() {
         onMenu={showRemoteMenu}
       />
     );
+  // The listed computer's SynMate and pinned mates, always on top.
+  const renderTiles = (entries: readonly SidebarMateEntry[], last?: ReactNode) =>
+    entries.length > 0 ? (
+      <div className="tiles" role="group" aria-label={t("mates:pinned")}>
+        {entries.map((entry) =>
+          entry.where === "here" ? (
+            <Tile
+              key={entry.mate.id}
+              mate={entry.mate}
+              selected={activeMateId === entry.mate.id}
+              onMenu={showMenu}
+            />
+          ) : (
+            <RemoteTile
+              key={`${entry.session.host.hostId}:${entry.mate.id}`}
+              entry={entry}
+              selected={isRemoteSelected(entry, remote)}
+              onMenu={showRemoteMenu}
+            />
+          ),
+        )}
+        {last}
+      </div>
+    ) : null;
 
   let body: ReactNode;
-  if (status === "subscription_required") {
-    body = <p className="conversations__none">{t("mates:altoSidebarNote")}</p>;
+  if (status === "subscription_required" || status === "sign_in_required") {
+    body = (
+      <p className="conversations__none">
+        {status === "sign_in_required" ? t("mates:hostSignIn") : t("mates:altoSidebarNote")}
+      </p>
+    );
   } else if (status === "unavailable") {
     body = <p className="conversations__none">{t("mates:unavailable")}</p>;
   } else if (status === "error" && data.mates.length === 0) {
@@ -901,65 +921,63 @@ export function MatesSidebar() {
   } else if (status !== "ready" && data.mates.length === 0) {
     body = <SkeletonRows label={t("mates:loading")} />;
   } else {
+    const tiles = renderTiles(
+      layout.tiles,
+      // Where this computer's first mate will sit.
+      layout.alone && !listedComputer && status === "ready" ? (
+        <AddMateTile onCreate={() => openCreate()} />
+      ) : null,
+    );
+    // Derived from the mates' status: a row leaves when its wait ends.
+    const needsYou =
+      layout.needsYou.length > 0 ? (
+        <div role="group" aria-label={t("mates:needsYou")} className="mb-3 flex flex-col gap-px">
+          <SidebarSectionLabel label={t("mates:needsYou")} />
+          {layout.needsYou.map((entry) => renderRow(entry))}
+        </div>
+      ) : null;
+    // With a "Needs you" group right above, the mates that wait for nothing get a label too.
+    const rest =
+      layout.needsYou.length > 0 && layout.rest.length > 0 ? (
+        <div role="group" aria-label={t("mates:otherMates")} className="flex flex-col gap-px">
+          <SidebarSectionLabel label={t("mates:otherMates")} />
+          {layout.rest.map((entry) => renderRow(entry))}
+        </div>
+      ) : (
+        layout.rest.map((entry) => renderRow(entry))
+      );
+    // Only where it is true: a computer whose SynMate has no mate to hand work to, or (never
+    // once SynMate is set up) no mate at all. A pinned mate is a mate too.
+    const none = layout.alone ? (
+      listedComputer ? (
+        <p className="conversations__none">
+          {t("mates:onlySynMateOn", { host: listedComputer.host })}
+        </p>
+      ) : (
+        <div className="conversations__none">
+          <span>{t("mates:synMateAlone")}</span>
+          <CapsuleButton kind="normal" small onClick={() => openCreate({ template: "crew" })}>
+            {t("mates:createCrew")}
+          </CapsuleButton>
+        </div>
+      )
+    ) : layout.order.length === 0 ? (
+      <div className="conversations__none">
+        <span>{t("mates:noMatesYet")}</span>
+        <CapsuleButton kind="normal" small onClick={() => openCreate({ template: "crew" })}>
+          {t("mates:createCrew")}
+        </CapsuleButton>
+      </div>
+    ) : null;
     body = (
       <>
-        {tiles.length + remoteTiles.length > 0 ? (
-          <div className="tiles" role="group" aria-label={t("mates:pinned")}>
-            {tiles.map((mate) => (
-              <Tile
-                key={mate.id}
-                mate={mate}
-                selected={activeMateId === mate.id}
-                onMenu={showMenu}
-              />
-            ))}
-            {remoteTiles.map((entry) => (
-              <RemoteTile
-                key={`${entry.session.host.hostId}:${entry.mate.id}`}
-                entry={entry}
-                selected={isRemoteSelected(entry, remote)}
-                onMenu={showRemoteMenu}
-              />
-            ))}
-          </div>
-        ) : null}
+        {severalComputers ? <ComputerFilter layout={layout} /> : null}
+        {tiles}
         <div className="sidebar__scroll">
           <nav className="conversations" aria-label={t("mates:myMates")}>
-            {order.rows.length > 0 ? (
-              <>
-                {/* Derived from the mates' status: a row leaves when its wait ends. */}
-                {order.needsYou.length > 0 ? (
-                  <div
-                    role="group"
-                    aria-label={t("mates:needsYou")}
-                    className="mb-3 flex flex-col gap-px"
-                  >
-                    <SidebarSectionLabel label={t("mates:needsYou")} />
-                    {order.needsYou.map(renderRow)}
-                  </div>
-                ) : null}
-                {/* With a "Needs you" group above, the mates that wait for nothing get a label too. */}
-                {order.needsYou.length > 0 && order.rest.length > 0 ? (
-                  <div
-                    role="group"
-                    aria-label={t("mates:otherMates")}
-                    className="flex flex-col gap-px"
-                  >
-                    <SidebarSectionLabel label={t("mates:otherMates")} />
-                    {order.rest.map(renderRow)}
-                  </div>
-                ) : (
-                  order.rest.map(renderRow)
-                )}
-              </>
-            ) : (
-              <div className="conversations__none">
-                <span>{t("mates:noMatesYet")}</span>
-                <CapsuleButton kind="normal" small onClick={() => openCreate({ template: "crew" })}>
-                  {t("mates:createCrew")}
-                </CapsuleButton>
-              </div>
-            )}
+            {needsYou}
+            {rest}
+            {none}
           </nav>
         </div>
         {showMoreUnreads ? (
@@ -972,27 +990,12 @@ export function MatesSidebar() {
             {t("mates:moreUnreads")}
           </button>
         ) : null}
-        {running > 0 ? (
-          <footer className="sidebar__foot">
-            {/* The composer's own stop button, then how much runs; the whole row asks first. */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-auto gap-2 py-1 ps-1"
-              onClick={askToStopAllMates}
-            >
-              <ComposerStopButton render={<span />} aria-hidden tabIndex={-1} />
-              <span>{t("mates:stopAll")}</span>
-              <span className="text-muted-foreground">
-                {t("mates:stopAllRunning", { count: running })}
-              </span>
-            </Button>
-          </footer>
-        ) : null}
       </>
     );
   }
 
+  // With other computers listed, "+" says where the new mate goes: it is always this computer.
+  const newMateLabel = severalComputers ? t("mates:newMateHere") : t("mates:newMate");
   return (
     <div ref={root} className="hb mates-sidebar">
       <SidebarPanelTitle title={t("mates:pageTitle")}>
@@ -1002,8 +1005,8 @@ export function MatesSidebar() {
         {status === "ready" ? (
           <SidebarIconButton
             icon={AddPlusIcon}
-            label={t("mates:newMate")}
-            tooltip={t("mates:newMate")}
+            label={newMateLabel}
+            tooltip={newMateLabel}
             tooltipSide="bottom"
             onClick={() => openCreate()}
           />

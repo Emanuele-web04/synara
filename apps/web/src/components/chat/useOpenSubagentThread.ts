@@ -1,10 +1,3 @@
-// FILE: useOpenSubagentThread.ts
-// Purpose: Opens a thread from a chat's subagent surfaces (transcript card, Subagents dock,
-//          child-thread links). Subagents open in a split beside the chat that launched them
-//          instead of replacing it; see openSubagentThread.logic.ts for the placement rules.
-// Layer: Chat hooks
-// Exports: useOpenSubagentThread
-
 import type { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { startTransition, useCallback } from "react";
@@ -15,15 +8,13 @@ import { useSplitViewStore } from "../../splitViewStore";
 import { resolveSubagentOpenPlan, type SubagentOpenPlan } from "./openSubagentThread.logic";
 
 export function useOpenSubagentThread(input: {
-  /** The chat whose surface opens the thread. */
   hostThreadId: ThreadId | null;
-  /** The split view on screen (the route's `splitViewId`), if any. */
+  hubMemberIds?: ReadonlySet<ThreadId> | undefined;
   splitViewId: string | null;
-  /** Plain navigation for threads that are not subagents (defaults to the chat route). */
   onNavigate?: ((threadId: ThreadId) => void) | undefined;
 }): (threadId: ThreadId) => SubagentOpenPlan["kind"] {
   const navigate = useNavigate();
-  const { hostThreadId, splitViewId: routeSplitViewId, onNavigate } = input;
+  const { hubMemberIds, hostThreadId, splitViewId: routeSplitViewId, onNavigate } = input;
 
   return useCallback(
     (threadId: ThreadId) => {
@@ -34,6 +25,7 @@ export function useOpenSubagentThread(input: {
       const shells = useStore.getState().threadShellById;
       const plan = resolveSubagentOpenPlan({
         targetThreadId: threadId,
+        hubMemberIds,
         hostThreadId,
         splitView,
         readThread: (id) => {
@@ -105,12 +97,11 @@ export function useOpenSubagentThread(input: {
             direction: "horizontal",
             side: "second",
           });
-          // Pushed, so Back returns to the full-width chat.
           showInSplit(splitViewId, false);
           return plan.kind;
         }
       }
     },
-    [hostThreadId, navigate, onNavigate, routeSplitViewId],
+    [hubMemberIds, hostThreadId, navigate, onNavigate, routeSplitViewId],
   );
 }

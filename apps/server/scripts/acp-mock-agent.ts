@@ -1,8 +1,4 @@
 #!/usr/bin/env bun
-// FILE: acp-mock-agent.ts
-// Purpose: Provides a deterministic ACP subprocess for runtime integration tests.
-// Layer: Test fixture executable
-// Exports: none; communicates over JSON-RPC stdio.
 
 import { appendFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
@@ -49,6 +45,7 @@ const loadReplayDelaysMs = (process.env.SYNARA_ACP_LOAD_REPLAY_DELAYS_MS ?? "")
 const rejectPromptDuringLoadReplay =
   process.env.SYNARA_ACP_REJECT_PROMPT_DURING_LOAD_REPLAY === "1";
 const rejectForkDuringLoadReplay = process.env.SYNARA_ACP_REJECT_FORK_DURING_LOAD_REPLAY === "1";
+const loadReplayDoneMarker = process.env.SYNARA_ACP_LOAD_REPLAY_DONE_MARKER?.trim();
 const loadReplayModeId = process.env.SYNARA_ACP_LOAD_REPLAY_MODE_ID?.trim();
 const loadReplayAvailableCommands = process.env.SYNARA_ACP_LOAD_REPLAY_AVAILABLE_COMMANDS === "1";
 const loadReplayBeforeResponseChunks = Number(
@@ -305,6 +302,16 @@ function scheduleLoadReplayUpdates(
           .pipe(Effect.andThen(modeUpdate), Effect.andThen(commandsUpdate)),
       ).finally(() => {
         pendingLoadReplayUpdates -= 1;
+        if (pendingLoadReplayUpdates > 0 || !loadReplayDoneMarker) return;
+        void runEffect(
+          client.sessionUpdate({
+            sessionId: requestedSessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: loadReplayDoneMarker },
+            },
+          }),
+        );
       });
     }, delayMs);
   });

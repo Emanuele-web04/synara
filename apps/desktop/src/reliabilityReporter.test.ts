@@ -215,7 +215,6 @@ it("a new opt-in cannot restore data left behind by a failed opt-out cleanup", a
   reporter.track({ code: "backend.spawn_failed" });
   const previous = readQueue(path);
 
-  // Make the existing spool unavailable without deleting its bytes.
   const directory = dirname(path);
   const heldDirectory = join(homeDir, "held-product-analytics");
   renameSync(directory, heldDirectory);
@@ -354,7 +353,6 @@ it("leaves no periodic flush interval active while the queue is empty", async ()
   reporter.track({ code: "backend.spawn_failed" });
   await vi.advanceTimersByTimeAsync(0);
   expect(fetcher).toHaveBeenCalledTimes(1);
-  // Once drained, the periodic flush interval is cleared until another event arrives.
   expect(vi.getTimerCount()).toBe(0);
   reporter.dispose();
 });

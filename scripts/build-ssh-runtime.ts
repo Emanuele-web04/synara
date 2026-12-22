@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// FILE: build-ssh-runtime.ts
-// Purpose: Builds the self-contained Linux runtime a desktop copies to an SSH host, so the
-//          host needs no Node.js, npm, compiler, or registry access. The archive holds the
-//          official Node binary (the runner's exact version, checked against nodejs.org's
-//          SHASUMS256) and the packed CLI with production dependencies. Native modules
-//          (node-pty) are compiled inside an older Debian image for glibc compatibility.
-// Layer: Release/distribution script
-// Usage: node scripts/build-ssh-runtime.ts --server-tarball <synara-server-X.tar.gz>
-//          --version <X> --arch <x64|arm64> --out <dir>
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -34,10 +25,7 @@ import {
   sshRuntimeAssetName,
 } from "@synara/shared/sshRuntime";
 
-// Debian 11 ships glibc 2.31, so node-pty compiled there loads on Ubuntu 20.04+, Debian 11+,
-// RHEL 9 and current Fedora/Arch. The image only compiles: its own Node is never shipped,
-// because the bullseye tags stopped receiving Node updates when Debian 11 reached end of life.
-// Native addons need only the same Node major (ABI), which the image tag pins.
+// Debian 11 (glibc 2.31) keeps node-pty loadable on Ubuntu 20.04+, Debian 11+, RHEL 9; only the Node major (ABI) matters.
 const BUILD_IMAGE_DISTRO = "bullseye";
 const NODE_DIST = "https://nodejs.org/dist";
 
@@ -52,7 +40,6 @@ function run(command: string, args: readonly string[], cwd?: string, env = proce
 
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
-/** The digest nodejs.org publishes for one release file, from its SHASUMS256.txt. */
 export function nodeReleaseDigest(shasums: string, fileName: string): string | undefined {
   for (const line of shasums.split("\n")) {
     const [digest, name] = line.trim().split(/\s+/);
@@ -61,7 +48,6 @@ export function nodeReleaseDigest(shasums: string, fileName: string): string | u
   return undefined;
 }
 
-/** Writes the official `bin/node` and its LICENSE into `<stage>/node`. */
 function stageOfficialNode(
   stage: string,
   nodeVersion: string,
@@ -136,7 +122,6 @@ export async function buildSshRuntime(options: {
       const image = `node:${options.nodeVersion.split(".")[0]}-${BUILD_IMAGE_DISTRO}`;
       const uid = process.getuid?.() ?? 0;
       const gid = process.getgid?.() ?? 0;
-      // Install on the target CPU, then smoke-test with the Node binary that ships.
       run("docker", [
         "run",
         "--rm",
@@ -206,7 +191,6 @@ if (import.meta.main) {
     version: values.version,
     arch,
     platform,
-    // The runner's Node comes from package.json via setup-node, so releases track its patches.
     nodeVersion: process.versions.node,
     outDir: values.out!,
   });

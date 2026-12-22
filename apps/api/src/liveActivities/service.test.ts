@@ -12,7 +12,6 @@ import type {
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
-  // Cleanup and flush operate on the whole outbox, so this parallel suite owns its database.
   let isolated: Awaited<ReturnType<typeof createIsolatedTestDatabase>>;
   let pool: pg.Pool;
   beforeAll(async () => {
@@ -155,6 +154,85 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
       },
     };
   }
+  it("reads both lists once, keeping the preview cap and ordering independent of distinct turns", async () => {
+    const f = await fixture();
+    const host = f.hosts[0]!;
+    const preview = { key: "B" + "a".repeat(86), proof: "header.payload.signature" };
+    await f.live.registerNotification(f.owner, { ...f.notification, preview });
+    const ids = Array.from({ length: 64 }, () => randomUUID());
+    await pool.query(
+      `INSERT INTO live_activities
+      (id,user_id,org_id,session_id,device_id,request,delivery_kind,created_at,expires_at)
+      SELECT copy_id,user_id,org_id,session_id,device_id,request,delivery_kind,created_at,expires_at
+      FROM live_activities CROSS JOIN unnest($1::uuid[]) AS copy_id WHERE id=$2`,
+      [ids, f.notification.notificationId],
+    );
+    const query = vi.spyOn(pool, "query");
+    try {
+      const watches = await f.live.watches(host);
+      expect(query).toHaveBeenCalledOnce();
+      expect(watches.turns).toEqual([
+        { threadId: f.notification.source.threadId, turnId: f.notification.source.turnId },
+      ]);
+      expect(watches.previews.map((item) => item.notificationId)).toEqual(
+        [...ids, f.notification.notificationId].toSorted().slice(0, 64),
+      );
+    } finally {
+      query.mockRestore();
+    }
+    expect(await f.live.watches({ ...host, ownerOrgId: randomUUID() })).toEqual({
+      turns: [],
+      previews: [],
+    });
+    expect(await f.live.watches({ ...host, ownerUserId: randomUUID() })).toEqual({
+      turns: [],
+      previews: [],
+    });
+    expect(
+      (await f.live.watches({ ...host, keyGeneration: host.keyGeneration + 1 })).previews,
+    ).toEqual([]);
+    await pool.query("UPDATE device_account_sessions SET revoked_at=now() WHERE device_id=$1", [
+      f.deviceId,
+    ]);
+    expect((await f.live.watches(host)).previews).toEqual([]);
+    await pool.query("UPDATE device_account_sessions SET revoked_at=NULL WHERE device_id=$1", [
+      f.deviceId,
+    ]);
+    await pool.query("UPDATE devices SET revoked_at=now() WHERE id=$1", [f.deviceId]);
+    expect((await f.live.watches(host)).previews).toEqual([]);
+  });
+
+  it("retains the 257th-turn overflow check and skips expired and ended watches", async () => {
+    const f = await fixture();
+    const host = f.hosts[0]!;
+    const sources = Array.from({ length: 257 }, () => ({
+      ...f.request.sources[0]!,
+      turnId: randomUUID(),
+    }));
+    await pool.query(
+      `INSERT INTO live_activities
+      (id,user_id,org_id,session_id,device_id,request,expires_at)
+      VALUES ($1,$2,$3,$4,$5,$6,now()+interval '1 hour')`,
+      [
+        f.request.activityId,
+        f.owner.userId,
+        f.owner.orgId,
+        f.owner.sessionId,
+        f.deviceId,
+        JSON.stringify({ sources }),
+      ],
+    );
+    await expect(f.live.watches(host)).rejects.toThrow("Too many watched turns");
+    await pool.query("UPDATE live_activities SET request=$1", [
+      JSON.stringify({ sources: sources.slice(0, 256) }),
+    ]);
+    expect((await f.live.watches(host)).turns).toHaveLength(256);
+    await pool.query("UPDATE live_activities SET ended=true");
+    expect(await f.live.watches(host)).toEqual({ turns: [], previews: [] });
+    await pool.query("UPDATE live_activities SET ended=false,expires_at=now()");
+    expect(await f.live.watches(host)).toEqual({ turns: [], previews: [] });
+  });
+
   async function ageActivitySources(id: string, seconds: number) {
     const changedAt = Date.now() - seconds * 1000;
     const request = (await pool.query("SELECT request FROM live_activities WHERE id=$1", [id]))
@@ -235,7 +313,6 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     await ageActivitySources(request.activityId, 120);
     const source = { ...request.sources[0]!, turnId: randomUUID() };
     const registeredAt = Date.now();
-    // Even a caller that supplies this extra field cannot choose the server's clock.
     const identity = JSON.stringify([source.hostId, source.threadId, source.turnId]);
     const next = {
       ...request,
@@ -299,7 +376,6 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     const f = await fixture();
     await f.live.register(f.owner, f.request);
     await ageActivitySources(f.request.activityId, 120);
-    // Both snapshots are fresh, but neither contains the next watched turn.
     await f.live.publish(f.hosts[0]!, { sequence: 1, turns: [] });
     await f.publish(1, 1, "running");
     const changedSource = { ...f.request.sources[1]!, turnId: randomUUID() };
@@ -526,7 +602,6 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     await f.live.register(f.owner, f.request);
     const observed: boolean[] = [];
     f.onProviderRead(async () => {
-      // FOR SHARE conflicts with the delivery's FOR UPDATE, not with the other read's probe.
       const lockFree = await pool
         .query("SELECT id FROM live_activities WHERE id=$1 FOR SHARE NOWAIT", [
           f.request.activityId,
@@ -551,14 +626,11 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
       f.onProviderRead(async () => {
         reads += 1;
         if (reads !== 1) return;
-        // The membership lookup stalls after billing has already answered;
-        // the entitlement lapses meanwhile.
         await new Promise((resolve) => setTimeout(resolve, 20));
         f.setRemoteAccess(false);
         vi.advanceTimersByTime(2_001);
       });
       await f.live.flush();
-      // Membership, billing, then billing again inside the row transaction.
       expect(reads).toBe(3);
       expect(f.sent).toHaveLength(0);
     } finally {
@@ -578,10 +650,8 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
           [f.request.activityId],
         )
       ).rows[0];
-    // An authorized device waits for membership to be known; nothing is sent.
     expect(await row()).toEqual({ ended: false, postponed: true });
     expect(f.sent).toHaveLength(0);
-    // A revoked device retires the watch whatever membership says.
     await pool.query("UPDATE devices SET revoked_at=now() WHERE id=$1", [f.deviceId]);
     await f.due();
     await f.live.flush();
@@ -614,8 +684,8 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
       } satisfies CompletionPreviewHostReport;
 
       await f.live.registerNotification(f.owner, { ...f.notification, preview: recipient });
-      expect(await f.live.previewWatches(f.hosts[1]!)).toEqual([]);
-      expect(await f.live.previewWatches(f.hosts[0]!)).toEqual([
+      expect((await f.live.watches(f.hosts[1]!)).previews).toEqual([]);
+      expect((await f.live.watches(f.hosts[0]!)).previews).toEqual([
         {
           notificationId,
           deviceJkt,
@@ -668,7 +738,7 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
       } else {
         expect(f.notifications[0]).not.toHaveProperty("preview");
       }
-      expect(await f.live.previewWatches(f.hosts[0]!)).toEqual([]);
+      expect((await f.live.watches(f.hosts[0]!)).previews).toEqual([]);
       const retired = await pool.query("SELECT request FROM live_activities WHERE id=$1", [
         notificationId,
       ]);
@@ -681,13 +751,12 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     async (state) => {
       const f = await fixture("production", "both");
       await f.live.registerNotification(f.owner, f.notification);
-      expect(await f.live.watches(f.hosts[0]!)).toEqual([
+      expect((await f.live.watches(f.hosts[0]!)).turns).toEqual([
         { threadId: f.notification.source.threadId, turnId: f.notification.source.turnId },
       ]);
       await f.publish(0, 1, "running");
       await f.live.flush();
       expect(f.notifications).toHaveLength(0);
-      // A report about another exact turn never completes this watch.
       await f.live.publish(f.hosts[0]!, {
         sequence: 2,
         turns: [
@@ -722,7 +791,6 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
         )
       ).rows[0];
       expect(row).toEqual({ ended: true, token: "" });
-      // Both the same ID and a fresh UUID are deduplicated by the exact source.
       await f.live.registerNotification(f.owner, { ...f.notification, revision: 2 });
       await f.live.registerNotification(f.owner, {
         ...f.notification,
@@ -754,7 +822,6 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
       await f.live.flush();
       expect(f.notifications).toHaveLength(0);
       if (reason === "offline") {
-        // An offline host can recover later without losing the durable watch.
         await f.publish(0, 2, "ready");
         await f.live.flush();
         expect(f.notifications).toHaveLength(1);
@@ -788,7 +855,7 @@ describe.skipIf(!databaseUrl)("Live Activity durable delivery", () => {
     await f.due();
     await f.live.flush();
     expect(f.notifications).toHaveLength(count);
-    expect(await f.live.watches(f.hosts[1]!)).toEqual([
+    expect((await f.live.watches(f.hosts[1]!)).turns).toEqual([
       { threadId: second.source.threadId, turnId: second.source.turnId },
     ]);
     await expect(

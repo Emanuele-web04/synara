@@ -1,8 +1,3 @@
-// FILE: chatThreadRoute.logic.ts
-// Purpose: Keep route-level chat panel state transitions and fallbacks deterministic.
-// Layer: Route UI logic helpers.
-// Exports: thread title fallback, deep-link bootstrap replay handling, and panel toggle helpers.
-
 import type {
   ProjectId,
   ThreadEnvironmentMode,
@@ -50,7 +45,6 @@ export function resolveThreadPickerTitle(title: string | null): string {
   return title || "New chat";
 }
 
-// File previews follow the thread runtime cwd so worktree chats open the files they actually edit.
 export function resolveFilePreviewWorkspaceRoot(input: {
   projectCwd?: string | null | undefined;
   threadEnvMode?: ThreadEnvironmentMode | null | undefined;
@@ -176,7 +170,6 @@ export function resolveToggledChatPanelPatch(
   };
 }
 
-// Closing a sidechat is a return-to-source action; generic pane closes can still fall back normally.
 export function resolveSplitPaneCloseDecision(input: {
   splitViewId: string;
   sourceThreadId: ThreadId;

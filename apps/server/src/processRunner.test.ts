@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runProcess } from "./processRunner";
 
@@ -95,8 +95,6 @@ describe("runProcess", () => {
     controller.abort();
 
     await expect(running).rejects.toMatchObject({ name: "AbortError" });
-    // Cross the original deadline: the cleared timeout must not produce a second failure or keep
-    // the test process alive after the aborted child has closed.
     await new Promise((resolve) => setTimeout(resolve, 150));
   });
 
@@ -128,8 +126,51 @@ describe("runProcess", () => {
   });
 });
 
-// The owned ChildProcess handle is sufficient for POSIX cancellation. A missing
-// ps executable must never turn a timeout/abort into a wait for natural exit.
+describe.skipIf(process.platform === "win32")("owned process tree", () => {
+  it.each(["timeout", "abort"] as const)("ends what the command started on %s", async (cause) => {
+    const controller = new AbortController();
+    let grandchild = 0;
+    const running = runProcess("/bin/sh", ["-c", "sleep 30 & echo $!; wait"], {
+      ownsProcessTree: true,
+      signal: controller.signal,
+      timeoutMs: cause === "timeout" ? 300 : 20_000,
+      onStdoutChunk: (chunk) => {
+        grandchild = Number(chunk.trim());
+        if (cause === "abort") controller.abort();
+      },
+    });
+
+    await expect(running).rejects.toThrow(cause === "timeout" ? "timed out" : "aborted");
+    expect(grandchild).toBeGreaterThan(1);
+    // A killed process stays visible until the system reaps it; a surviving sleep would outlast this.
+    await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow("ESRCH"), 3_000);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("owned process that ignores SIGTERM", () => {
+  it.each(["abort", "output limit"] as const)("is gone before %s settles", async (cause) => {
+    const controller = new AbortController();
+    let grandchild = 0;
+    const running = runProcess(
+      "/bin/sh",
+      ["-c", '(trap "" TERM; sleep 30) >/dev/null 2>&1 & echo $!; wait'],
+      {
+        ownsProcessTree: true,
+        signal: controller.signal,
+        maxBufferBytes: cause === "output limit" ? 1 : undefined,
+        onStdoutChunk: (chunk) => {
+          grandchild = Number(chunk.trim());
+          if (cause === "abort") setTimeout(() => controller.abort(), 100);
+        },
+      },
+    );
+
+    await expect(running).rejects.toThrow(cause === "abort" ? "aborted" : "buffer limit");
+    // Shorter than the grace period before SIGKILL, so an early settle fails here.
+    await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow("ESRCH"), 500);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("cancellation without ps on PATH", () => {
   it.each(["timeout", "abort"] as const)("terminates an owned child on %s", async (cause) => {
     const previousPath = process.env.PATH;

@@ -1,10 +1,3 @@
-// FILE: wait-for-run-artifact.ts
-// Purpose: Blocks a packaging job until this run attempt's artifact with the
-//          given name is resolved, then writes its ID as the step output
-//          `artifact_id`. Uses only Node built-ins, so it can run before or
-//          after dependency installation.
-// Usage: node scripts/wait-for-run-artifact.ts --artifact <name>
-//          --producer-job "<job name>" [--producer-job "<job name>" ...] [--timeout-minutes 25]
 import { appendFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { githubRunArtifactApi, waitForRunArtifact } from "./lib/run-artifact-wait.ts";
@@ -56,9 +49,7 @@ const artifactId = await waitForRunArtifact({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log: console.log,
 });
-// GitHub's artifact listing is eventually consistent: a download issued in the
-// second after the first sighting once listed the run without this artifact and
-// failed its leg. The ID is handed on only once a later listing still shows it.
+// GitHub's artifact listing is eventually consistent; hand on the ID only once a later listing still shows it.
 for (let attempt = 1; ; attempt += 1) {
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   const listed = await api.listArtifacts();

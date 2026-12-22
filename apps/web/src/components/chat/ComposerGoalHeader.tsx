@@ -1,10 +1,3 @@
-// FILE: ComposerGoalHeader.tsx
-// Purpose: Persistent thread-goal capsule above the composer, beside the live
-// file-changes/task capsules: the pursuit state plus the live timer. Clicking it opens the
-// full objective with Edit / pause-resume / delete, which act on the persisted goal.
-// Layer: Chat composer UI
-// Exports: ComposerGoalHeader, goalElapsedMs
-
 import { useNowMs } from "~/hooks/useNowMs";
 import { GoalIcon, PauseOutlineIcon, PencilIcon, PlayOutlineIcon, TrashCanIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -23,11 +16,6 @@ import {
 } from "./composerStackedPanelStyles";
 import { useTranslation } from "~/i18n";
 
-/**
- * Elapsed pursuit time for a goal, or null when the thread predates goal timing
- * (no `goalStartedAt`). While paused the clock freezes at `goalPausedAt`; the
- * server rebases `goalStartedAt` on resume so the paused span never counts.
- */
 export function goalElapsedMs(
   input: {
     readonly goalStartedAt?: string | null | undefined;
@@ -51,8 +39,6 @@ interface ComposerGoalHeaderProps {
   onEdit: () => void;
   onSetPaused: (paused: boolean) => void | Promise<void>;
   onClear: () => void | Promise<void>;
-  // False while the goal is only staged on a draft thread: pursuit has not
-  // started, so pausing has nothing to act on and the control is hidden.
   canPause?: boolean;
   // True while the native goal command is still waiting behind another turn.
   queued?: boolean;

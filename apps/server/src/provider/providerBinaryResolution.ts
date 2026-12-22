@@ -1,7 +1,3 @@
-// FILE: providerBinaryResolution.ts
-// Purpose: Resolves provider CLI binaries from PATH and vendor-owned install folders.
-// Layer: Server provider runtime
-
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 
@@ -46,9 +42,7 @@ export function commandExistsOnPath(
   options: ProviderBinaryResolutionOptions = {},
 ): boolean {
   const resolved = resolveOptions(options);
-  // PATH presence alone does not prove that a CLI can be spawned: directories
-  // and POSIX files without execute permission must not pass discovery.
-  // Preserve the existing pathExists seam for callers with synthetic test FS.
+  // PATH presence alone does not prove a CLI can be spawned: directories and non-executable files must not pass.
   const canExecute =
     options.isExecutable ?? (options.pathExists ? resolved.pathExists : resolved.isExecutable);
   for (const candidate of executableCandidates(command, resolved)) {
@@ -125,7 +119,6 @@ function posixPackageManagerBinaryDirectories(env: NodeJS.ProcessEnv): ReadonlyA
       join(home, ".local", "share", "mise", "shims"),
       join(home, ".proto", "shims"),
       join(home, ".deno", "bin"),
-      // pnpm's default global bin differs per OS; nonexistence filters out.
       join(home, ".local", "share", "pnpm"),
       join(home, "Library", "pnpm"),
       join(home, ".yarn", "bin"),
@@ -138,9 +131,7 @@ function posixPackageManagerBinaryDirectories(env: NodeJS.ProcessEnv): ReadonlyA
           directories.push(join(home, ".nvm", "versions", "node", versionDir.name, "bin"));
         }
       }
-    } catch {
-      // nvm not installed; nothing to add.
-    }
+    } catch {}
     for (const fnmRoot of [
       join(home, "Library", "Application Support", "fnm", "node-versions"),
       join(home, ".local", "share", "fnm", "node-versions"),
@@ -151,9 +142,7 @@ function posixPackageManagerBinaryDirectories(env: NodeJS.ProcessEnv): ReadonlyA
             directories.push(join(fnmRoot, versionDir.name, "installation", "bin"));
           }
         }
-      } catch {
-        // fnm not installed; nothing to add.
-      }
+      } catch {}
     }
   }
   const pnpmHome = env.PNPM_HOME?.trim();
@@ -201,19 +190,12 @@ function windowsPackageManagerBinaryDirectories(env: NodeJS.ProcessEnv): Readonl
   return directories;
 }
 
-/**
- * Directories the `opencode` CLI can be installed into: the installer's own
- * `~/.opencode/bin`-style location first, then every package-manager global
- * bin dir. GUI-launched processes often inherit a minimal PATH that misses
- * all of them even though the CLI is installed.
- */
+/** GUI-launched processes often inherit a minimal PATH that misses these dirs even when the CLI is installed. */
 export function openCodeBinarySearchDirectories(
   options: ProviderBinaryResolutionOptions = {},
 ): ReadonlyArray<string> {
   const resolved = resolveOptions(options);
   const env = resolved.env;
-  // Version-manager directories can appear after installation without an
-  // environment change. Refresh them so health checks and launches see new CLIs.
   const installerDirs: string[] = [];
   if (resolved.platform === "win32") {
     const userProfile = env.USERPROFILE?.trim();
@@ -240,8 +222,6 @@ export function buildOpenCodeServerProcessEnv(input: {
     baseEnv: input.baseEnv ?? process.env,
     overrides: input.experimentalWebSockets ? { OPENCODE_EXPERIMENTAL_WEBSOCKETS: "true" } : {},
   });
-  // Keep PATH lean: only dirs that actually contain the CLI binary qualify as
-  // fallbacks, so unrelated package-manager bins never shadow tools.
   const searchDirectories = directoriesContainingCommand(
     "opencode",
     openCodeBinarySearchDirectories({ env }),
@@ -250,10 +230,6 @@ export function buildOpenCodeServerProcessEnv(input: {
   return appendDirectoriesToPathEnv(env, searchDirectories, { env });
 }
 
-/**
- * Filters `directories` down to those containing a `command` executable, using
- * the platform's executable name candidates (`.exe`/`.cmd` on Windows).
- */
 export function directoriesContainingCommand(
   command: string,
   directories: ReadonlyArray<string>,
@@ -268,11 +244,6 @@ export function directoriesContainingCommand(
   );
 }
 
-/**
- * Returns `env` with each existing directory appended to PATH (deduplicated,
- * preserving the user's own PATH precedence order). Nonexistent entries are
- * dropped so PATH stays clean.
- */
 export function appendDirectoriesToPathEnv(
   env: NodeJS.ProcessEnv,
   directories: ReadonlyArray<string>,

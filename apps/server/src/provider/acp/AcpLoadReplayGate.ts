@@ -1,8 +1,3 @@
-// FILE: AcpLoadReplayGate.ts
-// Purpose: Suppresses ACP session/load transcript replay until the inbound stream settles.
-// Layer: Provider ACP helper
-// Exports: makeAcpLoadReplayGate and its policy/evidence contracts.
-
 import { Clock, Deferred, Effect, Ref } from "effect";
 
 const REPLAY_SETTLE_POLL_MAX_MS = 50;
@@ -63,6 +58,8 @@ export const makeAcpLoadReplayGate = (
     const consumerAttached = yield* Deferred.make<void>();
     const ready = yield* Deferred.make<"ready" | "released">();
     const state = yield* Ref.make<ReplayGateState>({ _tag: "WaitingForConsumer" });
+    // ACP SDK callbacks report from their own runtime; stamp times from the gate's clock so the quiet window uses a single clock.
+    const clock = yield* Clock.Clock;
 
     const release = Effect.gen(function* () {
       const completed = yield* Ref.modify(state, (current) =>
@@ -81,7 +78,7 @@ export const makeAcpLoadReplayGate = (
     const settle = Effect.gen(function* () {
       yield* Deferred.await(consumerAttached);
       while (true) {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* clock.currentTimeMillis;
         const decision = yield* Effect.gen(function* () {
           const next: ReplaySettleDecision = yield* Ref.modify(
             state,
@@ -146,7 +143,7 @@ export const makeAcpLoadReplayGate = (
     });
 
     return {
-      attachConsumer: Clock.currentTimeMillis.pipe(
+      attachConsumer: clock.currentTimeMillis.pipe(
         Effect.flatMap((now) =>
           Ref.modify(state, (current) =>
             current._tag === "WaitingForConsumer"
@@ -168,7 +165,7 @@ export const makeAcpLoadReplayGate = (
         ),
         Effect.uninterruptible,
       ),
-      suppressUpdate: Clock.currentTimeMillis.pipe(
+      suppressUpdate: clock.currentTimeMillis.pipe(
         Effect.flatMap((now) =>
           Ref.modify(state, (current) =>
             current._tag === "Ready"

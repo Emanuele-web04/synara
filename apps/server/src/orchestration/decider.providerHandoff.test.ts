@@ -74,7 +74,6 @@ describe("decider same-thread provider handoff", () => {
         providerHandoff: { sourceModelSelection: SOURCE },
       },
     });
-    // The handoff only rebinds the provider; the workspace stays untouched.
     expect(single?.payload).not.toHaveProperty("worktreePath");
     expect(single?.payload).not.toHaveProperty("branch");
   });

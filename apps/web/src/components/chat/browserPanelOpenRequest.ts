@@ -3,10 +3,6 @@ import type { ThreadId } from "@synara/contracts";
 import { findLeafPaneById } from "../../splitView.logic";
 import type { PaneId, SplitView } from "../../splitViewStore";
 
-// The single-pane browser open request routes through
-// `routeSingleDockPaneOpenRequest` (dockPaneOpenRequest.ts) like every other
-// dock pane; only the split-view variant is browser-specific.
-
 interface SplitBrowserPanelOpenRequestInput {
   readonly splitView: SplitView;
   readonly requestedThreadId: ThreadId;

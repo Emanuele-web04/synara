@@ -108,13 +108,11 @@ const tourAnchorButton = (id: string) => (
 it("skips controls in a collapsed sidebar or under the rail and rings the visible ones", async () => {
   await show(
     <>
-      {/* A collapsed offcanvas sidebar stays laid out, slid off the left edge. */}
       <div
         style={{ position: "fixed", left: 0, top: 0, width: 260, transform: "translateX(-100%)" }}
       >
         {tourAnchorButton("newThread")}
       </div>
-      {/* Its controls near the edge end up under the rail. */}
       <div style={{ position: "fixed", left: 0, top: 100 }}>{tourAnchorButton("tasks")}</div>
       <div
         style={{ position: "fixed", left: 0, top: 80, width: 60, height: 80, background: "white" }}

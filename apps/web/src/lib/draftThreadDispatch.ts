@@ -6,6 +6,7 @@
 // Exports: dispatchDraftThread, DraftThreadDispatchHooks, DraftThreadDispatchResult,
 //          DraftThreadOpenReason
 
+import { observeThreadWrite } from "./temporaryThread";
 import type {
   AssistantDeliveryMode,
   ModelSelection,
@@ -74,13 +75,10 @@ import {
 } from "./composerTurnSettlement";
 import { newCommandId, newMessageId, randomUUID } from "./utils";
 
-/** Why a draft must fall back to the canonical chat composer instead of dispatching here. */
 export type DraftThreadOpenReason = "empty" | "worktree-pending";
 
 export type DraftThreadDispatchResult =
-  /** The drafted prompt is on its way; runtime events report the thread's progress. */
   | { kind: "dispatched"; warning?: string | undefined; deferred?: true | undefined }
-  /** This surface cannot dispatch the draft faithfully — open the chat instead. */
   | { kind: "open-thread"; reason: DraftThreadOpenReason }
   | { kind: "unavailable" }
   /**
@@ -89,27 +87,21 @@ export type DraftThreadDispatchResult =
    */
   | { kind: "error"; message: string; outcomeUnknown?: boolean };
 
-/** Surface-specific side effects around a dispatch, such as Kanban's optimistic card move. */
 export interface DraftThreadDispatchHooks {
-  /** Runs right before the first round-trip; `startedAtMs` also stamps the commands. */
   onDispatchStart?: (start: {
     title: string;
     provider: ProviderKind;
     providerInstanceId: ProviderInstanceId;
-    /** latestTurn.turnId before this dispatch; null for a thread without turns. */
     baselineTurnId: TurnId | null;
     startedAtMs: number;
   }) => void;
-  /** Runs when a started dispatch did not go through. */
   onDispatchAbandoned?: () => void;
-  /** Retitle a chat-kind project after its draft thread is promoted. */
   renameChatProject?: boolean;
 }
 
 interface DraftThreadDispatchInput {
   threadId: ThreadId;
   projectId: ProjectId;
-  /** Backing summary; null for local-only draft threads not yet promoted. */
   thread: SidebarThreadSummary | null;
   newChatDefault: NewChatDefault;
   assistantDeliveryMode: AssistantDeliveryMode;
@@ -167,13 +159,6 @@ export function resolveDraftThreadDispatchTarget(input: {
 
 export const DRAFT_PROMPT_FILE_THRESHOLD_CHARS = 1_000;
 
-/**
- * Converts an oversized outgoing prompt into a managed file attachment. The
- * sent message becomes a "read this file" pointer; the provider's attachment
- * projection supplies the resolved on-disk path. Returns null below the
- * threshold or when the attachment cap would be exceeded — in that case the
- * text is sent inline so nothing is lost.
- */
 function buildDraftPromptFileAttachment(input: {
   messageId: string;
   text: string;
@@ -200,10 +185,7 @@ function buildDraftPromptFileAttachment(input: {
   };
 }
 
-// Racing callers (a double click on Start, a retry while the first send is still
-// in flight) must not queue two turns for the same thread — the server accepts
-// duplicate thread.turn.start commands while the session is still starting. Same
-// pattern as threadCreatePromotion's inFlightThreadCreateById.
+// A double click or retry must not queue two turns: the server accepts duplicate thread.turn.start while the session is starting.
 const inFlightDispatchByThreadId = new Map<ThreadId, Promise<DraftThreadDispatchResult>>();
 
 export function hasActiveDraftThreadDispatch(threadId: ThreadId): boolean {
@@ -216,12 +198,6 @@ export function waitForDraftThreadDispatchToSettle(
   return inFlightDispatchByThreadId.get(threadId)?.catch(() => null) ?? Promise.resolve(null);
 }
 
-/**
- * Promote (when needed) and dispatch a draft thread's composer prompt as a queued
- * turn. Reads the live composer draft by id, so callers only pass identity +
- * dispatch preferences. Concurrent calls for the same thread coalesce onto the
- * first dispatch.
- */
 export function dispatchDraftThread(
   input: DraftThreadDispatchInput,
 ): Promise<DraftThreadDispatchResult> {
@@ -238,6 +214,7 @@ export function dispatchDraftThread(
       inFlightDispatchByThreadId.delete(input.threadId);
     });
   inFlightDispatchByThreadId.set(input.threadId, dispatchPromise);
+  observeThreadWrite(input.threadId, dispatchPromise, (result) => result.kind === "dispatched");
   return dispatchPromise;
 }
 
@@ -256,8 +233,7 @@ async function dispatchDraftThreadOnce(
   }
   if (previous.status === "accepted") return { kind: "dispatched" };
 
-  // Re-read the composer at send time: edits made in an open chat must win over
-  // whatever the caller last saw, and a stale prompt must never be dispatched.
+  // Re-read the composer at send time so edits made in an open chat win over a stale prompt.
   const composerStore = useComposerDraftStore.getState();
   const draftComposerState = composerStore.draftsByThreadId[threadId] ?? null;
   const draftPrompt = draftComposerState?.prompt ?? "";
@@ -276,8 +252,6 @@ async function dispatchDraftThreadOnce(
   const existingThread = thread ? getThreadFromState(appState, threadId) : null;
   const { modelSelection } = resolveDraftThreadDispatchTarget(input);
   const draftThread = composerStore.getDraftThread(threadId);
-  // Worktree creation is owned by the full chat composer path. This helper stays a
-  // control surface and opens chat when a draft still needs that preflight.
   const dispatchEnvironment = {
     envMode: (thread?.envMode ??
       existingThread?.envMode ??
@@ -307,9 +281,7 @@ async function dispatchDraftThreadOnce(
     images: liveComposerImages,
   });
   const hydratedPendingImages = await hydratePendingBlobComposerAttachments(pendingImages);
-  // Headless hydration only needs each File for upload, never its preview.
-  // These URLs do not belong to the composer store and its cleanup cannot
-  // release them, including when dispatch is refused.
+  // Headless hydration needs the File only for upload; these preview URLs are not in the composer store, so its cleanup cannot release them.
   for (const image of hydratedPendingImages) revokeObjectPreviewUrl(image.previewUrl);
   if (hydratedPendingImages.length !== pendingImages.length) {
     for (const image of hydratedPendingImages) URL.revokeObjectURL(image.previewUrl);
@@ -344,8 +316,7 @@ async function dispatchDraftThreadOnce(
     "New task";
   const fallbackTitle = buildPromptThreadTitleFallback(titleSeed);
   const messageId = newMessageId();
-  // Browser annotations serialize outermost so display extraction can validate
-  // their message-bound transport before unwrapping the remaining context blocks.
+  // Browser annotations serialize outermost so display extraction can validate their message-bound transport before unwrapping the rest.
   const messageText = appendBrowserAnnotationsToPrompt(
     appendPastedTextsToPrompt(
       appendFileCommentsToPrompt(
@@ -366,8 +337,7 @@ async function dispatchDraftThreadOnce(
     effort: resolvePromptEffortFromModelSelection(modelSelection),
     text: messageText || (composerImages.length > 0 ? IMAGE_ONLY_BOOTSTRAP_PROMPT : ""),
   });
-  // Skill/mention filters must see the full text: after file conversion the sent
-  // text is only a pointer and no longer mentions any references.
+  // After file conversion the sent text is only a pointer, so skill and mention filters must see the full text.
   const mentionedSkills = filterPromptSkillReferences(
     fullOutgoingMessageText,
     skills,
@@ -395,9 +365,7 @@ async function dispatchDraftThreadOnce(
   });
   // Preparation may outlast a failed upload; the original promise still drives rollback.
   void turnAttachmentsPromise.catch(() => undefined);
-  // The same instant feeds both the command timestamps and onDispatchStart: a
-  // server-side failure stamps the session with this createdAt, and Kanban's
-  // failure check compares it against startedAtMs with >=.
+  // A server-side failure stamps the session with this createdAt, and Kanban's failure check compares it with startedAtMs using >=.
   const startedAtMs = Date.now();
   const createdAt = new Date(startedAtMs).toISOString();
   const { hooks } = input;
@@ -414,8 +382,6 @@ async function dispatchDraftThreadOnce(
   let attemptedTurnStart = false;
   try {
     if (thread === null) {
-      // Local-only draft thread: create the durable thread first, reusing the same
-      // workspace resolution the terminal-first promotion path uses.
       const creationState = resolveTerminalThreadCreationState({
         activeDraftThread: null,
         activeThread: null,
@@ -443,9 +409,6 @@ async function dispatchDraftThreadOnce(
           worktreePath: creationState.worktreePath,
           workingDirectory: creationState.workingDirectory,
           lastKnownPr: creationState.lastKnownPr,
-          // A local draft's createdAt is the time its composer opened. The durable
-          // thread is created by this dispatch, so use the same send timestamp as
-          // the first turn instead of carrying the draft's idle time into sorting.
           createdAt,
         },
         api,
@@ -470,10 +433,7 @@ async function dispatchDraftThreadOnce(
     }
 
     if (input.sendAsGoal && (prompt.length > 0 || sendablePastedTexts.length > 0)) {
-      // The objective is the full authored text — prompt plus collapsed big
-      // pastes. Oversized goals are materialized to a per-thread file
-      // server-side and persisted as a "read this file" reference, so no
-      // client-side truncation applies.
+      // Oversized goals are written to a per-thread file server-side and sent as a read-this-file reference, so no client truncation.
       const goal = [prompt, ...sendablePastedTexts.map((pasted) => pasted.text)]
         .filter((part) => part.trim().length > 0)
         .join("\n\n");
@@ -540,8 +500,7 @@ async function dispatchDraftThreadOnce(
     };
   }
 
-  // Clear the consumed draft only while we still own it. An open composer may
-  // have received new text or attachments while the dispatch reply was pending.
+  // An open composer may have received new text or attachments while the reply was pending, so clear only while we still own the draft.
   const currentStore = useComposerDraftStore.getState();
   if (composerDraftsMatchForCleanup(currentStore.draftsByThreadId[threadId], draftComposerState)) {
     currentStore.clearComposerContent(threadId);

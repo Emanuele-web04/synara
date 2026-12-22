@@ -1,10 +1,3 @@
-// FILE: rpcTransportFailure.ts
-// Purpose: Classifies Effect RPC protocol failures that cross the transport boundary,
-//          tracks pre-flight send rejections, and renders the user-facing message.
-// Layer: Web transport helpers
-// Exports: classifyRpcTransportFailure, markRequestNotSent, formatTransportFailureMessage,
-//          describeTransportFailureForDiagnostics, nextTransportFailureRef
-
 import { Schema } from "effect";
 import { RpcClientError } from "effect/unstable/rpc";
 
@@ -26,9 +19,7 @@ export interface RpcTransportFailure {
 
 const PING_TIMEOUT_CAUSE_MESSAGE = "ping timeout";
 
-// Session-local tags. The pre-flight wrapper tags the *copy* it fails with so the
-// shared `currentError` instance stays untouched: a request that reached the wire
-// must never inherit the not-sent proof of a request that was rejected locally.
+// Tag the copy, not the shared currentError, so a request that reached the wire never inherits a not-sent proof.
 const notSentFailures = new WeakSet<object>();
 
 let failureRefCounter = 0;
@@ -78,10 +69,6 @@ function classifyReason(reason: unknown): RpcTransportFailureReason | null {
   }
 }
 
-/**
- * Returns null for anything that is not a typed `RpcClientError` crossing the
- * transport boundary, so application errors keep their own handling.
- */
 export function classifyRpcTransportFailure(
   error: unknown,
   ref?: string,
@@ -107,10 +94,6 @@ export function formatTransportFailureMessage(ref: string): string {
   return `Connection interrupted. Check the operation's status. (ref: ${ref})`;
 }
 
-/**
- * Allowed diagnostic fields only: no URL, host, port, UUID, payload, stack, raw
- * event or raw cause ever leaves this shape.
- */
 export function describeTransportFailureForDiagnostics(
   failure: RpcTransportFailure,
 ): Record<string, unknown> {

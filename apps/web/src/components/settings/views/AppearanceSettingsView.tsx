@@ -1,8 +1,3 @@
-// FILE: AppearanceSettingsView.tsx
-// Purpose: Settings › Appearance: theme, app icon and title bar, chat effects, typography, density.
-// Layer: Settings view
-// Exports: AppearanceSettingsView
-
 import { type DesktopAudioInputDevice } from "@synara/contracts";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -148,7 +143,6 @@ function MessageTrailMicrophoneRow({
 
   const [devices, setDevices] = useState<readonly DesktopAudioInputDevice[]>([]);
 
-  // Listing only reads device names; plugging a device in or out refreshes it.
   useEffect(() => {
     const audioLevel = window.desktopBridge?.audioLevel;
     if (!audioLevel) return;
@@ -246,10 +240,6 @@ export function AppearanceSettingsView(binding: AppSettingsBinding) {
           ) : null
         }
       >
-        {/* The mode picker is the one settings control that sits directly on the page
-            instead of inside a card — the mockups are the whole UI, so boxing them in
-            a card reads as chrome around chrome. The anchor keeps search deep-links
-            (`?target=setting-theme`) working without the SettingsRow. */}
         <div id={settingRowAnchorId("Theme")} className="scroll-mt-24 pb-1.5">
           <ThemeModePicker
             value={theme}

@@ -64,7 +64,6 @@ describe("mate scope paths", () => {
     expect(mateScopePathMatches("a.test.ts", ["**/*.test.ts"])).toBe(true);
     expect(mateScopePathMatches("src/deep/a.ts", ["src/*.ts"])).toBe(false);
     expect(mateScopePathMatches("anything", [])).toBe(true);
-    // A leading "./" on either side names the same place.
     expect(mateScopePathMatches("apps/web/a.ts", ["./apps/web"])).toBe(true);
     expect(mateScopePathMatches("apps/web/a.ts", ["./apps/web/**"])).toBe(true);
     expect(mateScopePathMatches("./apps/web/a.ts", ["apps/web"])).toBe(true);

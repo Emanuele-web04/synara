@@ -1,7 +1,3 @@
-// Purpose: Scores sidebar palette results for actions, themes, projects, and chat threads.
-// Scoring stays local and deterministic so the palette can rank title hits above
-// message-content hits while still surfacing a useful snippet for chat matches.
-// Server message hits cover threads whose messages this client has not loaded.
 import type { ComponentType } from "react";
 
 import type { ProviderKind } from "@synara/contracts";
@@ -17,16 +13,10 @@ export interface SidebarSearchAction {
   description: string;
   keywords?: readonly string[];
   shortcutLabel?: string | null;
-  /** Context shown beside the command, such as the owning Settings section. */
   metaLabel?: string;
-  /** Dynamic actions (e.g. "Switch to <space>") execute this instead of a wired-up prop. */
   run?: () => void;
-  /** Overrides the id-keyed icon map for actions whose glyph is data (a space's icon). */
   icon?: ComponentType<{ className?: string }>;
-  /**
-   * Type-to-jump targets (one per space) only appear once the user types; listing them
-   * all in the empty palette would push threads and projects below the fold.
-   */
+  /** Type-to-jump targets only appear once the user types; listing them all in the empty palette would push threads and projects below the fold. */
   requiresQuery?: boolean;
 }
 
@@ -42,7 +32,6 @@ export interface SidebarSearchTheme {
   isActive: boolean;
 }
 
-/** Navigation metadata only; clients and credentials remain in the owning host. */
 export interface SidebarSearchHost {
   environmentId: string;
   name: string;
@@ -84,7 +73,6 @@ export interface SidebarSearchThread {
   }[];
 }
 
-/** Field-wise equality so a rebuilt search thread list can keep its previous identity. */
 export function areSidebarSearchThreadListsEqual(
   previous: readonly SidebarSearchThread[],
   next: readonly SidebarSearchThread[],
@@ -115,7 +103,6 @@ export function areSidebarSearchThreadListsEqual(
   return true;
 }
 
-/** Server-side message hit for a thread whose messages may not be loaded on this client. */
 export interface SidebarSearchServerThreadMatch {
   excerpt: string;
   matchCount: number;
@@ -131,7 +118,6 @@ export interface SidebarSearchThreadMatch {
 
 const EMPTY_REMOTE_MESSAGES: SidebarSearchThread["messages"] = [];
 
-/** Connected computers publish titles and project metadata, never remote transcripts. */
 export function workspaceSidebarSearch(sessions: readonly WorkspaceSession[]): {
   projects: SidebarSearchProject[];
   threads: SidebarSearchThread[];
@@ -438,11 +424,7 @@ export function matchSidebarSearchProjects(
     .map(({ id, project }) => ({ id, project }));
 }
 
-/**
- * Indexes server hits by thread. While a newer query is still in flight, the
- * previous response only keeps hits whose excerpt matches the current query,
- * so stale results never surface a thread the current query does not match.
- */
+/** While a newer query is in flight, keep only previous hits whose excerpt matches the current query so stale results never surface. */
 export function buildSidebarSearchServerThreadMatches(
   result:
     | {
@@ -468,8 +450,7 @@ export function buildSidebarSearchServerThreadMatches(
   return serverMatches;
 }
 
-// A server hit matched every query token somewhere in the message; its excerpt
-// may not contain them all, so it still ranks as the weakest message match.
+// A server hit matched every token somewhere in the message but its excerpt may not, so it ranks as the weakest message match.
 const SERVER_MESSAGE_MATCH_SCORE = 132;
 
 function resolveMessageMatch(

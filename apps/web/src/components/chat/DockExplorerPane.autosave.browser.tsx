@@ -15,8 +15,6 @@ afterEach(async () => {
   useDockExplorerBrowseStore.setState({ browseStateByThreadId: {} });
 });
 async function mount() {
-  // The lightweight editor accepts native textarea input; persistence is the
-  // same shared session used by the intelligent file and diff editors.
   const writeFile = vi.fn().mockResolvedValue({ relativePath: "a.ts", version: "sha256:saved" });
   const readFile = vi
     .fn<NativeApi["projects"]["readFile"]>()
@@ -50,7 +48,6 @@ async function mount() {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      {/* The fixture must provide the dimensions normally owned by the dock. */}
       <div style={{ width: 1_000, height: 560, display: "flex" }}>
         <DockExplorerPane
           threadId={ThreadId.makeUnsafe("autosave")}
@@ -120,8 +117,6 @@ it("waits for the last edits before switching files", async () => {
     }),
   );
   await page.getByTitle("a.ts", { exact: true }).click();
-  // The saved document is now small, so reopening uses the intelligent editor.
-  // Its accessible input is not the document; inspect the real model and rows.
   await expect.element(page.getByRole("textbox", { name: "Edit a.ts" })).toBeInTheDocument();
   await expect.poll(() => reopened()?.getValue()).toBe("newest edit");
   // Monaco renders ordinary spaces as NBSPs; the model assertion above must

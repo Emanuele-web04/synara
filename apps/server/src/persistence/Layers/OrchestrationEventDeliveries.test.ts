@@ -494,9 +494,6 @@ layer("OrchestrationEventDeliveryRepository", (it) => {
     }),
   );
 
-  // The SQL guards are the authoritative enforcement of the delivery state machine.
-  // Drive every repository helper from every state so a guard that drifts from the
-  // declared table fails here instead of replaying or silently settling a delivery.
   it.effect("moves a delivery only along the declared lifecycle transitions", () =>
     Effect.gen(function* () {
       const repository = yield* OrchestrationEventDeliveryRepository;
@@ -527,7 +524,6 @@ layer("OrchestrationEventDeliveryRepository", (it) => {
           from: OrchestrationEventDeliveryState,
         ) => Effect.Effect<unknown, unknown>;
       };
-      // Each helper moves a delivery to `to`, but only from the states listed in `from`.
       const helpers: Record<string, Helper> = {
         claim: {
           to: "inflight",
@@ -663,7 +659,6 @@ layer("OrchestrationEventDeliveryRepository", (it) => {
             claimedAt,
             claimExpiresAt: expired,
           });
-          // Only an in-flight delivery carries a claim; every write that leaves it clears it.
           yield* sql`
             UPDATE orchestration_event_deliveries
             SET state = ${from},
@@ -691,8 +686,6 @@ layer("OrchestrationEventDeliveryRepository", (it) => {
         }
       }
 
-      // Every declared edge is realized by a repository helper, except retry -> succeeded,
-      // which only CheckpointReactor's proven-receipt settlement writes.
       const receiptOnly = new Set(["retry->succeeded"]);
       for (const from of states) {
         for (const to of ORCHESTRATION_EVENT_DELIVERY_TRANSITIONS[from]) {

@@ -1,23 +1,13 @@
-// FILE: BackgroundTaskRow.tsx
-// Purpose: The transcript row a background task keeps once its tool run is
-//          expanded: "`sleep 20 && echo done` · running", then "finished 20s" /
-//          "failed · exit 1" / "stopped" in place. The transcript never ticks.
-//          Stop is available here only when the chat has no Environment panel.
-// Layer: Web chat presentation component
-// Exports: BackgroundTaskRow, BackgroundTaskStopContext
-
 import { createContext, useContext } from "react";
 
 import { BackgroundTrayIcon, StopIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";
 import type { WorkLogBackgroundTask } from "../../workLog";
-import { deriveLiteralCommand } from "../../lib/toolCallLabel";
 import { Button } from "../ui/button";
-import { describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
+import { backgroundTaskSubject, describeBackgroundTaskStatus } from "./backgroundTaskRow.logic";
 import { useTranslation } from "~/i18n";
 
-// ChatView supplies Stop only for the transcript that owns the task.
 export const BackgroundTaskStopContext = createContext<((taskId: string) => void) | null>(null);
 
 export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSizePx: number }) {
@@ -25,10 +15,8 @@ export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSize
 
   const { task, fontSizePx } = props;
   const onStop = useContext(BackgroundTaskStopContext);
-  // A running task shows no clock here; settled ones keep how long they ran.
   const status = describeBackgroundTaskStatus(task, task.completedAt ?? task.startedAt, t);
-  const command = task.command ? deriveLiteralCommand(task.command) : null;
-  const subject = command ?? task.description ?? t("chat:backgroundTask");
+  const subject = backgroundTaskSubject(task, t);
 
   return (
     <div
@@ -36,7 +24,7 @@ export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSize
       style={{ fontSize: `${fontSizePx}px` }}
       data-background-task={task.taskId}
       data-background-task-status={task.status}
-      title={task.description && command ? task.description : t("chat:backgroundTask")}
+      title={task.description && task.command ? task.description : t("chat:backgroundTask")}
     >
       <span
         className={cn(

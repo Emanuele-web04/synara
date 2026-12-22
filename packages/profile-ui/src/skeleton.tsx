@@ -1,9 +1,3 @@
-// FILE: skeleton.tsx
-// Purpose: Animated loading placeholder. Pure Tailwind classes (keyframes come from the
-// consumer's theme via `--animate-skeleton`), so it renders identically wherever the
-// consumer compiles Tailwind.
-// Layer: profile-ui shared component.
-
 import type * as React from "react";
 import { cn } from "./cn";
 

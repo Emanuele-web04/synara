@@ -9,7 +9,6 @@ import {
 const CLAUDE_URL =
   "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile&code_challenge=0DphvPw8BPVk&code_challenge_method=S256&state=-l8fvPPdHDoomuutC9gRbVmvrpuCyKRBriqr6AU528";
 
-/** Hard-wraps like a CLI that lays out its own lines at `columns`. */
 function wrap(text: string, columns: number): string {
   const lines: string[] = [];
   for (let index = 0; index < text.length; index += columns) {
@@ -55,7 +54,6 @@ describe("parseProviderSignInOutput", () => {
   });
 });
 
-// What `agy login` prints when it cannot open a browser, with its OAuth values shortened.
 const AGY_URL =
   "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=agy.apps.googleusercontent.com&code_challenge=Zr4q&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid&state=Qm9x";
 const AGY_OUTPUT = [
@@ -102,7 +100,6 @@ describe("Antigravity sign-in", () => {
 
     expect(parseProviderSignInOutput(elsewhere, "antigravity").url).toBeNull();
     expect(parseProviderSignInOutput(partial, "antigravity").url).toBeNull();
-    // Other logins keep taking the first page they print.
     expect(parseProviderSignInOutput(elsewhere).url).toBe("https://example.com/o/oauth2/auth?x=1");
   });
 

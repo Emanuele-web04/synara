@@ -1,17 +1,7 @@
-// FILE: composerPastedText.ts
-// Purpose: Shared helpers for the composer "collapsed big paste" feature. A large
-//   paste is held as an attachment card above the composer (not inline text); its
-//   full content rides to the provider in a trailing <pasted_text> block and is
-//   parsed back out to render the same card in the transcript.
-// Layer: Web composer utility
-// Depends on: nothing (kept import-free so both composer state and message display
-//   can consume it without cycles).
-
 export interface PastedTextDraft {
   id: string;
   createdAt: string;
   text: string;
-  // Cached metrics so cards render a label without recomputing on every render.
   lineCount: number;
   charCount: number;
 }
@@ -29,8 +19,6 @@ export interface ExtractedPastedTexts {
   previewTitle: string | null;
 }
 
-// A paste only collapses once it is large enough that inlining it would flood the
-// composer. Either dimension trips the threshold.
 export const PASTED_TEXT_MIN_LINES = 25;
 export const PASTED_TEXT_MIN_CHARS = 4000;
 
@@ -42,8 +30,7 @@ interface SerializedPastedTextEntry {
 }
 
 export function normalizePastedTextContent(text: string): string {
-  // Normalize line endings only; leading/trailing whitespace can be meaningful in
-  // pasted content, so we never trim it.
+  // Normalize line endings only; leading and trailing whitespace can be meaningful in pasted content.
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
@@ -100,8 +87,6 @@ export function formatPastedTextCountLabel(
   });
 }
 
-// First non-empty line, trimmed. The default is source metadata used by persisted
-// chat titles and prompt parsing; UI cards pass a localized fallback explicitly.
 export function pastedTextTitle(text: string, fallback = "Pasted text"): string {
   const normalized = normalizePastedTextContent(text);
   for (const line of normalized.split("\n")) {
@@ -112,8 +97,6 @@ export function pastedTextTitle(text: string, fallback = "Pasted text"): string 
   }
   return fallback;
 }
-
-// --- Send-time serialization (cards -> trailing block)
 
 export function buildPastedTextBlock(pastedTexts: ReadonlyArray<{ text: string }>): string {
   const usable = filterPastedTextsWithText(pastedTexts);
@@ -137,8 +120,6 @@ export function appendPastedTextsToPrompt(
   }
   return trimmed.length > 0 ? `${trimmed}\n\n${block}` : block;
 }
-
-// --- Display-time extraction (trailing block -> cards)
 
 function buildParsedPastedTextEntry(index: number, text: string): ParsedPastedTextEntry {
   return {
@@ -167,8 +148,7 @@ function parseJsonPastedTextEntries(block: string): ParsedPastedTextEntry[] | nu
   }
 }
 
-// Legacy delimiter parsing keeps already-sent messages renderable after the
-// serializer moved to JSON to avoid collisions with arbitrary pasted content.
+// Legacy delimiter parsing keeps already-sent messages renderable after the serializer moved to JSON to avoid collisions with pasted content.
 function parseLegacyPastedTextEntries(block: string): ParsedPastedTextEntry[] {
   const entries: ParsedPastedTextEntry[] = [];
   for (const match of block.matchAll(PASTED_TEXT_ENTRY_PATTERN)) {

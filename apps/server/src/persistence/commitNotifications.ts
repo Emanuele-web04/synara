@@ -5,7 +5,6 @@ class CommitNotifications extends ServiceMap.Service<
   { readonly enqueue: (notification: Effect.Effect<void>) => void }
 >()("synara/persistence/CommitNotifications") {}
 
-/** Run normally, or defer a notification until the enclosing transaction commits. */
 export const notifyAfterCommit = (notification: Effect.Effect<void>): Effect.Effect<void> =>
   Effect.gen(function* () {
     const pending = yield* Effect.serviceOption(CommitNotifications);
@@ -16,10 +15,7 @@ export const notifyAfterCommit = (notification: Effect.Effect<void>): Effect.Eff
     }
   });
 
-/** The supplied effect must own the transaction boundary. Failed transactions
- * discard notifications; successful ones flush outside the SQL connection
- * context, so background work cannot inherit a released transaction. Once
- * committed, notification defects must never turn success into compensation. */
+/** Flush outside the SQL connection context so background work cannot inherit a released transaction; post-commit defects must not compensate. */
 export const withCommitNotifications = <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const pending: Array<Effect.Effect<void>> = [];

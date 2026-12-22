@@ -8,6 +8,7 @@ import type {
   FormInfo,
 } from "@opencode/client";
 import type { AssistantMessage, Event, Message, Part, ToolPart } from "@opencode-ai/sdk/v2";
+import { detectOpenCodeBackgroundShell } from "./openCodeBackgroundTasks.ts";
 import { openCodeV2Permission, openCodeV2Question } from "./openCodeV2Mapping.ts";
 
 export interface OpenCodeExecutionEvent {
@@ -24,8 +25,44 @@ export interface OpenCodeExecutionStartedEvent {
   readonly type: "synara.opencode.execution.started";
   readonly properties: { readonly sessionID: string };
 }
+interface OpenCodeShellExitEvent {
+  readonly id: string;
+  readonly type: "synara.opencode.shell.ended";
+  readonly properties: {
+    readonly shellId: string;
+    readonly status: OpenCodeShellSettlement["status"];
+    readonly summary?: string;
+  };
+}
+
+export interface OpenCodeShellSettlement {
+  readonly status: "completed" | "failed" | "stopped";
+  readonly summary?: string;
+}
+
+/**
+ * One mapping from a shell's reported state to a task settlement. The live event
+ * mapper and the adapter's reconnect reconciliation both use it so a recovered
+ * shell closes its row the same way the event would have.
+ */
+export function openCodeShellExitSettlement(
+  status: "running" | "exited" | "timeout" | "killed",
+  exit: unknown,
+): OpenCodeShellSettlement | null {
+  if (status === "running") return null;
+  const settlementStatus =
+    status === "killed" ? "stopped" : status === "exited" && exit === 0 ? "completed" : "failed";
+  return {
+    status: settlementStatus,
+    ...(settlementStatus === "failed" && typeof exit === "number"
+      ? { summary: `Exit code: ${exit}` }
+      : {}),
+  };
+}
+
 export type NormalizedOpenCodeEvent =
   | Event
+  | OpenCodeShellExitEvent
   | OpenCodeExecutionEvent
   | OpenCodeExecutionStartedEvent
   | {
@@ -46,9 +83,7 @@ const emptyTokens = (): TokenUsageInfo => ({
 });
 const errorMessage = (error: SessionStructuredError) => error.message;
 const partId = (messageID: string, ordinal: number) => `${messageID}:part:${ordinal}`;
-// V2 numbers text and reasoning blocks separately (both start at 0), while its
-// stored content interleaves them with tools. Keying by kind and ordinal keeps
-// live events and recovered snapshots on the same part ID.
+// V2 numbers text and reasoning blocks separately; key by kind and ordinal so live events and recovered snapshots share part IDs.
 const blockPartId = (messageID: string, type: "text" | "reasoning", ordinal: number) =>
   `${messageID}:${type}:${ordinal}`;
 type AssistantBlock = SessionMessageAssistant["content"][number];
@@ -225,16 +260,37 @@ export function openCodeV2Message(
   };
 }
 
-/** State is subscription-owned and bounded; snapshots use identical item IDs after reconnect. */
 export function createOpenCodeV2EventMapper(
   directory: string,
   resolveForm: (id: string) => FormInfo | undefined = () => undefined,
 ) {
   const messages = new Map<string, SessionMessageAssistant>();
-  // A mapper created after a reconnect may first see a message's later blocks,
-  // so keep each block's native ordinal instead of inferring it from position.
   const blockOrdinals = new WeakMap<AssistantBlock, number>();
   const outcomes = new Map<string, OpenCodeExecutionEvent>();
+  const shellExits = new Map<string, OpenCodeShellExitEvent>();
+  function shellEnded(
+    eventId: string,
+    shellId: string,
+    settlement: OpenCodeShellSettlement,
+  ): OpenCodeShellExitEvent {
+    const event: OpenCodeShellExitEvent = {
+      id: eventId,
+      type: "synara.opencode.shell.ended",
+      properties: {
+        shellId,
+        status: settlement.status,
+        ...(settlement.summary !== undefined ? { summary: settlement.summary } : {}),
+      },
+    };
+    shellExits.set(shellId, event);
+    if (shellExits.size > 256) shellExits.delete(shellExits.keys().next().value!);
+    return event;
+  }
+  function completedShell(part: Part): OpenCodeShellExitEvent[] {
+    const shell = part.type === "tool" ? detectOpenCodeBackgroundShell(part) : null;
+    const outcome = shell ? shellExits.get(shell.taskId) : undefined;
+    return outcome ? [outcome] : [];
+  }
   function rememberOutcome(event: OpenCodeExecutionEvent) {
     outcomes.set(event.properties.sessionID, event);
     if (outcomes.size > 256) outcomes.delete(outcomes.keys().next().value!);
@@ -250,8 +306,6 @@ export function createOpenCodeV2EventMapper(
       return [];
     const childID = part.state.metadata.sessionID;
     const outcome = typeof childID === "string" ? outcomes.get(childID) : undefined;
-    // A child can finish before its parent publishes the background tool result.
-    // Replay that terminal only after the adapter has registered the task.
     return outcome ? [outcome] : [];
   }
   function remember(message: SessionMessageAssistant) {
@@ -273,10 +327,16 @@ export function createOpenCodeV2EventMapper(
         }),
       ),
       ...snapshot.parts.flatMap(completedChild),
+      ...snapshot.parts.flatMap(completedShell),
     ];
   }
   return (event: OpenCodeEvent): NormalizedOpenCodeEvent[] => {
     switch (event.type) {
+      case "shell.exited": {
+        const { id, status, exit } = event.data;
+        const settlement = openCodeShellExitSettlement(status, exit);
+        return settlement ? [shellEnded(event.id, id, settlement)] : [];
+      }
       case "permission.asked":
         return [
           { id: event.id, type: "permission.asked", properties: openCodeV2Permission(event.data) },
@@ -351,7 +411,6 @@ export function createOpenCodeV2EventMapper(
       case "session.inbox.enqueued": {
         const item = event.data.item;
         if (item.type === "user") {
-          // A new prompt admits work before execution, including subagent follow-ups.
           return [
             {
               id: event.id,
@@ -362,6 +421,27 @@ export function createOpenCodeV2EventMapper(
         }
         if (item.type !== "synthetic") return [];
         const metadata = item.payload.metadata;
+        if (metadata?.source === "shell" && typeof metadata.shellID === "string") {
+          if (metadata.state === "cancelled" || metadata.killed === true) {
+            return [shellEnded(event.id, metadata.shellID, { status: "stopped" })];
+          }
+          if (metadata.state === "completed" || metadata.state === "error") {
+            const succeeded =
+              metadata.state === "completed" &&
+              metadata.exit === 0 &&
+              metadata.timeout !== true &&
+              metadata.signal === undefined;
+            return [
+              shellEnded(event.id, metadata.shellID, {
+                status: succeeded ? "completed" : "failed",
+                ...(!succeeded && typeof metadata.exit === "number"
+                  ? { summary: `Exit code: ${metadata.exit}` }
+                  : {}),
+              }),
+            ];
+          }
+          return [];
+        }
         if (metadata?.source !== "subagent" || typeof metadata.childID !== "string") return [];
         const outcome =
           metadata.state === "completed"
@@ -457,8 +537,6 @@ export function createOpenCodeV2EventMapper(
           remember(message);
         }
         const type = event.type.startsWith("session.reasoning.") ? "reasoning" : "text";
-        // Like the V2 server, append a block when it starts so it keeps its
-        // place between tools; later events update that same block.
         const index = message.content.findIndex(
           (block) => block.type === type && blockOrdinals.get(block) === ordinal,
         );
@@ -472,8 +550,6 @@ export function createOpenCodeV2EventMapper(
         blockOrdinals.set(block, ordinal);
         if (index === -1) message.content.push(block);
         else message.content[index] = block;
-        // Emit only the changed part; replaying every earlier tool on each token
-        // turns long responses into quadratic work.
         return [
           {
             id: event.id,
@@ -563,6 +639,7 @@ export function createOpenCodeV2EventMapper(
             },
           },
           ...completedChild(part),
+          ...completedShell(part),
         ];
       }
       default:

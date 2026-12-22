@@ -43,6 +43,38 @@ const providerInstanceSettingsLayer = it.layer(
 );
 
 layer("OrchestrationEventStore", (it) => {
+  it.effect("rejects a shell cursor when a purge removes the journal tail or leaves a hole", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.makeUnsafe("shell-resume-test");
+      const at = "2026-10-31T19:30:00.000Z";
+      const append = () =>
+        store.append({
+          type: "thread.unarchived",
+          eventId: EventId.makeUnsafe(crypto.randomUUID()),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt: at,
+          commandId: CommandId.makeUnsafe(crypto.randomUUID()),
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: { threadId, updatedAt: at },
+        });
+      const cursor = (yield* append()).sequence;
+      const removed = (yield* append()).sequence;
+      assert.isTrue(yield* store.hasCompleteShellReplaySuffix(cursor, 1));
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 0));
+      yield* sql`DELETE FROM orchestration_events WHERE sequence = ${removed}`;
+      assert.equal(yield* store.getHighWaterSequence(), cursor);
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 128));
+      const newHead = (yield* append()).sequence;
+      assert.isFalse(yield* store.hasCompleteShellReplaySuffix(cursor, 128));
+      assert.isTrue(yield* store.hasCompleteShellReplaySuffix(newHead, 128));
+    }),
+  );
+
   it.effect("finds only this thread's Stops strictly after the source admission sequence", () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore;
@@ -138,7 +170,6 @@ layer("OrchestrationEventStore", (it) => {
           yield* store.hasThreadStopAfter(untargetedThreadId, sourceSequence, actualTurnId),
         );
         const legacyNull = yield* interrupt(nullTargetThreadId);
-        // Exercise a raw null target, then restore the replay-compatible fixture.
         yield* sql`
         UPDATE orchestration_events
         SET payload_json = json_set(payload_json, '$.turnId', NULL)
@@ -308,7 +339,6 @@ layer("OrchestrationEventStore", (it) => {
         throughSequenceInclusive: 1_000,
         limit: 500,
       };
-      // One request per replayFilter branch in buildReadEventRowsFromSequenceQuery.
       const requests = [
         {
           ...baseRequest,
@@ -331,7 +361,6 @@ layer("OrchestrationEventStore", (it) => {
           eventTypes: ["thread.activity-appended"],
           activityKinds: ["approval.requested"],
         },
-        // Empty eventTypes yields the constant-0 predicate (checkpoints projector).
         {
           ...baseRequest,
           filterEnabled: true,
@@ -355,15 +384,6 @@ layer("OrchestrationEventStore", (it) => {
           params,
         );
         const details = plan.map((row) => row.detail).join("\n");
-        // The boundary OR must never demote the sequence cursor to a
-        // MULTI-INDEX OR plan: with a large event log that plan rescans the
-        // whole event_type index per page and turns projection bootstrap
-        // into minutes of startup time.
-        //
-        // EXPLAIN QUERY PLAN text is not a stable format across SQLite
-        // releases, so assert independent fragments of the required plan
-        // (table search, integer PK usage, both rowid range bounds) instead
-        // of one exact phrase.
         for (const fragment of [
           /SEARCH orchestration_events/,
           /USING INTEGER PRIMARY KEY/,

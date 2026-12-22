@@ -9,9 +9,7 @@ const IDLE_SAMPLE_MS = 5000;
 const SUMMARY_MS = 30_000;
 const STALL_MS = 2000;
 const DEFAULT_INJECTED_RESOLUTION_MS = 20;
-// Native `monitorEventLoopDelay` installs a libuv timer at `resolution` ms.
-// Detecting 2s stalls and 30s percentiles does not need 50 Hz wakeups; 200 ms
-// cuts the native sampling frequency by 10x. Keep measuring between idle reports.
+// A native histogram timer at 200 ms instead of 20 ms cuts wakeups 10x; detecting 2s stalls does not need 50 Hz.
 const NATIVE_RESOLUTION_MS = 200;
 const IDLE_UTILIZATION_THRESHOLD = 0.01;
 const IDLE_BACKOFF_AFTER_SAMPLES = 3;
@@ -124,8 +122,6 @@ export function makeEventLoopMonitor(
       if (stopped) return;
       const sampledAt = now();
       const elapsed = Math.max(0, sampledAt - lastSample);
-      // The histogram's native timer and our timer can resume in either order.
-      // Timer drift is a lower bound on non-responsiveness, not stack attribution.
       const histogramMs = histogram.count ? Math.max(0, histogram.max / 1e6 - resolutionMs) : 0;
       const driftMs = Math.max(0, elapsed - expectedIntervalMs);
       const maxMs = Math.max(histogramMs, driftMs);
@@ -155,13 +151,8 @@ export function makeEventLoopMonitor(
         windowStart = sampledAt;
         return;
       }
-      // Stretch only the reporting timer. A stall wholly inside an idle
-      // interval produces no timer drift at the next report.
       const quiet = loop.utilization < IDLE_UTILIZATION_THRESHOLD && maxMs < 100;
       consecutiveIdleSamples = quiet ? consecutiveIdleSamples + 1 : 0;
-      // HDR bucket error grows with duration (default 3 significant digits).
-      // Keep bounded evidence from a late previous sample if the native timer
-      // records that same gap after our timer. Do not count corroboration twice.
       const toleranceMs = Math.max(resolutionMs, maxMs * 0.002);
       const borrowed = loop.activeMs + toleranceMs < maxMs;
       const activeDelay = loop.activeMs + lateActiveMs + toleranceMs >= maxMs ? maxMs : 0;
@@ -188,7 +179,6 @@ export function makeEventLoopMonitor(
             lastIdleLog = sampledAt;
           }
         }
-        // Ambiguous gaps contaminate native percentiles. Start a fresh window.
         aggregate.reset();
         windowMaxMs = 0;
         windowStart = sampledAt;

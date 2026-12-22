@@ -1,11 +1,3 @@
-// FILE: useGroupLibrary.ts
-// Purpose: Client state for the group Library panel — per-directory listings,
-//          mutations (mkdir/rename/delete/restore), binary upload, and the
-//          remote-push status pill. Mirrors useProjectAgent's load/mutation
-//          discipline (project-id + generation guards) so a project switch can
-//          never surface another group's library.
-// Layer: Chat UI hooks
-
 import {
   type LibraryCommit,
   type LibraryEntry,
@@ -15,13 +7,13 @@ import {
 import { LIBRARY_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { useEffect, useRef, useState } from "react";
 
+import { DEFAULT_EXPANDED_DIRECTORIES } from "./libraryPanel.logic";
 import { resolveWsHttpUrl } from "~/lib/wsHttpUrl";
 import { readNativeApi } from "~/nativeApi";
 
 const ROOT_DIRECTORY = "";
 
-// Kept at module scope so no value blocks (ternaries, `?.`) live inside the
-// try/catch bodies below — those trip React Compiler bailouts.
+// Module scope: value blocks (ternaries, `?.`) inside try/catch bodies trip React Compiler bailouts.
 const libraryErrorMessage = (cause: unknown, fallback: string) =>
   cause instanceof Error ? cause.message : fallback;
 
@@ -46,15 +38,9 @@ export function useGroupLibrary(input: {
   const projectIdRef = useRef(input.projectId);
   const loadGeneration = useRef(0);
   const loadedDirs = useRef<ReadonlySet<string>>(new Set());
-  // One listing refresh in flight at a time: focus + turn-finished bursts
-  // coalesce into a single follow-up instead of stacking sequential reloads.
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const refreshQueuedRef = useRef(false);
 
-  // Refresh in place: keep every cached listing until its directory's fresh one
-  // lands, so expanded subfolders never flash empty. The root plus every
-  // directory already fetched (including collapsed ones) is re-listed and
-  // replaced as each result arrives.
   const load = () => {
     const api = readNativeApi();
     const projectId = projectIdRef.current;
@@ -70,6 +56,8 @@ export function useGroupLibrary(input: {
     dirs.add(ROOT_DIRECTORY);
     let refreshFailed = false;
     const run = (async () => {
+      const updates = new Map<string, readonly LibraryEntry[]>();
+      let nextRoot: string | null = null;
       await Promise.all(
         Array.from(dirs, async (dir) => {
           const listArgs =
@@ -77,8 +65,8 @@ export function useGroupLibrary(input: {
           try {
             const listed = await api.projectAgent.library.list(listArgs);
             if (!stillCurrent()) return;
-            setEntriesByDir((current) => new Map(current).set(dir, listed.entries));
-            if (dir === ROOT_DIRECTORY) setRoot(listed.root);
+            updates.set(dir, listed.entries);
+            if (dir === ROOT_DIRECTORY) nextRoot = listed.root;
           } catch (cause) {
             if (!stillCurrent()) return;
             refreshFailed = true;
@@ -86,6 +74,16 @@ export function useGroupLibrary(input: {
           }
         }),
       );
+      if (stillCurrent() && updates.size > 0) {
+        setEntriesByDir((current) => {
+          const next = new Map(current);
+          for (const [dir, entries] of updates) {
+            next.set(dir, entries);
+          }
+          return next;
+        });
+        if (nextRoot !== null) setRoot(nextRoot);
+      }
       await refreshStatus(projectId);
       if (stillCurrent() && !refreshFailed) setError(null);
     })();
@@ -102,8 +100,6 @@ export function useGroupLibrary(input: {
     const projectId = input.projectId;
     projectIdRef.current = projectId;
     loadGeneration.current += 1;
-    // A mutation in flight for the previous project must not leave the busy
-    // flag stuck on the new one.
     setBusy(false);
     const api = readNativeApi();
     if (!input.enabled || !projectId || !api?.projectAgent) {
@@ -124,9 +120,10 @@ export function useGroupLibrary(input: {
           api.projectAgent.library.list({ projectId }),
           api.projectAgent.library.status({ projectId }),
         ]);
-        // Eagerly list root directories so seeded-expanded folders (Artifacts)
-        // render their contents on first open instead of an empty expander.
-        const rootDirs = listed.entries.filter((entry) => entry.kind === "directory");
+        const rootDirs = listed.entries.filter(
+          (entry) =>
+            entry.kind === "directory" && DEFAULT_EXPANDED_DIRECTORIES.has(entry.relativePath),
+        );
         const childListings = await Promise.all(
           rootDirs.map((entry) =>
             api.projectAgent.library.list({
@@ -182,8 +179,7 @@ export function useGroupLibrary(input: {
 
   const reloadLoadedDirectories = async (projectId: ProjectId) => {
     let refreshed = true;
-    // The server serializes listings under the project's root lock. Start each
-    // RPC only after the previous reply so its timeout excludes queued reads.
+    // The server serializes listings under the project root lock; start each RPC after the previous reply so its timeout excludes queued reads.
     for (const dir of loadedDirs.current) {
       if (projectIdRef.current !== projectId) return false;
       const loaded = await loadDirectory(dir === ROOT_DIRECTORY ? undefined : dir);
@@ -206,8 +202,7 @@ export function useGroupLibrary(input: {
     const projectId = projectIdRef.current;
     if (!api?.projectAgent || !projectId) return false;
     setBusy(true);
-    // No finally: a finalizer is a React Compiler bailout, and the busy flag is
-    // also reset by the project-switch effect for stale-project exits.
+    // No finally, a finalizer is a React Compiler bailout; the project-switch effect also resets the busy flag.
     let succeeded = false;
     try {
       await work(api.projectAgent.library, projectId);
@@ -328,4 +323,105 @@ export function useGroupLibrary(input: {
     upload,
     setError,
   };
+}
+
+export function useLibrarySearch(
+  projectId: ProjectId | null,
+  query: string,
+  listing: ReadonlyMap<string, readonly LibraryEntry[]>,
+) {
+  const api = readNativeApi()?.projectAgent.library;
+  type SearchPage = {
+    projectId: ProjectId;
+    query: string;
+    entries: readonly LibraryEntry[];
+    cursor: number | null;
+    partial: boolean;
+    legacy: boolean;
+    error: boolean;
+    busy: boolean;
+  };
+  const [page, setPage] = useState<SearchPage | null>(null);
+  const current = page && page.projectId === projectId && page.query === query ? page : null;
+  const latest = useRef<SearchPage | null>(null);
+  useEffect(() => {
+    latest.current = page;
+  }, [page]);
+  const generation = useRef(0);
+  useEffect(() => {
+    const request = ++generation.current;
+    if (!projectId || !query || !api) {
+      setPage(null);
+      return;
+    }
+    const owner = { projectId, query };
+    const shown = () => {
+      const page = latest.current;
+      return page && page.projectId === projectId && page.query === query ? page : null;
+    };
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const wanted = shown()?.entries.length ?? 0;
+        const found = new Map<string, LibraryEntry>();
+        let cursor: number | null | undefined;
+        let partial = false;
+        do {
+          const result = await api.list(
+            typeof cursor === "number" ? { projectId, query, cursor } : { projectId, query },
+          );
+          if (generation.current !== request) return;
+          for (const entry of result.entries) found.set(entry.relativePath, entry);
+          partial = partial || result.truncated === true;
+          cursor = result.nextCursor;
+        } while (typeof cursor === "number" && found.size < wanted);
+        setPage({
+          ...owner,
+          entries: [...found.values()],
+          cursor: cursor ?? null,
+          partial,
+          legacy: cursor === undefined,
+          error: false,
+          busy: false,
+        });
+      })().catch(() => {
+        if (generation.current !== request || shown()) return;
+        setPage({
+          ...owner,
+          entries: [],
+          cursor: null,
+          partial: false,
+          legacy: true,
+          error: true,
+          busy: false,
+        });
+      });
+    }, 250);
+    return () => {
+      ++generation.current;
+      window.clearTimeout(timer);
+    };
+  }, [projectId, query, listing, api]);
+  const more = async () => {
+    if (!projectId || !api || !current || current.busy || current.cursor === null) return;
+    const busy = { ...current, busy: true };
+    setPage(busy);
+    const settle = (next: SearchPage) => setPage((shown) => (shown === busy ? next : shown));
+    await api.list({ projectId, query, cursor: current.cursor }).then(
+      (result) => {
+        const unique = new Map(
+          [...current.entries, ...result.entries].map((entry) => [entry.relativePath, entry]),
+        );
+        settle({
+          ...current,
+          entries: [...unique.values()],
+          cursor: result.nextCursor ?? null,
+          busy: false,
+          error: false,
+          partial: current.partial || result.truncated === true,
+        });
+      },
+      () => settle({ ...current, busy: false, error: true }),
+    );
+  };
+  return { page: current, more };
 }

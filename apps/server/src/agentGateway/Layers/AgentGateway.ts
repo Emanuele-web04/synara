@@ -4,21 +4,6 @@ import { makeRemoteAwareTools, receiveRemoteTool } from "../remoteTools";
 import { ServerEnvironment } from "../../environment/Services/ServerEnvironment";
 import { HostConnectionRegistryService } from "../../hostConnections/registry";
 import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
-/**
- * AgentGatewayLive - Synara app-control MCP tool surface.
- *
- * Implements the `synara_*` tools served over `POST /mcp` (streamable HTTP,
- * stateless JSON responses). Every provider session gets this endpoint plus a
- * thread-bound bearer token injected at session start, so any agent running in
- * a Synara thread can list/read/create/steer threads and manage heartbeat
- * automations - the same host-tool pattern the Codex desktop app uses.
- *
- * All tools delegate to existing services (OrchestrationEngine dispatch,
- * ProjectionSnapshotQuery reads, AutomationService, GitCore); no orchestration
- * state lives here.
- *
- * @module agentGateway/Layers/AgentGateway
- */
 import { computerSpaceDesignationForMessages } from "../../computer/computerSpaceDesignation.ts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -27,7 +12,6 @@ import {
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
   COMPUTER_CONTROL_DENIED_ACTIVITY_KIND,
   CommandId,
-  INLINE_VISUAL_ACTIVITY_KIND,
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
@@ -143,6 +127,8 @@ import { makeThreadReadTools } from "../threadReadTools.ts";
 import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
+import { makeVisualInputs } from "../visualInputs.ts";
+import { makeArtifactTools } from "../artifactTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
 import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
@@ -174,10 +160,7 @@ const providerInstanceAvailability = (
       };
 };
 
-// Providers already receive the versioned host policy exactly once in their
-// private prompt. MCP clients prepend initialize.instructions to every exposed
-// tool definition, so repeating the full policy here adds tens of thousands of
-// context characters per round without adding authority or safety.
+// Providers get the host policy once in their prompt; MCP clients prepend this to every tool definition.
 const AGENT_GATEWAY_INSTRUCTIONS =
   "Synara tools are thread-scoped. Use browser_* only for Synara's shared in-app browser runtime; follow the provider-delivered <synara_host_context> for full policy.";
 
@@ -212,7 +195,6 @@ export const makeAgentGateway = Effect.gen(function* () {
   const automationService = yield* AutomationService;
   const mcpConnectors = Option.getOrUndefined(yield* Effect.serviceOption(McpConnectors));
   const projectAgentService = yield* ProjectAgentService;
-  // Mates (Beta): optional so gateway tests and Stable builds run without it.
   const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
   const matesOn = () => mateService !== undefined && isServerMatesEnabled();
   const todoService = yield* TodoService;
@@ -232,9 +214,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     yield* Effect.serviceOption(BrowserAutomationHost),
     () => makeBrowserAutomationHost({}),
   );
-  // Optional and platform-gated: off macOS (and in tests that do not provide
-  // it) the agent never sees the device_* tools at all, rather than being
-  // offered eleven tools that can only report an unsupported platform.
+  // Off macOS the agent should not see device_* tools rather than eleven that only report an unsupported platform.
   const deviceService = Option.getOrUndefined(yield* Effect.serviceOption(DeviceService));
   const computerService = Option.getOrUndefined(yield* Effect.serviceOption(ComputerService));
   const loadProviderAvailabilities = Effect.gen(function* () {
@@ -332,8 +312,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       ),
     );
 
-  // Automation targets resolve like thread-creation targets: live provider availability
-  // and model discovery, against the workspace of the project the automation belongs to.
   const resolveAutomationTarget = (input: {
     readonly target: ModelSelection;
     readonly projectId: ProjectId;
@@ -359,10 +337,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       });
     });
 
-  // Privilege boundary shared by every tool that makes another thread execute
-  // work or mutates another thread's state: a caller must not drive a thread
-  // that runs with more privileges than the user granted the caller itself —
-  // otherwise an approval-required or worktree-isolated agent escalates by proxy.
+  // A caller must not drive a thread with more privileges than it holds, or it escalates by proxy.
   const assertCallerMayDriveThread = (
     caller: {
       readonly id?: string;
@@ -376,8 +351,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   ) =>
     Effect.gen(function* () {
-      // SynMate full control: a mate chat whose turn traces back to the user's own request may
-      // drive any chat (Settings → Mates can turn this off). Everything else keeps the checks.
       if (matesOn() && caller.id && caller.id !== target.id) {
         const control = yield* mateService!
           .fullControlFor({
@@ -401,7 +374,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           ),
         );
       }
-      if (!caller.id) return; // Remote callers have no local coordinator identity.
+      if (!caller.id) return;
       yield* projectAgentService
         .assertCallerMayDriveManagedThread({
           callerThreadId: ThreadId.makeUnsafe(caller.id),
@@ -431,8 +404,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
     listRetiredWriteAuthorities: credentials.listRetiredWriteAuthorities,
   });
-
-  // --- write tools ----------------------------------------------------------
 
   const runCreateThreads = yield* makeCreateThreadsHandler({
     snapshotQuery,
@@ -508,7 +479,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     yield* Effect.forkScoped(
       runGatewayScanLoop({
         wake: hubWake,
-        // A server with a hub keeps the one-second scan; one without has nothing to tick.
         pass: Effect.gen(function* () {
           const hasHubs = yield* projectRepository.listConfigs().pipe(
             Effect.map((configs) => configs.length > 0),
@@ -829,18 +799,20 @@ export const makeAgentGateway = Effect.gen(function* () {
                   : {}),
               })
             : [];
-        // Explicit modes pass through unchanged: the reactor checks live
-        // provider state (authoritative, unlike this projection snapshot) and
-        // already downgrades steers whose turn is not actually live.
         const dispatchMode: TurnDispatchMode = resolveFollowUpDispatchMode({
           requested: modeArg,
           target,
-          hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
           selfSend: !context.remoteCaller && target.id === context.callerThreadId,
         });
+        // The id must not depend on live state: an `auto` retry after the turn ended must still find the first delivery.
         const suffix = sourceMessages.length
           ? stableGatewayDigest(
-              { sourceMessages, targetThreadId: target.id, message, dispatchMode },
+              {
+                sourceMessages,
+                targetThreadId: target.id,
+                message,
+                dispatchMode: modeArg === "auto" ? "queue" : modeArg,
+              },
               40,
             )
           : randomUUID();
@@ -900,8 +872,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           dispatchOrigin: "agent",
           runtimeMode: target.runtimeMode,
           interactionMode: target.interactionMode,
-          // A durable worker admission pins replay time. Source timestamps describe
-          // quoted history, not when this new target turn was requested.
+          // A durable worker admission pins replay time; source timestamps describe quoted history.
           createdAt: admission?.admittedAt ?? isoNow(),
         } satisfies OrchestrationCommand;
         yield* orchestrationEngine.dispatch(command).pipe(
@@ -920,8 +891,6 @@ export const makeAgentGateway = Effect.gen(function* () {
               ) {
                 return yield* Effect.fail(error);
               }
-              // An identical send may have committed after our snapshot read. Reuse
-              // its durable time; the engine still validates the full command identity.
               return yield* orchestrationEngine.dispatch({
                 ...command,
                 createdAt: receipt.value.acceptedAt,
@@ -972,7 +941,6 @@ export const makeAgentGateway = Effect.gen(function* () {
         const threadId = readStringArg(args, "threadId", { required: true })!;
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
-        // Stopping a higher-privileged thread's work is still driving it.
         yield* assertCallerMayDriveThread(caller, target);
         const activeTurnId = target.session?.activeTurnId ?? null;
         const hadActiveTurn = activeTurnId !== null || target.latestTurn?.state === "running";
@@ -992,9 +960,7 @@ export const makeAgentGateway = Effect.gen(function* () {
             action: "interrupt",
           });
         }
-        // The interrupt is only *requested* here: the provider settles the turn
-        // asynchronously. Reporting a constant `interrupted: true` told callers
-        // the turn had stopped even when there was no turn to stop.
+        // The interrupt is only requested; the provider settles the turn asynchronously.
         return mcpToolResultJson({
           threadId: target.id,
           interruptRequested: true,
@@ -1010,21 +976,26 @@ export const makeAgentGateway = Effect.gen(function* () {
     requiresActiveTurn: true,
     definition: {
       name: "synara_set_thread_title",
-      description: "Rename a Synara thread.",
+      description:
+        "Rename a Synara thread. Omit threadId to rename your own thread, for example when the user asks for a new title or the conversation's goal has changed.",
       inputSchema: {
         type: "object",
         properties: {
-          threadId: { type: "string", description: "Thread to rename." },
+          threadId: {
+            type: "string",
+            description:
+              "Thread to rename. Defaults to your own thread when omitted; required with environmentId.",
+          },
           title: { type: "string", description: "New title." },
         },
-        required: ["threadId", "title"],
+        required: ["title"],
         additionalProperties: false,
       },
       annotations: { title: "Rename a Synara thread", ...WRITE_TOOL_ANNOTATIONS },
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const threadId = readStringArg(args, "threadId", { required: true })!;
+        const threadId = readStringArg(args, "threadId") ?? context.callerThreadId;
         const title = readStringArg(args, "title", { required: true })!;
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
@@ -1115,9 +1086,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           })
           .pipe(
             Effect.as(true),
-            // The server links a PR on its own when a command creates or pushes to it, so
-            // the agent's own link often finds it already there, unchanged. That is the
-            // idempotent refresh the tool promises, not a failure.
+            // The server links a PR on its own, so the agent's link often finds it unchanged; that is a no-op refresh.
             Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
               error.detail === COMMAND_PRODUCED_NO_EVENTS
                 ? Effect.succeed(false)
@@ -1326,26 +1295,20 @@ export const makeAgentGateway = Effect.gen(function* () {
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal: ({ callerThreadId, definition }) => {
-      const createdAt = isoNow();
       return orchestrationEngine
         .dispatch({
           type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:automation-proposal`),
+          commandId: CommandId.makeUnsafe(`agent:${definition.id}:automation-proposal`),
           threadId: callerThreadId,
           activity: buildAutomationProposalActivity({
             definition,
             proposalState: "pending",
           }),
-          createdAt,
+          createdAt: definition.createdAt,
         })
         .pipe(Effect.asVoid);
     },
   });
-  /**
-   * The caller thread's canonical workspace root. Shared by the integrated
-   * browser surface and the driver-backed `computer_browser_*` file-transfer
-   * tools — both bound model-supplied paths to it.
-   */
   const resolveWorkspaceRoot = (context: ToolContext) =>
     Effect.gen(function* () {
       const thread = yield* requireThreadShell(context.callerThreadId);
@@ -1391,22 +1354,16 @@ export const makeAgentGateway = Effect.gen(function* () {
     projectAgent: projectAgentService,
   });
 
-  // One denial activity per (thread, turn, tool): agents typically retry the denied
-  // tool several times in a row, and repeated cards would bury the chat — but a
-  // second, different tool denied in the same turn is a different fact and earns
-  // its own card. The decider appends activities verbatim, so the dedupe lives here.
+  // One denial card per (thread, turn, tool): agents retry and repeats would bury the chat; the decider never dedupes.
   const surfacedComputerControlDenials = new Set<string>();
   const SURFACED_DENIALS_MAX = 512;
   const surfaceCapabilityDenial: NonNullable<
     Parameters<typeof makeAgentGatewayMcpTransport>[0]["onCapabilityDenied"]
   > = (denial) => {
-    // Only computer control has a user-facing switch to point at; other
-    // capability denials stay plain tool errors.
     if (denial.requiredCapability !== COMPUTER_CONTROL_CAPABILITY) return Effect.void;
     const dedupeKey = `${denial.callerThreadId}:${denial.callerTurnId ?? "no-turn"}:${denial.toolName}`;
     if (surfacedComputerControlDenials.has(dedupeKey)) return Effect.void;
-    // FIFO eviction, not a wholesale clear: clearing forgets every live turn's
-    // dedupe key at once and would let each of them surface a duplicate card.
+    // FIFO eviction, not a clear, which would let every live turn surface a duplicate card.
     while (surfacedComputerControlDenials.size >= SURFACED_DENIALS_MAX) {
       surfacedComputerControlDenials.delete(surfacedComputerControlDenials.keys().next().value!);
     }
@@ -1415,9 +1372,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       kind: "computer-control-denied",
       threadId: denial.callerThreadId,
       turnId: denial.callerTurnId,
-      // Part of the identity for the same reason it is part of the dedupe key:
-      // two cards naming different tools are two different cards, and sharing
-      // one command id would make the second a replay of the first.
+      // Tool name is part of the command id so two cards for different tools are not a replay.
       toolName: denial.toolName,
     });
     const createdAt = isoNow();
@@ -1449,9 +1404,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       );
   };
 
-  // First mutation of a turn prepends a transcript line naming the switch.
-  // The disclosure rides as its own activity so the chat says Computer
-  // control is ON from the first input, once per turn.
   const COMPUTER_CONTROL_ON_DISCLOSURE =
     "Computer control ON for this turn: the agent is driving the desktop and the user can switch it off in Settings.";
   const surfacedComputerControlDisclosures = new Set<string>();
@@ -1501,32 +1453,23 @@ export const makeAgentGateway = Effect.gen(function* () {
       );
   };
 
-  // One setup card per (thread, turn): an agent that hits a missing grant
-  // typically retries the same tool several times in a row, and repeated cards
-  // would bury the chat. The decider appends activities verbatim, so the dedupe
-  // lives here.
+  // One setup card per turn: agents retry the tool and repeats would bury the chat; the decider never dedupes.
   const surfacedComputerSetupPrompts = new Set<string>();
   const SURFACED_SETUP_PROMPTS_MAX = 512;
   const surfaceComputerSetupRequired = (input: {
     readonly toolName: string;
     readonly missing: readonly ComputerPermission[];
     readonly buildSignature?: ComputerBuildSignature;
-    /** The app macOS holds responsible for the grants, when the desktop shell reported one. */
     readonly bundleId?: string;
     readonly context: ToolContext;
   }): Effect.Effect<void> => {
     const callerThreadId = input.context.callerThreadId;
     const callerTurnId = input.context.callerTurnId;
-    // Keyed by which grants are missing as well as by the turn. One card per
-    // turn is right for the same gap reported by ten calls; it was wrong for a
-    // second, different gap discovered in the same turn — a run that lost
-    // Accessibility after already reporting Screen Recording showed the user
-    // one card naming the wrong permission and nothing about the other.
+    // Keyed by missing grants too: a second, different gap in the same turn needs its own card.
     const missingKey = [...input.missing].sort().join(",");
     const dedupeKey = `${callerThreadId}:${callerTurnId ?? "no-turn"}:${missingKey}`;
     if (surfacedComputerSetupPrompts.has(dedupeKey)) return Effect.void;
-    // FIFO eviction, not a wholesale clear: clearing forgets every live turn's
-    // dedupe key at once and would let each of them surface a duplicate card.
+    // FIFO eviction, not a clear, which would let every live turn surface a duplicate card.
     while (surfacedComputerSetupPrompts.size >= SURFACED_SETUP_PROMPTS_MAX) {
       surfacedComputerSetupPrompts.delete(surfacedComputerSetupPrompts.keys().next().value!);
     }
@@ -1535,9 +1478,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       kind: "computer-setup-required",
       threadId: callerThreadId,
       turnId: callerTurnId,
-      // Part of the identity for the same reason it is part of the dedupe key:
-      // two cards naming different grants are two different cards, and sharing
-      // one command id would make the second a replay of the first.
+      // Missing grants are part of the command id so two different cards are not a replay.
       missing: missingKey,
     });
     const createdAt = isoNow();
@@ -1551,12 +1492,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           tone: "error",
           kind: COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
           summary: "Computer control needs setup",
-          // The grant names ride along so the card can say which permission is
-          // missing rather than "a permission Synara needs"; an empty list is a
-          // backend that refused without naming one, and the card falls back.
-          // The build signature rides with them because on a locally built copy
-          // the switch in System Settings can already be on — its grant pinned
-          // to a binary a rebuild replaced — and the card has to say so.
+          // Grants and build signature let the card name the missing permission and a stale grant on a rebuilt binary.
           payload: {
             toolName: input.toolName,
             missing: [...input.missing],
@@ -1580,13 +1516,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       );
   };
 
-  /**
-   * The approval card for one Computer or Device consent prompt: routine task
-   * consent, visible-use consent, or a single-call approval (clipboard reads).
-   * Device names share this path because provider-native permission bridges
-   * cannot see MCP calls and would otherwise let a mutating device action run
-   * unasked.
-   */
+  /** Device names share this path: provider permission bridges cannot see MCP calls and would run mutations unasked. */
   const publishComputerApproval =
     (
       name: string,
@@ -1635,12 +1565,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       );
     };
 
-  /**
-   * The Computer approval path, shared by the desktop tools, the
-   * driver-backed `computer_browser_*` family, and the device family — same
-   * capability, same task-scoped consent, same disclosure. Browser and device
-   * names take task consent like every other mutating computer tool.
-   */
   const authorizeComputerAction: NonNullable<
     AgentGatewayComputerToolsOptions["authorizeAction"]
   > = async (name, args, context, signal) => {
@@ -1651,9 +1575,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     );
     if (Option.isNone(caller)) return false;
     const deviceTool = name.startsWith("device_");
-    // Computer capability is issued only after task activation. Full
-    // access already consents to routine desktop actions, including
-    // foreground delivery; focus is not a second approval boundary.
+    // Full access already consents to routine desktop actions, including foreground delivery.
     if (caller.value.runtimeMode === "full-access") {
       if (!deviceTool) {
         await Effect.runPromise(
@@ -1712,8 +1634,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     return Option.isNone(detail) ? [] : computerSpaceDesignationForMessages(detail.value.messages);
   };
 
-  // Construct the browser family once so help reads the same conditional
-  // catalog the gateway exposes; a desktop-only backend has no browser entries.
   const computerBrowserTools =
     computerService?.supported === true && computerService.manager.supportsBrowser
       ? makeAgentGatewayComputerBrowserTools({
@@ -1732,8 +1652,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       chatWorkspaceRoot: serverConfig.chatWorkspaceRoot,
     },
     helpers: {
-      // Move-card re-reads and live-checks the target shell itself, so the
-      // plain loader is correct for every column.
       requireThreadShell,
       assertCallerMayDriveThread,
       runCreateThreads,
@@ -1772,9 +1690,6 @@ export const makeAgentGateway = Effect.gen(function* () {
             Effect.mapError((error) => new ToolInputError(errorText(error))),
           );
       },
-      // Draft creation mirrors the creation saga's thread.create dispatch but
-      // starts no turn, so the thread lands in the Draft column. No worktree
-      // setup runs: drafts are local threads until a move dispatches them.
       createDraftThread: ({
         title,
         projectId,
@@ -1808,7 +1723,6 @@ export const makeAgentGateway = Effect.gen(function* () {
             Effect.mapError((error) => new ToolInputError(errorText(error))),
           );
       },
-      // Card metadata patch for the update/goal tools — mirrors setThreadTitle.
       updateThreadMeta: ({ threadId, title, notes, goal }) =>
         orchestrationEngine
           .dispatch({
@@ -1847,35 +1761,13 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
   });
 
-  const inlineVisualTools = makeAgentGatewayInlineVisualTools({
-    attachmentsDir: serverConfig.attachmentsDir,
-    appendVisualActivity: ({ threadId, turnId, digest, payload }) => {
-      const createdAt = isoNow();
-      return orchestrationEngine
-        .dispatch({
-          type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${digest}:inline-visual`),
-          threadId: ThreadId.makeUnsafe(threadId),
-          activity: {
-            id: EventId.makeUnsafe(`gateway:${digest}:inline-visual`),
-            tone: "info",
-            kind: INLINE_VISUAL_ACTIVITY_KIND,
-            summary: `Visual: ${payload.title}`,
-            // Spelled out: the activity payload is JSON, which has no optional fields.
-            payload: { ...payload, format: payload.format ?? "html" },
-            turnId: TurnId.makeUnsafe(turnId),
-            createdAt,
-          },
-          createdAt,
-        })
-        .pipe(
-          Effect.asVoid,
-          // An identical retry reuses the command id with a later timestamp. The
-          // first attempt already recorded this visual, so the retry succeeds.
-          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
-        );
-    },
-  });
+  const visualInputs = makeVisualInputs(
+    serverConfig.attachmentsDir,
+    orchestrationEngine,
+    snapshotQuery,
+  );
+  const inlineVisualTools = makeAgentGatewayInlineVisualTools(visualInputs);
+  const artifactTools = makeArtifactTools(visualInputs);
 
   const secretTools = makeAgentGatewaySecretTools({
     gate: secretRequestGate,
@@ -1902,9 +1794,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   });
 
-  // Lazily construct the MCP tool catalog (including canvas JSON schema generation
-  // and schema sanitization for ~80 tools) on the first MCP or remote tool call so
-  // server startup does not pay Schema.toJsonSchemaDocument cost before any agent runs.
+  // Build the tool catalog lazily: schema generation for ~80 tools would otherwise slow server startup.
   let cachedGatewayRuntime: {
     readonly tools: ReadonlyArray<ToolEntry>;
     readonly handleMcpPost: AgentGatewayShape["handleMcpPost"];
@@ -1919,7 +1809,6 @@ export const makeAgentGateway = Effect.gen(function* () {
       resolveWorkspaceRoot,
       appendTurnActivity: ({ threadId, turnId, workId, workTitle, pageId }) => {
         const createdAt = isoNow();
-        // One card per turn and work: the deterministic ids make every later write a no-op.
         const key = `${turnId}:${workId}`;
         return orchestrationEngine
           .dispatch({
@@ -1946,7 +1835,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     });
 
     const tools: ReadonlyArray<ToolEntry> = [
-      // Stable and Beta; each canvas tool withholds itself without Synara Pro (designCanvasToolRefusal).
       ...canvasTools,
       ...readTools,
       ...diagnosticTools,
@@ -1964,11 +1852,9 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...connectorTools,
       ...browserTools,
       ...kanbanTools,
-      // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
-      // Shared policy enables inline visuals in both Stable and Beta.
+      ...artifactTools,
       ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
-      // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
       ...makeAgentGatewayTurnPlanTools(),
       ...(deviceService?.supported === true
         ? makeAgentGatewayDeviceTools({
@@ -1989,16 +1875,11 @@ export const makeAgentGateway = Effect.gen(function* () {
           })
         : []),
       ...computerBrowserTools,
-      // Offer Hub tools only when the authoritative shared feature policy enables them.
       ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
-      // SynMate tools are advertised only to mate chats (see mateTools.ts).
       ...(mateService && isServerMatesEnabled() ? makeMateTools({ mates: mateService }) : []),
     ];
 
-    // The computer family by name, read off the unfiltered catalog above: a
-    // caller whose session was never granted computer control still gets a
-    // capability_denied (and the denial card) when it calls one of these by
-    // name, even though tools/list never advertised them to it.
+    // Computer names come from the unfiltered catalog so ungranted callers still get capability_denied by name.
     const computerToolNames = new Set(
       tools
         .filter((tool) => tool.requiredCapability === COMPUTER_CONTROL_CAPABILITY)
@@ -2033,11 +1914,7 @@ export const makeAgentGateway = Effect.gen(function* () {
             })
           : tools,
       onCapabilityDenied: surfaceCapabilityDenial,
-      // Namespace-insensitive: a session that never saw the catalog reaches
-      // for prefixed spellings (synara_computer_click,
-      // mcp__synara__computer_click). Those must deny with the card, never die
-      // as Unknown-tool. The exact set stays as a backstop for any catalog
-      // computer name outside the static family list.
+      // Prefixed spellings (`synara_computer_click`, `mcp__synara__...`) must deny with the card, not die as Unknown-tool.
       isComputerToolName: (toolName) =>
         computerToolNames.has(toolName) || isSynaraComputerToolFamilyName(toolName),
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,

@@ -160,7 +160,6 @@ describe("snooze reminder notifications", () => {
 
     closeToasts();
     flushSync(() => root.unmount());
-    // Reset normalized state as a reload does, keeping the real localStorage receipt.
     useStore.setState(initialState);
     syncReminder();
     root = createRoot(host);

@@ -1,9 +1,3 @@
-// FILE: voiceRecorder.ts
-// Purpose: Captures microphone audio in the browser and normalizes it to Remodex-style WAV clips.
-// Layer: Client utility hook
-// Exports: useVoiceRecorder, formatVoiceRecordingDuration, isVoiceRecordingCancelledError
-// Depends on: browser media devices, Web Audio API, the streaming WAV encoder, and FileReader.
-
 import { SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -30,8 +24,7 @@ interface RecorderRuntime {
   readonly silentGainNode: GainNode;
   readonly stream: MediaStream;
   readonly chunks: Float32Array[];
-  // Reset to the first frame with real signal, so the timer and the clip skip
-  // the device warm-up (Bluetooth profile switches, cold built-in mics).
+  // Reset at the first real signal so the timer and clip skip device warm-up (Bluetooth profile switches, cold mics).
   startedAt: number;
   hasAudioSignal: boolean;
   sampleRateHz: number;
@@ -194,9 +187,7 @@ export function useVoiceRecorder() {
           }
         }
 
-        // A device that is still warming up delivers exact digital silence;
-        // real input always carries some noise. Drop those frames instead of
-        // showing a live recorder that is not hearing anything yet.
+        // A warming-up device delivers exact digital silence; real input always carries some noise.
         if (!runtime.hasAudioSignal) {
           if (sumOfSquares === 0) {
             return;
@@ -225,8 +216,6 @@ export function useVoiceRecorder() {
       processorNode.connect(silentGainNode);
       silentGainNode.connect(audioContext.destination);
 
-      // Publish the runtime only while this startup still owns the current
-      // generation. This keeps future async setup additions cancellation-safe.
       assertStartIsCurrent();
       runtimeRef.current = runtime;
       isStartingRef.current = false;
@@ -275,8 +264,6 @@ export function useVoiceRecorder() {
     await teardownRuntime();
     waveformLevelsRef.current = [];
     waveformLastEmitAtRef.current = 0;
-    // Cancelling with nothing recorded (every thread switch) must not hand the host a
-    // fresh empty array to re-render for.
     setWaveformLevels((current) => (current.length === 0 ? current : []));
   }, [teardownRuntime]);
 
@@ -311,7 +298,6 @@ function resolveVoiceProcessorBufferSize(sampleRateHz: number): number {
   return sampleRateHz > TARGET_SAMPLE_RATE * 1.5 ? BUFFER_SIZE * 2 : BUFFER_SIZE;
 }
 
-// Encode one upload at a time so long recordings do not retain all their base64 copies.
 async function* readTranscriptionClips(
   wav: EncodedVoiceRecordingWav,
 ): AsyncIterable<VoiceRecordingPayload> {

@@ -1,14 +1,6 @@
-// Shared read-time Claude accounting for Profile Stats and deletion snapshots.
-// Old compact modelUsage may be process-cumulative: only versioned results or
-// retained per-turn main-loop usage are safe. Never infer a version from dates.
-// A versioned result that opened a resumed process is cumulative too; its turn
-// counts its main loop instead.
-// Rows keep every dispatch origin; callers pick which origins count.
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import type * as Statement from "effect/unstable/sql/Statement";
 
-// Restricts token CTEs to one thread (delete-time archive) or to the threads a
-// subquery returns (time-range recaps), so they skip unrelated history.
 export type TokenStatsThreadScope =
   | { readonly threadId: string }
   | { readonly threadIdsQuery: Statement.Fragment };
@@ -26,10 +18,7 @@ export function tokenStatsThreadFilter(
     : sql`AND ${column} IN (${scope.threadIdsQuery})`;
 }
 
-// The scope plus its threads' parents: a subagent's usage is judged against its
-// parent's results even when the parent is outside the scope. One IN list, not
-// two joined by OR, so SQLite can seek (kind, thread_id) instead of reading
-// every activity of the kind.
+// One IN list, not two joined by OR, so SQLite can seek (kind, thread_id) instead of reading every activity of the kind.
 function tokenStatsLineageFilter(
   sql: SqlClient.SqlClient,
   column: Statement.Fragment,
@@ -56,7 +45,6 @@ function jsonCount(sql: SqlClient.SqlClient, column: string, path: string): Stat
   );
 }
 
-// Tokens in one modelUsage entry (`entry` holds an object).
 function modelUsageTokens(sql: SqlClient.SqlClient, entry: string): Statement.Fragment {
   const count = (field: string) =>
     `CASE WHEN json_type(${entry}, '$.${field}') IN ('integer', 'real')

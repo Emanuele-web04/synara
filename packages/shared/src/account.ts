@@ -1,4 +1,6 @@
 import {
+  ArtifactShareResult,
+  type ArtifactShareRequest,
   AccountBillingStatus,
   AccountBillingRedirect,
   type AccountBillingCheckoutRequest,
@@ -82,15 +84,8 @@ import {
 } from "@synara/contracts";
 import { Option, Schema } from "effect";
 
-/** Environment variable that points every client at a different account service. */
 export const ACCOUNT_URL_ENV_NAME = "SYNARA_ACCOUNT_URL";
 
-/**
- * The hosted Synara account service. Declared here, once, because both callers
- * — the `synara auth` CLI flow and the server's in-app account session — must
- * agree on which service the stored credentials belong to; a second copy would
- * eventually point one of them somewhere else.
- */
 export const DEFAULT_ACCOUNT_URL = "https://api.synara.vrbty.dev";
 
 export interface AccountUrlResolutionInput {
@@ -98,13 +93,6 @@ export interface AccountUrlResolutionInput {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-/**
- * The account service the operator explicitly chose, or `undefined` when they
- * chose none. Distinct from {@link resolveAccountUrl} because the CLI has to
- * be able to tell "unconfigured" from "configured to the default": a flow that
- * silently fell back would tell a user they are not signed in to a service
- * they never meant to use.
- */
 export function resolveConfiguredAccountUrl(input: AccountUrlResolutionInput): string | undefined {
   const env = input.env ?? process.env;
   const flag = input.flag?.trim();
@@ -112,24 +100,11 @@ export function resolveConfiguredAccountUrl(input: AccountUrlResolutionInput): s
   return configured === undefined ? undefined : accountIdentityUrl(configured, env);
 }
 
-/**
- * Environment variable naming the API issuer (`<origin>/api/v1`) of the
- * account service that {@link ACCOUNT_URL_ENV_NAME} serves, when the two
- * differ.
- *
- * Stored credentials, host links, device registrations and pairings are bound
- * to the issuer, which clients derive from the account URL they store. When an
- * account service moves to a new address but keeps its issuer, setting this
- * keeps every existing sign-in and pairing valid: the issuer's origin stays the
- * stored identity, and only requests go to the configured address. Operator
- * configuration is the only thing that can establish this alias; nothing an
- * account server returns does.
- */
+/** Setting this keeps sign-ins and pairings valid when the service moves address but keeps its issuer; only operator config can set it. */
 export const ACCOUNT_ISSUER_ENV_NAME = "SYNARA_ACCOUNT_ISSUER";
 
 const ACCOUNT_API_PATH = "/api/v1";
 
-/** An account service origin without credentials, path, query or fragment. */
 function accountOrigin(value: string): string | undefined {
   const url = URL.parse(value.trim());
   if (
@@ -146,11 +121,6 @@ function accountOrigin(value: string): string | undefined {
   return url.origin;
 }
 
-/**
- * The configured address/identity pair, or `undefined` when no valid alias is
- * configured. Both must be plain origins; an invalid issuer disables the alias
- * rather than guessing, which leaves the configured address as the identity.
- */
 export function resolveAccountUrlAlias(
   env: NodeJS.ProcessEnv = process.env,
 ): { readonly identityUrl: string; readonly transportUrl: string } | undefined {
@@ -178,46 +148,23 @@ export function resolveAccountUrlAlias(
   return { identityUrl, transportUrl };
 }
 
-/**
- * The account URL to store and derive the issuer from: the configured
- * address maps to its identity; every other URL is returned unchanged.
- */
 export function accountIdentityUrl(url: string, env: NodeJS.ProcessEnv = process.env): string {
   const alias = resolveAccountUrlAlias(env);
   return alias && accountOrigin(url) === alias.transportUrl ? alias.identityUrl : url;
 }
 
-/**
- * The address to send requests to for a stored account URL: the configured
- * identity maps to the configured address; every other URL is returned
- * unchanged, so self-hosted and legacy sessions keep their own server.
- */
 export function accountTransportUrl(url: string, env: NodeJS.ProcessEnv = process.env): string {
   const alias = resolveAccountUrlAlias(env);
   return alias && accountOrigin(url) === alias.identityUrl ? alias.transportUrl : url;
 }
 
-/** The account service to talk to, falling back to the hosted one. */
 export function resolveAccountUrl(input: AccountUrlResolutionInput = {}): string {
   return resolveConfiguredAccountUrl(input) ?? DEFAULT_ACCOUNT_URL;
 }
 
-/**
- * Per-attempt deadline on cheap account-service requests. A connection that
- * is accepted and then stalls must fail the one attempt, not pin the caller
- * (a CLI command, a WebSocket RPC) forever.
- */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
-/**
- * Per-attempt deadline on the GRANT-consuming requests: OTP redemption, the
- * PKCE code exchange, and the one-off workspace exchange at sign-in.
- * Longer than {@link REQUEST_TIMEOUT_MS}, and deliberately longer than the
- * account service's own upstream grant deadline (45s): these requests spend a
- * single-use credential, so this client must never give up before the service
- * has — aborting first is how a slow-but-successful grant turns into "error"
- * shown to a user who is actually signed in.
- */
+/** Longer than the service's own 45s grant deadline: aborting first turns a slow-but-successful single-use grant into an error. */
 export const GRANT_REQUEST_TIMEOUT_MS = 60_000;
 
 // Leave room for the API's 25-second WorkOS budget and for the desktop to
@@ -228,7 +175,6 @@ type FetchLike = typeof fetch;
 
 const UpdateHostResponse = Schema.Struct({ host: AccountHost });
 
-/** Error thrown by every {@link AccountClient} method on a non-2xx response. */
 export class AccountApiError extends Error {
   readonly code: AccountErrorCode;
   readonly status: number;
@@ -241,13 +187,6 @@ export class AccountApiError extends Error {
   }
 }
 
-/**
- * Thrown when the account refuses a call because the token is not scoped to a
- * workspace the caller belongs to. Recoverable, unlike a plain
- * {@link AccountApiError}: `organizations` is what the caller may refresh
- * into, so the cure is a refresh carrying `organizationId` and a retry — never
- * a fresh sign-in.
- */
 export class OrganizationRequiredError extends Error {
   readonly organizations: readonly OrganizationSummary[];
 
@@ -264,14 +203,7 @@ export interface AuthTokenSuccess {
   user: { id: string; email: string; name?: string | undefined };
 }
 
-/**
- * Rewrites the 404 a proxied auth route gets from a pre-proxy account
- * service into an actionable answer. V1 has no capability negotiation
- * (deploy ordering is api-before-clients; see the design spec), so the one
- * skew that can happen — a new client against an old api during a rolling
- * deploy or rollback — must read as "the account service is out of date",
- * not as a mysterious unknown-route failure mid-sign-in.
- */
+/** A pre-proxy account service 404s proxied auth routes; report it as an out-of-date service, not an unknown-route failure. */
 function withProxySkewError<A>(promise: Promise<A>): Promise<A> {
   return promise.catch((error: unknown) => {
     if (error instanceof AccountApiError && error.status === 404) {
@@ -301,13 +233,7 @@ export interface CreateAccountClientOptions {
 
 export interface RefreshAccessTokenOptions {
   refreshToken: string;
-  /** Override for the one-off exchange that scopes a new sign-in. */
   timeoutMs?: number;
-  /**
-   * Which workspace to authenticate into. The resulting access token carries
-   * the organization claim the account authorizes on — so a refresh without
-   * this yields a token the host routes will refuse.
-   */
   organizationId?: string;
 }
 
@@ -319,27 +245,12 @@ export type RemoteEntitlement = typeof RemoteEntitlement.Type;
 
 export interface AccountClient {
   instance(): Promise<InstanceInfo>;
-  /**
-   * Asks the account service to email a 6-digit sign-in code. Resolves with
-   * the address echo and code expiry — deliberately the same answer whether
-   * or not the address has an account.
-   */
   sendOtp(request: OtpSendRequest): Promise<OtpSendResponse>;
-  /**
-   * In-app OTP sign-in: redeems the emailed 6-digit code. The code is a
-   * credential forwarded to the account service and held nowhere: do not log
-   * the argument, and do not retain it past the call. A refused code rejects
-   * with `invalid_verification_code`.
-   */
+  /** The code is a credential: do not log it or retain it past the call. */
   authenticateOtp(request: OtpAuthenticateRequest): Promise<AuthTokensResponse>;
   me(token: string): Promise<AccountMe>;
   recordOpening(token: string): Promise<void>;
-  billingStatus(token: string): Promise<AccountBillingStatus>;
-  /**
-   * Whether this account may use remote access now (Alto when enforced, otherwise the beta
-   * allowlist). Desktop-managed SSH hosts never call the API, so their desktop asks (ADR 0017).
-   * Refusals reject with `subscription_required`, `billing_unavailable` or `not_host_owner`.
-   */
+  billingStatus(token: string, view?: "entitlement"): Promise<AccountBillingStatus>;
   remoteEntitlement(token: string): Promise<RemoteEntitlement>;
   billingCheckout(
     token: string,
@@ -347,26 +258,17 @@ export interface AccountClient {
   ): Promise<AccountBillingRedirect>;
   billingPortal(token: string): Promise<AccountBillingRedirect>;
   deleteAccount(token: string, input: DeleteAccountRequest): Promise<void>;
+  artifactShare(token: string, input: ArtifactShareRequest): Promise<ArtifactShareResult>;
   saveInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<SavedInboxRecap>;
-  /** Background upsert; respects deleted days instead of restoring them. */
   syncInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<void>;
   listInboxRecaps(
     token: string,
     input: ListSavedInboxRecapsInput,
   ): Promise<ListSavedInboxRecapsResponse>;
   deleteInboxRecap(token: string, id: string): Promise<void>;
-  /** Upserts the caller's profile. Rejects a changed handle; V1 handles are immutable. */
   updateProfile(token: string, request: UpdateProfileRequest): Promise<AccountMe>;
-  /**
-   * Uploads a profile avatar image (webp/jpeg/png, ≤300KB on the service
-   * side) and switches the avatar source to "uploaded". Rejects with a 503
-   * AccountApiError when the deployment has no S3-compatible avatar storage
-   * configured, and 404 `profile_not_found` before onboarding.
-   */
   uploadAvatar(token: string, bytes: Uint8Array, contentType: string): Promise<AccountMe>;
-  /** Removes the uploaded avatar and reverts the source to "sso". */
   deleteAvatar(token: string): Promise<AccountMe>;
-  /** Renames the workspace — the WorkOS organization the token is scoped to. */
   updateOrganization(token: string, request: UpdateOrganizationRequest): Promise<AccountMe>;
   /** Bounded at two: callers only distinguish personal from multi-member workspaces. */
   countOrganizationMembers(token: string): Promise<number>;
@@ -430,42 +332,13 @@ export interface AccountClient {
   ): Promise<PutHostSecretResponse>;
   putSyncKeyWrap(token: string, request: PutSyncKeyWrapRequest): Promise<PutSyncKeyWrapResponse>;
   takeSyncKeyWrap(token: string, deviceId: string): Promise<GetSyncKeyWrapResponse>;
-  /**
-   * Pushes a batch of per-minute usage buckets. Buckets carry ABSOLUTE
-   * values and the service upserts, so re-pushing a bucket — a retry, or the
-   * same minute growing across pushes — is idempotent. Authenticated with
-   * the user access token: usage accrues to the person, not the machine.
-   */
   pushUsage(token: string, request: PushUsageRequest): Promise<PushUsageResponse>;
-  /**
-   * The signed-in owner's account-wide usage, days/hours localized to
-   * `utcOffsetMinutes` — the "Account" side of the usage tab's toggle.
-   */
   getUsageSummary(token: string, utcOffsetMinutes: number): Promise<UsageSummary>;
-  /**
-   * The public profile behind a handle, or an AccountApiError with status
-   * 404 when the handle is unknown OR its owner keeps the profile private —
-   * deliberately indistinguishable, so this route is not a handle oracle
-   * beyond what the owner chose to publish.
-   */
+  /** Unknown and private handles both give 404, so this route is not a handle oracle. */
   getPublicProfile(handle: string): Promise<PublicProfile>;
-  /**
-   * Asks the account service for the provider's PKCE authorize URL — the
-   * desktop SSO path. Only the S256 challenge and state travel; the verifier
-   * stays with the caller until the exchange.
-   */
   requestAuthorizeUrl(request: AuthorizeUrlRequest): Promise<AuthorizeUrlResponse>;
-  /**
-   * Exchanges the loopback callback's authorization code for a token pair,
-   * proving possession with the PKCE verifier. Both fields are single-use
-   * credentials: do not log the argument, and do not retain it past the call.
-   */
+  /** Both fields are single-use credentials: do not log or retain them past the call. */
   exchangeAuthorizeCode(request: AuthorizeTokenRequest): Promise<AuthTokensResponse>;
-  /**
-   * Redeems the refresh token through the account service for a rotated
-   * pair. A 401 means the session is terminally dead (only a fresh sign-in
-   * recovers); a 5xx says nothing about the token.
-   */
   refreshAccessToken(options: RefreshAccessTokenOptions): Promise<AuthTokenSuccess>;
 }
 
@@ -473,12 +346,7 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const fetchFn = options.fetch ?? fetch;
 
-  /**
-   * The error a failed response represents. Tried in order of specificity:
-   * `organization_required` also decodes as the generic error body (it is a
-   * real error code), so checking it second would collapse a recoverable
-   * workspace prompt into an opaque 403.
-   */
+  /** `organization_required` also decodes as the generic error body, so check it first or a recoverable prompt becomes an opaque 403. */
   async function toRequestError(
     response: Response,
   ): Promise<AccountApiError | OrganizationRequiredError> {
@@ -527,13 +395,7 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
     });
   }
 
-  /**
-   * One bounded attempt. A timeout becomes a 408 {@link AccountApiError} —
-   * the transient classification (`withFreshAccessToken` treats 408 as "the
-   * provider did not answer", never as a refusal of the stored session), and
-   * a message that names only the path, since request bodies on credential
-   * routes carry secrets.
-   */
+  /** A timeout becomes a transient 408 whose message names only the path, since credential route bodies carry secrets. */
   async function boundedFetch(
     path: string,
     init: RequestInit,
@@ -619,7 +481,6 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
           body: JSON.stringify(request),
         },
         AuthTokensResponseSchema,
-        // Grant-consuming: never abort before the service's upstream deadline.
         GRANT_REQUEST_TIMEOUT_MS,
       );
     },
@@ -648,7 +509,6 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
             body: JSON.stringify(request),
           },
           AuthTokensResponseSchema,
-          // Grant-consuming: the authorization code is single-use.
           GRANT_REQUEST_TIMEOUT_MS,
         ),
       );
@@ -662,6 +522,19 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       );
     },
 
+    async artifactShare(token, input) {
+      return requestJson(
+        `/api/v1/artifacts/${encodeURIComponent(input.artifactId)}`,
+        input.action === "publish"
+          ? {
+              method: "PUT",
+              headers: { ...authHeaders(token), "content-type": "application/json" },
+              body: JSON.stringify(input.snapshot),
+            }
+          : { method: input.action === "status" ? "GET" : "DELETE", headers: authHeaders(token) },
+        ArtifactShareResult,
+      );
+    },
     async saveInboxRecap(token, request) {
       return requestJson(
         "/api/v1/inbox/recaps",
@@ -724,9 +597,12 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
         8_000,
       );
     },
-    billingStatus(token) {
+    billingStatus(token, view) {
+      // Older servers ignore the query and return the normal, compatible status.
       return requestJson(
-        "/api/v1/billing/status",
+        view === "entitlement"
+          ? "/api/v1/billing/status?view=entitlement"
+          : "/api/v1/billing/status",
         { method: "GET", headers: authHeaders(token) },
         AccountBillingStatus,
       );
@@ -763,10 +639,7 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
         {
           method: "PUT",
           headers: { ...authHeaders(token), "content-type": contentType },
-          // A plain ArrayBuffer-backed copy of exactly the view's bytes:
-          // fetch implementations disagree about Uint8Array views over
-          // SharedArrayBuffer or offset views, and slicing the view (not its
-          // buffer) never leaks a pooled Buffer's neighboring bytes.
+          // Copy exactly the view's bytes into a plain ArrayBuffer: fetch implementations disagree on SharedArrayBuffer and offset views.
           body: new Uint8Array(bytes).buffer,
         },
         AccountMeSchema,
@@ -1122,8 +995,6 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
           refreshOptions.timeoutMs ?? SESSION_REFRESH_TIMEOUT_MS,
         ),
       );
-      // Only meaningful when the service echoed the field; an absent echo is
-      // not evidence of a mismatch.
       if (
         refreshOptions.organizationId !== undefined &&
         refreshOptions.organizationId.length > 0 &&

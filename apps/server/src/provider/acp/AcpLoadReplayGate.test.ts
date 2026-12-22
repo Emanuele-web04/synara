@@ -1,7 +1,3 @@
-// FILE: AcpLoadReplayGate.test.ts
-// Purpose: Proves load-replay suppression waits for quiet, stays bounded, and releases waiters.
-// Layer: Provider ACP helper tests
-
 import { it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -88,6 +84,24 @@ describe("AcpLoadReplayGate", () => {
       expect(yield* gate.isSuppressing).toBe(false);
     });
   });
+
+  it.effect("measures quiet on its own clock when another runtime reports the update", () =>
+    Effect.gen(function* () {
+      const gate = yield* makeAcpLoadReplayGate({
+        quietMs: 100,
+        hardTimeoutMs: 60_000,
+        onHardTimeout: () => Effect.void,
+      });
+      const settling = yield* gate.settle.pipe(Effect.forkChild);
+      yield* gate.attachConsumer;
+
+      expect(yield* Effect.promise(() => Effect.runPromise(gate.suppressUpdate))).toBe(true);
+
+      yield* TestClock.adjust("100 millis");
+      expect(yield* gate.isSuppressing).toBe(false);
+      yield* Fiber.join(settling);
+    }),
+  );
 
   it.effect("releases every blocked waiter when startup fails or the session stops", () =>
     Effect.gen(function* () {

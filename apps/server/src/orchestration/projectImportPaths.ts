@@ -8,8 +8,7 @@ export function projectImportKey(...parts: ReadonlyArray<string>): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
-// Codex on Windows can store extended-length paths. Resolve their ordinary
-// drive/UNC equivalents so a missing child's parent remains a valid root.
+// Codex on Windows can store extended-length paths; resolve them to drive/UNC form so a missing child's parent stays a valid root.
 export function normalizeWindowsImportPath(value: string): string {
   if (!value.startsWith("\\\\?\\")) return value;
   const rest = value.slice(4);

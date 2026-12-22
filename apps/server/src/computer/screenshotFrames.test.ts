@@ -17,7 +17,6 @@ import {
   type ScreenshotFrame,
 } from "./screenshotFrames.ts";
 
-/** A 400×800 desktop rect at (1050, 120) captured into a 200×400 image. */
 const HALF: ScreenshotFrame = {
   id: "shot-1",
   width: 200,
@@ -37,8 +36,6 @@ describe("screenshotPointToDesktop", () => {
   });
 
   it("lands a far-edge pixel on the region's last desktop pixel", () => {
-    // Models put controls flush against a border at x === width; that is the
-    // last pixel the picture shows, not the first one past it.
     expect(screenshotPointToDesktop(HALF, 200, 400)).toEqual({ x: 1_449, y: 919 });
   });
 
@@ -113,7 +110,6 @@ describe("ScreenshotFrameRegistry", () => {
         message: expect.stringContaining("shot-1"),
       }),
     );
-    // Another thread's picture is not this thread's frame.
     expect(() => frames.resolve("u")).toThrow(ComputerTargetError);
   });
 

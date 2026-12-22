@@ -1,6 +1,3 @@
-// The release splits one artifact build into a --prepare-only run and a
-// packaging run that continues from its stage. Every way the handoff can go
-// wrong must stop before anything is staged or packaged.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -21,7 +18,6 @@ const run = (...args: string[]) => {
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
 
-// The marker a successful --prepare-only run writes for this host's default build.
 const hostMarker = () => {
   const platform = { darwin: "mac", linux: "linux", win32: "win" }[process.platform as string];
   const git = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" });
@@ -58,8 +54,6 @@ describe("build-desktop-artifact stage handoff", () => {
     expect(result.output).toContain("--prepare-only never signs");
   });
 
-  // One build-script process per case: two in one case passed the 5 s limit on
-  // a loaded release runner.
   it.each([
     ["the repository root", repoRoot],
     ["a directory inside it", join(repoRoot, "release-stage")],

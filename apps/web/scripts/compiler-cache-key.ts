@@ -1,7 +1,3 @@
-// FILE: compiler-cache-key.ts
-// Purpose: Fingerprint the inputs shared by the CI archive and React Compiler cache.
-// Layer: Web build config. Runs with Node before workspace dependencies install.
-
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -19,7 +15,7 @@ const inputFiles = [
   "apps/web/scripts/transform-cache.ts",
   "apps/web/scripts/parallel-transform.ts",
   "apps/web/scripts/parallel-transform.worker.mjs",
-  // It writes entries under the same keys, so editing it must not reuse them.
+  // The pre-warm script writes entries under the same keys, so editing it must invalidate them.
   "apps/web/scripts/prewarm-transform-cache.ts",
 ];
 
@@ -40,11 +36,6 @@ export function compilerCacheFingerprint(root = repository) {
   return hash.digest("hex");
 }
 
-/**
- * The salt of every React Compiler transform cache entry. The Vite plugin
- * (react-compiler-vite.ts) and the CI pre-warm (prewarm-transform-cache.ts)
- * both call this, each with the environment of the process that compiles.
- */
 export function transformCacheSalt(options: {
   readonly productionBuild: boolean;
   readonly buildSourcemap: boolean | "hidden";

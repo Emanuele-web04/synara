@@ -64,7 +64,6 @@ const work = () => workOf([f1]);
 const layer = (id: string) => ({ kind: "layer" as const, frameId: "f1", layerId: id });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The style the in-memory store saved for a layer, as declarations. */
 function savedStyle(server: ReturnType<typeof serveCanvas>, id: string) {
   const node = server.frame("f1").layers.nodes.find((item) => item.id === id);
   const style = node?.type === "element" ? (node.attributes.style ?? "") : "";
@@ -96,7 +95,6 @@ async function pick(combobox: string, option: string) {
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
-/** A primary-button pointer event, as dnd-kit's sensor requires. */
 function drag(
   target: Element,
   type: "pointerdown" | "pointermove" | "pointerup",
@@ -194,7 +192,6 @@ describe("inspector sections", () => {
     try {
       select([layer("badge")]);
       await pick("Horizontal constraint", "Right");
-      // 400 wide frame, left 250, 40 wide: 110 from the right edge.
       await vi.waitFor(() => {
         expect(savedStyle(server, "badge").right).toBe("110px");
         expect(savedStyle(server, "badge").left).toBeUndefined();
@@ -213,7 +210,6 @@ describe("inspector sections", () => {
       select([layer("card"), layer("row")]);
       await page.getByRole("button", { name: "Align top" }).click();
       await vi.waitFor(() => expect(savedStyle(server, "row").top).toBe("20px"));
-      // The card was already at the top edge: only the row was written.
       expect(native.canvas.editLayers).toHaveBeenCalledTimes(1);
       await page.getByRole("button", { name: /Wrap in flex/ }).click();
       await vi.waitFor(() => {
@@ -265,7 +261,6 @@ describe("inspector sections", () => {
           "linear-gradient(in oklab 180deg, #FFFFFF 0%, #FFFFFF00 100%)",
         ),
       );
-      // The renderer shows the gradient (Chrome serializes it its own way).
       await vi.waitFor(() =>
         expect(getComputedStyle(rendered("card")!).backgroundImage).toContain("linear-gradient"),
       );
@@ -280,7 +275,6 @@ describe("inspector sections", () => {
         await sleep(16);
       }
       drag(document.body, "pointerup", x, y + 40);
-      // The gradient is now the bottom fill: the solid above it becomes an image layer.
       await vi.waitFor(() => {
         const style = savedStyle(server, "card");
         expect(style["background-image"]).toBe(
@@ -373,7 +367,6 @@ describe("inspector sections", () => {
       await vi.waitFor(() => expect(savedStyle(server, "card")["outline-offset"]).toBe("4px"));
       await vi.waitFor(() => expect(getComputedStyle(rendered("card")!).outlineOffset).toBe("4px"));
       select([layer("label")]);
-      // Text-only layers have no Outline.
       await expect
         .element(page.getByRole("button", { name: "Text stroke", exact: true }))
         .toBeVisible();
@@ -389,7 +382,6 @@ describe("inspector sections", () => {
       await vi.waitFor(() => {
         const style = getComputedStyle(rendered("label")!);
         expect(style.getPropertyValue("-webkit-text-stroke-width")).toBe("1px");
-        // Chrome serializes "stroke fill" as its shortest form.
         expect(style.paintOrder).toBe("stroke");
       });
     } finally {
@@ -499,7 +491,6 @@ describe("colour picker", () => {
       await vi.waitFor(() =>
         expect(savedStyle(server, "badge")["background-color"]).toBe("#FF0000"),
       );
-      // A colour outside sRGB is stored as written, and the badge offers the sRGB colour.
       const text = page.getByRole("textbox", { name: "Color value", exact: true });
       await text.fill("oklch(0.7 0.35 150)");
       press(text.element(), "Enter");
@@ -510,7 +501,6 @@ describe("colour picker", () => {
       await vi.waitFor(() =>
         expect(savedStyle(server, "badge")["background-color"]).toMatch(/^#[0-9A-F]{6}$/),
       );
-      // The format menu changes what the field shows; right-click switches the area's space.
       await page.getByRole("button", { name: "Color format" }).click();
       await page.getByRole("menuitemradio", { name: "OKLCH" }).click();
       await vi.waitFor(() =>
@@ -537,11 +527,9 @@ describe("colour picker", () => {
       await page.getByRole("button", { name: "Copy as RGB" }).click();
       await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
       expect(write.mock.calls[0]![0]).toMatch(/^rgb\(/);
-      // The button turns into a check and says so, as the app's copy buttons do.
       const copied = page.getByRole("button", { name: "Copied RGB" });
       await expect.element(copied).toBeVisible();
       expect(copied.element().getAttribute("data-copied")).toBe("true");
-      // A refused clipboard (and no fallback) is reported, not swallowed.
       write.mockRejectedValue(new Error("Write permission denied."));
       vi.spyOn(document, "execCommand").mockReturnValue(false);
       await page.getByRole("button", { name: "Copy as HSL" }).click();
@@ -588,7 +576,6 @@ describe("font picker", () => {
       select([layer("label")]);
       await page.getByRole("combobox", { name: "Font family" }).click();
       await page.getByRole("button", { name: "Add Lora to favorites" }).click();
-      // The star does not pick the row.
       await expect
         .element(page.getByRole("button", { name: "Remove Lora from favorites" }))
         .toBeVisible();
@@ -603,7 +590,6 @@ describe("font picker", () => {
         expect(savedStyle(server, "label")["font-family"]).toBe('"Lora", serif'),
       );
       expect(native.canvas.addFont).toHaveBeenCalledWith({ workId: "work1", family: "Lora" });
-      // Lora has no italics in the catalog: only upright styles are offered.
       await page.getByRole("combobox", { name: "Style", exact: true }).click();
       await expect.element(page.getByRole("option", { name: "Bold", exact: true })).toBeVisible();
       await expect

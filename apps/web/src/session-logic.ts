@@ -98,11 +98,9 @@ function formatDuration(durationMs: number): string {
   if (durationMs < 1_000) return `${Math.max(1, Math.round(durationMs))}ms`;
   if (durationMs < 9_950) return `${(durationMs / 1_000).toFixed(1)}s`;
   if (durationMs < 59_500) return `${Math.round(durationMs / 1_000)}s`;
-  // Keep settled-time rounding while sharing larger units with live clocks.
   return formatClockDuration(Math.round(durationMs / 1_000) * 1_000);
 }
 
-// Keep long-running timers compact with days/hours, hours/minutes, or minutes/seconds.
 export function formatClockDuration(durationMs: number): string {
   const elapsedSeconds = Math.max(0, Math.floor(durationMs / 1_000));
   if (elapsedSeconds < 60) return `${elapsedSeconds}s`;
@@ -144,13 +142,6 @@ type LatestTurnTiming = Pick<
 type SessionActivityState = Pick<ThreadSession, "orchestrationStatus" | "activeTurnId">;
 type LatestTurnState = OrchestrationLatestTurn["state"] | null | undefined;
 
-// "Is this thread live?" is asked with three different member sets. Each has its own
-// name so a caller picks the meaning it needs instead of re-listing statuses:
-//   running            session running, or latest turn running
-//   starting/running   + a session that is still starting (work about to emit events)
-//   open               any session status except idle/stopped, or latest turn running
-
-/** The session reports running, or its latest turn is still marked running. */
 export function isSessionOrLatestTurnRunning(
   orchestrationStatus: OrchestrationSessionStatus | null | undefined,
   latestTurnState: LatestTurnState,
@@ -158,7 +149,6 @@ export function isSessionOrLatestTurnRunning(
   return orchestrationStatus === "running" || latestTurnState === "running";
 }
 
-/** {@link isSessionOrLatestTurnRunning}, also counting a session that is still starting. */
 export function isSessionOrLatestTurnStartingOrRunning(
   orchestrationStatus: OrchestrationSessionStatus | null | undefined,
   latestTurnState: LatestTurnState,
@@ -169,10 +159,6 @@ export function isSessionOrLatestTurnStartingOrRunning(
   );
 }
 
-/**
- * The session exists and has not gone back to idle or stopped (ready, interrupted, and
- * error sessions count), or its latest turn is still marked running.
- */
 export function isSessionOpenOrLatestTurnRunning(
   orchestrationStatus: OrchestrationSessionStatus | null | undefined,
   latestTurnState: LatestTurnState,
@@ -185,7 +171,6 @@ export function isSessionOpenOrLatestTurnRunning(
   );
 }
 
-/** The in-flight turn of a running session; null whenever the session is not running. */
 export function runningSessionActiveTurnId(
   session: SessionActivityState | null | undefined,
 ): TurnId | null {
@@ -216,14 +201,7 @@ export function hasLiveLatestTurn(
   return !isLatestTurnSettled(latestTurn, session);
 }
 
-/**
- * Pending approval / user-input requests are only actionable while the session
- * that raised them can still receive the answer. Once the session is closed or
- * errored the request is dead — status surfaces (sidebar pill, kanban column)
- * must not present the thread as awaiting action forever after a provider
- * crash. A thread with no session yet keeps the request actionable: the flag
- * can arrive ahead of the session snapshot.
- */
+/** A closed or errored session cannot receive answers; a thread with no session keeps requests actionable since the flag can arrive first. */
 export function canSessionAnswerPendingRequests(
   session: Pick<ThreadSession, "status"> | null | undefined,
 ): boolean {
@@ -233,43 +211,25 @@ export function canSessionAnswerPendingRequests(
   return session.status !== "closed" && session.status !== "error";
 }
 
-/**
- * The thread's provider runtime has ended, so nothing it launched can still be
- * running. Only a stop or exit says so: a failed turn reports "error" while the
- * runtime, and any background subagents, keep going.
- */
+/** Only a stop or exit ends the runtime: a failed turn reports error while the runtime and background subagents keep going. */
 export function isSessionRuntimeRetired(
   status: OrchestrationSessionStatus | null | undefined,
 ): boolean {
   return status === "stopped";
 }
 
-/** A known session whose runtime has not ended; unknown while the snapshot hydrates. */
 export function isSessionAliveForSubagents(
   status: OrchestrationSessionStatus | null | undefined,
 ): boolean {
   return status != null && !isSessionRuntimeRetired(status);
 }
 
-/**
- * Minimal view a session needs to expose to answer "is a turn live?": its status
- * label and its in-flight turn id. Kept structural (not `Pick<ThreadSession>`) so
- * the predicate also accepts the orchestration read-model session, whose status is
- * a wider union and whose `activeTurnId` is `TurnId | null` rather than
- * `TurnId | undefined`. Both shapes satisfy this.
- */
+/** Structural, not Pick<ThreadSession>, so the orchestration read-model session (wider status union, activeTurnId TurnId | null) also fits. */
 type RunningTurnSessionView = {
   status: string;
   activeTurnId?: TurnId | null | undefined;
 };
 
-/**
- * A session is actively running a turn: it reports the `running` status and still
- * has an in-flight `activeTurnId`. This is the single rule for "there is live work
- * on this session right now" during read-model reconciliation. Thread lifecycle
- * cleanup is server-owned and intentionally does not use this predicate as a UI
- * gate.
- */
 export function isSessionRunningTurn<T extends RunningTurnSessionView>(
   session: T | null | undefined,
 ): session is T & { activeTurnId: TurnId } {
@@ -332,9 +292,6 @@ export function deriveActiveTaskListState(
     return currentTurnTaskList.tasks.length > 0 ? currentTurnTaskList : null;
   }
 
-  // Task lists describe work state beyond the lifetime of one provider turn. Keep the
-  // latest unfinished list visible after completion, abort, reload, and follow-up turns
-  // until the provider completes every task or sends an explicit empty snapshot.
   const latestPriorTaskList =
     allTaskListActivities.map(toActiveTaskListState).findLast((taskList) => taskList !== null) ??
     null;
@@ -354,11 +311,9 @@ export function deriveActiveTaskListState(
 interface FoldedActiveTask {
   taskType?: string | undefined;
   isBackgrounded: boolean;
-  /** Spawning tool call of a provider-native subagent. */
   toolUseId?: string | undefined;
   subagentType?: string | undefined;
   workflowTaskId?: string | undefined;
-  /** Turn of the first activity that reported the task. */
   turnId?: TurnId | null | undefined;
 }
 
@@ -370,8 +325,6 @@ function taskPayloadString(
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-// Folds task.* activities into the set of still-running tasks. Pass a turnId to
-// scope task creation to that turn (terminal events always apply across turns).
 function foldActiveTasks(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   latestTurnId: TurnId | undefined,
@@ -459,7 +412,6 @@ function foldActiveTasks(
   return activeTasks;
 }
 
-// Counts still-running background work for the active turn so compact UI can surface agent activity.
 export function deriveActiveBackgroundTasksState(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   latestTurnId: TurnId | undefined,
@@ -472,13 +424,7 @@ export function deriveActiveBackgroundTasksState(
     : null;
 }
 
-/**
- * Background tasks (task.updated with isBackgrounded) started by the latest
- * turn that have not reached a terminal state. The sidebar's "In Background"
- * status and the completion notification wait on it after the turn settles. Returns
- * null without a latest turn or a live session: stale isBackgrounded rows from
- * older turns or a dead session must not pin the thread forever.
- */
+/** Stale isBackgrounded rows from older turns or a dead session must not pin the thread, so return null without a latest turn or live session. */
 export function derivePendingBackgroundWork(input: {
   activities: ReadonlyArray<OrchestrationThreadActivity>;
   latestTurn: Pick<OrchestrationLatestTurn, "turnId"> | null | undefined;
@@ -498,25 +444,14 @@ export function derivePendingBackgroundWork(input: {
   return taskIds.length > 0 ? { count: taskIds.length, taskIds } : null;
 }
 
-/**
- * Activities that can change the background-work count above or below without
- * a session or turn change: a "Moved to background" notice, a task status patch,
- * or a task's end. Sidebar summaries refresh on these so a finished background
- * task stops showing as "In Background".
- */
 export const isBackgroundWorkActivity = isBackgroundTaskActivity;
 
-// Background tasks still running anywhere in the thread. Unlike
-// derivePendingBackgroundWork this is not scoped to the latest turn. The server
-// folds the same rules into each thread shell's pendingBackgroundTaskCount.
 export function deriveOutstandingBackgroundTaskIds(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): string[] {
   return foldOutstandingBackgroundTaskIds(orderedActivities(activities));
 }
 
-// Thread-wide count of background tasks still running while their session is
-// alive. A stopped or failed session cannot finish them, so they stop counting.
 export function countOutstandingBackgroundWork(input: {
   activities: ReadonlyArray<OrchestrationThreadActivity>;
   session: Pick<ThreadSession, "orchestrationStatus"> | null | undefined;
@@ -529,15 +464,12 @@ export function countOutstandingBackgroundWork(input: {
 
 export interface RunningSubagentTask {
   taskId: string;
-  /** Spawning tool call; null where the provider keys the task by its own id. */
   toolUseId: string | null;
-  /** Started again after an earlier run ended (a resume, which adds no new card). */
   resumed: boolean;
 }
 
 export interface RunningSubagentTasks {
   running: ReadonlyArray<RunningSubagentTask>;
-  /** `toolUseId ?? taskId` of every agent task the thread started, running or settled. */
   trackedKeys: ReadonlySet<string>;
 }
 
@@ -546,8 +478,6 @@ export const NO_RUNNING_SUBAGENT_TASKS: RunningSubagentTasks = Object.freeze({
   trackedKeys: new Set<string>(),
 });
 
-// A provider-native subagent, as opposed to a shell, monitor, workflow member, or
-// Codex's turn-level task (typed by collaboration mode, with no spawning call).
 function isAgentTask(task: {
   taskType?: string | undefined;
   toolUseId?: string | undefined;
@@ -562,12 +492,7 @@ function isAgentTask(task: {
   );
 }
 
-/**
- * Subagent tasks still running anywhere in the thread while its runtime lives:
- * the source for providers whose agents have no transcript card (OpenCode,
- * Droid, Omp). A task with no spawning call counts only in the live turn: those
- * adapters drop it at the next turn without reporting an end.
- */
+/** A task with no spawning call counts only in the live turn: those adapters drop it next turn without reporting an end. */
 export function deriveRunningSubagentTasks(input: {
   activities: ReadonlyArray<OrchestrationThreadActivity>;
   liveTurnId: TurnId | null;
@@ -635,8 +560,6 @@ export function deriveRunningSubagentTasks(input: {
   return { running: [...running.values()], trackedKeys };
 }
 
-// Keeps the UI "working" while the provider still has visible assistant text or
-// background-task updates to finish for the latest turn.
 export function hasLiveTurnTailWork(input: {
   latestTurn: Pick<OrchestrationLatestTurn, "turnId" | "completedAt"> | null;
   messages: ReadonlyArray<Pick<ChatMessage, "role" | "streaming" | "turnId">>;
@@ -653,8 +576,6 @@ export function hasLiveTurnTailWork(input: {
       message.role === "assistant" && message.turnId === latestTurnId && message.streaming,
   );
   if (hasStreamingAssistantText) {
-    // Once the turn is terminal, a stale `streaming` flag should not keep the
-    // stop button/timer alive indefinitely.
     return input.latestTurn?.completedAt == null;
   }
 
@@ -670,6 +591,37 @@ export function hasLiveTurnTailWork(input: {
   }
 
   return false;
+}
+
+export interface LatestTurnLiveness {
+  /** A completed turn whose background work still runs is not settled. */
+  settled: boolean;
+  live: boolean;
+  activeTurnId: TurnId | null;
+  workStartedAt: string | null;
+}
+
+export function deriveLatestTurnLiveness(
+  input: Pick<Thread, "latestTurn" | "session" | "activities"> & {
+    messages: ReadonlyArray<Pick<ChatMessage, "role" | "streaming" | "turnId">>;
+  },
+): LatestTurnLiveness {
+  const { latestTurn, session } = input;
+  const hasLiveTail = hasLiveTurnTailWork(input);
+  const settled = isLatestTurnSettled(latestTurn, session) && !hasLiveTail;
+  const running = derivePhase(session) === "running";
+  return {
+    settled,
+    // isLatestTurnSettled treats a missing turn as unsettled, so only a started turn is live.
+    live: Boolean(latestTurn?.startedAt) && !settled,
+    // Claude clears the session's turn on every terminal event, so the latest turn stands in for it.
+    activeTurnId: settled ? null : (session?.activeTurnId ?? latestTurn?.turnId ?? null),
+    workStartedAt: hasLiveTail
+      ? (latestTurn?.startedAt ?? null)
+      : running
+        ? deriveActiveWorkStartedAt(latestTurn, session, null)
+        : null,
+  };
 }
 
 export function findLatestProposedPlan(

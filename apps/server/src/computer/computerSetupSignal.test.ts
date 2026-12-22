@@ -28,8 +28,6 @@ describe("computerSetupSignal", () => {
   const setupError = new ComputerBackendError("denied", { setupRequired: true });
 
   it("carries the responsible app onto every signal it raises", () => {
-    // The card's recovery advice names this app in a `tccutil reset`; naming the
-    // wrong one revokes a different Synara's grants.
     process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] = "com.emanueledipietro.synara.dev";
     expect(
       computerSetupSignal({
@@ -51,7 +49,6 @@ describe("computerSetupSignal", () => {
       blocking: true,
       bundleId: "com.emanueledipietro.synara.dev",
     });
-    // Screen Recording alone degrades perception without stopping input.
     expect(computerSetupSignal({ missing: ["screenRecording"] })).toEqual({
       missing: ["screenRecording"],
       blocking: false,
@@ -60,8 +57,6 @@ describe("computerSetupSignal", () => {
   });
 
   it("omits the app entirely when no desktop shell is responsible for this server", () => {
-    // A bare `bun run` server has no app behind it, and an absent field is what
-    // makes the card withhold the Terminal command rather than guess.
     delete process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV];
     const signal = computerSetupSignal({ error: setupError, missing: ["accessibility"] });
     expect(signal).toEqual({ missing: ["accessibility"], blocking: true });

@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import { PROVIDER_RUNTIME_INGESTION_CONSUMER } from "../persistence/Services/ProviderRuntimeEvents";
 
-/** Codex item completions preserve the optional native phase in their journal data. */
 export function readCodexAssistantPhases(
   sql: SqlClient.SqlClient,
   threadId: string,

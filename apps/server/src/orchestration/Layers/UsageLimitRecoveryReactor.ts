@@ -1,7 +1,3 @@
-// FILE: UsageLimitRecoveryReactor.ts
-// Purpose: Restore durable usage-limit waits and ask the command model to resume due work.
-// Layer: Orchestration deadline scheduling; provider execution stays in its delivery lane.
-
 import {
   CommandId,
   type OrchestrationEvent,
@@ -102,8 +98,6 @@ export const makeUsageLimitRecoveryReactorLive = () =>
               Effect.gen(function* () {
                 if (!settings.autoResumeAfterUsageLimits) {
                   for (const [threadId, recovery] of recoveries) cancelRecovery(threadId, recovery);
-                  // A committed wait may still be buffered in the domain stream.
-                  // Retain explicit cancellations even if a later toggle enables the setting.
                   const current = yield* engine.getReadModel();
                   for (const thread of current.threads) {
                     if (thread.usageLimitRecovery != null) {
@@ -127,7 +121,6 @@ export const makeUsageLimitRecoveryReactorLive = () =>
                 cancelRecovery(threadId, recovery);
               }
             }
-            // Cancellation is processed before any resume, including a fast off/on toggle.
             for (const [id, { threadId, recovery }] of Array.from(cancellations)) {
               const cancelled = yield* engine
                 .dispatch({
@@ -190,7 +183,6 @@ export const makeUsageLimitRecoveryReactorLive = () =>
                   continue;
                 }
               }
-              // Record before dispatch: an immediate defer event may wake this loop.
               retryNotBefore.set(key, (yield* Clock.currentTimeMillis) + RETRY_INTERVAL_MS);
               yield* engine
                 .dispatch({
@@ -213,8 +205,6 @@ export const makeUsageLimitRecoveryReactorLive = () =>
                     });
                   }),
                 );
-              // The committed event, not dispatch completion, changes the cache.
-              // A temporary blocker is reconsidered without a tight due-time loop.
               delayMs = Math.min(delayMs, RETRY_INTERVAL_MS);
             }
             return Math.max(1, delayMs);
@@ -229,15 +219,12 @@ export const makeUsageLimitRecoveryReactorLive = () =>
           const scheduleDeadlines = Effect.gen(function* () {
             while (true) {
               const delayMs = yield* runPass;
-              // Bound wall-time rechecks after system suspension or clock changes.
               yield* Effect.sleep(Duration.millis(delayMs)).pipe(
                 Effect.raceFirst(Queue.take(wakeups)),
                 Effect.asVoid,
               );
             }
           });
-          // A lost consumer invalidates the cache. Restore the subscription/snapshot
-          // boundary rather than continuing indefinitely with stale state.
           yield* scheduleDeadlines.pipe(
             Effect.raceFirst(consumeEvents),
             Effect.raceFirst(consumeSettings),

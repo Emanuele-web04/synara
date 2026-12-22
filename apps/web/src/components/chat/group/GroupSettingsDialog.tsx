@@ -1,9 +1,3 @@
-// FILE: GroupSettingsDialog.tsx
-// Purpose: Two-pane group settings dialog (General / Memory / Environment / Plugins)
-//          used both for group onboarding and for editing a configured group.
-// Layer: Group settings dialog
-// Exports: GroupSettingsDialog
-
 import type { ModelSelection, ProjectAgentOverview, ProjectId } from "@synara/contracts";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 
@@ -89,8 +83,6 @@ export function GroupSettingsDialog(props: {
   readonly defaultModelSelection: ModelSelection | null;
   readonly initialSection?: GroupSettingsSection | undefined;
   readonly importedInstructions?: string | undefined;
-  // Only set when this dialog opening also created the group — discard is
-  // "undo create", never an offer for a group that already existed.
   readonly allowDiscard?: boolean | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly onSaved?: ((overview: ProjectAgentOverview) => void) | undefined;
@@ -123,8 +115,6 @@ export function GroupSettingsDialog(props: {
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
-  // The most recent failed save attempt; a retry reuses its requestId only while
-  // the payload fingerprint matches so server receipts dedupe the replay.
   const failedAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
   const openRef = useRef(false);
   const seededNameRef = useRef(props.projectName);
@@ -159,14 +149,10 @@ export function GroupSettingsDialog(props: {
     setDraft(base.draft);
   }, [agent.overview, config, draft, props.defaultModelSelection, props.open, props.projectName]);
 
-  // Pause, Resume, and Archive (from this dialog or elsewhere) bump the config revision.
-  // Keep Save's expected revision current when nothing else changed.
   useEffect(() => {
     setBaseline((current) => (current ? rebaseGroupSettingsBaseline(current, config) : current));
   }, [config]);
 
-  // The project can be renamed while the dialog is open; re-seed the name into
-  // baseline, and into the draft too when the user has not edited it.
   useEffect(() => {
     if (!props.open || seededNameRef.current === props.projectName) return;
     const previousName = seededNameRef.current;
@@ -181,9 +167,6 @@ export function GroupSettingsDialog(props: {
     );
   }, [props.open, props.projectName]);
 
-  // A failed save's error describes the payload that produced it; once the
-  // draft changes the footer error is stale — clear it instead of leaving a
-  // failure pinned under the corrected field while Save re-enables.
   useEffect(() => {
     setSaveError(null);
   }, [draft]);
@@ -224,9 +207,6 @@ export function GroupSettingsDialog(props: {
       mode: props.mode,
       draft,
       baseline,
-      // Edit mode always carries the optimistic-lock token: the baseline config
-      // revision when the dialog loaded it, else the summaries store's latest —
-      // the dialog can open before the panel (and its overview) ever mounted.
       expectedRevision:
         props.mode === "edit"
           ? (baseline.config?.revision ??
@@ -247,8 +227,6 @@ export function GroupSettingsDialog(props: {
           title,
         });
         renameProjectLocally(props.projectId, title);
-        // A coordinator thread still titled with the previous default name
-        // follows the rename; a thread the user renamed keeps its own title.
         const coordinatorThreadId = useProjectAgentSummariesStore
           .getState()
           .summariesByProjectId.get(props.projectId)?.coordinatorThreadId;
@@ -286,9 +264,6 @@ export function GroupSettingsDialog(props: {
     props.onOpenChange(false);
   };
 
-  // Cancelled onboarding otherwise leaves a half-created group in the sidebar
-  // as "Set up coordinator". When nothing was ever added to it (no threads,
-  // no user files, no linked repos), offer to discard the group outright.
   const requestClose = () => {
     if (props.mode !== "onboarding" || props.allowDiscard !== true) {
       props.onOpenChange(false);
@@ -315,7 +290,6 @@ export function GroupSettingsDialog(props: {
           });
         }
       } catch {
-        // A failed probe keeps the group — discarding must never be guessed.
         empty = false;
       }
       if (empty) {
@@ -350,8 +324,7 @@ export function GroupSettingsDialog(props: {
       <Dialog
         open={props.open}
         onOpenChange={(open) => {
-          // A close mid-save would drop the in-flight optimistic-lock write and
-          // leave the draft unrecoverable; only Escape/backdrop while idle counts.
+          // Ignore close while saving: it would drop the in-flight optimistic-lock write and leave the draft unrecoverable.
           if (!open && saving) return;
           if (!open) {
             requestClose();
@@ -509,8 +482,6 @@ export function GroupSettingsDialog(props: {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    // Keeping the group also ends onboarding — closing only
-                    // this confirm leaves the setup dialog open to re-prompt.
                     props.onOpenChange(false);
                   }}
                 />

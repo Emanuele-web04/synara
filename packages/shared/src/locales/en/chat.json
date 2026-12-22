@@ -340,6 +340,10 @@
   "providerModelPicker_loadingModels": "Loading models",
   "localDirectory_matchesDeeper": "Matches deeper",
   "maximizePanel": "Maximize panel",
+  "mermaidDiagram": "Mermaid diagram",
+  "mermaidOpenFullScreen": "Open full screen",
+  "mermaidRendering": "Rendering diagram…",
+  "mermaidResetZoom": "Reset zoom",
   "missingDriver": "Missing driver",
   "environment_openInEditorDefault": "Open in editor",
   "panel_sections": "Panel sections",
@@ -489,6 +493,10 @@
   "transferredContext": "Transferred context",
   "updating": "Updating {{value0}}",
   "visualUnavailable": "Visual unavailable.",
+  "visualData": "data",
+  "expandVisual": "Expand",
+  "visualValue": "Value",
+  "visualChange": "Change",
   "autoCompactTarget": "Auto-compact target:",
   "checkingForModels": "Checking for models…",
   "claudePromptCache": "Claude prompt cache:",
@@ -1184,5 +1192,7 @@
   "delegatedThreadStatus_stopped": "Stopped",
   "delegatedThreadStatus_done": "Done",
   "replyingTo": "Replying to {{name}}",
-  "cancelReply": "Cancel reply"
+  "cancelReply": "Cancel reply",
+  "miniChatDockInNotch": "Dock in notch",
+  "miniChatOpenInApp": "Open in {{app}}"
 }

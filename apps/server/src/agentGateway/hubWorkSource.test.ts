@@ -278,7 +278,6 @@ turnLayer("Hub source pending-message association", (it) => {
         const recap = recapFor(request.id);
         const forged = recapFor("not-a-request");
         const messages = [request, recap, forged];
-        // As MateService resolves it: the recap id names the user message the tasks answer.
         const delegatedSources = (messageId: string) => {
           const sourceId = ownRecapSourceMessageId(messageId);
           const source = messages.find((entry) => entry.id === sourceId && isHumanMessage(entry));
@@ -332,7 +331,6 @@ turnLayer("Hub source pending-message association", (it) => {
           resolved.map((source) => [source.messageId, source.text]),
           [[request.id, "Fix the picker, then test it"]],
         );
-        // The next step may name the request itself, as the "Finished work" note tells it to.
         const named = yield* resolveHubWorkSource({
           snapshotQuery: snapshotQuery(messages),
           projectionTurns,
@@ -346,7 +344,6 @@ turnLayer("Hub source pending-message association", (it) => {
           [request.id],
         );
 
-        // A recap id that names no user message authorizes nothing, and never falls back to one.
         const forgedTurnId = yield* startRecapTurn(forged);
         const refused = yield* resolveHubWorkSource({
           snapshotQuery: snapshotQuery(messages),
@@ -477,7 +474,6 @@ it("a message the user wrote into a running check-in stands for that turn", () =
     createdAt: later(5),
   });
   assert.equal(humanMessageSteeredIntoTurn([wake, steer], checkinTurn())?.id, "steer");
-  // Also when bound to the turn by id; the latest of several wins.
   const bound = message("bound", { startsNewTurn: false, createdAt: later(9) });
   assert.equal(humanMessageSteeredIntoTurn([wake, steer, bound], checkinTurn())?.id, "bound");
 });
@@ -496,7 +492,6 @@ it("a message that started its own turn, came before or after the turn, or is no
     startsNewTurn: false,
     createdAt: later(5),
   });
-  // Bound to the turn but not sent into it (it started a turn of its own, or says nothing).
   const boundOnly = message("bound-only", { createdAt: later(5) });
   const agent = message("agent", {
     turnId: null,
@@ -549,7 +544,6 @@ turnLayer("Hub source of a check-in the user wrote into", (it) => {
         selected.map((source) => [source.messageId, source.text]),
         [["steer", "great, now add the tests too"]],
       );
-      // Without the user's message the automation still authorizes nothing.
       const refused = yield* resolveHubWorkSource({
         snapshotQuery: snapshotQuery([wake]),
         projectionTurns,

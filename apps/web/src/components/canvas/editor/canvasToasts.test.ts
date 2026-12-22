@@ -15,7 +15,6 @@ const outcome = {
   success: (files: number) => `Exported ${files} files`,
   failure: (cause: unknown) => ({ title: "Export failed", description: String(cause) }),
 };
-/** A job that settles when told to. */
 function deferred() {
   let settle!: { resolve: (value: number) => void; reject: (cause: unknown) => void };
   const promise = new Promise<number>((resolve, reject) => (settle = { resolve, reject }));

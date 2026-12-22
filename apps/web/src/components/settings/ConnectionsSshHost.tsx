@@ -1,11 +1,11 @@
-// FILE: ConnectionsSshHost.tsx
-// Purpose: Settings → Connections → SSH: the SSH hosts card and the dialog that
-//          checks a host, sets up the Synara runtime over SSH, and connects to it.
-// Layer: Settings UI components
-// Exports: ConnectionsSshHosts
-
-import type { AccountHost, RemoteAccessResult, SshHostEntry } from "@synara/contracts";
+import {
+  type AccountHost,
+  type RemoteAccessResult,
+  type SshHostEntry,
+  SshHostTarget,
+} from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Schema } from "effect";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useHostConnections, useHosts } from "~/hooks/useHosts";
@@ -48,7 +48,6 @@ interface Failure {
   readonly title: string;
   readonly detail?: string;
   readonly command?: string;
-  /** Failures before installation leave the host untouched. */
   readonly untouched: boolean;
 }
 
@@ -64,14 +63,13 @@ type Phase =
       readonly kind: "failed";
       readonly failure: Failure;
       readonly probe?: SshProbe;
-      /** Set once the host is paired: retrying only reconnects. */
       readonly hostId?: string;
     };
 
 const STEPS: readonly StepId[] = ["connect", "check", "install", "open"];
 const SSH_HOSTS_QUERY_KEY = ["local-ssh-hosts"] as const;
 const SSH_HOST_VERSIONS_QUERY_KEY = ["ssh-host-versions"] as const;
-const ALIAS_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const isSshHostTarget = Schema.is(SshHostTarget);
 
 /** `only` limits `ssh -G` (which runs `Match exec` blocks) to the aliases a view shows. */
 function useLocalSshHosts(enabled: boolean, only?: readonly string[]) {
@@ -96,7 +94,6 @@ function destinationLabel(entry: SshHostEntry | undefined): string | undefined {
   return entry.proxyJump ? `${target} · via ${entry.proxyJump}` : target;
 }
 
-/** The SSH hosts card: an Add host row followed by the SSH hosts this controller has paired. */
 export function ConnectionsSshHosts() {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -119,7 +116,6 @@ export function ConnectionsSshHosts() {
     },
     enabled: sshHosts.length > 0,
     retry: false,
-    // A background update copy finishes on its own; check back while one runs.
     refetchInterval: (query) =>
       query.state.data?.hosts.some((entry) => entry.updating) ? 15_000 : false,
   });
@@ -250,7 +246,6 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
   const computerNoun = isMacNavigatorPlatform() ? "Mac" : "computer";
   const local = useLocalSshHosts(true);
   const formId = useId();
-  // undefined follows the first config host; null selects the free-form row.
   const [selected, setSelected] = useState<string | null | undefined>(undefined);
   const [other, setOther] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "choose" });
@@ -262,7 +257,7 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
   const firstAlias = hosts[0]?.alias ?? null;
   const choice = selected === undefined ? firstAlias : selected;
   const alias = (choice === null ? other : choice).trim();
-  const aliasValid = ALIAS_PATTERN.test(alias);
+  const aliasValid = isSshHostTarget(alias);
 
   const problemFailure = (probe: SshProbe): Failure | undefined => {
     switch (probe.problem) {
@@ -346,7 +341,6 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
     return controller;
   };
 
-  /** Copy the runtime, polling its progress so a long upload visibly moves. */
   const copyRuntime = (target: string, signal: AbortSignal, probe: SshProbe) =>
     pollWhile(
       callRemoteAccess({ operation: "copy-ssh-runtime", alias: target }, { signal }),
@@ -366,7 +360,6 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
       signal,
     );
 
-  /** Connect this window to a paired host. Retried alone when only this step failed. */
   const openHost = async (
     hostId: string,
     controller: AbortController,
@@ -545,7 +538,6 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
-/** Radio list of SSH config hosts plus a free-form row; `choice === null` selects the free-form row. */
 function SshHostPicker({
   hosts,
   loading,
@@ -568,7 +560,6 @@ function SshHostPicker({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    // In the text field only ArrowUp leaves it, back to the last config host.
     if (event.target === otherRef.current && (event.key === "ArrowDown" || hosts.length === 0))
       return;
     event.preventDefault();
@@ -645,7 +636,6 @@ function SshHostPicker({
             maxLength={128}
             className="flex-1 font-mono"
             tabIndex={choice === null ? 0 : -1}
-            // Not onFocus: the dialog's initial focus must not steal the selection.
             onClick={() => onChoose(null)}
             onChange={(event) => {
               onChoose(null);
@@ -757,7 +747,6 @@ function SshSetupSteps({
 
 const MEGABYTE = 1024 * 1024;
 
-/** "12 of 61 MB" beside the step and "Downloading · 12 of 61 MB" for the bar's name. */
 function copyProgressLabel(
   progress: CopyProgress | undefined,
   t: ReturnType<typeof useTranslation>["t"],

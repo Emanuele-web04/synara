@@ -1,18 +1,3 @@
-// FILE: matesActions.ts
-// Purpose: SynMate's one-shot actions, shared by the sidebar (its foot and a mate's menu), the mate
-//          sheet, the mate chat and the desktop app menu: pin a mate, stop one mate or all of them,
-//          remove a mate, mark a mate read or unread, react to a message, make a command approval a
-//          mate's rule or remove one.
-//          Each applies the server's answer to the store and reports failures in a toast (a stop's
-//          result in the open mate chat's top-right corner). Stop
-//          all and Remove ask first, always in SynMate's own confirmation (MatesConfirmDialog
-//          renders the question kept here), whichever surface asked.
-// Layer: SynMate client actions (I/O through the native API)
-// Exports: setMatePinned, stopMates, removeMate, setMateUnread, markMateReadSoon, reactToMessage,
-//          addMateRule, removeMateRule,
-//          useMatesConfirm, MatesConfirmRequest, askToStopAllMates, askToRemoveMate,
-//          cancelMatesConfirm, confirmMatesAction
-
 import type { ApprovalRequestId, Mate, ProjectId, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
@@ -24,8 +9,6 @@ import { readNativeApi } from "~/nativeApi";
 import { reactionKey } from "./matesState.logic";
 import { messageOf, useMatesStore } from "./matesStore";
 
-/** What a mate action reports to the user: a toast here, or carried back to the window that
- * asked (a connected computer runs its mates' actions for the controlling window's sidebar). */
 export type MatesNotice = WorkspaceMateNotice;
 export type MatesNotify = (notice: MatesNotice) => void;
 
@@ -33,12 +16,8 @@ const toastNotice: MatesNotify = (notice) => {
   toastManager.add(notice);
 };
 
-/** The open mate chat's top strip (ThreadPane marks it): a stop's result shows at its top-right
- * corner, clear of the transcript. */
 const CORNER_ANCHOR = "[data-mates-toast-anchor]";
 
-/** A stop's result in the open mate chat's top-right corner; the app's toast when no mate chat is
- * open, and for a failure. */
 const cornerNotice: MatesNotify = (notice) => {
   const anchor =
     notice.type === "success" && typeof document !== "undefined"
@@ -73,7 +52,6 @@ export async function setMatePinned(
   }
 }
 
-/** Stops `mate` (its turn, its tasks and the work handed to it), or every mate without one. */
 export async function stopMates(
   mate?: Pick<Mate, "id" | "name">,
   notify: MatesNotify = cornerNotice,
@@ -103,7 +81,6 @@ export async function stopMates(
   }
 }
 
-/** Removes `mate` on the server and from the store; throws what the server answered. */
 export async function removeMate(mate: Pick<Mate, "id">): Promise<void> {
   const api = readNativeApi();
   if (!api) return;
@@ -111,7 +88,6 @@ export async function removeMate(mate: Pick<Mate, "id">): Promise<void> {
   useMatesStore.getState().applyEvent({ type: "mate-removed", mateId: mate.id });
 }
 
-/** A quiet mark-read waits this long, so a burst of replies or reopenings sends one request. */
 const MARK_READ_DELAY_MS = 600;
 const pendingMarkReads = new Map<ProjectId, ReturnType<typeof setTimeout>>();
 
@@ -122,7 +98,6 @@ function cancelMarkMateRead(mateId: ProjectId): void {
   pendingMarkReads.delete(mateId);
 }
 
-/** Marks `mate` read (or unread) from its menu; a failure is reported in a toast. */
 export async function setMateUnread(
   mate: Pick<Mate, "id">,
   unread: boolean,
@@ -130,7 +105,6 @@ export async function setMateUnread(
 ): Promise<void> {
   const api = readNativeApi();
   if (!api || !useMatesStore.getState().data.messageState) return;
-  // A quiet mark-read still waiting would undo "Mark as unread".
   cancelMarkMateRead(mate.id);
   try {
     const next = await api.mates.markRead({ mateId: mate.id, unread });
@@ -144,10 +118,6 @@ export async function setMateUnread(
   }
 }
 
-/**
- * Marks a mate's chat read shortly, as the user opens it or reads a reply in it. Calls within
- * the delay become one request; a host that refuses it only leaves the mate unread.
- */
 export function markMateReadSoon(mateId: ProjectId): void {
   if (!useMatesStore.getState().data.messageState) return;
   cancelMarkMateRead(mateId);
@@ -165,10 +135,6 @@ export function markMateReadSoon(mateId: ProjectId): void {
   );
 }
 
-/**
- * Adds (`on`) or takes back the user's `emoji` on a message of a mate chat. It shows at once and
- * comes back off when the host refuses it (reported in a toast).
- */
 export async function reactToMessage(input: {
   readonly threadId: ThreadId;
   readonly messageId: string;
@@ -203,11 +169,6 @@ export async function reactToMessage(input: {
   }
 }
 
-/**
- * "Always allow for <mate>" on a pending command approval: the server keeps the request's exact
- * command as the mate's rule. Resolves true once it is kept (the caller then approves the request
- * as usual); a refusal is reported in a toast and resolves false.
- */
 export async function addMateRule(input: {
   readonly threadId: ThreadId;
   readonly requestId: ApprovalRequestId;
@@ -228,7 +189,6 @@ export async function addMateRule(input: {
   }
 }
 
-/** Removes `mate`'s rule for `command` (it asks again); a failure is reported in a toast. */
 export async function removeMateRule(mate: Pick<Mate, "id">, command: string): Promise<void> {
   const api = readNativeApi();
   if (!api) return;
@@ -244,15 +204,12 @@ export async function removeMateRule(mate: Pick<Mate, "id">, command: string): P
   }
 }
 
-/** What the confirmation asks about: stopping every mate, or removing one. */
 export type MatesConfirmRequest =
   | { readonly kind: "stop-all" }
   | { readonly kind: "remove"; readonly mate: Pick<Mate, "id" | "name"> };
 
 interface MatesConfirmState {
-  /** The open question, or null. */
   readonly request: MatesConfirmRequest | null;
-  /** The answer is being carried out: the question stays open and cannot be dismissed. */
   readonly busy: boolean;
 }
 
@@ -266,26 +223,19 @@ function ask(request: MatesConfirmRequest): void {
   useMatesConfirm.setState({ request });
 }
 
-/** Asks before stopping every mate (the sidebar's Stop all, the app menu's Stop All Mates…). */
 export function askToStopAllMates(): void {
   ask({ kind: "stop-all" });
 }
 
-/** Asks before removing `mate` (a mate's menu, its sheet). */
 export function askToRemoveMate(mate: Pick<Mate, "id" | "name">): void {
   ask({ kind: "remove", mate: { id: mate.id, name: mate.name } });
 }
 
-/** Cancel: closes the question unless its answer is already running. */
 export function cancelMatesConfirm(): void {
   if (useMatesConfirm.getState().busy) return;
   useMatesConfirm.setState({ request: null });
 }
 
-/**
- * Carries out the open question, then closes it (a failure is reported in a toast). Resolves
- * with the id of the mate it removed, or null.
- */
 export async function confirmMatesAction(): Promise<string | null> {
   const { request, busy } = useMatesConfirm.getState();
   if (!request || busy) return null;

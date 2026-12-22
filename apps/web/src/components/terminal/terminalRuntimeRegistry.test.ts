@@ -67,7 +67,6 @@ afterEach(() => {
 
 describe("terminal runtime memory ownership", () => {
   it("returns detached runtimes to baseline across repeated host and dock deletion", () => {
-    // Allow 4 parked runtimes in this test so LRU eviction doesn't preempt orphan cleanup.
     terminalRuntimeRegistry.setMaxParkedRuntimesForTests(4);
     const active = new Set(["keep", "dock-terminal:keep"]);
     for (const id of active) attach(id);
@@ -77,7 +76,6 @@ describe("terminal runtime memory ownership", () => {
       removeOrphanedTerminalRuntimes(active);
       expect(runtime.create.mock.calls.length - runtime.dispose.mock.calls.length).toBe(2);
     }
-    // Hidden, still-owned terminals reuse their original xterm instances.
     const created = runtime.create.mock.calls.length;
     for (const id of active) attach(id);
     expect(runtime.create).toHaveBeenCalledTimes(created);
@@ -118,15 +116,12 @@ describe("terminal runtime memory ownership", () => {
     vi.advanceTimersByTime(10);
     attach("thread-4");
 
-    // Only the 2 most recently detached runtimes stay parked; oldest 2 were disposed.
     expect(terminalRuntimeRegistry.getParkedRuntimeCount()).toBe(2);
     expect(runtime.dispose.mock.calls.map(([entry]) => entry.threadId)).toEqual([
       "thread-1",
       "thread-2",
     ]);
 
-    // Switching back to an evicted thread recreates a fresh runtime (server PTY stays alive)
-    // and keeps parked count bounded when detached again.
     vi.advanceTimersByTime(10);
     attach("thread-1");
     expect(terminalRuntimeRegistry.getParkedRuntimeCount()).toBe(2);

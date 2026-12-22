@@ -15,7 +15,6 @@ import {
   watchGateWakeNote,
 } from "./watchGate.ts";
 
-/** An ISO instant at a local wall-clock time, so day boundaries hold in any time zone. */
 const local = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
 const ok = (status: string) => ({ ok: true as const, value: { status, body: "abc" } });
 
@@ -69,7 +68,6 @@ describe("decideWatchGate", () => {
     );
     expect(decisions.map((decision) => decision.wake)).toEqual([false, true, false, false, true]);
     const held = decisions[3]!.state;
-    // The model last saw "b": the held-back change stays measured from there.
     expect(held.value).toEqual({ status: "b", body: "abc" });
     expect(held.lastChange?.woke).toBe(false);
     const nextDay = decisions[4]!.state;

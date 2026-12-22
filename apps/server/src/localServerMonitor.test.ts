@@ -1,21 +1,24 @@
-// FILE: localServerMonitor.test.ts
-// Purpose: Covers localhost listener parsing, dev-server filtering, and page-title enrichment.
-// Layer: Server unit tests for localServerMonitor.ts.
-// Depends on: Vitest and exported local server monitor helpers.
-
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildLocalServerProcesses,
   enrichLocalServerProcessesWithPageTitles,
   extractLocalServerPageTitle,
   isIgnoredLocalServerProcess,
+  listLocalServers,
+  stopLocalServer,
   detectDevServerKindFromText,
   parseProcessInfo,
   parseLsofCwdOutput,
   parseLsofTcpListenOutput,
   type LocalServerProcessInfo,
 } from "./localServerMonitor";
+
+const execFile = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFile,
+}));
 
 type FetchInput = Parameters<typeof globalThis.fetch>[0];
 type FetchInit = Parameters<typeof globalThis.fetch>[1];
@@ -42,6 +45,34 @@ function buildServerForCommand(commandLine: string, port: number) {
 }
 
 describe("localServerMonitor", () => {
+  it.each([
+    "node --conditions node /repo/node_modules/vitest/dist/workers/forks.js",
+    "node /repo/node_modules/.bin/vitest run",
+    "node C:\\repo\\node_modules\\vitest\\dist\\workers\\threads.js",
+  ])("omits a Vitest listener from the list and title checks under Turbo (%s)", async (worker) => {
+    const servers = buildLocalServerProcesses(
+      parseLsofTcpListenOutput("p123\ncnode\nPTCP\nn127.0.0.1:5173"),
+      parseProcessInfo(`123 456 ${worker}\n456 1 turbo run test`),
+    );
+    const fetchTitle = vi.fn(async () => "Unexpected probe");
+    await enrichLocalServerProcessesWithPageTitles(servers, fetchTitle);
+    expect(fetchTitle).not.toHaveBeenCalled();
+    expect(servers).toEqual([]);
+  });
+
+  it("keeps a Vite server under Turbo even when the project is named vitest", async () => {
+    const servers = buildLocalServerProcesses(
+      parseLsofTcpListenOutput("p123\ncnode\nPTCP\nn127.0.0.1:5173"),
+      parseProcessInfo(
+        "123 456 node /repo/vitest/node_modules/vite/bin/vite.js /repo/vitest\n456 1 turbo run dev",
+      ),
+    );
+    const fetchTitle = vi.fn(async () => "Preview");
+    const enriched = await enrichLocalServerProcessesWithPageTitles(servers, fetchTitle);
+    expect(enriched).toMatchObject([{ pid: 123, pageTitle: "Preview" }]);
+    expect(fetchTitle).toHaveBeenCalledOnce();
+  });
+
   it("parses lsof listener records into local endpoints", () => {
     const listeners = parseLsofTcpListenOutput(
       [
@@ -132,7 +163,6 @@ describe("localServerMonitor", () => {
     };
     expect(isIgnoredLocalServerProcess(discordRenderer)).toBe(true);
 
-    // Filtered by the helper name alone, even without the full Chromium arg list.
     expect(
       isIgnoredLocalServerProcess({
         command: "Slack Helper (GPU)",
@@ -141,7 +171,6 @@ describe("localServerMonitor", () => {
       }),
     ).toBe(true);
 
-    // A real dev server on the same port range stays visible.
     expect(
       detectDevServerKindFromText({
         command: "node",
@@ -492,4 +521,67 @@ describe("localServerMonitor", () => {
     expect(servers).toHaveLength(1);
     expect(servers[0]?.cwd).toBe("/Users/dev/monorepo");
   });
+});
+
+describe.skipIf(process.platform === "win32")("local server scan ownership", () => {
+  afterEach(() => {
+    execFile.mockReset();
+  });
+
+  it("shares simultaneous list requests but never reuses their scan for a stop", async () => {
+    execFile.mockImplementation((_command, _args, _options, done) => done(null, ""));
+    const [, , result] = await Promise.all([
+      listLocalServers(),
+      listLocalServers(),
+      stopLocalServer({ pid: 999999, port: 5198 }),
+    ]);
+    expect(result.stopped).toBe(false);
+    expect(execFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("never probes unrelated page titles while rechecking a stop", async () => {
+    execFile.mockImplementation((command, args, _options, done) => {
+      if (command === "ps") return done(null, "123 1 node /repo/node_modules/vite/bin/vite.js");
+      done(null, args.includes("-iTCP") ? "p123\ncnode\nPTCP\nn127.0.0.1:59197" : "");
+    });
+    const fetchMock = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response("<title>Preview</title>"));
+    await withMockedFetch(fetchMock, async () => {
+      const result = await stopLocalServer({ pid: 999999, port: 5198 });
+      expect(result.stopped).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  it("reads a new listener snapshot after completion and rechecks a stale stop", async () => {
+    execFile.mockImplementation((_command, _args, _options, done) => done(null, ""));
+    await listLocalServers();
+    await listLocalServers();
+    const result = await stopLocalServer({ pid: 999999, port: 5198 });
+    expect(result.stopped).toBe(false);
+    expect(execFile).toHaveBeenCalledTimes(3);
+  });
+});
+
+it("keeps the socket family of each wildcard listener", () => {
+  const fixtures = [
+    "p101",
+    "cnode",
+    "f9",
+    "tIPv6",
+    "n*:3000",
+    "f10",
+    "tIPv4",
+    "n*:3000",
+    "f11",
+    "n*:3001",
+  ];
+  expect(
+    parseLsofTcpListenOutput(fixtures.join("\n")).map(({ port, family }) => [port, family]),
+  ).toEqual([
+    [3000, "tcp6"],
+    [3000, "tcp4"],
+    [3001, "tcp"],
+  ]);
 });

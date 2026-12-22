@@ -1,8 +1,3 @@
-/**
- * OMP ACP support - builds the Oh My Pi `omp acp` command and resolves auth.
- *
- * @module OmpAcpSupport
- */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import * as nodeOs from "node:os";
@@ -13,6 +8,7 @@ import { supportsPosixPermissions } from "@synara/shared/filesystemPlatform";
 import {
   type ProviderInteractionMode,
   type ProviderModelDescriptor,
+  type UserInputQuestion,
   OMP_THINKING_LEVEL_OPTIONS,
 } from "@synara/contracts";
 import { Effect, Layer, Scope, ServiceMap } from "effect";
@@ -34,18 +30,13 @@ import {
   findSelectConfig,
   flattenConfigOptions,
 } from "./AcpConfigOptions.ts";
+import { isFormElicitationRequest } from "./AcpElicitationSupport.ts";
 
 export interface OmpAcpRuntimeSettings extends OmpAccountBoundary {
   readonly binaryPath?: string;
   readonly agentDir?: string;
 }
 
-/**
- * The account an `omp` child runs as. A selected environment or a non-default
- * provider instance gets a private synthetic HOME (and therefore its own
- * `~/.omp/agent` credentials and sessions); the default instance keeps the
- * user's ambient environment exactly.
- */
 export interface OmpAccountBoundary {
   readonly environment?: Readonly<Record<string, string>> | undefined;
   readonly instanceId?: string | undefined;
@@ -76,7 +67,6 @@ function expandOmpAgentDir(agentDir: string | undefined, boundary: OmpAccountBou
   return trimmed ? expandProviderAccountHomePath(trimmed, boundary.homeDir) : undefined;
 }
 
-/** Environment for every `omp` child (ACP runtime and CLI) of one account. */
 export function buildOmpProcessEnv(
   settings: Pick<OmpAcpRuntimeSettings, "agentDir"> & OmpAccountBoundary,
 ): NodeJS.ProcessEnv {
@@ -84,16 +74,11 @@ export function buildOmpProcessEnv(
   return buildProviderChildEnvironment({
     provider: "omp",
     baseEnv: ompAccountProcessEnv(settings),
-    // omp is pi-lineage: PI_CODING_AGENT_DIR selects the profile directory
-    // (auth, sessions, skills, models) for every child invocation.
     ...(agentDir ? { overrides: { PI_CODING_AGENT_DIR: agentDir } } : undefined),
   });
 }
 
-/**
- * Mirrors OMP's getAgentDir() for one account: the configured override, then
- * the account environment, then `<HOME>/<PI_CONFIG_DIR|.omp>/agent`.
- */
+/** Mirrors OMP's getAgentDir(): configured override, then account environment, then <HOME>/<PI_CONFIG_DIR|.omp>/agent. */
 export function resolveOmpAgentDir(
   settings: Pick<OmpAcpRuntimeSettings, "agentDir"> & OmpAccountBoundary,
 ): string {
@@ -109,13 +94,11 @@ export function resolveOmpAgentDir(
   );
 }
 
-/** Stable discovery-cache scope for one OMP account. */
 export function ompAccountCacheScope(boundary: OmpAccountBoundary): string {
   if (!ompIsolatesAccount(boundary)) return "";
   const environment = Object.entries(boundary.environment ?? {}).toSorted(([left], [right]) =>
     left.localeCompare(right),
   );
-  // Hashed: selected environments can carry credentials and cache keys are logged.
   return createHash("sha256")
     .update(JSON.stringify([boundary.instanceId?.trim() ?? "omp", environment]))
     .digest("hex");
@@ -145,6 +128,10 @@ const OMP_MODE_CONFIG_ID = "mode";
 const OMP_DEFAULT_MODE_ID = "default";
 const OMP_PLAN_MODE_ID = "plan";
 
+const OMP_PLAN_APPROVAL_FIELD_ID = "value";
+const OMP_PLAN_APPROVE_OPTION = "Approve and execute";
+const OMP_PLAN_REFINE_OPTION = "Refine plan";
+
 const OMP_AGENT_AUTH_METHOD_ID = "agent";
 
 export interface OmpCliResolutionOptions {
@@ -154,7 +141,6 @@ export interface OmpCliResolutionOptions {
   readonly pathExists?: (path: string) => boolean;
 }
 
-/** Honors a configured binary path first, then resolves `omp` from PATH. */
 export function resolveOmpCliBinaryPath(
   binaryPath?: string | null,
   options: OmpCliResolutionOptions = {},
@@ -230,14 +216,7 @@ export const makeOmpAcpRuntime = (
     return ServiceMap.getUnsafe(acpContext, AcpSessionRuntime);
   });
 
-/**
- * Applies the requested model and thinking level over ACP. `omp acp` reads its
- * model and thinking from session config options (not CLI flags), so
- * `session/set_config_option` is the only mechanism that switches them. The
- * model is applied first because it determines which thinking levels are valid.
- * The shared runtime validates values against the advertised options and skips
- * the RPC when the current value already matches.
- */
+/** omp acp reads model/thinking from config options, not CLI flags; apply the model first as it determines valid thinking levels. */
 export function applyOmpAcpModelSelection<E>(input: {
   readonly runtime: Pick<AcpSessionRuntimeShape, "getConfigOptions" | "setConfigOption">;
   readonly model: string;
@@ -248,10 +227,7 @@ export function applyOmpAcpModelSelection<E>(input: {
     const mapError = (cause: AcpErrors.AcpError) =>
       input.mapError({ cause, method: "session/set_config_option" });
     const model = input.model.trim();
-    // `role:` was a Synara picker row key, never an OMP role selector. Refuse
-    // stale keys before either config write (and therefore before prompting).
-    // An exact advertised model remains valid even if its opaque id uses this
-    // prefix; don't infer a replacement from role names or catalog rankings.
+    // role: was a Synara picker key, never an OMP role selector; refuse stale keys before any config write.
     if (model.startsWith("role:")) {
       const configOptions = yield* input.runtime.getConfigOptions.pipe(
         Effect.mapError((cause) => input.mapError({ cause, method: "session/get_config_options" })),
@@ -289,14 +265,6 @@ export function applyOmpAcpModelSelection<E>(input: {
   });
 }
 
-/**
- * Applies OMP's native mode config option before a prompt is dispatched. OMP
- * advertises a `mode` select option (category "mode") with `default` always
- * present and `plan` only when plan mode is enabled. Synara's `plan`
- * interaction mode routes to OMP `"plan"`; everything else passes through as
- * `default`. If the requested mode is not advertised (e.g. plan disabled), or
- * OMP did not advertise a mode option, OMP is left on its current (default) mode.
- */
 export function applyOmpAcpInteractionMode<E>(input: {
   readonly runtime: Pick<AcpSessionRuntimeShape, "getConfigOptions" | "setConfigOption">;
   readonly interactionMode?: ProviderInteractionMode;
@@ -313,7 +281,6 @@ export function applyOmpAcpInteractionMode<E>(input: {
       id: OMP_MODE_CONFIG_ID,
       category: "mode",
     });
-    // Unknown/unavailable requested mode, or no mode option advertised → leave OMP as-is.
     if (!modeConfig) {
       return;
     }
@@ -329,17 +296,46 @@ export function applyOmpAcpInteractionMode<E>(input: {
   });
 }
 
-/**
- * Parses the multi-provider model catalog emitted by `omp models --json`.
- *
- * OMP aggregates many upstream providers (alibaba, cursor, google, xai, …) and
- * `omp models --json` returns every model in a single subprocess call, each with
- * its own `thinking` effort list inline. Discovery is therefore O(1) round-trips
- * and scales to OMP's full catalog. The in-band ACP model option exposes only
- * slug/name; reading per-model thinking that way needs one
- * `session/set_config_option` round-trip per model, which is unscalable for the
- * 300+ model catalogs OMP routinely serves.
- */
+function isOmpPlanApprovalChoices(choices: ReadonlyArray<unknown>): boolean {
+  return (
+    choices.length === 2 &&
+    choices[0] === OMP_PLAN_APPROVE_OPTION &&
+    choices[1] === OMP_PLAN_REFINE_OPTION
+  );
+}
+
+export function isOmpAcpPlanApproval(
+  request: Acp.CreateElicitationRequest,
+  shownQuestions: ReadonlyArray<UserInputQuestion>,
+  response: Acp.CreateElicitationResponse,
+): boolean {
+  if (!isFormElicitationRequest(request) || response.action !== "accept") {
+    return false;
+  }
+  const fields = Object.entries(request.requestedSchema.properties ?? {});
+  const [fieldId, field] = fields[0] ?? [];
+  const [shownQuestion] = shownQuestions;
+  if (
+    fields.length !== 1 ||
+    fieldId !== OMP_PLAN_APPROVAL_FIELD_ID ||
+    field?.type !== "string" ||
+    !Array.isArray(field.enum) ||
+    shownQuestions.length !== 1 ||
+    shownQuestion === undefined
+  ) {
+    return false;
+  }
+  const content: unknown = response.content;
+  return (
+    isOmpPlanApprovalChoices(field.enum) &&
+    isOmpPlanApprovalChoices(shownQuestion.options.map((option) => option.label)) &&
+    isOmpPlanApprovalChoices(shownQuestion.options.map((option) => option.description)) &&
+    isStringRecord(content) &&
+    content[OMP_PLAN_APPROVAL_FIELD_ID] === OMP_PLAN_APPROVE_OPTION
+  );
+}
+
+/** omp models --json returns every model with its thinking list in one call; per-model config round-trips do not scale to 300+ models. */
 const OMP_THINKING_LABELS: Readonly<Record<string, string>> = {
   off: "Off",
   auto: "Auto",

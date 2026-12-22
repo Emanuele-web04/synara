@@ -22,14 +22,14 @@ import {
 } from "./openCodeV2Mapping.ts";
 import {
   createOpenCodeV2EventMapper,
+  openCodeShellExitSettlement,
   openCodeV2Message,
   type NormalizedOpenCodeEvent,
+  type OpenCodeShellSettlement,
 } from "./openCodeV2Messages.ts";
 
 const result = <T>(data: T) => ({ data });
 
-// A disabled-only catalog is an explicit observation. A raw empty response may
-// still be the first wave. Enabled models and their variants settle together.
 function modelCatalogSignature(models: readonly ModelInfo[]): string {
   const enabled = models.filter((model) => model.enabled);
   return (enabled.length > 0 ? enabled : models)
@@ -45,7 +45,6 @@ function modelCatalogSignature(models: readonly ModelInfo[]): string {
     .join("\n");
 }
 
-// The native mapping cannot retain enabled models without a registered owner.
 function modelCatalogMatchesRegistry(
   models: readonly ModelInfo[],
   providers: readonly ProviderInfo[],
@@ -79,6 +78,16 @@ const nativeClients = new WeakMap<
       sessionID: string,
       signal: AbortSignal,
     ) => Promise<import("./openCodeV2Messages.ts").OpenCodeExecutionEvent | undefined>;
+    readonly shellState: (
+      shellId: string,
+      signal: AbortSignal,
+    ) => Promise<
+      | {
+          readonly status: "running" | "exited" | "timeout" | "killed";
+          readonly exit: number | undefined;
+        }
+      | undefined
+    >;
   }
 >();
 
@@ -96,11 +105,18 @@ export async function openCodeV2ExecutionOutcome(
     : undefined;
 }
 
-/**
- * Keep Synara's existing adapter contract while calling the native V2 SDK.
- * The V1 SDK remains the fallback for V1 installations. No mutating request is
- * replayed to discover a protocol and no V2 operation uses a V1 HTTP route.
- */
+export async function openCodeV2ShellSettlement(
+  client: OpencodeClient,
+  shellId: string,
+  signal: AbortSignal,
+): Promise<OpenCodeShellSettlement | undefined> {
+  const native = nativeClients.get(client);
+  if (native?.isV2() !== true) return undefined;
+  const shell = await native.shellState(shellId, signal);
+  if (shell === undefined) return undefined;
+  return openCodeShellExitSettlement(shell.status, shell.exit) ?? undefined;
+}
+
 export function withOpenCodeV2Client(
   legacy: OpencodeClient,
   input: {
@@ -120,6 +136,16 @@ export function withOpenCodeV2Client(
   const submissions = new Map<string, number>();
   nativeClients.set(legacy, {
     isV2: () => protocol === "v2",
+    shellState: async (shellId, signal) => {
+      try {
+        const shell = await native.shell.get({ id: shellId, location }, { signal });
+        return { status: shell.data.status, exit: shell.data.exit };
+      } catch {
+        // No record (removed shell, older server) or a failed read proves
+        // nothing about the task; the normal event path stays authoritative.
+        return undefined;
+      }
+    },
     outcome: async (sessionID, signal) => {
       const submitted = submissions.get(sessionID);
       if (submitted === undefined) return undefined;
@@ -138,8 +164,6 @@ export function withOpenCodeV2Client(
       };
     },
   });
-  // Every bridged method keeps the V1 SDK response envelope. Its generic
-  // throwOnError/responseStyle parameters are not part of Synara's usage.
   function route<F extends (...args: never[]) => unknown>(
     old: F,
     run: (...args: Parameters<F>) => Promise<unknown>,
@@ -253,11 +277,9 @@ export function withOpenCodeV2Client(
         if (modelCatalogMatchesRegistry(models.data, providers.data)) {
           return result(openCodeV2Inventory(providers.data, models.data));
         }
-        // The registry can change while the model response remains identical.
         settledModelSignature = undefined;
       }
       if (input.external && signature && settledModelSignature === undefined) {
-        // A running external server can show readiness without the cold-start delay.
         const providers = await listProviders();
         const next = await listModels();
         const nextSignature = modelCatalogSignature(next.data);
@@ -289,7 +311,6 @@ export function withOpenCodeV2Client(
         stableReads >= MODEL_LIST_SETTLE_STABLE_READS &&
         modelCatalogMatchesRegistry(models.data, providers.data);
       settledModelSignature = settled ? signature : undefined;
-      // Preserve completeness on this response even if another discovery starts.
       return result({
         ...openCodeV2Inventory(providers.data, models.data),
         ...(settled ? {} : { modelCatalogUnsettled: true }),
@@ -468,8 +489,7 @@ export function withOpenCodeV2Client(
     legacy.session.revert.bind(legacy.session),
     async (params, options) => {
       const transcript = await messages(params.sessionID, requestOptions(options));
-      // Synara passes the last retained assistant. Native V2 cuts before a user
-      // message and must not restore files (Synara owns workspace checkpoints).
+      // Synara passes the last retained assistant; native V2 cuts before a user message and must not restore files (Synara owns checkpoints).
       const targetIndex = params.messageID
         ? transcript.findIndex((entry) => entry.info.id === params.messageID)
         : -1;
@@ -489,8 +509,6 @@ export function withOpenCodeV2Client(
           requestOptions(options),
         );
       } catch (cause) {
-        // A failed commit must not leave a staged cut for the next prompt to
-        // commit implicitly. Cleanup has its own bounded cancellation signal.
         await native.session.revert
           .clear({ sessionID: params.sessionID }, { signal: AbortSignal.timeout(3_000) })
           .catch(() => {});
@@ -535,10 +553,7 @@ export function withOpenCodeV2Client(
       const servers = (await native.mcp.list({ location }, { signal })).data;
       const status = servers.find((server) => server.name === params.name)?.status.status;
       if (status !== undefined && status !== "pending") {
-        // OpenCode 2.0.25 publishes connected before McpTool's 100ms
-        // debounced registry reload. There is no catalog-ready API yet.
-        // Give that reload a settling window before the first prompt;
-        // otherwise Code Mode search can return an empty Synara catalog.
+        // OpenCode 2.0.25 publishes connected before McpTool's 100ms debounced registry reload; wait so Code Mode search is not empty.
         if (status === "connected") await delay(200, undefined, { signal });
         return result(Object.fromEntries(servers.map((server) => [server.name, server.status])));
       }
@@ -635,7 +650,6 @@ export function withOpenCodeV2Client(
       const events = native.event.subscribe({ signal, onActivity: activity });
       const iterator = events[Symbol.asyncIterator]();
       const mapper = createOpenCodeV2EventMapper(input.directory, (id) => forms.get(id));
-      // The first server.connected frame proves subscription before prompt admission.
       let first: IteratorResult<Parameters<typeof mapper>[0]>;
       try {
         first = await iterator.next();

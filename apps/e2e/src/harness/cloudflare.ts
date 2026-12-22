@@ -9,7 +9,6 @@ import type { CloudflareClient } from "../../../api/src/remote/cloudflare";
 import { createTunnelCoordinator } from "../../../api/src/remote/tunnels";
 import { bindEphemeralHttpServer } from "./network";
 
-/** Public TLS termination + opaque byte forwarding, with the production connector lifecycle. */
 export async function createCloudflareFixture(baseDir: string) {
   const dir = path.join(baseDir, "edge-fixture");
   await fs.mkdir(dir, { mode: 0o700 });
@@ -92,9 +91,7 @@ export async function createCloudflareFixture(baseDir: string) {
       while (Date.now() < deadline) {
         try {
           if ((await fetch(`${origin}/health`, { signal: AbortSignal.timeout(500) })).ok) return;
-        } catch {
-          /* Starting */
-        }
+        } catch {}
         await delay(100);
       }
       throw new Error("Cloudflare fixture connector did not become ready");

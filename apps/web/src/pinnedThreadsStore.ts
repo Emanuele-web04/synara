@@ -1,8 +1,4 @@
 import { getExecutionStorage } from "./lib/hosts/executionStorage";
-// FILE: pinnedThreadsStore.ts
-// Purpose: Persists the globally pinned chat thread ids used by the sidebar.
-// Layer: UI state store
-// Exports: usePinnedThreadsStore
 
 import { type ThreadId } from "@synara/contracts";
 import { create } from "zustand";

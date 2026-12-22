@@ -126,7 +126,6 @@ function rpcExit(frame: Buffer, requestId: string): RpcSuccess["value"] | undefi
   return success?.requestId === requestId ? success.value : undefined;
 }
 
-/** Effect RPC request IDs are bigint values encoded as decimal strings. */
 export function makeRpcRequestIdGenerator(): () => string {
   let nextRequestId = 0n;
   return () => String(nextRequestId++);

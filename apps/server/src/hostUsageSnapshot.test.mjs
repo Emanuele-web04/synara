@@ -1,5 +1,3 @@
-// Projection→frozen snapshot→existing product sender→real SQLite D1 boundary proof.
-// All rows and fetches are synthetic/in-process; no provider or external network runs.
 import { mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,6 +97,32 @@ afterEach(() => {
 });
 
 describe("product-consent host usage", () => {
+  it("uses only an unambiguous allowlisted completion when the start link is missing", async () => {
+    const root = makeRoot();
+    sender(root, async () => new Response(null, { status: 204 }));
+    await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const usage = { "gpt-6.3-astra": { inputTokens: 7 } };
+        yield* seedTurn("t1", { usage });
+        yield* seedTurn("t2", { usage: { ...usage, private: { inputTokens: 1 } } });
+        yield* seedTurn("turn3", { usage: { private: { inputTokens: 2 } } });
+        yield* seedTurn("t4", { usage });
+        yield* sql`UPDATE projection_turns SET pending_message_id = NULL WHERE turn_id != 't4'`;
+        yield* sql`UPDATE projection_thread_activities SET payload_json =
+          json_set(payload_json, '$.provider', 'codex')`;
+        yield* writeHostUsageSnapshots(root, NOW);
+      }),
+    );
+    const local = snapshot(root);
+    expect(JSON.stringify(local)).not.toContain("private");
+    expect(local.rows).toMatchObject([
+      { provider: "codex", model: "gpt-6.3-astra", turns: 1, inputTokens: 7 },
+      { provider: "codex", model: "other", turns: 2, inputTokens: 10 },
+      { provider: "claudeAgent", model: "claude-fable-5-1", turns: 1 },
+    ]);
+  });
+
   it("keeps missing/partial tokens unknown, freezes UTC bounds, and deduplicates retries/restarts without host identity", async () => {
     const root = makeRoot(),
       db = makeDb(),
@@ -183,7 +207,6 @@ describe("product-consent host usage", () => {
     await collect.flush();
     expect(bodies[0].events).toEqual([expect.objectContaining({ event: "feature.used" })]);
     await collect.flush();
-    // Settle the chained sender promises without advancing the frozen receipt clock.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const hostBody = bodies.find((body) => body.hostUsage);
     expect(bodies.filter((body) => body.hostUsage)).toHaveLength(1);
@@ -522,7 +545,6 @@ describe("product-consent host usage", () => {
         .spyOn(AtomicWrite, "writeFileStringAtomically")
         .mockImplementation((input) =>
           Effect.gen(function* () {
-            // Hold the actual atomic writer after the producer's final consent read.
             markWrite();
             yield* Effect.promise(() => held);
             return yield* realWrite(input);
@@ -592,7 +614,6 @@ describe("product-consent host usage", () => {
           ),
         );
         yield* Effect.promise(() => reached);
-        // A failed policy unlink leaves this file intact, but durable consent is already off.
         expect(
           JSON.parse(readFileSync(join(root, "product-analytics/host-usage-policy.json"), "utf8"))
             .enabled,

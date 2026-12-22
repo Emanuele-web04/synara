@@ -2,7 +2,6 @@ import { toastManager, type ThreadUndoToastDetails } from "../components/ui/toas
 
 export const THREAD_UNDO_TOAST_DURATION_MS = 8_000;
 
-/** Undo remains visible across navigation and expires only after its visible lifetime. */
 export function showUndoToast(id: string, archiveUndo: ThreadUndoToastDetails) {
   return toastManager.add({
     id,

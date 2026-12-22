@@ -1,4 +1,3 @@
-// The default service must restore this app's connectors on Stable, without a gate override.
 import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import {

@@ -4,8 +4,6 @@ import { deviceKindFor } from "./DeviceFrame";
 
 describe("deviceKindFor", () => {
   it("trusts the family over a name that disagrees with it", () => {
-    // The name heuristic only holds while every Apple tablet says "iPad"; the
-    // profile's family is what makes a rename harmless.
     expect(
       deviceKindFor({ platform: "ios-simulator", name: "Magic Slate", family: "tablet" }),
     ).toBe("iPad");

@@ -17,7 +17,6 @@ function fsError(code: string) {
   return Object.assign(new Error(`${code}: private OS detail`), { code });
 }
 
-/** Each path either opens/lists or fails with the given errno code. */
 function fakeFileSystem(outcomes: Record<string, string | "ok"> = {}) {
   const attempt = vi.fn(async (path: string) => {
     const outcome = outcomes[path] ?? "ENOENT";
@@ -178,7 +177,6 @@ describe("Safari access setup IPC", () => {
       const result = probeSafariFullDiskAccess(HOME, { openAndClose, listDirectory });
       await vi.advanceTimersByTimeAsync(2_000);
       await expect(result).resolves.toBe("unknown");
-      // A slow filesystem can report absence after the caller already timed out.
       rejectFirst(fsError("ENOENT"));
       await vi.advanceTimersByTimeAsync(0);
       expect(openAndClose).toHaveBeenCalledTimes(1);

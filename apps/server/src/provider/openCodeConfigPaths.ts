@@ -1,11 +1,3 @@
-// FILE: openCodeConfigPaths.ts
-// Purpose: Fingerprint OpenCode's local configuration for model discovery.
-// Layer: Server provider runtime utility
-// Exports: resolveOpenCodeCompatibleConfigPaths, openCodeCompatibleConfigFingerprint
-//
-// The CLI merges configuration from the account, overrides and project.
-// File metadata lets discovery notice edits without reading config contents.
-
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import nodePath from "node:path";
@@ -25,9 +17,6 @@ const relativeTo = (directory: string, file: string) =>
     ? file
     : `${directory}${directory.endsWith(nodePath.sep) ? "" : nodePath.sep}${file}`;
 
-/**
- * Enumerate config files using the same account environment and working directory as the CLI.
- */
 export function resolveOpenCodeCompatibleConfigPaths(input: OpenCodeConfigPathInput): string[] {
   const env = input.env ?? {};
   const paths = new Set<string>();
@@ -45,7 +34,6 @@ export function resolveOpenCodeCompatibleConfigPaths(input: OpenCodeConfigPathIn
   const configDirOverride = isOpenCode ? env.OPENCODE_CONFIG_DIR?.trim() : undefined;
   if (configDirOverride) pushConfigFiles(relativeTo(cwd, configDirOverride));
 
-  // An isolated account must never fingerprint the ambient user's config.
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || input.homeDir;
   const xdg = env.XDG_CONFIG_HOME?.trim();
   const globalDir = relativeTo(
@@ -69,17 +57,6 @@ export function resolveOpenCodeCompatibleConfigPaths(input: OpenCodeConfigPathIn
   return [...paths];
 }
 
-/**
- * A stable fingerprint of the config files that currently exist.
- *
- * Uses size and mtime rather than file contents: discovery shells out to the
- * CLI anyway, so the fingerprint only needs to answer "has this changed?".
- * Files that do not exist contribute nothing, so creating a config file for the
- * first time still changes the fingerprint and triggers a fresh discovery.
- * Returns `null` when no config file exists, matching the other optional parts
- * of a cache key. Unreadable files are skipped rather than failing discovery, so
- * the cache then behaves exactly as it did before this fingerprint existed.
- */
 export async function openCodeCompatibleConfigFingerprint(
   input: OpenCodeConfigPathInput,
 ): Promise<string | null> {

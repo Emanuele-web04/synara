@@ -6,7 +6,6 @@ import os from "node:os";
 import assert from "node:assert/strict";
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "../src/remoteResourceBroker";
 
-// Real Electron, isolated profile and loopback fixtures; no personal account.
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "synara-resource-broker-"));
 const preload = path.join(directory, "preload.cjs");
 fs.writeFileSync(
@@ -58,9 +57,11 @@ app
         return;
       }
       if (req.headers.range) {
+        assert.equal(req.headers["if-range"], '"fixture-version"');
         res.writeHead(206, {
           "content-range": "bytes 2-5/10",
           "content-type": "application/octet-stream",
+          etag: '"fixture-version"',
         });
         res.end("2345");
         return;
@@ -98,9 +99,9 @@ app
     assert.equal(await trusted.webContents.executeJavaScript(get), "remote-resource-bytes");
     assert.equal(await untrusted.webContents.executeJavaScript(get), "refused");
     const range = await trusted.webContents.executeJavaScript(
-      `fetch(${JSON.stringify(handle)},{headers:{Range:'bytes=2-5'}}).then(async r=>({status:r.status,body:await r.text()}))`,
+      `fetch(${JSON.stringify(handle)},{headers:{Range:'bytes=2-5','If-Range':'"fixture-version"'}}).then(async r=>({status:r.status,etag:r.headers.get('etag'),body:await r.text()}))`,
     );
-    assert.deepEqual(range, { status: 206, body: "2345" });
+    assert.deepEqual(range, { status: 206, etag: '"fixture-version"', body: "2345" });
     const uploadRef = {
       environmentId: "fixture-environment",
       resource: {
@@ -115,7 +116,6 @@ app
       `fetch(window.fixtureResource.url('fixture-host',${JSON.stringify(uploadRef)}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Uint8Array(524288)}).then(r=>r.text())`,
     );
     assert.equal(uploaded, "524288");
-    // Same-origin subframes cannot use a handle bound to the application's main frame.
     const iframeResult = await trusted.webContents.executeJavaScript(
       `new Promise(resolve=>{ const f=document.createElement('iframe'); f.src='synara-fixture-app://app/frame'; f.onload=async()=>{resolve(await f.contentWindow.fetch(${JSON.stringify(handle)}).then(r=>r.text(),e=>'refused')); f.remove();};document.body.appendChild(f);})`,
     );

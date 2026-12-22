@@ -116,7 +116,6 @@ describe("StillFramePublisher", () => {
         }
         return Promise.resolve(FRAME_B);
       });
-      // Reusing the callback must still identify this as a new attachment.
       const listener = vi.fn();
       try {
         const firstAttach = harness.publisher.attach(listener);
@@ -146,19 +145,15 @@ describe("StillFramePublisher", () => {
     await harness.publisher.attach((frame) => harness.frames.push(frame));
 
     expect(harness.frames).toHaveLength(1);
-    // Both the attached pane and the event observers see the same still.
     expect(harness.observed).toEqual(harness.frames);
 
-    // A new buffer carrying the same bytes is still the same picture.
     bytes = new Uint8Array([1, 2, 3]);
     await harness.publisher.publish();
     expect(harness.frames).toHaveLength(1);
 
-    // A receiver with nothing to draw asks for one anyway.
     await harness.publisher.requestKeyframe();
     expect(harness.frames).toHaveLength(2);
 
-    // Equal encoded lengths do not mean the picture stayed the same.
     bytes = new Uint8Array([1, 2, 4]);
     await harness.publisher.publish();
     expect(harness.frames).toHaveLength(3);
@@ -190,19 +185,14 @@ describe("StillFramePublisher", () => {
   });
 
   it("bounds the retries a failing forced capture buys", async () => {
-    // The unbounded version re-armed the force on every failure, and the
-    // `finally` block republished because a force was pending — a tight
-    // recursion that never yielded to the timer for as long as captures failed.
     const harness = makePublisher(async () => {
       throw new Error("capture failed");
     });
     await harness.publisher.attach((frame) => harness.frames.push(frame));
 
     expect(harness.frames).toHaveLength(0);
-    // The forced attach, plus exactly one immediate retry.
     expect(harness.captures).toBe(2);
 
-    // The timer cadence takes over from here: one capture per tick, not a loop.
     await harness.publisher.publish();
     expect(harness.captures).toBe(3);
     await harness.publisher.detach();
@@ -215,8 +205,6 @@ describe("StillFramePublisher", () => {
     await harness.publisher.attach((frame) => harness.frames.push(frame));
     expect(harness.captures).toBe(2);
 
-    // A later receiver's request must not inherit the exhausted budget of the
-    // one before it: it has no picture either.
     await harness.publisher.requestKeyframe();
     expect(harness.captures).toBe(4);
     await harness.publisher.detach();
@@ -242,24 +230,16 @@ describe("StillFramePublisher", () => {
 
     gated = true;
     const inFlight = harness.publisher.publish();
-    // Asked for precisely because the pane is blank; dropping it left the pane
-    // blank until the target happened to change on its own.
     const keyframe = harness.publisher.requestKeyframe();
     release();
     await inFlight;
     await keyframe;
 
-    // The in-flight capture deduped against what it had just published, and the
-    // deferred force then published anyway despite the bytes being identical.
     expect(harness.frames).toHaveLength(2);
     await harness.publisher.detach();
   });
 
   it("publishes nothing for a tick the backend has no target for", async () => {
-    // `undefined` is "nothing to publish", not "failed": no window or tab is
-    // the target right now, or the backend noticed mid-capture that another
-    // request owns the capture path. A receiver with no picture must not be
-    // sent a desktop-wide substitute.
     const harness = makePublisher(async () => undefined);
     await harness.publisher.attach((frame) => harness.frames.push(frame));
     expect(harness.frames).toHaveLength(0);
@@ -290,8 +270,6 @@ describe("StillFramePublisher", () => {
       await harness.publisher.detach();
       bytes = FRAME_B;
       await vi.advanceTimersByTimeAsync(500);
-      // A detached publisher owns no timer, so nothing keeps pulling captures
-      // out of a target nobody is watching.
       expect(harness.captures).toBe(whileAttached);
       expect(harness.frames).toHaveLength(1);
     } finally {
@@ -311,8 +289,6 @@ describe("StillFramePublisher", () => {
       ]);
       const settled = harness.captures;
       await vi.advanceTimersByTimeAsync(100);
-      // One interval, not two: an orphaned timer nothing can clear would keep
-      // capturing for the life of the process.
       expect(harness.captures).toBe(settled + 1);
       await harness.publisher.detach();
     } finally {

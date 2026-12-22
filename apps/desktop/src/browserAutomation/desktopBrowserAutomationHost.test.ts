@@ -97,6 +97,8 @@ const createWebContents = () => {
     removeListener: webContentsEvents.removeListener.bind(webContentsEvents),
     isDestroyed: () => false,
     id: 101,
+    getZoomFactor: vi.fn(() => 1),
+    setZoomFactor: vi.fn(),
     getURL: () => url,
     loadURL: vi.fn(async (nextUrl: string) => {
       url = nextUrl;
@@ -538,6 +540,37 @@ describe("DesktopBrowserAutomationHost", () => {
         arguments: {},
       }),
     ).resolves.toMatchObject({ assignedTabId: TAB_ID, authorization: "not-required" });
+  });
+
+  it("resets restored page zoom and leaves the device scale native on each resize", async () => {
+    const { manager, webContents } = createManager();
+    const host = new DesktopBrowserAutomationHost(manager);
+    const capturePage = vi.fn(async () => ({
+      getSize: () => ({ width: 1, height: 1 }),
+      toPNG: () =>
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1eQAAAAASUVORK5CYII=",
+          "base64",
+        ),
+    }));
+    Object.assign(webContents, { capturePage });
+    for (const [index, zoom] of [1, Math.sqrt(1.2), Math.sqrt(1.2)].entries()) {
+      vi.mocked(webContents.getZoomFactor).mockReturnValue(zoom);
+      await host.executeTool({
+        sessionId: "session-scale",
+        provider: "codex",
+        threadId: THREAD_ID,
+        name: "browser_resize",
+        arguments: { idempotencyKey: `resize-scale-${index}`, width: 1440, height: 900 },
+      });
+      expect(webContents.setZoomFactor).toHaveBeenCalledTimes(index);
+      expect(capturePage).toHaveBeenCalledTimes(index);
+      expect(webContents.debugger.sendCommand).toHaveBeenCalledWith(
+        "Emulation.setDeviceMetricsOverride",
+        expect.objectContaining({ width: 1440, height: 900, deviceScaleFactor: 0 }),
+      );
+    }
+    expect(webContents.setZoomFactor).toHaveBeenLastCalledWith(1);
   });
 
   it("treats timeout budget as transport metadata when deduplicating an intention", async () => {

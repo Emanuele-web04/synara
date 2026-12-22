@@ -117,10 +117,6 @@ function makeControlClient(handler: ControlResponseHandler, requestTimeoutMs = 1
   });
 }
 
-/**
- * What the helper actually puts on the socket: the contract envelope, wrapped
- * in its own u32 length prefix.
- */
 function record(
   options: {
     readonly sequence?: number;
@@ -275,8 +271,6 @@ describe("helper stdio control channel", () => {
       await expect(client.request("oversized")).rejects.toMatchObject({
         code: "helper_protocol_error",
       });
-      // A protocol error costs the in-flight response, not the write path: the
-      // helper is still running and the next call has to reach it.
       await expect(client.request("after")).resolves.toBe("ok");
     } finally {
       await client.dispose();
@@ -288,8 +282,6 @@ describe("helper stdio control channel", () => {
       child.stdout.emit(
         "data",
         Buffer.concat([
-          // Helper diagnostics that are not valid UTF-8, then the real response,
-          // in one read.
           Buffer.from([0xff, 0xfe, 0x0a]),
           Buffer.from(`${JSON.stringify({ id: request.id, result: "survived" })}\n`),
         ]),
@@ -329,7 +321,6 @@ describe("helper stdio control channel", () => {
     });
 
     await expect(client.request("ping")).resolves.toBe("ok");
-    // The fake reports the SIGTERM that dispose sends as an exit right away.
     await client.dispose();
 
     expect(exits).toEqual([]);
@@ -347,13 +338,6 @@ describe("helper stdio control channel", () => {
   });
 });
 
-/**
- * The helper writes a full contract envelope and `DeviceFrameTransport`
- * re-encodes one with the routing device id it already has. Forwarding the
- * helper's record whole therefore leaves two headers in front of the access
- * unit, and every frame fails to decode in the browser with a bare "Decoding
- * error" — which is what shipped before this was caught end to end.
- */
 describe("helper frame envelope handling", () => {
   it("yields an access unit the transport can re-envelope exactly once", () => {
     const accessUnit = new Uint8Array([0, 0, 0, 1, 0x67, 0x42, 0, 0x33]);
@@ -362,13 +346,11 @@ describe("helper frame envelope handling", () => {
     const [helperRecord] = parser.push(record({ payload: accessUnit, keyframe: true }));
     if (!helperRecord) throw new Error("expected one record");
 
-    // What the socket handler does before handing the frame to the transport.
     const decoded = decodeDeviceFrame(helperRecord);
     expect(decoded.ok).toBe(true);
     if (!decoded.ok) return;
     expect(Array.from(decoded.frame.payload)).toEqual(Array.from(accessUnit));
 
-    // What the transport then puts on the wire, and what the browser decodes.
     const republished = decodeDeviceFrame(
       encodeDeviceFrame({ header: decoded.frame.header, payload: decoded.frame.payload }),
     );
@@ -391,7 +373,6 @@ describe("device point bounds", () => {
     accessibilityAvailable: true,
   };
 
-  /** A client with a fixed attachment, so normalize() can be exercised alone. */
   const attachedClient = () => {
     const client = new HelperClient({ binaryPath: "/nonexistent" });
     (client as unknown as { attachment: typeof attachment }).attachment = attachment;
@@ -405,8 +386,6 @@ describe("device point bounds", () => {
   });
 
   it("rejects a coordinate past the right edge instead of clamping it", () => {
-    // 1019 is a frame pixel on a 1206px canvas. Clamping pinned this to the
-    // screen edge and reported success, which hid the whole pixel-vs-point bug.
     expect(() => attachedClient().normalize(1019, 400)).toThrow(/outside the screen bounds/u);
   });
 

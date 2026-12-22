@@ -25,7 +25,6 @@ import { t } from "~/i18n";
 
 export type BrowseFolders = (input: FilesystemBrowseInput) => Promise<FilesystemBrowseResult>;
 
-// Use every match for the common prefix, not just the rows rendered in the popup.
 function completion(paths: readonly string[], value: string): string | undefined {
   let prefix = paths[0];
   if (!prefix) return;
@@ -135,7 +134,6 @@ export function FolderPathInput({
     setEditing(false);
     pendingTab.current = null;
     highlighted.current = undefined;
-    // Removing an inline error on blur can move the target of the pending click.
     setResult((previous) => (keepError && previous?.error ? previous : null));
   };
   return (
@@ -195,7 +193,6 @@ export function FolderPathInput({
               pendingTab.current.browse !== browse ||
               pendingTab.current.cwd !== cwd)
           ) {
-            // A fast type-then-Tab should work before the remote listing arrives.
             event.preventDefault();
             setEditing(true);
             pendingTab.current = { value, browse, cwd };

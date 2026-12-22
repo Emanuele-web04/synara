@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { installSignedBuild, isUsableCachedBuild, run } from "./native-build-cache.mjs";
@@ -39,6 +39,8 @@ const frameworkArguments = [
   "CoreVideo",
   "-framework",
   "ScreenCaptureKit",
+  "-framework",
+  "SwiftUI",
 ];
 
 export function swiftTargetsForArch(arch) {
@@ -71,7 +73,7 @@ function buildFingerprint({ arch, release, sources, targets }) {
   hash.update(readFileSync(scriptPath));
   for (const source of sources) {
     hash.update("\0");
-    hash.update(source);
+    hash.update(basename(source));
     hash.update("\0");
     hash.update(readFileSync(source));
   }
@@ -100,6 +102,16 @@ export function buildAppSnapHelper({
   const resolvedOutputPath = resolve(outputPath);
   const metadataPath = `${resolvedOutputPath}.build.json`;
   const fingerprint = buildFingerprint({ arch, release, sources, targets });
+  const cached = release && process.env.SYNARA_APPSNAP_RELEASE_HELPER;
+  if (cached) {
+    if (!isUsableCachedBuild(cached, `${cached}.build.json`, fingerprint)) {
+      throw new Error("Invalid cached AppSnap release helper.");
+    }
+    run("lipo", [cached, "-verify_arch", ...targets.map(({ target }) => target.split("-")[0])]);
+    copyFileSync(cached, resolvedOutputPath);
+    if (!quiet) console.error(`[appsnap] Restored verified ${arch} release helper`);
+    return resolvedOutputPath;
+  }
   if (isUsableCachedBuild(resolvedOutputPath, metadataPath, fingerprint)) {
     if (!quiet) {
       console.error(`[appsnap] Reusing ${arch} Swift helper at ${resolvedOutputPath}`);

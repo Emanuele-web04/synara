@@ -1,8 +1,3 @@
-// FILE: EnvironmentDelegatedThreadsSection.browser.tsx
-// Purpose: Browser tests for the Environment panel's Threads section: the threads this
-//          chat created, the ones that need the reader first, each opening its thread.
-// Layer: Vitest browser tests
-
 import "../../../index.css";
 
 import { ThreadId, TurnId } from "@synara/contracts";
@@ -99,7 +94,6 @@ it("lists the threads that need the reader first and opens one", async () => {
     (mark) => mark.getAttribute("data-delegated-thread-status"),
   );
   expect(statuses).toEqual(["needsYou", "running", "done"]);
-  // The settled thread keeps the span it ran for.
   await expect
     .element(screen.getByRole("button", { name: /Capital of Canada/ }))
     .toHaveTextContent("4s");

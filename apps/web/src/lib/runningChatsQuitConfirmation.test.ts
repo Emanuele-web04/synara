@@ -132,7 +132,6 @@ describe("running chats quit confirmation", () => {
         chats: [{ id: "a" }],
         dispatchInterrupt: (threadId) => {
           interrupted.push(threadId);
-          // A hanging interrupt (unresponsive server) must not hold the quit.
           return new Promise(() => {});
         },
         record: {

@@ -388,7 +388,6 @@ it("gives a resumed legacy row without an ordering sequence this delta's sequenc
   const system = await openSystem();
   try {
     await system.seed();
-    // Rows imported or migrated before sequences existed carry none.
     await system.run(
       system.repository.upsert({
         messageId,
@@ -411,7 +410,6 @@ it("gives a resumed legacy row without an ordering sequence this delta's sequenc
       );
     const [first] = await readSequence();
     expect(first?.sequence).toEqual(expect.any(Number));
-    // First writer wins: later deltas never move the ordering sequence.
     await system.delta("resume-legacy-2", " more");
     expect((await readSequence())[0]?.sequence).toBe(first?.sequence);
     await assertReaders(system, "legacy continued more");
@@ -454,7 +452,6 @@ it("settles a late delta for a finalized message instead of reopening it, across
       streaming: false,
     });
 
-    // After a restart the command model no longer holds the message.
     await system.runtime.dispose();
     system = await openSystem(dir);
     await system.delta("late-tail-two", " Tail two.");

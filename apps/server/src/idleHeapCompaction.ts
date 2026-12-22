@@ -1,8 +1,3 @@
-// FILE: idleHeapCompaction.ts
-// Purpose: Returns unused V8 heap to the OS once the desktop backend goes quiet.
-// Layer: Server runtime memory helper
-// Exports: the pure trigger decision and the desktop timer setup.
-
 import { performance, type EventLoopUtilization } from "node:perf_hooks";
 import * as V8 from "node:v8";
 import * as VM from "node:vm";
@@ -11,7 +6,6 @@ import type { RuntimeMode } from "./config";
 
 const MB = 1024 * 1024;
 const DEFAULT_TICK_INTERVAL_MS = 5_000;
-// Debounce short lulls before checking whether orchestration is idle.
 const QUIET_TICKS_BEFORE_COMPACTION = 2;
 const QUIET_EVENT_LOOP_UTILIZATION = 0.05;
 const MIN_HEAP_GROWTH_BYTES = 32 * MB;
@@ -45,9 +39,7 @@ export const INITIAL_IDLE_HEAP_COMPACTION_STATE: IdleHeapCompactionState = {
   lastCompactionDurationMs: 0,
 };
 
-// V8 sizes its next collection from what survived the last one, so after a burst the
-// backend keeps the burst's pages committed long after the objects on them are dead.
-// A normal GC can also free scattered objects while keeping their pages committed.
+// V8 sizes the next collection from survivors, so a burst's pages stay committed long after the objects die
 export function nextIdleHeapCompactionStep(
   state: IdleHeapCompactionState,
   sample: IdleHeapCompactionSample,
@@ -91,9 +83,7 @@ export function recordIdleHeapCompaction(
   };
 }
 
-// An ordinary full collection frees objects but keeps their pages; only the
-// memory-reducing flavor hands the pages back. Node exposes it through `gc()` alone,
-// so the flag is switched on just long enough to capture the function.
+// A full GC frees objects but keeps pages; Node exposes the memory-reducing GC only via gc(), so --expose-gc is set briefly.
 function resolveMemoryReducingGc(): (() => void) | null {
   if (process.versions.bun !== undefined) return null;
   try {
@@ -114,7 +104,6 @@ function isIdleHeapCompactionDisabled(): boolean {
   return value !== undefined && DISABLE_VALUES.has(value);
 }
 
-// Starts the quiet-loop heap compaction for the desktop backend.
 export function startIdleHeapCompaction(input: {
   readonly mode: RuntimeMode;
   readonly hasActiveWork: () => boolean;
@@ -147,8 +136,7 @@ export function startIdleHeapCompaction(input: {
     });
     state = step.state;
     if (!step.compact) return;
-    // Check current turns immediately before synchronous GC. An I/O-bound stream
-    // can keep the event loop quiet for minutes.
+    // Check current turns right before synchronous GC; an I/O-bound stream can keep the event loop quiet for minutes.
     if (input.hasActiveWork()) {
       state = { ...state, quietTicks: 0 };
       return;

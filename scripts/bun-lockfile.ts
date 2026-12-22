@@ -1,8 +1,5 @@
-// Bun lockfile metadata shared by the install and compiler cache keys.
-
 export function normalizeBunLockfile(contents: string): string {
   try {
-    // Bun permits trailing commas. Keep commas inside quoted values intact.
     const lockfile = JSON.parse(
       contents.replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, (token) => (token === "," ? "" : token)),
     ) as { lockfileVersion?: number; workspaces?: Record<string, { version?: string }> };
@@ -12,7 +9,6 @@ export function normalizeBunLockfile(contents: string): string {
     }
     return JSON.stringify(lockfile);
   } catch {
-    // Unknown lockfile syntax invalidates on every byte change.
     return contents;
   }
 }

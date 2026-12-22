@@ -24,7 +24,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("./useCanvasLibrary", () => ({
   useCanvasLibrary: () => ({ supported: true, negotiating: false, disconnected: false }),
 }));
-// The route chrome (window controls, sidebar toggles, computer picker) is not under test.
 vi.mock("../RouteSurface", () => ({
   RouteSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   RouteSurfaceHeader: ({ children }: { children: ReactNode }) => <header>{children}</header>,
@@ -84,7 +83,6 @@ const folder = (
 
 let works: CanvasWorkSummary[] = [];
 let folders: CanvasFolder[] = [];
-/** The store's listing rules: archive state, folder, title search, newest change first. */
 function serveList() {
   native.canvas.list.mockImplementation(async (input: CanvasListInput) => {
     const archived = input.archived ?? false;
@@ -140,7 +138,6 @@ const shownFolders = () =>
 const lastInput = () => native.canvas.list.mock.calls.at(-1)![0] as CanvasListInput;
 const workMarker = (id: string) =>
   document.querySelector(`[data-canvas-work="${id}"] [data-canvas-page-activity="work"]`);
-/** What CanvasEventBridge records from the stream with no editor open (or a turn's end). */
 const agentOn = (workId: string, ended: boolean) =>
   useCanvasActivityStore.getState().record({
     type: "activity",
@@ -151,11 +148,9 @@ const agentOn = (workId: string, ended: boolean) =>
     expiresAt: new Date(Date.now() + (ended ? 0 : 40_000)).toISOString(),
     ...(ended ? { ended: true } : {}),
   });
-/** How far in from a menu row's start its icon sits. */
 const inset = (row: Element) =>
   (row.querySelector("svg")?.getBoundingClientRect().left ?? 0) - row.getBoundingClientRect().left;
 
-/** A right-click inside an element, as the browser sends it. */
 const rightClick = (target: Element) => {
   const box = target.getBoundingClientRect();
   target.dispatchEvent(
@@ -191,7 +186,6 @@ describe("canvas library", () => {
   it("shows Recent across folders, Files one folder at a time and Archive apart", async () => {
     const screen = await mountLibrary();
     try {
-      // Recent: every work, the latest change first, no folders.
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed", "loose", "deep"]));
       expect(shownFolders()).toEqual([]);
       expect(lastInput()).not.toHaveProperty("folderId");
@@ -206,7 +200,6 @@ describe("canvas library", () => {
       expect(shownFolders()).toEqual(["inner"]);
       await page.getByRole("button", { name: "Folder inner", exact: true }).click();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["deep"]));
-      // The trail leads back up: Files / Folder outer / Folder inner.
       const trail = page.getByRole("navigation");
       await expect
         .element(trail.getByRole("button", { name: "Folder inner", exact: true }))
@@ -243,7 +236,6 @@ describe("canvas library", () => {
     const first = await mountLibrary();
     await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
     expect(document.querySelector("article[data-canvas-work]")).toBeTruthy();
-    // The layout is the app's neutral segmented control (a radio group).
     await page.getByRole("radio", { name: "List" }).click();
     await vi.waitFor(() => expect(document.querySelector("li[data-canvas-work]")).toBeTruthy());
     await expect
@@ -268,11 +260,9 @@ describe("canvas library", () => {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
       await page.getByRole("button", { name: "Actions for LOOSE" }).click();
       await page.getByRole("menuitem", { name: "Move to" }).click();
-      // A work cannot move to where it already is.
       await expect
         .element(page.getByRole("menuitem", { name: "Files" }))
         .toHaveAttribute("aria-disabled", "true");
-      // Folders read as their tree: the subfolder follows its parent, one level in.
       const outerRow = page.getByRole("menuitem", { name: "Folder outer" }).element();
       const innerRow = page.getByRole("menuitem", { name: "Folder inner" }).element();
       expect(outerRow.compareDocumentPosition(innerRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
@@ -298,7 +288,6 @@ describe("canvas library", () => {
         ),
       );
 
-      // A folder cannot move into itself or anything inside it.
       await page.getByRole("radio", { name: "Files" }).click();
       await page.getByRole("button", { name: "Actions for Folder outer" }).click();
       await page.getByRole("menuitem", { name: "Move to" }).click();
@@ -344,7 +333,6 @@ describe("canvas library", () => {
       await vi.waitFor(() =>
         expect(errors().at(-1)).toMatchObject({ title: "Could not archive LOOSE" }),
       );
-      // A failed rename keeps its dialog open, so Save can try again.
       native.canvas.update.mockRejectedValueOnce(new Error("Name taken."));
       await page.getByRole("button", { name: "Actions for LOOSE" }).click();
       await page.getByRole("menuitem", { name: "Rename" }).click();
@@ -358,7 +346,6 @@ describe("canvas library", () => {
       );
       await expect.element(page.getByRole("textbox", { name: "Rename canvas" })).toBeVisible();
       await page.getByRole("button", { name: "Cancel" }).click();
-      // No action failure stays behind on the page.
       expect(document.querySelector('[role="alert"]')).toBeNull();
       expect(errors()).toHaveLength(4);
     } finally {
@@ -392,7 +379,6 @@ describe("canvas library", () => {
       expect(marker("loose")!.getAttribute("aria-label")).toBe(
         "An agent is working on this canvas",
       );
-      // After the title, on the card's title row.
       expect(marker("loose")!.previousElementSibling?.textContent).toBe("LOOSE");
       expect(marker("filed")).toBeNull();
       expect(marker("deep")).toBeNull();
@@ -402,7 +388,6 @@ describe("canvas library", () => {
       await vi.waitFor(() => expect(marker("loose")).toBeTruthy());
       expect(marker("filed")).toBeNull();
 
-      // The turn ends: it fades and goes.
       agent(true);
       await vi.waitFor(() => expect(marker("loose")).toBeNull());
     } finally {
@@ -411,7 +396,6 @@ describe("canvas library", () => {
   });
 
   it("shows placeholders on the first load and keeps the works shown while a search loads", async () => {
-    // The first list waits until released: placeholder cards meanwhile, no empty state.
     const serve = native.canvas.list.getMockImplementation()!;
     let release!: () => void;
     native.canvas.list.mockImplementationOnce(
@@ -430,7 +414,6 @@ describe("canvas library", () => {
       release();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed", "loose", "deep"]));
       expect(document.querySelector("[data-canvas-library-loading]")).toBeNull();
-      // A search that takes a while: the works stay until its list arrives.
       native.canvas.list.mockImplementationOnce(
         (input: CanvasListInput) =>
           new Promise((resolve) => (release = () => resolve(serve(input)))),
@@ -469,7 +452,6 @@ describe("canvas library", () => {
       await expect(toast.data!.archiveUndo!.onUndo()).resolves.toBe(true);
       expect(native.canvas.update).toHaveBeenLastCalledWith({ id: "loose", archived: false });
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed", "loose", "deep"]));
-      // Restoring from the archive is not undone: no toast for it.
       add.mockClear();
       await page.getByRole("radio", { name: "Archive" }).click();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["old"]));
@@ -488,8 +470,6 @@ describe("canvas library", () => {
     const screen = await mountLibrary();
     try {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
-      // A click on the title, not only on the thumbnail, opens the work: the point is the
-      // title's centre, and what takes it there is the card's button (hence `force`).
       const title = page.getByRole("heading", { name: "LOOSE" });
       const box = title.element().getBoundingClientRect();
       expect(
@@ -517,7 +497,6 @@ describe("canvas library", () => {
     const screen = await mountLibrary();
     try {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
-      // The … button names itself in the app's tooltip.
       await userEvent.hover(page.getByRole("button", { name: "Actions for LOOSE" }));
       await vi.waitFor(() =>
         expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(

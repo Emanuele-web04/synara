@@ -1,12 +1,3 @@
-// FILE: gitlabInboxIssues.ts
-// Purpose: Read-only GitLab issues for the code review inbox. A project whose preferred GitLab
-//          remote resolves lists that project's issues through `glab`, as inbox issue rows with
-//          a `host/namespace/project` repository reference. Projects without a GitLab remote add
-//          nothing, and a missing or signed-out `glab` becomes a per-project note, never a
-//          failure of the GitHub list.
-// Layer: GitHub inbox service (GitLab source)
-// Exports: resolveGitLabProject, buildGitLabInboxRows, makeGitLabInboxIssues
-
 import type {
   GitHubInboxItem,
   GitHubInboxListError,
@@ -37,17 +28,11 @@ import {
 } from "./githubInbox.logic";
 
 const PROJECT_CACHE_MAX_ENTRIES = 256;
-/** Local git config rarely changes; project add/remove/edit events invalidate it explicitly. */
 const PROJECT_CACHE_TTL_MS = 5 * 60_000;
 const LIST_CACHE_MAX_ENTRIES = 64;
 const DETAIL_CACHE_MAX_ENTRIES = 64;
-/** GitLab has no viewer search here, so no GitLab row claims to involve the viewer. */
 const NOT_INVOLVED = { authored: false, assigned: false, involved: false } as const;
 
-/**
- * The first remote, in preference order, that points at GitLab: GitLab.com, a host named after
- * GitLab, or any other host `glab` is signed in to (self-hosted instances on custom domains).
- */
 export function resolveGitLabProject(input: {
   readonly remoteUrls: ReadonlyArray<string>;
   readonly isAuthenticatedHost: (host: string) => Effect.Effect<boolean>;
@@ -64,7 +49,6 @@ export function resolveGitLabProject(input: {
   });
 }
 
-/** One row per GitLab issue, carrying every local project that has the same GitLab remote. */
 export function buildGitLabInboxRows(input: {
   readonly repository: string;
   readonly projects: ReadonlyArray<OrchestrationProject>;
@@ -78,7 +62,6 @@ export function buildGitLabInboxRows(input: {
           repository: input.repository,
           issue: { ...issue, stateReason: null },
           viewerInvolvement: NOT_INVOLVED,
-          // Pins are keyed to GitHub repositories and cleaned up against them.
           isPinned: false,
         }),
       ),
@@ -95,7 +78,6 @@ export interface GitLabInboxListResult {
 
 export interface GitLabInboxIssuesDependencies {
   readonly gitlab: GitLabCliShape;
-  /** The project's GitLab remote, or null when it has none. */
   readonly resolveProject: (
     project: OrchestrationProject,
   ) => Effect.Effect<GitLabProjectRef | null, unknown>;
@@ -118,8 +100,6 @@ export const makeGitLabInboxIssues = (dependencies: GitLabInboxIssuesDependencie
       ttlMs: GITHUB_ITEM_DETAIL_CACHE_TTL_MS,
     });
 
-    // A project that is not a readable repository has no GitLab remote; the GitHub inventory
-    // already reports that project's error.
     const resolveProject = (project: OrchestrationProject) =>
       projectCache
         .get(project.workspaceRoot, dependencies.resolveProject(project))
@@ -255,7 +235,6 @@ export const makeGitLabInboxIssues = (dependencies: GitLabInboxIssuesDependencie
           updatedAt: issue.updatedAt,
           closedAt: issue.closedAt,
           body: issue.body,
-          // Comments stay in GitLab for this read-only view; the panel links there instead.
           comments: [],
           commentsTruncated: issue.commentCount > 0,
         } satisfies GitHubIssueDetail;

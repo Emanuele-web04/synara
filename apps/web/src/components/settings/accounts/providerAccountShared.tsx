@@ -1,11 +1,3 @@
-// FILE: providerAccountShared.tsx
-// Purpose: What the Accounts list and the account editor share: the sign-in flow and its
-//          dialog, the account settings writer, the "Default" badge, and the status tone
-//          colors.
-// Layer: Settings UI
-// Exports: useProviderAccountSignIn, providerInstanceUpdater, DefaultAccountBadge,
-//          ACCOUNT_STATUS_PILL_CLASS_NAME, ACCOUNT_STATUS_DOT_CLASS_NAME
-
 import {
   lazy,
   Suspense,
@@ -26,6 +18,7 @@ import { useTranslation } from "~/i18n";
 import type { ProviderAccountStatusTone } from "~/lib/providerSetupStatus";
 
 import { toastManager } from "../../ui/toast";
+import { settleAfter } from "~/lib/settle";
 
 const ProviderSignInDialog = lazy(() => import("./ProviderSignInDialog"));
 
@@ -43,7 +36,6 @@ export const ACCOUNT_STATUS_DOT_CLASS_NAME: Record<ProviderAccountStatusTone, st
   idle: "bg-muted-foreground/40",
 };
 
-/** Marks an agent's default account beside its name. */
 export function DefaultAccountBadge() {
   const { t } = useTranslation();
 
@@ -54,7 +46,6 @@ export function DefaultAccountBadge() {
   );
 }
 
-/** Writes one account's patch, routing a migrated Codex account to its saved entry. */
 export function providerInstanceUpdater(
   settings: AppSettings,
   updateSettings: (patch: Partial<AppSettings>) => void,
@@ -74,27 +65,19 @@ export function providerInstanceUpdater(
   };
 }
 
-/** The part of an account the sign-in dialog needs. */
 export type ProviderSignInAccount = Pick<
   ProviderInstanceOption,
   "provider" | "instanceId" | "label"
 > &
   Partial<ProviderInstanceOption>;
 
-/**
- * Starts an account's sign-in once its pending settings are saved, and owns the sign-in
- * dialog. Render `signInDialog` wherever the caller lays out its content.
- */
 export function useProviderAccountSignIn(
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>,
   options?: {
-    /** Close the dialog as soon as the account is confirmed signed in. */
     readonly closeWhenAuthenticated?: boolean;
-    /** Runs after the dialog closes, whatever the outcome. */
     readonly onClosed?: () => void;
   },
 ): {
-  /** Resolves true once the sign-in dialog is open, false when it could not start. */
   startSignIn: (account: ProviderSignInAccount) => Promise<boolean>;
   startingSignIn: boolean;
   signInDialog: ReactNode;
@@ -119,27 +102,27 @@ export function useProviderAccountSignIn(
     if (signInPendingRef.current) return false;
     signInPendingRef.current = true;
     setStartingSignIn(true);
-    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-    return (async () => {
-      try {
-        // This is queued behind edits already being saved; the server must see
-        // the account's latest settings before it resolves the login environment.
-        await updateSettingsAndWait({});
-        if (mountedRef.current) setSignInAccount(account);
-        return mountedRef.current;
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("settings:unableToStartSignIn"),
-          description:
-            error instanceof Error ? error.message : t("settings:unableToSaveProviderSettings"),
-        });
-        return false;
-      }
-    })().finally(() => {
-      signInPendingRef.current = false;
-      if (mountedRef.current) setStartingSignIn(false);
-    });
+    return settleAfter(
+      async () => {
+        try {
+          await updateSettingsAndWait({});
+          if (mountedRef.current) setSignInAccount(account);
+          return mountedRef.current;
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("settings:unableToStartSignIn"),
+            description:
+              error instanceof Error ? error.message : t("settings:unableToSaveProviderSettings"),
+          });
+          return false;
+        }
+      },
+      () => {
+        signInPendingRef.current = false;
+        if (mountedRef.current) setStartingSignIn(false);
+      },
+    );
   };
 
   const signInDialog = signInAccount ? (

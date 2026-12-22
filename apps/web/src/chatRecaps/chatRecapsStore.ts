@@ -1,17 +1,8 @@
-// FILE: chatRecapsStore.ts
-// Purpose: The Inbox chat-recap store (Beta label): this computer's recaps, kept current by the
-//          `inbox.recaps.event` stream (its first event is a snapshot), plus marking read and
-//          loading older pages. Not persisted: the server is the source of truth and resends a
-//          snapshot on every (re)connect.
-// Layer: UI state store
-// Exports: useChatRecapsStore, ChatRecapsStatus, startChatRecapsLiveSync, useChatRecapsLiveSync,
-//          inboxChatOpens, markChatRecapsRead, markAllChatRecapsRead, loadOlderChatRecaps,
-//          replyToChat
-
 import type { ChatRecapStreamEvent, ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import { startAltoLiveSync } from "../lib/altoLiveSync";
 import { CHAT_RECAPS_ON } from "../betaFeatures";
 import { useSynaraPlan } from "../components/settings/BillingSettingsPanel";
 import { newCommandId, newMessageId } from "../lib/utils";
@@ -27,15 +18,12 @@ import {
   type ChatRecapsData,
 } from "./chatRecaps.logic";
 
-/**
- * `unavailable`: the connected host has no chat recaps (built before them).
- * `subscription_required`: a Stable host that requires Synara Alto, as Mates do.
- */
 export type ChatRecapsStatus =
   | "idle"
   | "loading"
   | "ready"
   | "unavailable"
+  | "sign_in_required"
   | "subscription_required"
   | "error";
 
@@ -62,6 +50,8 @@ export const useChatRecapsStore = create<ChatRecapsStoreState>()((set) => ({
 
 function statusOfError(error: unknown): ChatRecapsStatus {
   const code = errorCodeOf(error);
+  if (code === "BILLING_PENDING") return "loading";
+  if (code === "SIGN_IN_REQUIRED") return "sign_in_required";
   if (code === "SUBSCRIPTION_REQUIRED") return "subscription_required";
   return code === "FEATURE_UNAVAILABLE" ? "unavailable" : "error";
 }
@@ -75,51 +65,40 @@ function failWith(error: unknown): void {
 
 let stopLiveSync: (() => void) | null = null;
 
-/**
- * Listens to the recap stream for the lifetime of the window and loads a first page. Safe to call
- * more than once; returns a stop function for tests.
- */
 export function startChatRecapsLiveSync(): () => void {
   if (!CHAT_RECAPS_ON) return () => undefined;
   if (stopLiveSync) return stopLiveSync;
   const api = readNativeApi();
   if (!api) return () => undefined;
-  const unsubscribe = api.inboxRecaps.onEvent((event) =>
-    useChatRecapsStore.getState().applyEvent(event),
-  );
   if (useChatRecapsStore.getState().status === "idle") {
     useChatRecapsStore.setState({ status: "loading" });
   }
-  void api.inboxRecaps
-    .list()
-    .then((page) =>
+  const stop = startAltoLiveSync({
+    subscribe: api.inboxRecaps.onEvent,
+    list: () => api.inboxRecaps.list(),
+    applyEvent: (event) => useChatRecapsStore.getState().applyEvent(event),
+    applySnapshot: (page) =>
       useChatRecapsStore.setState((state) => ({
-        // A snapshot that came first already holds this page; the page only fills it in.
         data: mergeChatRecapsPage(state.data, page),
         status: "ready",
         error: null,
       })),
-    )
-    .catch(failWith);
+    fail: failWith,
+  });
   stopLiveSync = () => {
-    unsubscribe();
+    stop();
     stopLiveSync = null;
   };
   return stopLiveSync;
 }
 
-/** Whether the Inbox opens on its chat: recaps are on and the host has not asked for Alto. */
 export function inboxChatOpens(): boolean {
-  return CHAT_RECAPS_ON && useChatRecapsStore.getState().status !== "subscription_required";
+  const { status } = useChatRecapsStore.getState();
+  return CHAT_RECAPS_ON && status !== "subscription_required" && status !== "sign_in_required";
 }
 
 let retriedForGrant = false;
 
-/**
- * Starts the live sync when the component mounts; recaps are followed across the app. When the
- * account's plan shows Alto while the host still asks for it, re-opens the sync once, as the
- * Mates page does.
- */
 export function useChatRecapsLiveSync(): void {
   const plan = useSynaraPlan();
   const status = useChatRecapsStore((store) => store.status);
@@ -129,7 +108,7 @@ export function useChatRecapsLiveSync(): void {
   useEffect(() => {
     const next = altoGrantRetry({
       granted: plan?.granted === true,
-      subscriptionRequired: status === "subscription_required",
+      subscriptionRequired: status === "subscription_required" || status === "sign_in_required",
       retried: retriedForGrant,
     });
     retriedForGrant = next.retried;
@@ -140,7 +119,6 @@ export function useChatRecapsLiveSync(): void {
   }, [plan?.granted, status]);
 }
 
-/** Marks every recap of these chats read on this computer; only chats with unread ones are sent. */
 export async function markChatRecapsRead(threadIds: readonly ThreadId[]): Promise<void> {
   const api = readNativeApi();
   if (!api || !CHAT_RECAPS_ON) return;
@@ -159,10 +137,6 @@ export async function markAllChatRecapsRead(): Promise<void> {
   useChatRecapsStore.getState().applyEvent({ type: "recaps-read", ...result });
 }
 
-/**
- * Sends `text` into a chat on this computer as the user's next message, in the chat's own
- * access and mode, as its composer would. A chat still working queues it after its turn.
- */
 export async function replyToChat(threadId: ThreadId, text: string): Promise<void> {
   const api = readNativeApi();
   if (!api) throw new Error("Synara is not connected.");
@@ -178,17 +152,23 @@ export async function replyToChat(threadId: ThreadId, text: string): Promise<voi
   });
 }
 
-/** Loads the next older page, if there is one and none is loading. */
 export async function loadOlderChatRecaps(): Promise<void> {
   const api = readNativeApi();
   const { data, loadingOlder } = useChatRecapsStore.getState();
   if (!api || !CHAT_RECAPS_ON || loadingOlder || data.nextCursor === null) return;
+  const sync = stopLiveSync;
   useChatRecapsStore.setState({ loadingOlder: true });
   try {
     const page = await api.inboxRecaps.list({ before: data.nextCursor });
+    if (sync !== stopLiveSync || useChatRecapsStore.getState().status !== "ready") return;
     useChatRecapsStore.setState((state) => ({ data: mergeChatRecapsPage(state.data, page) }));
   } catch (error) {
-    failWith(error);
+    if (
+      sync === stopLiveSync &&
+      useChatRecapsStore.getState().data === data &&
+      useChatRecapsStore.getState().status === "ready"
+    )
+      failWith(error);
   } finally {
     useChatRecapsStore.setState({ loadingOlder: false });
   }

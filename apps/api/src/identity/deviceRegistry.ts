@@ -5,11 +5,12 @@ import {
   SYNARA_DEVICE_ISSUER,
   type AccountDevice,
 } from "@synara/contracts";
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Schema } from "effect";
 import { decodeJwt } from "jose";
 import type * as schema from "../db/schema";
+import { SESSION_FENCE_WINDOW_SQL } from "./sessionRevocationWindow";
 import { devices, hosts, deviceAccountSessions, deviceRevocationDeliveries } from "../db/schema";
 import { HostAuthDomainError, type DeviceRegistry } from "./interfaces";
 import { publicJwkThumbprint, verifyJwtWithEmbeddedJwk } from "./signing";
@@ -17,12 +18,6 @@ import { writeRevocationEvents } from "./revocationLog";
 
 type DeviceRow = typeof devices.$inferSelect;
 
-/**
- * Ceiling on device_revoked events written per revocation. Only hosts the
- * device could actually have connected to (linked, and owned-or-discoverable)
- * are notified, newest first; past this the credential TTL and reconnect
- * re-verification are the backstop.
- */
 const DEVICE_REVOKE_FANOUT_LIMIT = 200;
 
 function toAccountDevice(row: DeviceRow): AccountDevice {
@@ -81,6 +76,7 @@ export function createDeviceRegistry(
             "This device key was revoked. Create a new device identity and pair it explicitly.",
           );
         }
+        // Same rule as the request fence: kept only until the revoked token has expired, or a reissued (device, session id) would be locked out.
         const [revokedSession] = await tx
           .select()
           .from(deviceAccountSessions)
@@ -89,6 +85,10 @@ export function createDeviceRegistry(
               eq(deviceAccountSessions.userId, userId),
               eq(deviceAccountSessions.sessionId, verifiedSessionId),
               isNotNull(deviceAccountSessions.revokedAt),
+              or(
+                isNull(deviceAccountSessions.deliveredAt),
+                gt(deviceAccountSessions.deliveredAt, sql`now() - ${SESSION_FENCE_WINDOW_SQL}`),
+              ),
             ),
           )
           .limit(1);
@@ -110,7 +110,13 @@ export function createDeviceRegistry(
         await tx
           .insert(deviceAccountSessions)
           .values({ deviceId: row.id, userId, sessionId: verifiedSessionId })
-          .onConflictDoNothing();
+          .onConflictDoUpdate({
+            target: [deviceAccountSessions.deviceId, deviceAccountSessions.sessionId],
+            set: { revokedAt: null, deliveredAt: null },
+            // A provider can reissue a session ID after the old fence expires; the new binding must be revocable again.
+            setWhere: sql`${deviceAccountSessions.revokedAt} IS NOT NULL
+              AND ${deviceAccountSessions.deliveredAt} <= now() - ${SESSION_FENCE_WINDOW_SQL}`,
+          });
         return toAccountDevice(row);
       });
     },
@@ -145,16 +151,19 @@ export function createDeviceRegistry(
           confirmed++;
           continue;
         }
+        const revokedAt = binding.revokedAt;
+        if (revokedAt === null) continue;
         try {
           await deliver(binding.sessionId);
           await db
             .update(deviceAccountSessions)
-            .set({ deliveredAt: new Date() })
+            .set({ deliveredAt: sql`now()` })
             .where(
               and(
-                eq(deviceAccountSessions.userId, userId),
+                eq(deviceAccountSessions.deviceId, binding.deviceId),
                 eq(deviceAccountSessions.sessionId, binding.sessionId),
-                isNotNull(deviceAccountSessions.revokedAt),
+                eq(deviceAccountSessions.revokedAt, revokedAt),
+                isNull(deviceAccountSessions.deliveredAt),
               ),
             );
           confirmed++;
@@ -200,13 +209,8 @@ export function createDeviceRegistry(
           )
           .returning();
         if (!revoked) return undefined;
-        // Over-notify, but bounded: the API keeps no session bookkeeping, so
-        // it cannot know which hosts the device actually touched. Fanning out
-        // to every host in every org the user belongs to lets one member of a
-        // large org flood the shared feed (org size x revokes, durable for
-        // 24h). Cap the fan-out; hosts beyond it still enforce at credential
-        // expiry, and a host that missed the signal re-verifies on its next
-        // control-socket reconnect.
+        // Fan-out is capped: no session bookkeeping exists and uncapped fan-out lets one member of a large org flood the shared feed.
+        // Hosts beyond the cap enforce at credential expiry.
         const uniqueOrgIds = [...new Set(affectedOrgIds)];
         const affectedHosts =
           uniqueOrgIds.length > 0

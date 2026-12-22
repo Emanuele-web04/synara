@@ -1,12 +1,3 @@
-// FILE: SubagentThreadIntro.tsx
-// Purpose: Context for a subagent's own thread: a centered "Subagent of
-// <parent>" pill (opens the parent) with a role · model · state line, the
-// brief from the launching agent as a bordered card instead of a user bubble,
-// and the "Delivered to <parent>" note on the answer that went back.
-// Layer: Chat transcript UI
-// Exports: SubagentThreadIntro, SubagentBriefCard, SubagentDeliveredNote,
-// SubagentThreadPresentation
-
 import type { ProviderKind, ThreadId } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
@@ -39,7 +30,6 @@ function durationMs(startedAt: string | null, endedAt: string | null, nowMs: num
   return Number.isNaN(start) || Number.isNaN(end) || end < start ? null : end - start;
 }
 
-// "Running · 12s", "Done in 8s", "Failed after 3s", "Stopped after 4s".
 export function subagentThreadStateLabel(
   statusKind: SubagentStatusKind | null,
   elapsedMs: number | null,

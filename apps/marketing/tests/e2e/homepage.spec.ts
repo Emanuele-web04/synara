@@ -43,7 +43,6 @@ test.describe("homepage functional flow", () => {
     await page.goto("/install", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("main")).toHaveCount(1);
     await expect(page.locator("h1")).toHaveText("Download Synara");
-    // The recommendation appears once the installer controls have hydrated.
     await expect(page.getByText("For your device", { exact: true })).toBeVisible();
     const { version } = releaseDownloads;
     const releaseRoot = "https://github.com/Emanuele-web04/synara/releases";

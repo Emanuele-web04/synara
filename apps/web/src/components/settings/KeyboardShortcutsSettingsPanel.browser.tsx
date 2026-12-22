@@ -64,7 +64,6 @@ it("opens controller settings instead of editing or resetting a remote computer'
       .element(page.getByRole("button", { name: "Reset all to defaults" }))
       .not.toBeInTheDocument();
     await expect.element(page.getByPlaceholder("Search shortcuts")).not.toBeInTheDocument();
-    // Back can reveal this persistent frame again after opening controller settings.
     await page.getByRole("button", { name: "Edit keybindings on this computer" }).click();
     expect(navigate).toHaveBeenCalledTimes(2);
   } finally {
@@ -98,7 +97,6 @@ it.each([360])(
     });
     const add = page.getByRole("button", { name: "Add another shortcut for Toggle sidebar" });
     await expect.element(change).toBeVisible();
-    // Browser hit-testing must reach the actual edit button, rather than an off-card control.
     await change.click();
     await expect.element(page.getByRole("dialog")).toHaveTextContent("Toggle sidebar");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();

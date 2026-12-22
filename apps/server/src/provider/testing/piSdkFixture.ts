@@ -1,7 +1,3 @@
-// FILE: piSdkFixture.ts
-// Purpose: Creates local Pi install layouts without accounts, networking, or inference.
-// Layer: Provider test support
-
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { makePiPackageImporter } from "../piSdkImports.ts";

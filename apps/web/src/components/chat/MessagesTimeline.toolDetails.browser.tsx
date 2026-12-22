@@ -1,7 +1,3 @@
-// FILE: MessagesTimeline.toolDetails.browser.tsx
-// Purpose: Browser regressions for inline tool-call detail expand/collapse motion.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { MessageId, TurnId } from "@synara/contracts";
@@ -203,7 +199,6 @@ describe("MessagesTimeline tool details", () => {
             turnId: newTurn,
             tone: "tool",
             label: "Current tool",
-            // Running, so the working indicator below the request wears it.
             toolStatus: "running",
             createdAt: "2026-09-07T00:02:02Z",
           },
@@ -346,7 +341,6 @@ describe("MessagesTimeline tool details", () => {
     const screen = await render(<LiveActivityTimeline nowMs={Date.now()} />, { container: host });
 
     try {
-      // A running call reads like any tool call; timing waits in the details.
       const displayText = document.querySelector("[data-work-entry-display-text='true']");
       expect(displayText?.closest("p")?.textContent ?? "").toBe("Running bun install");
       expect(document.querySelector("[data-live-activity-meta='true']")).toBeNull();

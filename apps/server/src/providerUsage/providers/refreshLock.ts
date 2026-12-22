@@ -1,8 +1,3 @@
-/**
- * Per-key promise mutex for OAuth token refresh attempts within a process, so
- * concurrent usage fetches cannot redeem the same single-use refresh token twice.
- * Evicts settled entries once no newer work is queued behind them.
- */
 export interface RefreshLock {
   <T>(key: string, fn: () => Promise<T>): Promise<T>;
   readonly activeCount: () => number;

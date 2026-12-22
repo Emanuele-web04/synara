@@ -1,9 +1,9 @@
-// FILE: threadMentionContext.ts
-// Purpose: Resolve thread:// composer references into bounded transcript prompt context.
-// Layer: Provider prompt compatibility
-
 import { ThreadId, type ProviderMentionReference } from "@synara/contracts";
-import { isThreadMentionPath, threadIdFromThreadMentionPath } from "@synara/shared/threadMentions";
+import {
+  isMateMentionPath,
+  isThreadMentionPath,
+  threadIdFromThreadMentionPath,
+} from "@synara/shared/threadMentions";
 import { Effect, Option } from "effect";
 
 import { paginateThreadMessages } from "../agentGateway/threadSummary.ts";
@@ -94,8 +94,6 @@ export function formatThreadMentionContextBlock(input: {
     "Recent transcript (newest last):",
   ].join("\n");
   const footer = THREAD_MENTION_CONTEXT_CLOSE_TAG;
-  // The thread only carries the newest page, so the omitted count comes from
-  // the total the read reported rather than from what pagination could see.
   const omittedOlderMessages = Math.max(0, input.thread.totalMessageCount - page.messages.length);
   const transcript = [
     ...(omittedOlderMessages > 0 ? [`[... ${omittedOlderMessages} older messages omitted]`] : []),
@@ -118,7 +116,7 @@ export function resolveThreadMentionPromptProjection(input: {
 }): Effect.Effect<ResolvedThreadMentionPromptProjection> {
   const threadMentions = (input.mentions ?? []).filter(isThreadMentionReference);
   const providerMentions = (input.mentions ?? []).filter(
-    (reference) => !isThreadMentionReference(reference),
+    (reference) => !isThreadMentionReference(reference) && !isMateMentionPath(reference.path),
   );
   const maxTotalContextChars = Math.min(
     THREAD_MENTION_MAX_TOTAL_CONTEXT_CHARS,
@@ -128,8 +126,7 @@ export function resolveThreadMentionPromptProjection(input: {
     (maxTotalContextChars + THREAD_MENTION_CONTEXT_SEPARATOR_CHARS) /
       (THREAD_MENTION_MIN_CONTEXT_CHARS + THREAD_MENTION_CONTEXT_SEPARATOR_CHARS),
   );
-  // A minimum useful block size also bounds projection reads: callers cannot
-  // submit an unbounded references array and make the server hydrate every thread.
+  // A minimum block size also bounds projection reads: an unbounded references array cannot make the server hydrate every thread.
   const contextMentions = threadMentions.slice(0, maxResolvedMentionCount);
   if (contextMentions.length === 0) {
     return Effect.succeed({
@@ -180,10 +177,6 @@ export function resolveThreadMentionPromptProjection(input: {
   );
 }
 
-/**
- * Suffix appended after the provider input so mentioned-thread context never
- * lands inside `<latest_user_message>` wrappers. Empty when nothing resolved.
- */
 export function threadMentionContextSuffix(contextBlocks: readonly string[]): string {
   return contextBlocks.length > 0 ? `\n\n${contextBlocks.join("\n\n")}` : "";
 }

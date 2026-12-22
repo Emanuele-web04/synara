@@ -1,11 +1,3 @@
-// FILE: newThreadDefaultsSync.ts
-// Purpose: Keeps this window's new-chat defaults (each provider's last model and
-//          options, the starting provider, the access mode) in step with the copy
-//          the server shares with every client, so a change made on the phone
-//          shows here live and a change made here reaches the phone.
-// Layer: Web app state sync
-// Exports: createNewThreadDefaultsSync and its pure helpers
-
 import type {
   ModelSelection,
   NewThreadDefaults,
@@ -18,7 +10,6 @@ import type { ComposerDraftStoreState, SharedNewThreadDefaults } from "../compos
 
 export type NewThreadDefaultsPatch = NonNullable<ServerSettingsPatch["newThreadDefaults"]>;
 
-/** One independently written value: a provider's selection, the starting provider, or the access mode. */
 export type NewThreadDefaultsField = `selection:${string}` | "activeProvider" | "runtimeMode";
 
 const WRITE_DEBOUNCE_MS = 300;
@@ -35,10 +26,6 @@ function readLocalDefaults(state: ComposerDraftStoreState): SharedNewThreadDefau
   };
 }
 
-/**
- * The local choices to hand to a server where nobody shared that choice yet: the
- * model (no selection and no starting provider) and the access mode, each on its own.
- */
 export function newThreadDefaultsToMigrate(
   server: SharedNewThreadDefaults,
   local: SharedNewThreadDefaults,
@@ -79,7 +66,6 @@ export function changedNewThreadDefaultsFields(
   return fields;
 }
 
-/** A patch carrying this client's current value for each written field. */
 export function newThreadDefaultsPatch(
   local: SharedNewThreadDefaults,
   fields: Iterable<NewThreadDefaultsField>,
@@ -95,7 +81,6 @@ export function newThreadDefaultsPatch(
     } else {
       const instanceId = field.slice("selection:".length) as ProviderInstanceId;
       const selection = local.modelSelectionByProvider[instanceId];
-      // The client never forgets a provider's selection, so there is nothing to clear.
       if (selection) modelSelectionByProvider[instanceId] = selection;
     }
   }
@@ -106,7 +91,6 @@ export function newThreadDefaultsPatch(
   };
 }
 
-/** The server's values, except for the fields this client is still writing. */
 export function mergeNewThreadDefaults(
   server: SharedNewThreadDefaults,
   local: SharedNewThreadDefaults,
@@ -129,7 +113,6 @@ export function mergeNewThreadDefaults(
 }
 
 export interface NewThreadDefaultsSync {
-  /** Feeds the server's current copy: the first read and every later settings update. */
   receive: (server: NewThreadDefaults) => void;
   dispose: () => void;
 }
@@ -141,24 +124,17 @@ interface NewThreadDefaultsStore {
   ) => () => void;
 }
 
-/**
- * The server is the source of truth and browser storage only a cache. The user's
- * own changes are written field by field after a short pause, so the last writer
- * wins per field and an unrelated change from the phone is never overwritten.
- */
 export function createNewThreadDefaultsSync(input: {
   store: NewThreadDefaultsStore;
   write: (patch: NewThreadDefaultsPatch) => Promise<NewThreadDefaults | undefined>;
 }): NewThreadDefaultsSync {
-  // The latest copy pushed by the server, in the server's own order.
   let server: SharedNewThreadDefaults | null = null;
   let disposed = false;
   let adoptingServer = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let writeGeneration = 0;
   const dirty = new Set<NewThreadDefaultsField>();
-  // Each field being written, with the write that owns it: only the latest
-  // write's answer releases a field another write is still carrying.
+  // Only the latest write's answer releases a field that another write is still carrying.
   const writing = new Map<NewThreadDefaultsField, number>();
 
   const adopt = (defaults: SharedNewThreadDefaults) => {
@@ -192,14 +168,12 @@ export function createNewThreadDefaultsSync(input: {
       (reply) => {
         const owned = settle();
         if (disposed || server === null) return;
-        // An answer can trail a push the server sent after it, so it only speaks
-        // for the fields this write still owns; the rest stay as last pushed.
+        // An answer can trail a push the server sent after it, so it only speaks for the fields this write still owns.
         if (reply) server = mergeNewThreadDefaults(server, reply, owned);
         adopt(server);
       },
       () => {
         settle();
-        // A refused write leaves the server's copy in charge again.
         if (!disposed && server) adopt(server);
       },
     );
@@ -211,10 +185,7 @@ export function createNewThreadDefaultsSync(input: {
   };
 
   const unsubscribe = input.store.subscribe((state, previous) => {
-    // Before the first server read there is nothing to diff against; that read
-    // decides between adopting the server's copy and migrating this one.
     if (adoptingServer || server === null || disposed) return;
-    // Most store updates (typing, attachments) leave the defaults untouched.
     if (
       state.stickyModelSelectionByProvider === previous.stickyModelSelectionByProvider &&
       state.stickyActiveProvider === previous.stickyActiveProvider &&
@@ -237,7 +208,6 @@ export function createNewThreadDefaultsSync(input: {
       const isFirstRead = server === null;
       server = next;
       if (isFirstRead) {
-        // One-time migration of the choices this browser kept before they were shared.
         const migrated = newThreadDefaultsToMigrate(
           next,
           readLocalDefaults(input.store.getState()),

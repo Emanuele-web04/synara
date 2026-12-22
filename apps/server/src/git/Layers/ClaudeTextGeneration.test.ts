@@ -1,8 +1,3 @@
-// FILE: ClaudeTextGeneration.test.ts
-// Purpose: Verifies Claude CLI text-generation behavior not covered by provider routing tests.
-// Layer: Server git text-generation tests
-// Exports: Vitest specs for ClaudeTextGenerationServiceLive
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it, assert } from "@effect/vitest";
 import { Effect, Fiber, FileSystem, Layer, Sink, Stream } from "effect";
@@ -12,8 +7,12 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
+import { claudeConfigDirForEnvironment } from "../../provider/claudeSessionStore.ts";
+import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
+import * as claudeUsage from "../../providerUsage/providers/claude.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ClaudeTextGeneration } from "../Services/TextGeneration.ts";
 import { ClaudeTextGenerationServiceLive } from "./ClaudeTextGeneration.ts";
@@ -55,8 +54,6 @@ function mockSpawnerLayer(
     code: number;
   },
 ) {
-  // These fixtures inspect logical CLI arguments, not the scheduling launcher.
-  // The real priority-enabled launch is covered by effectProcessRuntime.test.ts.
   return Layer.mergeAll(
     ServerSettingsService.layerTest({ lowerProviderProcessPriority: false }),
     Layer.succeed(
@@ -412,8 +409,6 @@ describe("ClaudeTextGenerationServiceLive", () => {
 
       assert.strictEqual(generated.title, "Provider instances");
       assert.notStrictEqual(isolatedCwd, "");
-      // The request-local directory is scoped to the child process and removed
-      // before generation returns.
       assert.strictEqual(existsSync(isolatedCwd), false);
     }).pipe(
       Effect.provide(ClaudeTextGenerationServiceLive),
@@ -429,7 +424,11 @@ describe("ClaudeTextGenerationServiceLive", () => {
             assert.strictEqual(statSync(cwd).mode & 0o777, 0o700);
           }
 
-          assert.strictEqual(env?.HOME, accountHomePath);
+          assert.ok(env);
+          assert.strictEqual(
+            claudeConfigDirForEnvironment(env),
+            path.join(accountHomePath, ".claude"),
+          );
           assert.strictEqual(env?.PWD, cwd);
           assert.strictEqual(env?.ANTHROPIC_AUTH_TOKEN, "selected-account-token");
           assert.strictEqual(env?.CLAUDE_CODE_SAFE_MODE, "1");
@@ -631,5 +630,129 @@ describe("ClaudeTextGenerationServiceLive", () => {
       ),
       Effect.provide(NodeServices.layer),
     );
+  });
+});
+
+describe("Claude text generation identity", () => {
+  beforeEach(() => {
+    for (const key of [
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CONFIG_DIR",
+      "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_AGENT_SDK_CLIENT_APP",
+      "SYNARA_CLAUDE_CHAT_IDENTITY",
+    ])
+      vi.stubEnv(key, undefined);
+    vi.spyOn(claudeUsage, "hasNativeClaudeChatProfile").mockResolvedValue(true);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  interface Launch {
+    readonly args: ReadonlyArray<string>;
+    readonly env: NodeJS.ProcessEnv | undefined;
+    readonly cwd: string | undefined;
+  }
+
+  const generateTitle = (
+    launches: Launch[],
+    options: { readonly instanceId?: string; readonly authType?: string } = {},
+  ) =>
+    Effect.gen(function* () {
+      const textGeneration = yield* ClaudeTextGeneration;
+      yield* textGeneration.generateThreadTitle({
+        cwd: "/repo",
+        message: "Add provider instances",
+        modelSelection: {
+          provider: "claudeAgent",
+          instanceId: options.instanceId ?? "claudeAgent",
+          model: "claude-sonnet-4-5",
+        },
+      });
+    }).pipe(
+      Effect.provide(ClaudeTextGenerationServiceLive),
+      Effect.provide(
+        Layer.succeed(ProviderHealth, {
+          getStatuses: Effect.succeed([
+            {
+              provider: "claudeAgent",
+              driver: "claudeAgent",
+              instanceId: "claudeAgent",
+              status: "ready",
+              available: true,
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              authStatus: "authenticated",
+              authType: options.authType ?? "max",
+              accountEmail: "test@example.com",
+            } as const,
+          ]),
+          refresh: Effect.die("Unexpected refresh"),
+          updateProvider: () => Effect.die("Unexpected update"),
+          streamChanges: Stream.empty,
+        }),
+      ),
+      Effect.provide(
+        mockSpawnerLayer((args, _command, env, cwd) => {
+          launches.push({ args, env, cwd });
+          return {
+            stdout: '{"structured_output":{"title":"Provider instances"}}',
+            stderr: "",
+            code: 0,
+          };
+        }),
+      ),
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "claude-identity-test-" })),
+      Effect.provide(NodeServices.layer),
+    );
+
+  it.effect("identifies default-account generation as Synara", () => {
+    const launches: Launch[] = [];
+    return Effect.gen(function* () {
+      yield* generateTitle(launches);
+      const [launch] = launches;
+      assert.isDefined(launch);
+      assert.strictEqual(launch.env?.CLAUDE_CODE_ENTRYPOINT, "synara");
+      assert.match(launch.env?.CLAUDE_AGENT_SDK_CLIENT_APP ?? "", /^synara\//);
+      assert.isUndefined(launch.env?.SYNARA_CLAUDE_CHAT_IDENTITY);
+      assert.strictEqual(launch.args[launch.args.indexOf("--name") + 1], "Synara text generation");
+      assert.strictEqual(
+        launch.args[launch.args.indexOf("--settings") + 1],
+        '{"autoDreamEnabled":false}',
+      );
+      const [context, email] =
+        vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls[0] ?? [];
+      assert.strictEqual(context?.workingDirectory, launch.cwd);
+      assert.strictEqual(email, "test@example.com");
+    });
+  });
+
+  it.effect("keeps the SDK defaults when the route or account does not qualify", () => {
+    const launches: Launch[] = [];
+    return Effect.gen(function* () {
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", "0");
+      yield* generateTitle(launches);
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", undefined);
+      yield* generateTitle(launches, { instanceId: "secondary" });
+      vi.stubEnv("ANTHROPIC_API_KEY", "fixture");
+      yield* generateTitle(launches);
+      vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+      assert.strictEqual(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 0);
+      yield* generateTitle(launches, { authType: "apiKey" });
+      assert.strictEqual(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 0);
+      vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mockResolvedValue(false);
+      yield* generateTitle(launches);
+      assert.lengthOf(launches, 5);
+      for (const launch of launches) {
+        assert.isUndefined(launch.env?.CLAUDE_CODE_ENTRYPOINT);
+        assert.isUndefined(launch.env?.CLAUDE_AGENT_SDK_CLIENT_APP);
+        assert.notInclude(launch.args, "--settings");
+        assert.notInclude(launch.args, "--name");
+      }
+    });
   });
 });

@@ -1,13 +1,3 @@
-// FILE: wsCanvasRpc.ts
-// Purpose: The `canvas.*` RPC handlers and their event stream, as one Pro-gated unit.
-// Layer: server RPC handlers
-//
-// Extracted from wsRpc.ts (as wsAccountRpc.ts is) so the gate is enumerable: every
-// handler built here asks designCanvasAccess before it does any work, and the tests
-// iterate this module's keys, so a canvas RPC added here is gated and covered by
-// construction. Without Synara Pro (or the development opt-in) each one fails with
-// the stable PRO_REQUIRED refusal and the library on disk is left untouched.
-
 import {
   type CanvasAddFontInput,
   type CanvasAssetInput,
@@ -39,9 +29,7 @@ type CanvasLibraryStore = ReturnType<typeof makeCanvasLibraryStore>;
 
 export interface CanvasRpcHandlerDeps {
   readonly stateDir: string;
-  /** Whether the project a work names exists; a missing one refuses the write. */
   readonly projectExists: (projectId: ProjectId) => Effect.Effect<boolean, unknown>;
-  /** Stream admission and live-UI backpressure for `canvas.subscribe` (wsRpc's helpers). */
   readonly guardEventStream: (
     clientId: number,
     stream: Stream.Stream<CanvasStreamEvent>,
@@ -52,7 +40,6 @@ export interface CanvasRpcHandlerDeps {
 export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   const canvasLibrary = makeCanvasLibraryStore(deps.stateDir);
   const canvasFonts = makeCanvasFontService({ stateDir: deps.stateDir });
-  // Checked when each request runs, so a lapse or renewal applies to the next call.
   const gate = Effect.suspend(() =>
     isDesignCanvasEnabled() ? Effect.void : Effect.fail(designCanvasProRequiredError()),
   );
@@ -64,7 +51,6 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
     );
   const canvasRpc = <A>(run: () => Promise<A>) =>
     canvasEffect(() => Effect.tryPromise({ try: run, catch: (error) => error }));
-  /** A work that names a project is written only while that project exists. */
   const withDesignProject = <A>(projectId: ProjectId | null | undefined, run: () => Promise<A>) =>
     canvasEffect(() =>
       projectId
@@ -83,16 +69,12 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   const events = Stream.callback<CanvasStreamEvent>((queue) =>
     Effect.gen(function* () {
       const publish = (event: CanvasStreamEvent) => {
-        // Losing Pro silences an open subscription rather than failing it (a failed
-        // stream reconnects the client's whole socket); the client unsubscribes once
-        // its config shows the lock.
+        // Losing Pro silences an open subscription instead of failing it, since a failed stream reconnects the client's whole socket.
         if (!isDesignCanvasEnabled()) return;
         Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
       };
       const unsubscribe = canvasLibrary.subscribe(publish);
-      // Each live editor client can answer agent screenshot requests.
       const releaseRenderer = registerCanvasRenderClient();
-      // Regaining Pro repairs whatever changed meanwhile with a full refetch.
       const unwatch = onDesignCanvasAccessChange(({ access }) => {
         if (access === "granted") publish({ type: "changed" });
       });
@@ -103,7 +85,6 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
           releaseRenderer();
         }),
       );
-      // A fresh subscription repairs changes missed while disconnected.
       publish({ type: "changed" });
     }),
   );
@@ -175,7 +156,6 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   };
 }
 
-/** Option-returning project lookups (the projection query) as `projectExists`. */
 export const projectExistsFrom =
   <E>(lookup: (projectId: ProjectId) => Effect.Effect<Option.Option<unknown>, E>) =>
   (projectId: ProjectId) =>

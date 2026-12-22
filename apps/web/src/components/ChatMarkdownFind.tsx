@@ -1,7 +1,3 @@
-// FILE: ChatMarkdownFind.tsx
-// Purpose: Applies in-thread find decoration after markdown parsing.
-// Layer: Web chat presentation helper
-
 import React, { useMemo, type ReactNode } from "react";
 
 import {
@@ -132,4 +128,10 @@ export function FindAwareShikiHtml(props: { html: string; sourceOffset: number }
       ? wrapFindQueryInHtml(props.html, highlight.query, props.sourceOffset, highlight.activeRange)
       : props.html;
   return <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** True while in-thread find has a query, so code-like blocks stay searchable. */
+export function useChatFindActive(): boolean {
+  const highlight = React.useContext(ChatFindRenderContext);
+  return normalizeFindQuery(highlight.query).length > 0;
 }

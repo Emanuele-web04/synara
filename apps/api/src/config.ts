@@ -3,28 +3,22 @@ import { resolveTrustedProxyHops } from "./clientIp";
 import { createPrivateKey, randomBytes } from "node:crypto";
 import { parseWorkosIdentityMap, type WorkosIdentityMap } from "./identity/workosIdentityMap";
 
-/**
- * Where uploaded profile avatars live: any S3-compatible object store
- * (Cloudflare R2, MinIO, AWS S3, …), addressed path-style through a single
- * endpoint. All five variables are optional as a set — when any is missing
- * the avatar upload routes answer 503 and everything else runs unaffected,
- * so a deployment without object storage is a smaller deployment, not a
- * broken one.
- */
 export type AvatarStorageConfig = {
-  /** S3 endpoint origin, e.g. https://<account>.r2.cloudflarestorage.com — no trailing slash. */
   endpoint: string;
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** Public origin the bucket is served from (CDN/custom domain), no trailing slash. */
   publicBaseUrl: string;
-  /**
-   * SigV4 signing region, from S3_REGION. Defaults to "auto" — the spelling
-   * R2 requires and MinIO accepts — but real AWS rejects it, so an AWS
-   * deployment sets its bucket's region (e.g. us-east-1) here.
-   */
+  /** Defaults to "auto" (R2 requires it, MinIO accepts it); real AWS rejects it, so set the bucket's region. */
   region: string;
+};
+
+export type ArtifactStorageConfig = {
+  mode: "read" | "copy" | "migrate" | "restore";
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
 };
 
 export type ApnsConfig = {
@@ -37,7 +31,6 @@ export type ApnsConfig = {
   productionCredentials?: { privateKey: string; keyId: string };
 };
 
-// Validate each configured signer before startup; never include key material in errors.
 function apnsPrivateKey(value: string, name: string): string {
   const privateKey = value.replace(/\\n/g, "\n");
   try {
@@ -91,11 +84,11 @@ export function loadApnsConfig(env: Env): ApnsConfig | undefined {
   };
 }
 
-/** Billing remains off by default; live execution needs a separate explicit opt-in. */
 export type PolarBillingConfig = {
   environment: AccountBillingEnvironment;
   productionPaymentsEnabled?: boolean;
-  /** Exact operator-owned HTTPS return origins; required in production. */
+  planSwitchEnabled?: boolean;
+  planSwitchUserId?: string;
   returnOrigins?: readonly string[];
   expectedCatalog?: {
     currency: string;
@@ -168,7 +161,6 @@ function polarReturnUrl(
   return url.href;
 }
 
-/** Rechecked by the provider factory so hand-built configs cannot activate live billing. */
 export function assertPolarBillingConfig(config: PolarBillingConfig): void {
   if (config.environment !== "sandbox" && config.environment !== "production")
     throw new ApiConfigError("POLAR_ENVIRONMENT must be sandbox or production");
@@ -253,7 +245,12 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
       throw new ApiConfigError(`${name} must be a positive integer in minor currency units`);
     return amount;
   };
+  const switchEnabled = env.POLAR_PLAN_SWITCH_ENABLED;
+  if (switchEnabled !== undefined && switchEnabled !== "true" && switchEnabled !== "false")
+    throw new ApiConfigError("POLAR_PLAN_SWITCH_ENABLED must be true or false");
   const config: PolarBillingConfig = {
+    ...(switchEnabled === "true" ? { planSwitchEnabled: true } : {}),
+    ...(env.POLAR_PLAN_SWITCH_USER_ID ? { planSwitchUserId: env.POLAR_PLAN_SWITCH_USER_ID } : {}),
     environment: env.POLAR_ENVIRONMENT,
     ...(liveEnabled === "true" ? { productionPaymentsEnabled: true } : {}),
     ...(env.POLAR_RETURN_ORIGINS !== undefined
@@ -296,103 +293,60 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
   };
 }
 
+export type ComplimentaryAccess = ReadonlyMap<string, Date>;
+
+function parseComplimentaryAccess(value: string): ComplimentaryAccess {
+  const grants = new Map<string, Date>();
+  for (const entry of value.split(",")) {
+    const match = /^([a-f0-9]{64}):(.+)$/.exec(entry);
+    const expiresAt = new Date(match?.[2] ?? "");
+    if (!match || !Number.isFinite(expiresAt.getTime()) || expiresAt.toISOString() !== match[2])
+      throw new ApiConfigError("ALTO_COMPLIMENTARY_ACCESS requires a user ID hash and UTC expiry");
+    const digest = match[1]!;
+    if (grants.has(digest)) throw new ApiConfigError("Duplicate ALTO_COMPLIMENTARY_ACCESS account");
+    grants.set(digest, expiresAt);
+  }
+  return grants;
+}
+
 export type ApiConfigBase = {
+  complimentaryAccess?: ComplimentaryAccess;
   polarBilling?: PolarBillingConfig;
-  /** Paid Remote access is opt-in and takes precedence over open-beta enrollment. */
   remoteBillingEnforced?: boolean;
-  /** Paid public profiles are opt-in: when on, only Alto subscribers can publish or be viewed. */
   profileBillingEnforced?: boolean;
   apns?: ApnsConfig;
   cloudflareTunnel?: CloudflareTunnelConfig;
-  /** Explicit test enrollment only; this is not a paid-subscription entitlement. */
   remoteTestUserIds?: readonly string[];
-  /** Open beta enrollment; authentication and host/device authorization still apply. */
   remoteBetaAccessEnabled?: boolean;
   databaseUrl: string;
   baseUrl: string;
-  /** Exact JWT issuer and public origin for API-facing host auth. */
   apiPublicUrl: string;
-  /** Base64url 32-byte Ed25519 seed used for API-signed grants. */
+  artifactPublicOrigin?: string;
+  artifactStorage?: ArtifactStorageConfig;
   apiSigningKey: string;
-  /** Previous seed served through JWKS during rotation, verification-only. */
   apiSigningKeyPrevious?: string;
   port: number;
-  /**
-   * S3-compatible avatar storage, or undefined when the deployment has none
-   * configured (uploads answer 503; everything else works).
-   */
   avatarStorage?: AvatarStorageConfig;
-  /**
-   * How many proxies in front of this service append to `x-forwarded-for`,
-   * from TRUSTED_PROXY_HOPS. The rate limiter keys on the address the
-   * outermost trusted proxy saw; 0 means "no proxy — trust only the socket".
-   * Defaults to 0, the direct/Docker self-host shape — any nonzero default
-   * would let a direct caller forge the header and rotate rate-limit
-   * buckets. Proxied deployments (Railway: one TLS-terminating hop) must
-   * set TRUSTED_PROXY_HOPS=1 explicitly.
-   */
   trustedProxyHops: number;
-  /**
-   * Shared secret the profiles SSR deployment sends as
-   * `x-synara-proxy-secret`, from PROFILE_PROXY_SECRET. When set and matched,
-   * the public-profile rate limit keys on the forwarded viewer IP instead of
-   * the SSR deployment's egress IP. Undefined disables the channel — the
-   * viewer header is ignored entirely.
-   */
+  /** When set and matched, the profile rate limit keys on the forwarded viewer IP instead of the SSR deployment's egress IP. */
   profileProxySecret?: string;
   accountActivityHmacKey?: string;
 };
 
-/**
- * Configuration for the hosted identity provider (WorkOS). The only place
- * outside `src/identity/workos.ts` where WorkOS is named: config plumbing has
- * to spell the env vars, the implementation consumes them, and nothing else
- * in the service knows which provider is behind the seam.
- */
 export type WorkosApiConfig = ApiConfigBase & {
   identityProvider: "workos";
   workosApiKey: string;
   workosClientId: string;
-  /** Operator-approved old-to-current IDs; keeps existing Synara data ownership stable. */
   workosIdentityMap?: WorkosIdentityMap;
-  /** WorkOS API origin, no trailing slash. Overridable so tests can point at a local server. */
   workosApiUrl: string;
-  /**
-   * Full JWKS URL, from WORKOS_JWKS_URL. Undefined means "discover it": the
-   * OIDC metadata document is the single source of truth, and hand-deriving a
-   * second one here is how the two drift apart.
-   */
   workosJwksUrl?: string;
-  /**
-   * Expected `iss` claim on access tokens, from WORKOS_ISSUER. Undefined means
-   * "discover it". There is no safe static default — WorkOS mints `iss` as
-   * `{apiUrl}/user_management/{environment client id}`, and that environment
-   * client id is not WORKOS_CLIENT_ID whenever the app is a non-default
-   * AuthKit application. Set this only for a custom auth domain or a stand-in.
-   */
+  /** No safe static default: WorkOS mints iss with the environment client id, which is not WORKOS_CLIENT_ID for non-default AuthKit apps. */
   workosIssuer?: string;
-  /**
-   * Per-attempt deadline on cheap/idempotent WorkOS calls, milliseconds.
-   * Test hook only — there is no env var for it; production uses the module
-   * default (15s).
-   */
   workosRequestTimeoutMs?: number;
-  /**
-   * Per-attempt deadline on grant-consuming WorkOS calls (authenticates,
-   * token exchanges, refresh), milliseconds. Test hook only — production
-   * uses the module default (45s): a grant spends a single-use credential,
-   * so it gets far longer than a cheap lookup before we abandon it.
-   */
+  /** Grant calls spend a single-use credential, so they get a far longer deadline (45s) than cheap lookups before being abandoned. */
   workosGrantTimeoutMs?: number;
 };
 
-/**
- * Configuration for the offline dev identity provider: an in-process identity
- * endpoint with codes printed to stdout, for hacking on Synara accounts with
- * no hosted-provider tenancy. Selected with IDENTITY_PROVIDER=dev and refused
- * outright in anything that looks like a deployment — see
- * {@link assertDevIdentityAllowed}.
- */
 export type DevApiConfig = ApiConfigBase & {
   identityProvider: "dev";
 };
@@ -410,7 +364,6 @@ export type CloudflareTunnelConfig = {
   domain: string;
 };
 
-/** Administrative credentials stay in the account service, never the host config. */
 export function loadCloudflareTunnelConfig(env: Env): CloudflareTunnelConfig | undefined {
   const names = [
     "CLOUDFLARE_ACCOUNT_ID",
@@ -448,23 +401,11 @@ const REQUIRED_VARS = [
   "API_SIGNING_KEY",
 ] as const;
 
-/** The dev provider stores rows and serves clients, so these it still needs. */
 const REQUIRED_DEV_VARS = ["DATABASE_URL", "ACCOUNT_BASE_URL", "API_PUBLIC_URL"] as const;
 
 const DEFAULT_WORKOS_API_URL = "https://api.workos.com";
 
-/**
- * The hard safety gate on the dev identity provider. It accepts any email,
- * prints one-time codes to stdout, and must therefore be impossible to enable
- * accidentally in a deployed environment — so it refuses to start (the thrown
- * ApiConfigError exits the process from `main`) when the environment says
- * production, or when a WorkOS API key is present: a machine holding a real
- * identity-provider secret is configured to serve real users, and "dev" there
- * is a misconfiguration, not a choice.
- *
- * Called from {@link loadApiConfig} AND from the dev provider's own factory,
- * so hand-built configs cannot bypass it.
- */
+/** Refuses NODE_ENV=production or a WorkOS key; also called from the dev provider factory so hand-built configs cannot bypass it. */
 export function assertDevIdentityAllowed(env: Env): void {
   if (env.NODE_ENV === "production") {
     throw new ApiConfigError(
@@ -503,7 +444,6 @@ function signingSeed(
   return value;
 }
 
-/** The five S3_* variables, valid only as a complete set. */
 const AVATAR_STORAGE_VARS = [
   "S3_ENDPOINT",
   "S3_BUCKET",
@@ -512,12 +452,7 @@ const AVATAR_STORAGE_VARS = [
   "S3_PUBLIC_BASE_URL",
 ] as const;
 
-/**
- * The avatar-storage config, or undefined when none of the S3_* variables are
- * set. A PARTIAL set is refused loudly rather than treated as absent: an
- * operator who set four of five variables was configuring storage, and a
- * silent 503 in production would hide the typo indefinitely.
- */
+/** A partial set throws instead of reading as absent: a silent 503 in production would hide the typo. */
 export function loadAvatarStorageConfig(env: Env): AvatarStorageConfig | undefined {
   const present = AVATAR_STORAGE_VARS.filter((name) => env[name]);
   if (present.length === 0) return undefined;
@@ -535,9 +470,58 @@ export function loadAvatarStorageConfig(env: Env): AvatarStorageConfig | undefin
     accessKeyId: env.S3_ACCESS_KEY_ID as string,
     secretAccessKey: env.S3_SECRET_ACCESS_KEY as string,
     publicBaseUrl: (env.S3_PUBLIC_BASE_URL as string).replace(/\/+$/, ""),
-    // Optional, outside the all-or-nothing set: absent means R2's "auto".
     region: env.S3_REGION?.trim() || "auto",
   };
+}
+
+const ARTIFACT_STORAGE_VARS = [
+  "ARTIFACT_R2_ENDPOINT",
+  "ARTIFACT_R2_BUCKET",
+  "ARTIFACT_R2_ACCESS_KEY_ID",
+  "ARTIFACT_R2_SECRET_ACCESS_KEY",
+] as const;
+
+export function assertArtifactStorageConfig(config: ArtifactStorageConfig): void {
+  const endpoint =
+    /^https:\/\/[a-f0-9]{32}(?:\.(?:eu|us|fedramp))?\.r2\.cloudflarestorage\.com\/?$/;
+  if (!config.endpoint || endpoint.exec(config.endpoint)?.[0] !== config.endpoint) {
+    throw new ApiConfigError("ARTIFACT_R2_ENDPOINT must be an HTTPS Cloudflare R2 account origin");
+  }
+  const bucket = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
+  if (!config.bucket || bucket.exec(config.bucket)?.[0] !== config.bucket) {
+    throw new ApiConfigError("ARTIFACT_R2_BUCKET must be a Cloudflare R2 bucket name");
+  }
+  if (
+    !config.accessKeyId ||
+    !config.secretAccessKey ||
+    /^[a-zA-Z0-9_-]+$/.exec(config.accessKeyId)?.[0] !== config.accessKeyId ||
+    /^[\x21-\x7e]+$/.exec(config.secretAccessKey)?.[0] !== config.secretAccessKey
+  ) {
+    throw new ApiConfigError("Invalid ARTIFACT_R2 credentials");
+  }
+}
+
+function loadArtifactStorageConfig(env: Env): ArtifactStorageConfig | undefined {
+  if (
+    env.ARTIFACT_R2_MODE === undefined &&
+    ARTIFACT_STORAGE_VARS.every((name) => env[name] === undefined)
+  ) {
+    return undefined;
+  }
+  const mode = env.ARTIFACT_R2_MODE ?? "read";
+  if (mode !== "read" && mode !== "copy" && mode !== "migrate" && mode !== "restore") {
+    throw new ApiConfigError("ARTIFACT_R2_MODE must be read, copy, migrate, or restore");
+  }
+  requireVars(env, ARTIFACT_STORAGE_VARS);
+  const config = {
+    mode,
+    endpoint: env.ARTIFACT_R2_ENDPOINT!,
+    bucket: env.ARTIFACT_R2_BUCKET!,
+    accessKeyId: env.ARTIFACT_R2_ACCESS_KEY_ID!,
+    secretAccessKey: env.ARTIFACT_R2_SECRET_ACCESS_KEY!,
+  } satisfies ArtifactStorageConfig;
+  assertArtifactStorageConfig(config);
+  return { ...config, endpoint: new URL(config.endpoint).origin };
 }
 
 export function loadApiConfig(env: Env): ApiConfig {
@@ -550,12 +534,25 @@ export function loadApiConfig(env: Env): ApiConfig {
 
   const port = env.PORT ? Number.parseInt(env.PORT, 10) : 8788;
   const trustedProxyHops = resolveTrustedProxyHops(env.TRUSTED_PROXY_HOPS);
+  const artifactPublicOrigin = env.ARTIFACT_PUBLIC_ORIGIN;
+  if (
+    artifactPublicOrigin !== undefined &&
+    (!URL.canParse(artifactPublicOrigin) ||
+      !artifactPublicOrigin.startsWith("https://") ||
+      new URL(artifactPublicOrigin).origin !== artifactPublicOrigin)
+  ) {
+    throw new ApiConfigError("ARTIFACT_PUBLIC_ORIGIN must be an HTTPS origin without a path");
+  }
   const profileProxySecret = env.PROFILE_PROXY_SECRET?.trim() || undefined;
   const accountActivityHmacKey = env.ACCOUNT_ACTIVITY_HMAC_KEY?.trim() || undefined;
   if (accountActivityHmacKey && !/^[0-9a-f]{64}$/i.test(accountActivityHmacKey))
     throw new ApiConfigError("ACCOUNT_ACTIVITY_HMAC_KEY must be a 32-byte hexadecimal key");
   const avatarStorage = loadAvatarStorageConfig(env);
+  const artifactStorage = loadArtifactStorageConfig(env);
   const polarBilling = loadPolarBillingConfig(env);
+  const complimentaryAccess = env.ALTO_COMPLIMENTARY_ACCESS
+    ? parseComplimentaryAccess(env.ALTO_COMPLIMENTARY_ACCESS)
+    : undefined;
   const remoteBilling = env.POLAR_REMOTE_ACCESS_ENFORCED;
   if (remoteBilling !== undefined && remoteBilling !== "true" && remoteBilling !== "false")
     throw new ApiConfigError("POLAR_REMOTE_ACCESS_ENFORCED must be true or false");
@@ -598,6 +595,8 @@ export function loadApiConfig(env: Env): ApiConfig {
       profileBillingEnforced,
       databaseUrl: env.DATABASE_URL as string,
       baseUrl: env.ACCOUNT_BASE_URL as string,
+      ...(artifactPublicOrigin ? { artifactPublicOrigin } : {}),
+      ...(artifactStorage ? { artifactStorage } : {}),
       apiPublicUrl: (env.API_PUBLIC_URL as string).replace(/\/+$/, ""),
       apiSigningKey,
       ...(apiSigningKeyPrevious ? { apiSigningKeyPrevious } : {}),
@@ -607,6 +606,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
       ...(polarBilling ? { polarBilling } : {}),
+      ...(complimentaryAccess ? { complimentaryAccess } : {}),
       ...(apns ? { apns } : {}),
     };
   }
@@ -631,6 +631,8 @@ export function loadApiConfig(env: Env): ApiConfig {
     profileBillingEnforced,
     databaseUrl: env.DATABASE_URL as string,
     baseUrl: env.ACCOUNT_BASE_URL as string,
+    ...(artifactPublicOrigin ? { artifactPublicOrigin } : {}),
+    ...(artifactStorage ? { artifactStorage } : {}),
     apiPublicUrl: (env.API_PUBLIC_URL as string).replace(/\/+$/, ""),
     apiSigningKey,
     ...(apiSigningKeyPrevious ? { apiSigningKeyPrevious } : {}),
@@ -640,6 +642,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
     ...(avatarStorage ? { avatarStorage } : {}),
     ...(polarBilling ? { polarBilling } : {}),
+    ...(complimentaryAccess ? { complimentaryAccess } : {}),
     ...(apns ? { apns } : {}),
     workosApiKey: env.WORKOS_API_KEY as string,
     workosClientId,

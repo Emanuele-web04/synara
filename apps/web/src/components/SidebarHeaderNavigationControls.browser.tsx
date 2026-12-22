@@ -1,6 +1,7 @@
 import "../index.css";
 
 import type { DesktopCustomTitleBarState, DesktopWindowState } from "@synara/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
@@ -8,12 +9,15 @@ import { render } from "vitest-browser-react";
 
 import { useSyncDesktopTopBarTrafficLightGutterZoom } from "~/hooks/useDesktopTopBarGutter";
 import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
+import { createDefaultRightDockState, openPaneInState } from "~/rightDockStore.logic";
+import { RightDock } from "./chat/RightDock";
 import { AppShellTopStrip } from "./AppShellTopStrip";
 import {
   SidebarHeaderNavigationControls,
   SidebarLeadingControlsDock,
   SidebarLeadingControlsSlot,
 } from "./SidebarHeaderNavigationControls";
+import { InboxChatView } from "./inbox/InboxChatView";
 import { RouteSurfaceHeader } from "./RouteSurface";
 import { SurfaceContentTabs } from "./chat/SurfaceContentTabs";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
@@ -145,8 +149,6 @@ describe("sidebar leading controls dock", () => {
           .poll(() => {
             const rect = strip.getBoundingClientRect();
             const y = rect.top + rect.height / 2;
-            // Clipped tabs add the overflow menu button right after the strip; the chrome
-            // past that control must stay draggable.
             const trailing =
               screen.container.querySelector<HTMLElement>("[aria-label$='more tabs']") ?? strip;
             return [
@@ -395,17 +397,24 @@ function centerX(element: Element): number {
   return left + width / 2;
 }
 
-// Drive the shell strip and route header with the same rail geometry as the app.
-function DesktopGutterShell({ withoutRouteHeader = false }: { withoutRouteHeader?: boolean }) {
+function DesktopGutterShell({
+  children = (
+    <RouteSurfaceHeader windowControlsGutter>
+      <span>Route title</span>
+    </RouteSurfaceHeader>
+  ),
+}: {
+  children?: ReactNode;
+}) {
   useSyncDesktopTopBarTrafficLightGutterZoom();
   return (
     <SidebarProvider defaultOpen data-sidebar-layout="rail">
-      <DesktopGutterLayout withoutRouteHeader={withoutRouteHeader} />
+      <DesktopGutterLayout>{children}</DesktopGutterLayout>
     </SidebarProvider>
   );
 }
 
-function DesktopGutterLayout({ withoutRouteHeader }: { withoutRouteHeader: boolean }) {
+function DesktopGutterLayout({ children }: { children: ReactNode }) {
   const { open } = useSidebar();
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const [route, setRoute] = useState<HTMLElement | null>(null);
@@ -416,11 +425,7 @@ function DesktopGutterLayout({ withoutRouteHeader }: { withoutRouteHeader: boole
         <div ref={setRail} data-testid="app-rail" style={{ width: "var(--app-rail-width)" }} />
       </div>
       <main ref={setRoute} className="flex-1">
-        {withoutRouteHeader ? null : (
-          <RouteSurfaceHeader windowControlsGutter>
-            <span>Route title</span>
-          </RouteSurfaceHeader>
-        )}
+        {children}
       </main>
     </SidebarLeadingControlsDock>
   );
@@ -560,13 +565,94 @@ it.each([true, false])(
   },
 );
 
+it.each(["Inbox chat", "maximized panel"])(
+  "keeps the collapsed sidebar controls clear of the %s on macOS",
+  async (surface) => {
+    await page.viewport(1440, 900);
+    const root = document.documentElement;
+    const previousRuntime = root.getAttribute("data-runtime");
+    const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    root.setAttribute("data-runtime", "electron");
+    const view = await render(
+      <QueryClientProvider client={client}>
+        <DesktopGutterShell>
+          {surface === "Inbox chat" ? (
+            <InboxChatView
+              rows={[]}
+              running={[]}
+              waiting={[]}
+              nowMs={0}
+              placeholder={<div />}
+              hasEarlier={false}
+              loadingEarlier={false}
+              replyTarget={null}
+              onLoadEarlier={vi.fn()}
+              onOpen={vi.fn()}
+              onOpenPage={vi.fn()}
+              onReply={vi.fn()}
+              onClearReply={vi.fn()}
+              onSend={vi.fn()}
+            />
+          ) : (
+            <div className="flex h-full">
+              <div className="flex-1">
+                <RouteSurfaceHeader>Chat</RouteSurfaceHeader>
+              </div>
+              <RightDock
+                state={openPaneInState(createDefaultRightDockState(), {
+                  paneId: "browser",
+                  kind: "browser",
+                })}
+                minWidth={300}
+                defaultWidth="500px"
+                shouldAcceptWidth={() => true}
+                addMenuKinds={[]}
+                onClosePane={vi.fn()}
+                onCollapse={vi.fn()}
+                onOpenChange={vi.fn()}
+                onAddPane={vi.fn()}
+                renderPane={() => null}
+              />
+            </div>
+          )}
+        </DesktopGutterShell>
+      </QueryClientProvider>,
+    );
+    try {
+      const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });
+      const forward = page.getByRole("button", { name: "Forward", exact: true });
+      await userEvent.click(toggle.element());
+      if (surface === "maximized panel") {
+        await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
+      }
+      const firstItem = view.container.querySelector(
+        surface === "Inbox chat" ? "header .inbox-chat__face" : "[data-surface-tab]",
+      )!;
+      const clearance = () =>
+        firstItem.getBoundingClientRect().left - forward.element().getBoundingClientRect().right;
+      await expect.poll(clearance).toBeGreaterThan(0);
+      root.setAttribute("data-macos-fullscreen", "");
+      const rail = view.container.querySelector("[data-testid='app-rail']")!;
+      await expect.poll(() => centerX(toggle.element()) - centerX(rail)).toBeCloseTo(0);
+      await expect.poll(clearance).toBeGreaterThan(0);
+    } finally {
+      await view.unmount();
+      client.clear();
+      platform.mockRestore();
+      if (previousRuntime === null) root.removeAttribute("data-runtime");
+      else root.setAttribute("data-runtime", previousRuntime);
+    }
+  },
+);
+
 it("keeps controls reachable when leaving fullscreen on a route with no header", async () => {
   await page.viewport(1280, 800);
   const root = document.documentElement;
   const previousRuntime = root.getAttribute("data-runtime");
   const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
   root.setAttribute("data-runtime", "electron");
-  const view = await render(<DesktopGutterShell withoutRouteHeader />);
+  const view = await render(<DesktopGutterShell>{null}</DesktopGutterShell>);
   try {
     root.setAttribute("data-macos-fullscreen", "");
     const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });

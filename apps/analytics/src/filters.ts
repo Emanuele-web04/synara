@@ -1,7 +1,3 @@
-// FILE: src/filters.ts
-// Purpose: Hash-route parsing plus the shared filter state. Filters live in the
-// hash query (`#/issues?days=7&kind=crash`) so a filtered view is shareable.
-
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 import { EMPTY_FILTERS, type Filters } from "./api";
@@ -33,9 +29,7 @@ export function parseHash(hash: string): { route: Route; filters: Filters } {
     let key = issueMatch[1]!;
     try {
       key = decodeURIComponent(key);
-    } catch {
-      // keep the raw segment; the server validates it
-    }
+    } catch {}
     return { route: { view: "issue", key }, filters };
   }
   if (path === "issues") return { route: { view: "issues" }, filters };
@@ -81,7 +75,6 @@ export function routeHash(route: Route, filters: Filters): string {
 export function navigate(route: Route, filters: Filters, opts?: { replace?: boolean }): void {
   const hash = routeHash(route, filters);
   if (opts?.replace) {
-    // Debounced edits (search) must not stack history entries per keystroke.
     history.replaceState(null, "", hash);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     return;
@@ -93,8 +86,6 @@ function readLocation(): { route: Route; filters: Filters } {
   return parseHash(window.location.hash);
 }
 
-// The hash is the store: one cached parse per hash string keeps snapshots
-// referentially stable for useSyncExternalStore.
 let snapshotHash: string | null = null;
 let snapshotLocation: { route: Route; filters: Filters } | null = null;
 
@@ -112,12 +103,10 @@ function subscribeToHash(onChange: () => void): () => void {
   return () => window.removeEventListener("hashchange", onChange);
 }
 
-/** Current hash route; re-renders on hashchange. */
 export function useRoute(): Route {
   return useSyncExternalStore(subscribeToHash, locationSnapshot).route;
 }
 
-/** Hash-query filters shared by every view. */
 export function useFilters(): {
   filters: Filters;
   setFilters: (patch: Partial<Filters>, opts?: { replace?: boolean }) => void;

@@ -37,7 +37,6 @@ function snapshot(projectId?: ProjectId): OrchestrationShellSnapshot {
       : [],
   };
 }
-// Placeholder until the subscribed listener replaces it.
 function ignoreProgressEvent(_event: GitHubProjectProvisionProgressEvent): void {}
 
 function harness() {

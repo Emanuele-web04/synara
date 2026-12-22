@@ -1,11 +1,3 @@
-/**
- * OrchestrationProjectionPipeline - Event projection pipeline service interface.
- *
- * Coordinates projection bootstrap/replay and per-event projection updates for
- * orchestration read models.
- *
- * @module OrchestrationProjectionPipeline
- */
 import type { OrchestrationEvent } from "@synara/contracts";
 import { ServiceMap } from "effect";
 import type { Effect } from "effect";
@@ -18,52 +10,23 @@ export type ShellMetadataOrchestrationEvent =
   | ProjectMetadataOrchestrationEvent
   | SpaceMetadataOrchestrationEvent;
 
-/**
- * OrchestrationProjectionPipelineShape - Service API for projection execution.
- */
 export interface OrchestrationProjectionPipelineShape {
-  /**
-   * Bootstrap projections by replaying persisted events.
-   *
-   * Resumes each projector from its stored projection-state cursor.
-   */
   readonly bootstrap: Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Project a single orchestration event into projection repositories.
-   *
-   * Projectors are executed sequentially to preserve deterministic ordering.
-   */
   readonly projectEvent: (
     event: OrchestrationEvent,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Project the repositories required for live transcript, session and shell
-   * notifications before their domain events are published.
-   *
-   * PRECONDITION: the caller MUST already hold an open transaction. This method
-   * performs NO transaction management of its own — it runs the hot projectors
-   * directly against the ambient transaction so their writes commit atomically
-   * with the caller's. Use `projectEvent` (or another wrapping variant) when no
-   * surrounding transaction is held.
-   */
+  /** PRECONDITION: the caller must already hold an open transaction; this does no transaction management of its own. */
   readonly projectHotEventInCurrentTransaction: (
     event: OrchestrationEvent,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /**
-   * Project a single project metadata event while the caller already owns the
-   * surrounding transaction.
-   */
   readonly projectMetadataEvent: (
     event: ShellMetadataOrchestrationEvent,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 }
 
-/**
- * OrchestrationProjectionPipeline - Service tag for orchestration projections.
- */
 export class OrchestrationProjectionPipeline extends ServiceMap.Service<
   OrchestrationProjectionPipeline,
   OrchestrationProjectionPipelineShape

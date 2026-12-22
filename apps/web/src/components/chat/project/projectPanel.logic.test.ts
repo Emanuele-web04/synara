@@ -38,7 +38,6 @@ describe("rewriteThreadIdsAsMarkdownLinks", () => {
         threads,
       ),
     ).toBe(`Done: [Mars public opinion research](thread://${threadId}).`);
-    // The same link arrives %-encoded when the assistant encoded the target.
     expect(
       rewriteThreadIdsAsMarkdownLinks(
         "Done: [Mars public opinion research](synara://thread/Mars%20public%20opinion%20research).",
@@ -53,7 +52,6 @@ describe("rewriteThreadIdsAsMarkdownLinks", () => {
       rewriteThreadIdsAsMarkdownLinks(`Done: [report](synara://thread/${threadId}).`, [
         { id: threadId, title: "Mars public opinion research" },
       ]),
-      // The id pass canonicalizes the label to the known thread title.
     ).toBe(`Done: [Mars public opinion research](thread://${threadId}).`);
   });
 

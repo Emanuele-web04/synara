@@ -1,8 +1,3 @@
-// FILE: LayoutSettingsView.tsx
-// Purpose: Settings › Layout: what the sidebar, the chat top bar, and the Environment panel show.
-// Layer: Settings view
-// Exports: LayoutSettingsView
-
 import { type AppSettingsBinding } from "~/appSettings";
 import { GROUPS_ON } from "~/betaFeatures";
 import { BooleanSettingRow, BooleanSettingToggle } from "~/components/settings/BooleanSettingRow";

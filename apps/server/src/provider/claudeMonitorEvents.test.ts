@@ -14,7 +14,6 @@ import {
 
 const SESSION_ID = "a77129eb-d5c5-4fb7-b76f-a535378bad2b";
 
-// Shapes mirror a real Claude Code 2.1.295 transcript.
 const MONITOR_EVENT = [
   "<task-notification>",
   "<task-id>bu336ro2k</task-id>",
@@ -141,7 +140,6 @@ describe("readClaudeMonitorEvents", () => {
         ]);
         expect(yield* readClaudeMonitorEvents(fileSystem, cursor, input)).toEqual([]);
 
-        // A partially written line waits for its newline.
         const ended = notificationLine("event-2", "2026-10-09T15:12:06.840Z", MONITOR_ENDED);
         appendFileSync(transcript, ended.slice(0, 40));
         expect(yield* readClaudeMonitorEvents(fileSystem, cursor, input)).toEqual([]);

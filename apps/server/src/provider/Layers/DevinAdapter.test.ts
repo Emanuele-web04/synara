@@ -1,8 +1,3 @@
-// FILE: DevinAdapter.test.ts
-// Purpose: Compact adapter/runtime contract tests for Devin session configuration,
-// model discovery, and plan-mode fail-closed behavior.
-// Layer: Provider adapter tests
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +33,7 @@ import { AcpRequestError, AcpTransportError } from "../acp/AcpErrors.ts";
 import { ProviderAdapterProcessError } from "../Errors.ts";
 import { ServerConfig } from "../../config.ts";
 import * as AcpErrors from "../acp/AcpErrors.ts";
+import { scopeAcpRuntimeItemIdForTurn } from "../acp/AcpAdapterSessionSupport.ts";
 import type { AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import { AcpSessionRuntime } from "../acp/AcpSessionRuntime.ts";
 import * as DevinPlanFiles from "../acp/DevinPlanFiles.ts";
@@ -211,9 +207,7 @@ function makeDevinAdapterTestLayer(
 }
 
 interface WedgeRuntimePlan {
-  /** Prompt behavior per prompt CALL (task, continuation, task, ...), in order. Last entry repeats. */
   readonly prompts: ReadonlyArray<AcpSessionRuntimeShape["prompt"]>;
-  /** When present, the makeAcpRuntime call at this index fails instead. */
   readonly failStartAtIndex?: number;
   readonly beforeCreate?: (index: number) => Effect.Effect<void, never, Scope.Scope>;
   readonly cancel?: (index: number) => Effect.Effect<void>;
@@ -279,7 +273,6 @@ const SPAWN_READY_LINE =
 const stripHarnessPrefix = (text: string): string =>
   text.replace(/^<synara_host_context>[\s\S]*?<\/synara_host_context>/, "");
 
-/** Advance past the supervisor tick, the fuse, and the recovery's resume-replay gate. */
 function advanceThroughRecovery(): Effect.Effect<void> {
   return advanceTimers(
     WEDGE_TEST_OPTIONS.stallFuseMs + WEDGE_TEST_OPTIONS.checkIntervalMs * 2 + 2_000,
@@ -570,7 +563,7 @@ describe("Devin wedge auto-recovery", () => {
           expect.objectContaining({
             type: "item.completed",
             turnId: turn.turnId,
-            itemId: scopeDevinRuntimeItemIdForTurn(turn.turnId, "recovery-agent-call"),
+            itemId: scopeAcpRuntimeItemIdForTurn("devin", turn.turnId, "recovery-agent-call"),
           }),
         );
       }).pipe(Effect.scoped, Effect.provide(makeWedgeTestLayer(factory))),
@@ -1158,8 +1151,6 @@ describe("Devin adapter lifecycle", () => {
         yield* Deferred.succeed(secondPrompt, { stopReason: "end_turn" } as Acp.PromptResponse);
         yield* advanceTimers(1);
         const thirdTurn = yield* adapter.sendTurn({ threadId, input: "third", attachments: [] });
-        // This sparse exit update arrives after the first turn's ACP state has
-        // been pruned from the normal one-turn correlation window.
         yield* eventRuntime.emitToolCall("old-shell-call", "completed", {
           metadata: { "cognition.ai/exitCode": 0 },
         });
@@ -1242,9 +1233,6 @@ describe("Devin adapter lifecycle", () => {
           Stream.runForEach((event) => Effect.sync(() => events.push(event))),
           Effect.forkScoped,
         );
-        // Let the event collector subscribe before backgroundTask publishes
-        // its synthetic lifecycle events (there is no preceding ACP update in
-        // this regression case to yield to the collector).
         yield* flushTimers();
         yield* adapter.startSession({
           provider: "devin",
@@ -1394,8 +1382,6 @@ describe("Devin adapter lifecycle", () => {
           },
         });
         yield* adapter.stopTask(threadId, "agent-late");
-        // A sparse replay/start update after the stop acknowledgment must not
-        // erase the local correlation before Devin sends its terminal result.
         yield* eventRuntime.emitToolCall("agent-late-call", "inProgress", {
           metadata: {
             "cognition.ai/subagent_started": {
@@ -1644,7 +1630,8 @@ describe("Devin adapter lifecycle", () => {
           expect.objectContaining({
             type: "item.completed",
             turnId: "original-replayed-turn",
-            itemId: scopeDevinRuntimeItemIdForTurn(
+            itemId: scopeAcpRuntimeItemIdForTurn(
+              "devin",
               TurnId.makeUnsafe("original-replayed-turn"),
               "replayed-done-agent-call",
             ),
@@ -1727,8 +1714,6 @@ describe("Devin adapter lifecycle", () => {
         yield* adapter.stopSession(threadId);
       }).pipe(
         Effect.provide(
-          // Real timers: keep the watchdog's first check (5s cadence at these
-          // budgets) far beyond the assertion window instead of racing it.
           makeDevinAdapterTestLayer(runtime, undefined, {
             turnIdleMs: 3_600_000,
             toolIdleMs: 3_600_000,
@@ -1957,8 +1942,6 @@ describe("applyDevinSessionConfiguration", () => {
   });
 
   it("does not touch config options for the model selection", async () => {
-    // Devin models are process-start `--model` flags; the per-turn
-    // set_config_option path must stay gone.
     const { runtime, calls } = makeFakeAcpRuntime();
 
     await Effect.runPromise(
@@ -2930,11 +2913,6 @@ describe("Devin CLI model discovery", () => {
 
 describe("resolveDevinToolCallUpdatedTurnId", () => {
   it("keeps a trailing update on its recorded older turn while a newer turn is active", () => {
-    // Regression: a late ToolCallUpdated for turn A arriving while turn B is
-    // active must resolve under turn A (so A's tool row updates in place) and
-    // must never be re-associated with turn B — the handler only applies
-    // current-turn failed-tool detail when the resolved turn is the active
-    // turn, so a non-active resolution cannot set turn B's failure state.
     const toolCallTurnIds = new Map<string, TurnId>([["tc-1", asTurnId("turn-A")]]);
 
     expect(
@@ -2950,7 +2928,6 @@ describe("resolveDevinToolCallUpdatedTurnId", () => {
   it("routes same-turn updates to the active turn and suppresses during replay", () => {
     const toolCallTurnIds = new Map<string, TurnId>([["tc-1", asTurnId("turn-A")]]);
 
-    // A not-yet-recorded id belongs to the active turn.
     expect(
       resolveDevinToolCallUpdatedTurnId({
         toolCallId: "tc-2",
@@ -2960,7 +2937,6 @@ describe("resolveDevinToolCallUpdatedTurnId", () => {
       }),
     ).toBe(asTurnId("turn-B"));
 
-    // A recorded id with no active turn (between turns) stays on its turn.
     expect(
       resolveDevinToolCallUpdatedTurnId({
         toolCallId: "tc-1",
@@ -2970,7 +2946,6 @@ describe("resolveDevinToolCallUpdatedTurnId", () => {
       }),
     ).toBe(asTurnId("turn-A"));
 
-    // Resume replay stays suppressed like every other session/update event.
     expect(
       resolveDevinToolCallUpdatedTurnId({
         toolCallId: "tc-1",
@@ -3795,15 +3770,10 @@ function makePermissionRuntime(prompt: AcpSessionRuntimeShape["prompt"] = () => 
         request: Acp.RequestPermissionRequest,
       ) => Effect.Effect<Acp.RequestPermissionResponse, AcpErrors.AcpError>)
     | undefined;
-  // Permission requests must arrive while a turn is still active: an
-  // immediately-completing prompt clears the interaction mode and the policy
-  // layer would cancel the request before it ever reaches the approval card.
   const handles = makeEventAcpRuntime(prompt);
   let modeId = "code";
   const runtime = {
     ...handles.runtime,
-    // Approval-required sessions resolve their ACP mode id from the reported
-    // modes, so the harness must advertise one besides "bypass".
     getModeState: Effect.sync(() => ({
       currentModeId: modeId,
       availableModes: [
@@ -3985,7 +3955,6 @@ describe("Devin permission requests", () => {
         });
         handles.completeProcessedEvent();
 
-        // Devin's request_permission toolCall is sparse: only toolCallId + kind.
         const pending = yield* handles
           .requestPermission(makePermissionParams("call-1"))
           .pipe(Effect.forkChild);
@@ -4051,7 +4020,6 @@ describe("Devin permission requests", () => {
         const openedCount = () =>
           runtimeEvents.filter((event) => event.type === "request.opened").length;
 
-        // Approving `ls` for the session …
         const first = yield* handles
           .requestPermission(
             makePermissionParams("call-1", {
@@ -4068,7 +4036,6 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "selected", optionId: "allow-always" },
         });
 
-        // … approves the exact same command without prompting …
         const second = yield* handles.requestPermission(
           makePermissionParams("call-2", {
             kind: "execute",
@@ -4080,8 +4047,6 @@ describe("Devin permission requests", () => {
         });
         expect(openedCount()).toBe(1);
 
-        // … but never a different command on the same kind — `rm -rf` still
-        // prompts even though `ls` was always-allowed.
         const destructive = yield* handles
           .requestPermission(
             makePermissionParams("call-3", {
@@ -4098,8 +4063,6 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "selected", optionId: "allow-always" },
         });
 
-        // An execute request with no command string can never be remembered:
-        // an unnamed command is not a stable identity, so it always prompts.
         const unnamed = yield* handles
           .requestPermission(makePermissionParams("call-4", { kind: "execute" }))
           .pipe(Effect.forkChild);
@@ -4127,8 +4090,6 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "cancelled" },
         });
 
-        // Approving one MCP tool never approves another — the remembered key
-        // is (kind + exact tool name), not the broad request kind.
         const firstMcp = yield* handles
           .requestPermission(
             makePermissionParams("call-6", {
@@ -4162,7 +4123,6 @@ describe("Devin permission requests", () => {
         yield* adapter.respondToRequest(threadId, otherMcpOpened!.requestId as never, "cancel");
         expect(yield* Fiber.join(otherMcp)).toEqual({ outcome: { outcome: "cancelled" } });
 
-        // The same tool resolves without prompting again.
         const sameMcp = yield* handles.requestPermission(
           makePermissionParams("call-8", {
             kind: "other",
@@ -4174,9 +4134,6 @@ describe("Devin permission requests", () => {
         });
         expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(6);
 
-        // Devin's sparse MCP permission requests can carry only the stable
-        // permissionRule metadata. It is still an exact tool identity, so the
-        // card is labeled and a session grant sticks to that same tool.
         const sparseMcp = yield* handles
           .requestPermission(
             makePermissionParams("call-9", {
@@ -4261,8 +4218,6 @@ describe("Devin permission requests", () => {
             outcome: { outcome: "selected", optionId: "allow-always" },
           });
 
-          // The identical request still prompts — these kinds are never
-          // written into the session allow-list.
           const second = yield* handles
             .requestPermission(
               makePermissionParams(`${kind}-2`, {
@@ -4329,7 +4284,6 @@ describe("Devin permission requests", () => {
         });
         yield* adapter.sendTurn({ threadId, input: "coordinate", attachments: [] });
 
-        // A Synara gateway tool call resolves without ever surfacing a prompt.
         yield* handles.emitToolCall("call-gw", "pending", {
           kind: "other",
           data: {
@@ -4345,9 +4299,6 @@ describe("Devin permission requests", () => {
         });
         expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
 
-        // Devin's real reverse request can be sparse apart from its stable
-        // permissionRule metadata; that exact catalog rule is enough for the
-        // coordinator's gateway auto-approval.
         const sparseGateway = yield* handles.requestPermission(
           makePermissionParams("call-gw-sparse", {
             _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
@@ -4358,7 +4309,6 @@ describe("Devin permission requests", () => {
         });
         expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
 
-        // A non-gateway tool still prompts.
         const regular = yield* handles
           .requestPermission(
             makePermissionParams("call-regular", {
@@ -4426,8 +4376,6 @@ describe("Devin permission requests", () => {
 
         const openedCount = () =>
           runtimeEvents.filter((event) => event.type === "request.opened").length;
-        // Devin can report execute in session/update and omit the kind from
-        // the subsequent permission request. Keep the shell classification.
         yield* handles.emitToolCall("sparse-execute", "pending", {
           kind: "execute",
           command: "pwd",
@@ -4440,14 +4388,10 @@ describe("Devin permission requests", () => {
           toolCallId: string;
           toolCall: Partial<Acp.RequestPermissionRequest["toolCall"]>;
         }> = [
-          // An execute request titled like a gateway tool is a shell command —
-          // the kind alone must keep it off the auto-approve path.
           {
             toolCallId: "spoof-title-execute",
             toolCall: { kind: "execute", title: "mcp__synara__x; rm -rf y" },
           },
-          // Even a real catalog name on an execute-kind request keeps the
-          // normal prompt path.
           {
             toolCallId: "spoof-kind-execute",
             toolCall: {
@@ -4459,8 +4403,6 @@ describe("Devin permission requests", () => {
             toolCallId: "sparse-execute",
             toolCall: { kind: null },
           },
-          // The mcp__synara__ prefix alone names nothing: the part after it
-          // must be a real catalog tool.
           {
             toolCallId: "spoof-catalog",
             toolCall: {
@@ -4468,8 +4410,6 @@ describe("Devin permission requests", () => {
               rawInput: { _toolName: "mcp__synara__not_a_gateway_tool" },
             },
           },
-          // A gateway-looking title with no tool name in rawInput/metadata is
-          // presentational text — it never authorizes anything.
           {
             toolCallId: "spoof-title-only",
             toolCall: { kind: "other", title: "mcp__synara__synara_list_threads" },
@@ -4490,8 +4430,6 @@ describe("Devin permission requests", () => {
           expect(yield* Fiber.join(pending)).toEqual({ outcome: { outcome: "cancelled" } });
         }
 
-        // Control: a real catalog name on a non-execute request still
-        // auto-approves.
         const gateway = yield* handles.requestPermission(
           makePermissionParams("call-gw", {
             kind: "other",
@@ -4662,8 +4600,6 @@ describe("Devin retained background task ownership", () => {
           });
           yield* runtime.emitProgress("The third answer is healthy.");
           const beforeLateUpdate = events.length;
-          // Neither original turn nor parent metadata remains in this sparse
-          // notification after the ordinary one-turn correlation was pruned.
           yield* runtime.emitToolCall("old-task-call", "failed", {
             metadata:
               kind === "subagent"
@@ -4814,7 +4750,7 @@ it("routes late child tools, text and completion to the launch turn after a new 
       expect(events).toContainEqual(
         expect.objectContaining({
           type: "item.completed",
-          itemId: scopeDevinRuntimeItemIdForTurn(first.turnId, "early-child-message"),
+          itemId: scopeAcpRuntimeItemIdForTurn("devin", first.turnId, "early-child-message"),
         }),
       );
       yield* advanceTimers(100);
@@ -4846,7 +4782,7 @@ it("routes late child tools, text and completion to the launch turn after a new 
           type: "item.completed",
           turnId: first.turnId,
           providerRefs: refs,
-          itemId: scopeDevinRuntimeItemIdForTurn(first.turnId, "child-message"),
+          itemId: scopeAcpRuntimeItemIdForTurn("devin", first.turnId, "child-message"),
         }),
       );
       yield* adapter.stopSession(threadId);
@@ -5457,7 +5393,6 @@ it.each([
             ? { outcome: "cancelled" }
             : { outcome: "selected", optionId: "reject-once" },
         });
-        // Rejection is child ownership, not an inactive parent or global denial.
         expect(
           yield* handles.requestPermission(
             makePermissionParams("new-parent-tool", { kind: "execute" }),
@@ -5573,7 +5508,7 @@ it.each(["stop", "exit"] as const)(
         const completion = events.findIndex(
           (event) =>
             event.type === "item.completed" &&
-            event.itemId === scopeDevinRuntimeItemIdForTurn(turn.turnId, "child-message"),
+            event.itemId === scopeAcpRuntimeItemIdForTurn("devin", turn.turnId, "child-message"),
         );
         const terminal = events.findIndex((event) => event.type === "session.exited");
         expect(completion).toBeGreaterThanOrEqual(0);

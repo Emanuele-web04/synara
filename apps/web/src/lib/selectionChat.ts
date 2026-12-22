@@ -1,5 +1,3 @@
-// Purpose: Route selected transcript text through the normal Side and new-chat flows.
-
 import type { ProjectId, ThreadEnvironmentMode, ThreadId } from "@synara/contracts";
 
 import { useComposerDraftStore, type QueuedComposerChatTurn } from "../composerDraftStore";
@@ -12,6 +10,7 @@ import { createAssistantSelectionAttachment } from "./assistantSelections";
 import { createSidechatThread } from "./sidechatCreation";
 import type { NewThreadOptions } from "./threadBootstrap";
 import { randomUUID } from "./utils";
+import { resolveDefaultWorktreeBaseBranch } from "../components/BranchToolbar.logic";
 import type { TranscriptAssistantSelection } from "../components/chat/chatSelectionActions";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
@@ -28,7 +27,6 @@ export async function addSelectionToSide(
   > & { selection: TranscriptAssistantSelection },
 ): Promise<void> {
   const attachment = requireSelection(input.selection);
-  // No sidechat of a sidechat, forked or standalone.
   if (isSidechatThread(input.sourceThread) || input.sourceThread.sidechatExpiredAt) {
     throw new Error("Open a main chat before starting Side.");
   }
@@ -39,7 +37,6 @@ export async function addSelectionToSide(
     selectedModelSelection: input.selectedModelSelection,
     ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
     openSidechat: (threadId) => {
-      // Seed the reference before mounting the Side composer, including during a slow sync.
       useComposerDraftStore.getState().addAssistantSelection(threadId, attachment);
       useRightDockStore.getState().openPane(input.sourceThread.id, { kind: "sidechat", threadId });
       requestComposerFocus(threadId);
@@ -70,8 +67,18 @@ export async function startSelectionChat(
 
   let branch: string | null = null;
   if (input.envMode === "worktree") {
-    const status = await ensureNativeApi().git.status({ cwd: input.projectCwd });
-    branch = status.branch;
+    const { git } = ensureNativeApi();
+    const rememberedBranch =
+      useProjectEnvironmentStore.getState().worktreeBaseBranchByProjectId[input.projectId];
+    const [status, branchList] = await Promise.all([
+      git.status({ cwd: input.projectCwd }),
+      rememberedBranch ? git.listBranches({ cwd: input.projectCwd }) : null,
+    ]);
+    branch = resolveDefaultWorktreeBaseBranch({
+      rememberedBranch,
+      branches: branchList?.branches ?? [],
+      fallbackBranch: status.branch,
+    });
     if (!branch) throw new Error("Check out a branch before starting a new worktree.");
   }
   const threadId = await input.createThread(input.projectId, {
@@ -95,8 +102,6 @@ export async function startSelectionChat(
     requestComposerFocus(threadId);
     return;
   }
-  // The destination ChatView drains this queue through its regular first-send path,
-  // including worktree creation, setup scripts, attachment serialization and recovery.
   drafts.enqueueQueuedTurn(threadId, {
     id: randomUUID(),
     kind: "chat",

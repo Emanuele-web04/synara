@@ -69,7 +69,6 @@ describe("deriveSubagentTaskEnds", () => {
       endedAt: stopped.createdAt,
     });
 
-    // A late stop for a task that already ended does not overwrite its outcome.
     const completed = makeActivity({
       id: "completed",
       kind: "task.completed",
@@ -197,9 +196,7 @@ const read = (id: string, data: Record<string, Schema.Json>, itemTitle = "Read")
     payload: { itemType: "dynamic_tool_call", title: itemTitle, data },
   });
 
-// ACP providers (Grok, Devin, Droid, OMP) restart their tool-call ids every
-// turn; the server scopes the runtime item id and marks the raw id as
-// `providerToolCallId`, but activity data still carries the raw `toolCallId`.
+// ACP providers restart tool-call ids every turn; activity data still carries the raw toolCallId.
 const call = (id: string, turnId: string, sequence: number, kind: string, command: string) =>
   makeActivity({
     id,
@@ -295,8 +292,6 @@ const taskStarted = (taskId: string, toolUseId: string, at: string) =>
     payload: { taskId, taskType: "local_bash", toolUseId, detail: `Run ${taskId}` },
   });
 
-// Shapes recorded from a real Claude session: the Bash call that launches
-// the task, the "Moved to background" notice, and the task lifecycle.
 const launchCall = (id: string, toolUseId: string, command: string, at: string) =>
   makeActivity({
     id,
@@ -815,7 +810,6 @@ describe("deriveWorkLogEntries", () => {
         },
       }),
     ];
-    // A streamed text flush rebuilds the visible-turn Set with the same members.
     const derive = () =>
       deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-1"), {
         visibleTurnIds: new Set([TurnId.makeUnsafe("turn-1")]),
@@ -1213,7 +1207,6 @@ describe("deriveWorkLogEntries", () => {
           },
         },
       }),
-      // A foreground command task finishing must not add a row.
       makeActivity({
         id: "bash-done",
         createdAt: "2026-02-23T00:00:30.000Z",
@@ -1268,7 +1261,6 @@ describe("deriveWorkLogEntries", () => {
         description: "Sleep 20 seconds",
         command: "sleep 20 && echo done",
         status: "running",
-        // The notice is the first word of the task; it starts the clock.
         startedAt: "2026-10-10T00:09:57.642Z",
         completedAt: null,
         exitCode: null,
@@ -1304,8 +1296,6 @@ describe("deriveWorkLogEntries", () => {
       ]);
     });
 
-    // The Environment panel and the right-dock list read the thread's tasks
-    // without transcript rows; they must describe the same tasks the same way.
     it("lists the thread's tasks with their launch commands, matching the transcript rows", () => {
       const activities = [
         launchCall("launch-a", "toolu_a", "sleep 4 && echo a", "2026-10-10T00:15:20.000Z"),
@@ -1386,9 +1376,6 @@ describe("deriveWorkLogEntries", () => {
         ["failed", 1, "2026-10-10T00:15:21.302Z"],
         ["stopped", null, "2026-10-10T00:16:14.403Z"],
       ]);
-      // No "Moved to background" notice and no launch command row remain; the
-      // completions, which arrive after the turn ended, stay only as the
-      // boundary of the response they wake.
       expect(entries.some((entry) => entry.nativeEventType === "background_tasks_changed")).toBe(
         false,
       );
@@ -1552,7 +1539,6 @@ describe("deriveWorkLogEntries", () => {
           backgroundNotice("moved", [["task-a", "dev server"]], "2026-10-10T00:15:20.100Z"),
           taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.101Z"),
           monitorEvent("monitor-mid-turn", "2026-10-10T00:15:30.000Z"),
-          // The agent stops its own server before the turn ends.
           launchCall("stop", "toolu_stop", "kill 123", "2026-10-10T00:16:00.000Z"),
           taskCompleted(
             "task-a",
@@ -1566,7 +1552,6 @@ describe("deriveWorkLogEntries", () => {
         undefined,
         options,
       );
-      // The task's own row still settles in place.
       expect(entries.find((entry) => entry.id === "launch-a")?.backgroundTask).toMatchObject({
         status: "failed",
         exitCode: 143,
@@ -1580,6 +1565,59 @@ describe("deriveWorkLogEntries", () => {
         ["monitor-mid-turn", true],
         ["monitor-after-turn", false],
       ]);
+    });
+
+    it.each([
+      ["after its turn ended", true],
+      ["while its turn still works", false],
+    ])("reads a subagent report %s by the turn, not by its launch call settling", (_, ended) => {
+      const agentCall = (id: string, kind: string, at: string) =>
+        makeActivity({
+          id,
+          createdAt: at,
+          kind,
+          turnId: "turn-bg",
+          payload: {
+            itemType: "collab_agent_tool_call",
+            status: "completed",
+            data: { toolCallId: "toolu_agent", toolName: "Agent", nickname: "Research" },
+          },
+        });
+      const entries = deriveWorkLogEntries(
+        [
+          agentCall("launch-agent", "tool.started", "2026-10-10T00:15:20.000Z"),
+          makeActivity({
+            id: "moved-agent",
+            createdAt: "2026-10-10T00:15:20.100Z",
+            kind: "runtime.warning",
+            summary: "Moved to background",
+            tone: "info",
+            turnId: "turn-bg",
+            payload: {
+              message: "Research",
+              nativeEventType: "background_tasks_changed",
+              data: {
+                tasks: [{ task_id: "agent-1", task_type: "local_agent", description: "Research" }],
+              },
+            },
+          }),
+          makeActivity({
+            id: "agent-started",
+            createdAt: "2026-10-10T00:15:20.101Z",
+            kind: "task.started",
+            turnId: "turn-bg",
+            payload: { taskId: "agent-1", taskType: "local_agent", toolUseId: "toolu_agent" },
+          }),
+          ...(ended ? [turnCompleted("2026-10-10T00:15:30.000Z")] : []),
+          agentCall("launch-agent-settled", "tool.updated", "2026-10-10T00:17:00.000Z"),
+          taskCompleted("agent-1", "completed", "Report", "2026-10-10T00:17:00.001Z"),
+        ],
+        undefined,
+        options,
+      );
+      expect(
+        entries.filter((entry) => entry.backgroundTaskCompletion).map((entry) => entry.label),
+      ).toEqual(ended ? ["Subagent finished: Research"] : []);
     });
 
     it("anchors the row at the notice when the launching call is not visible", () => {
@@ -1635,7 +1673,6 @@ describe("deriveWorkLogEntries", () => {
                 order === "notice-first" ? "2026-10-10T00:10:01.000Z" : "2026-10-10T00:09:59.000Z",
               kind: "task.updated",
               turnId: "turn-bg",
-              // The runtime activity projection does not repeat taskType here.
               payload: { taskId: "agent-1", toolUseId: "toolu_agent", isBackgrounded: true },
             }),
             makeActivity({
@@ -1695,7 +1732,6 @@ describe("deriveWorkLogEntries", () => {
             },
           },
         }),
-        // Legacy rows took the turn that was active when the stop arrived.
         makeActivity({
           id: "agent-stopped",
           createdAt: "2026-10-09T19:56:10.000Z",
@@ -1840,7 +1876,6 @@ describe("deriveWorkLogEntries", () => {
     const entries = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-1"));
     const taskListEntries = entries.filter((entry) => entry.activityKind === "turn.tasks.updated");
     expect(taskListEntries).toHaveLength(1);
-    // Anchored at the first snapshot (stable id/createdAt), showing the latest state.
     expect(taskListEntries[0]?.id).toBe("tasks-1");
     expect(taskListEntries[0]?.createdAt).toBe("2026-02-23T00:00:01.000Z");
     expect(taskListEntries[0]?.sequence).toBe(1);
@@ -2466,8 +2501,6 @@ describe("deriveWorkLogEntries", () => {
 
   it("exposes deterministic worker monitor notices for coordinator rows", () => {
     const activities: OrchestrationThreadActivity[] = [
-      // Monitor rows are posted with no turn id and must survive the
-      // visible-turn filter a coordinator conversation always applies.
       makeActivity({
         id: "worker-settled",
         createdAt: "2026-02-23T00:00:05.000Z",
@@ -3058,8 +3091,6 @@ describe("deriveWorkLogEntries", () => {
       }),
     ];
 
-    // Without id-based collapse this is 4 rows (a started, b started, a completed,
-    // b completed); each tool call must merge to one row, kept at its start position.
     const entries = deriveWorkLogEntries(activities, undefined);
     expect(entries.map((entry) => entry.id)).toEqual(["a-started", "b-started"]);
     expect(entries.map((entry) => entry.createdAt)).toEqual([
@@ -3167,7 +3198,6 @@ describe("deriveWorkLogEntries", () => {
         }),
         tool("tool-next-turn", 3, "tool.updated", activeTurn),
         tool("tool-progress", 4, "tool.updated", activeTurn),
-        // Some provider updates omit ownership; retain the latest known turn.
         tool("tool-turnless-progress", 5, "tool.updated", null),
       ];
       const options = { activeTurnId: activeTurn, activeTurnStartedAt: utcSecondIso(3) };
@@ -4781,8 +4811,6 @@ describe("deriveWorkLogEntries", () => {
 
     it("keeps a running command's row, title and latest heartbeat time", () => {
       const [withoutHeartbeat] = deriveWorkLogEntries(command(), undefined);
-      // One progress row updated in place: anchored at the first heartbeat,
-      // stamped with the latest one.
       const entries = deriveWorkLogEntries(
         [
           ...command(),
@@ -4986,8 +5014,6 @@ describe("deriveWorkLogEntries", () => {
     expect(entries[0]?.toolDeclined).toBe(true);
   });
 
-  // ACP agents (Grok, Cursor…) report a declined call as failed; the approval
-  // names the call through `toolCallId`.
   it("marks a failed ACP call whose approval was declined as declined", () => {
     const turnId = "turn-acp-decline";
     const entries = deriveWorkLogEntries(
@@ -5021,7 +5047,6 @@ describe("deriveWorkLogEntries", () => {
           kind: "approval.resolved",
           summary: "Approval resolved",
           tone: "approval",
-          // Linked through the request: the resolution itself names no call.
           payload: {
             requestId: "acp-request",
             requestKind: "command",
@@ -5182,10 +5207,7 @@ describe("deriveWorkLogEntries", () => {
       elapsedSeconds: 3,
     });
     expect(entries[0]?.toolStatus).toBe("failed");
-    // Reconciliation belongs to the current thread projection, not the retained
-    // activity: recovering the running projection must not keep a cached failure.
     expect(deriveWorkLogEntries([activity], turnId, { activeTurnId: turnId })).toEqual(running);
-    // A replacement of the same event id carries fresh provider metadata.
     const replacement = {
       ...activity,
       payload: { ...payload, detail: "Provider resumed the command" },
@@ -5515,8 +5537,6 @@ describe("deriveWorkLogEntries", () => {
       detail: 'Read: {"file_path":"/tmp/app.ts"}',
       itemType: "dynamic_tool_call",
       toolTitle: "Read",
-      // toolName must survive derivation so the timeline can pick the file-read
-      // (search) icon instead of the generic wrench fallback.
       toolName: "Read",
     });
   });
@@ -5550,9 +5570,7 @@ describe("deriveWorkLogEntries", () => {
   it.each(["_toolName", "toolName", "tool_name"] as const)(
     "surfaces the ACP native tool name from rawInput.%s",
     (nameKey) => {
-      // Grok/ACP read calls arrive with the native name only in rawInput —
-      // data.toolName is reserved for Computer tools — so reads stayed
-      // indistinguishable from generic tool calls.
+      // Grok/ACP read calls carry the native name only in rawInput; data.toolName is reserved for Computer tools.
       const activities: OrchestrationThreadActivity[] = [
         makeActivity({
           id: "acp-read",
@@ -5790,8 +5808,6 @@ describe("deriveWorkLogEntries", () => {
     expect(omitRoutedSubagentWorkEntries(entries)).toEqual([]);
   });
 
-  // Providers stream the agent tool call before its receivers, so the routed
-  // entry only becomes recognizable once the later update merges into it.
   it("omits routed collab entries that gain their receivers from a merged update", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -5893,7 +5909,6 @@ describe("deriveWorkLogEntries", () => {
       progress("progress-stopped", "toolu_stopped", "Waiter A"),
       progress("progress-failed", "toolu_failed", "Waiter B"),
       progress("progress-running", "toolu_running", "Waiter C"),
-      // The launching call closed with the subagent stopped (parent interrupted).
       makeActivity({
         id: "launch-stopped",
         createdAt: "2026-02-23T00:00:02.000Z",
@@ -5930,7 +5945,6 @@ describe("deriveWorkLogEntries", () => {
     expect(outcomeOf("progress-failed")).toBe("failed");
     expect(outcomeOf("progress-running")).toBeUndefined();
 
-    // SendMessage resumes the same native task/tool id in a new invocation.
     const resumedStart = makeActivity({
       id: "resumed-start",
       createdAt: "2026-02-23T00:00:04.000Z",
@@ -5946,7 +5960,6 @@ describe("deriveWorkLogEntries", () => {
         createdAt: "2026-02-23T00:00:05.000Z",
         turnId: TurnId.makeUnsafe("turn-resumed"),
       },
-      // A repeated live start must not discard progress already in this run.
       makeActivity({
         id: "resumed-start-repeat",
         createdAt: "2026-02-23T00:00:06.000Z",
@@ -5954,7 +5967,6 @@ describe("deriveWorkLogEntries", () => {
         kind: "task.started",
         payload: resumedStart.payload,
       }),
-      // The background task can keep running into another parent turn.
       {
         ...progress("progress-background", "toolu_stopped", "Waiter A"),
         createdAt: "2026-02-23T00:00:07.000Z",
@@ -6056,7 +6068,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("renders Cursor ACP subagent task rows with the description heading and prompt", () => {
-    // Shape emitted by AcpRuntimeModel for Cursor's `Task` tool (kind "agent").
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
         id: "cursor-task-start",
@@ -6242,8 +6253,6 @@ describe("deriveWorkLogEntries", () => {
       }),
     ];
 
-    // The task update + completion share a tool-call id and merge into one row even
-    // though a runtime error arrived between them; the runtime error stays separate.
     const entries = deriveWorkLogEntries(activities, undefined);
     expect(entries).toHaveLength(2);
     expect(entries.find((entry) => entry.itemType === "collab_agent_tool_call")).toEqual(
@@ -6487,9 +6496,6 @@ describe("deriveTimelineEntries", () => {
   );
 
   it("keeps a block chronological when a server-written row carries an unrelated low sequence", () => {
-    // Provider rows carry the runtime journal sequence; server-written rows
-    // (checkpoint feedback) carry the orchestration sequence, which here is
-    // lower although the row is the latest one of the block.
     const questionTurnId = TurnId.makeUnsafe("question-turn");
     const backgroundTurnId = TurnId.makeUnsafe("background-subagent-turn");
     const entries = deriveTimelineEntries(
@@ -6711,8 +6717,6 @@ describe("deriveTimelineEntries", () => {
   });
 
   it("groups each answer and its tools under the request whose turn produced them", () => {
-    // Shape of a live thread: the 2nd and 3rd requests were sent (and queued)
-    // while the previous turn was still running.
     const turn1 = TurnId.makeUnsafe("turn-1");
     const turn2 = TurnId.makeUnsafe("turn-2");
     const turn3 = TurnId.makeUnsafe("turn-3");
@@ -6857,8 +6861,6 @@ describe("deriveTimelineEntries", () => {
 
   it("orders server-created rows by time so a late checkpoint cannot lift the final answer", () => {
     const turnId = TurnId.makeUnsafe("question-turn");
-    // Provider rows carry provider runtime sequences; the server-created row
-    // carries its orchestration event sequence, a different (here lower) counter.
     const activities = [
       makeActivity({
         id: "question",
@@ -7080,9 +7082,6 @@ describe("deriveTimelineEntries", () => {
       ],
     );
 
-    // The whole-message row is replaced by one row per segment, each anchored
-    // at its own start time, and the tool rows interleave between them exactly
-    // like the CLI execution order.
     expect(entries.map((entry) => entry.kind)).toEqual([
       "message-segment",
       "work",
@@ -7120,7 +7119,6 @@ describe("deriveTimelineEntries", () => {
           text,
         })),
       };
-      // The same shape arrives from both a live detail update and a reopened snapshot.
       for (const incoming of [message, JSON.parse(JSON.stringify(message)) as ChatMessage]) {
         expect(deriveTimelineEntries([incoming], [], [])).toEqual([
           { id: message.id, kind: "message", createdAt: message.createdAt, message: incoming },

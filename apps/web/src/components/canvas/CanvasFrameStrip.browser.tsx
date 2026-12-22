@@ -20,7 +20,6 @@ import { CanvasSelectionCard, useCanvasSelectionCard } from "./CanvasSelectionCh
 import { useCanvasEditorStore } from "./canvasStores";
 import { canvasWorkQueryKey } from "./canvasWorkCache";
 
-// A 1×1 PNG.
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const sha = (char: string) => char.repeat(64);
@@ -47,7 +46,6 @@ const frame: DesignFrame = {
   layers: {
     roots: ["title", "image"],
     nodes: [
-      // Only the work's own family, as agents write it: without the font it falls to serif.
       {
         id: "title",
         type: "element",
@@ -118,7 +116,6 @@ describe("canvas frame strip", () => {
       expect(strip.querySelectorAll("button:not([data-canvas-strip-more])")).toHaveLength(3);
       expect(more.querySelector("span.rounded-sm")!.textContent).toBe("+3");
       expect(more.getAttribute("aria-label")).toBe("3 more frames");
-      // The tile is the frames' height and stays inside the strip.
       const thumb = strip.querySelector("button span.rounded-sm")!.getBoundingClientRect();
       const tile = more.querySelector("span.rounded-sm")!.getBoundingClientRect();
       const frameButton = strip.querySelector("button")!;
@@ -132,7 +129,6 @@ describe("canvas frame strip", () => {
     } finally {
       await screen.unmount();
     }
-    // Four frames still fit, with no tile.
     const four = await render(
       <CanvasFrameStrip
         frames={Array.from({ length: 4 }, (_, index) => ({ ...frame, id: `g${index}` }))}
@@ -149,13 +145,11 @@ describe("canvas frame strip", () => {
     serveAssets();
     const screen = await render(<TurnCardStrip />);
     try {
-      // The face is fetched and the design's "Inter" maps to it, as on the canvas.
       await vi.waitFor(() =>
         expect(native.canvas.getAsset).toHaveBeenCalledWith({ workId: "work1", assetId: "inter" }),
       );
       const title = preview().querySelector("h2")!;
       expect(getComputedStyle(title).fontFamily).toMatch(/SynaraCanvas \d+/);
-      // Images load through the same asset path and show.
       await vi.waitFor(() =>
         expect(preview().querySelector("img")!.getAttribute("src")).toMatch(/^blob:/),
       );
@@ -207,7 +201,6 @@ describe("canvas frame strip", () => {
       expect(getComputedStyle(preview().querySelector("h2")!).fontFamily).toContain(
         "SynaraCanvas ",
       );
-      // (The face itself loads once per document; the first test already registered it.)
       const clear = { threadId, workId: "work1", pageId: "page1", items: [] };
       await vi.waitFor(() =>
         expect(native.canvas.setChatSelection).toHaveBeenCalledWith({

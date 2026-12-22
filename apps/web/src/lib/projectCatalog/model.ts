@@ -133,7 +133,6 @@ export function linkCheckouts(
     unique.some((ref) => !catalog.checkouts.some((item) => checkoutKey(item) === checkoutKey(ref)))
   )
     throw new Error("Select at least two known checkouts and a group name.");
-  // Linking is an explicit reassignment. No checkout acquires another checkout's path or threads.
   const selected = new Set(unique.map(checkoutKey));
   const groups = catalog.groups
     .map((group) => {

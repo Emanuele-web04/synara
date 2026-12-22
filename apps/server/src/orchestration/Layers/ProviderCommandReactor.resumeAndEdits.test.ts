@@ -1,11 +1,3 @@
-// FILE: ProviderCommandReactor.resumeAndEdits.test.ts
-// Purpose: ProviderCommandReactor cases for resume and goal continuation, Droid forks, interrupt escalation, typed skills, and message edits.
-// Layer: Orchestration integration tests
-// Depends on: providerCommandReactorHarness (ProviderCommandReactorLive with in-memory provider
-//             and persistence services).
-// Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
-//       original order, so CI can run the slices on separate workers.
-
 import { RemoteSessionRegistryLive } from "../../remoteSessions/sessionRegistry";
 import fs from "node:fs";
 import http from "node:http";
@@ -239,8 +231,6 @@ describe("ProviderCommandReactor", () => {
         createdAt: new Date().toISOString(),
       }),
     );
-  // A refused send quarantines the thread; Unblock abandons that delivery and
-  // never retries it, which leaves exactly the message Resume should resend.
   const failThenUnblockSend = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     send: () => Promise<unknown>,
@@ -278,7 +268,6 @@ describe("ProviderCommandReactor", () => {
     );
     await harness.drain();
   };
-  // The turn requests the stored message has had, oldest first.
   const turnRequestsFor = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     messageId: string,
@@ -296,8 +285,6 @@ describe("ProviderCommandReactor", () => {
         ? [event.payload]
         : [],
     );
-  // The provider accepted turn-1 and ran it; it then stopped (Stop, quit or
-  // restart) or finished on its own.
   const runThenSettleTurn = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     id: string,
@@ -344,7 +331,6 @@ describe("ProviderCommandReactor", () => {
       sendUserTurn(harness, "resume-unsent", "Refactor the settings page"),
     );
     expect(harness.sendTurn).toHaveBeenCalledTimes(1);
-    // Unblocked and idle: the composer offers Resume for the unsent message.
     expect((await readHarnessThread(harness))?.session).toMatchObject({
       status: "stopped",
       lastError: null,
@@ -1239,7 +1225,6 @@ describe("ProviderCommandReactor", () => {
         createdAt: new Date().toISOString(),
       }),
     );
-    // Represent a durable review accepted by an older host, before the new admission guard.
     await Effect.runPromise(harness.sql`UPDATE orchestration_events
       SET payload_json = json_set(payload_json, '$.reviewTarget', json('{"type":"uncommittedChanges"}'))
       WHERE command_id = ${commandId} AND event_type = 'thread.turn-start-requested'`);
@@ -1770,7 +1755,6 @@ describe("ProviderCommandReactor", () => {
         expectedLifecycleGeneration: "harness-session-1",
       });
 
-      // Simulate residual cursor loss after the escalated stop (e.g. provider-side wipe).
       await Effect.runPromise(harness.clearSessionResumeCursor({ threadId }));
 
       await dispatchHarnessUserTurn(harness, {
@@ -1822,8 +1806,6 @@ describe("ProviderCommandReactor", () => {
         if (failure === "attachment") {
           const attachmentPath = await harness.stageAttachment(attachment);
           const startSession = harness.startSession.getMockImplementation()!;
-          // Initial command preflight succeeds; the file disappears while the
-          // replacement session starts, before dispatch resolves attachments again.
           harness.startSession.mockImplementationOnce((...args) =>
             startSession(...args).pipe(
               Effect.tap(() => Effect.sync(() => fs.rmSync(attachmentPath))),
@@ -1934,8 +1916,6 @@ describe("ProviderCommandReactor", () => {
                   eventId: "claude-early-completion",
                   turnId: asTurnId("claude-recovered"),
                 });
-                // Let the runtime consumer record completion while send still owns
-                // the attempt and has not returned its provider turn id.
                 await new Promise((resolve) => setTimeout(resolve, 20));
               }
               return { threadId, turnId: asTurnId("claude-recovered") };
@@ -2091,8 +2071,6 @@ describe("ProviderCommandReactor", () => {
       ]);
     });
 
-    // Every non-Codex provider shares one escalation-acceptance branch; Droid
-    // and OpenCode also carry their own context-acceptance tracking.
     const asynchronousProviders = ["claudeAgent", "droid", "opencode"] as const;
 
     it.each(asynchronousProviders)(
@@ -2270,8 +2248,6 @@ describe("ProviderCommandReactor", () => {
   });
 
   describe("typed skills", () => {
-    // The harness session runs in /tmp/provider-project, whose project skill folders
-    // the shared catalog scans. Unique names keep real user skills out of the way.
     const projectRoot = "/tmp/provider-project";
     const suffix = Math.random().toString(36).slice(2, 10);
     const claudeSkillName = `synara-test-claude-${suffix}`;
@@ -2361,7 +2337,6 @@ describe("ProviderCommandReactor", () => {
         { name: codexSkillName, path: codexPath },
         { name: claudeSkillName, path: claudePath },
       ]);
-      // Codex loads its own folder natively; the shared Claude skill travels inline.
       expect(turn.input).toContain("CLAUDE SKILL BODY");
       expect(turn.input).not.toContain("CODEX SKILL BODY");
     });
@@ -3446,7 +3421,6 @@ describe("ProviderCommandReactor", () => {
       }),
     );
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
-    // Provider history can be trimmed only after durable file recovery exists.
     expect(refsBeforeRollback).toContain("/revert-rescue/");
     expect(fs.readFileSync(path.join(cwd, "tracked.txt"), "utf8")).toBe("baseline\n");
     expect(fs.existsSync(path.join(cwd, "untracked.txt"))).toBe(false);
@@ -3878,9 +3852,6 @@ describe("ProviderCommandReactor", () => {
       expect(
         harness.startSession.mock.calls.map(([, input]) => input.enableComputerControl),
       ).toEqual([false]);
-      // The frozen switch-off turn admitted nothing durable, so the follow-up
-      // ordinary turn reuses the computer-less session (no restart, no second
-      // startSession call) and still sends without Computer.
       expect(harness.sendTurn.mock.calls.length).toBe(2);
       expect(manager.canContinueChatControl(threadId)).toBe(false);
     } finally {
@@ -3942,8 +3913,6 @@ describe("ProviderCommandReactor", () => {
       expect(harness.startSession.mock.calls.at(-1)?.[1].enableComputerControl).toBe(true);
       expect(manager.canContinueChatControl(threadId)).toBe(true);
       await markSessionReady();
-      // Stop is an explicit off: the durable intent is cleared even though no
-      // turn carried a switch-off.
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.turn.interrupt",

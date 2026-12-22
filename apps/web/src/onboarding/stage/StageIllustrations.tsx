@@ -1,9 +1,3 @@
-// FILE: StageIllustrations.tsx
-// Purpose: The product scenes behind the onboarding's feature steps: parallel tasks with a
-//          diff and browser check ("tasks"), and an approval answered from the iPhone
-//          ("pocket"). Decorative faux UI drawn on a fixed canvas that FitStage scales.
-// Layer: Web UI illustration (aria-hidden)
-
 import type { ProviderKind } from "@synara/contracts";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -38,7 +32,6 @@ function Positioned(props: {
   readonly y: number;
   readonly width: number;
   readonly height?: number;
-  /** Rises into place this long after the screen opens (index.css `scene-rise`). */
   readonly riseDelayMs?: number;
   readonly className?: string;
   readonly children: ReactNode;
@@ -59,7 +52,6 @@ function Positioned(props: {
   );
 }
 
-/** Sample data shown inside the illustrations: code, paths and names stay untranslated. */
 const SAMPLE_PROJECT = "synara-web";
 const SAMPLE_URL = "localhost:3000/login";
 const SAMPLE_DIFF_FILE = "src/auth/callback.ts";
@@ -72,7 +64,6 @@ const TASKS: ReadonlyArray<{
   agent: string;
   branch: string;
   status: "ready" | "running" | "ask";
-  /** Running time, for tasks still running. */
   minutes?: number;
 }> = [
   {
@@ -116,12 +107,10 @@ const DIFF_LINES: ReadonlyArray<{ kind: "context" | "removed" | "added"; text: s
   { kind: "context", text: "}" },
 ];
 
-/** Step "tasks": four agents in parallel worktrees, one diff, one browser check. */
 export function TasksIllustration() {
   const { t } = useTranslation();
   return (
     <div aria-hidden className="relative size-full">
-      {/* Browser check, behind the diff. */}
       <Positioned x={575} y={0} width={420} height={290} riseDelayMs={320}>
         <div
           className={cn(
@@ -155,7 +144,6 @@ export function TasksIllustration() {
         </div>
       </Positioned>
 
-      {/* Task list. */}
       <Positioned x={0} y={45} width={300} riseDelayMs={80}>
         <div className={cn("flex flex-col gap-1 p-3", ONBOARDING_STAGE_CARD_CLASS_NAME)}>
           <div className="flex items-center gap-3 px-1 pb-2">
@@ -212,7 +200,6 @@ export function TasksIllustration() {
         </div>
       </Positioned>
 
-      {/* The diff of the finished task. */}
       <Positioned x={310} y={78} width={440} riseDelayMs={200}>
         <div className={cn("flex flex-col overflow-hidden", ONBOARDING_STAGE_CARD_CLASS_NAME)}>
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -253,7 +240,6 @@ export function TasksIllustration() {
 
 const POCKET_PHONE_SCALE = 0.8;
 
-/** Step "pocket": the same approval on this computer and on the iPhone. */
 export function PocketIllustration(props: { readonly host: string }) {
   const { t } = useTranslation();
   return (
@@ -307,7 +293,6 @@ export function PocketIllustration(props: { readonly host: string }) {
           style={{ animationDelay: "500ms" }}
         />
       </svg>
-      {/* The approval travelling out to the phone. */}
       <span
         className="scene-packet absolute size-1.5 rounded-full"
         style={

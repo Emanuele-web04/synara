@@ -1,7 +1,3 @@
-// FILE: install/page.tsx
-// Purpose: Dedicated download page for macOS, Windows, and Linux installers.
-// Layer: App Router page
-
 import Navbar from "@/components/Navbar";
 import SiteFooter from "@/components/SiteFooter";
 import InstallOptions from "@/components/InstallOptions";
@@ -24,8 +20,6 @@ export const metadata = pageMetadata({
   path: "/install",
 });
 
-// Refresh download links within 5 minutes so newly published releases and their
-// R2 mirror URLs become available promptly while keeping the route static-cached.
 export const revalidate = 300;
 
 export default async function InstallPage() {

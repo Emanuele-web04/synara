@@ -1,14 +1,3 @@
-// FILE: SubagentsDockPane.tsx
-// Purpose: Right-dock list of every subagent the host thread spawned (opened from the
-//          Environment panel summary). "Active" rows show what each run is doing with a
-//          model/effort, ticking time and stop/background on hover; "Done" rows retain
-//          the model/effort and show when they finished,
-//          with totals and the result in the tooltip. From a subagent thread it lists the
-//          siblings plus a row back to the parent. Selecting a subagent opens it in a
-//          split beside this chat; the parent row returns to the parent with this list.
-// Layer: Chat right-dock UI
-// Exports: SubagentsDockPane, SubagentsList (the presentational list it renders)
-
 import type { ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -42,7 +31,6 @@ import { useSubagentRunControls } from "./useSubagentRunControls";
 import { type SubagentParentRow, useThreadSubagentRoster } from "./useSubagentStripSource";
 import { useTranslation, t } from "~/i18n";
 
-// Done rows shown before "Show more"; active rows always render.
 const DONE_VISIBLE_LIMIT = 10;
 const SUMMARY_TOOLTIP_MAX_CHARS = 280;
 
@@ -89,8 +77,7 @@ function ActiveSubagentRow({
   const showStop = item.isActive;
   const actionCount = Number(showBackground) + Number(showStop);
 
-  // The actions overlay the first line instead of nesting inside the row (a button cannot
-  // contain a button); on hover the time gives way to a spacer that reserves their slot.
+  // The actions overlay the first line because a button cannot contain a button; on hover a spacer reserves their slot.
   return (
     <div className="group/subagent relative">
       <EnvironmentRow
@@ -181,7 +168,6 @@ function DoneSubagentRow({
 }) {
   const { t, formatLocale } = useTranslation();
 
-  // A finished run reads as done; only failures and stops name their outcome.
   const outcome =
     item.statusKind === "failed" || item.statusKind === "stopped" ? item.statusLabel : null;
   const finishedAgo = finishedAgoLabel(item, nowMs, t, formatLocale);
@@ -295,7 +281,6 @@ export function SubagentsDockPane({
   onOpenThread,
 }: {
   hostThreadId: ThreadId;
-  /** The split view this dock sits in, so subagents open beside the host pane. */
   splitViewId?: string | null;
   onOpenThread?: (threadId: ThreadId) => void;
 }) {
@@ -309,10 +294,6 @@ export function SubagentsDockPane({
     roster.active.length > 0 ? 1_000 : 60_000,
   );
 
-  // A subagent opens in a split to the right of this chat, taking the list's
-  // place so the chat keeps its width; the Environment panel reopens the list.
-  // Anything else (the row back to the parent) replaces this chat: open the list
-  // in the destination's dock too so it stays beside the transcript.
   const openSubagentThread = useOpenSubagentThread({
     hostThreadId,
     splitViewId,

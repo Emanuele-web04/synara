@@ -1,3 +1,4 @@
+import { TurnPreviewCard } from "../chat/TurnPreviewCard";
 import type { ThreadId } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -23,10 +24,8 @@ import { useCanvasPreviewContext } from "./canvasAssets";
 import { openCanvasPane, useCanvasWork } from "./canvasPane";
 import { canvasQueryKey, canvasTurnActivityQueryKey, runCanvasWrite } from "./canvasWorkCache";
 
-/** Restore names the frames it puts back while the list stays readable. */
 const MAX_NAMED_FRAMES = 3;
 
-/** One conjunction list formatter per locale, built on first use and reused across renders. */
 const conjunctionListFormats = new Map<string, Intl.ListFormat>();
 function conjunctionListFormat(locale: string): Intl.ListFormat {
   let format = conjunctionListFormats.get(locale);
@@ -37,11 +36,6 @@ function conjunctionListFormat(locale: string): Intl.ListFormat {
   return format;
 }
 
-/**
- * One card per agent turn and canvas: the frames it touched on the canvas backdrop, Open
- * (beside this chat) and Restore (put the frames back as they were before this turn). While the
- * turn still runs, the agent indicator follows the title, as on the work's card in the library.
- */
 export function CanvasTurnCard({
   threadId,
   turnId,
@@ -58,7 +52,6 @@ export function CanvasTurnCard({
   const { t, formatLocale } = useTranslation();
   const client = useQueryClient();
   const { connection, query } = useCanvasWork(workId);
-  // The work's fonts and images, so the thumbnails draw text and fills as the canvas does.
   const previewContext = useCanvasPreviewContext(workId, query.data?.assets);
   const activityQuery = useQuery({
     queryKey: canvasTurnActivityQueryKey(threadId),
@@ -97,8 +90,6 @@ export function CanvasTurnCard({
         : updated
           ? t("workspace:canvasTurnUpdated", { count: updated })
           : null;
-  // Without Synara Pro nothing of the work is read: the card keeps its title, says why, and
-  // Open shows the locked view beside the chat.
   const summary = connection.locked
     ? t("workspace:canvasProRequired")
     : activity?.restoredAt
@@ -133,75 +124,67 @@ export function CanvasTurnCard({
         description: cause instanceof Error ? cause.message : undefined,
       });
     }
-    // Reached on success and failure alike (no `finally`: React Compiler cannot lower one).
+    // No `finally` here: React Compiler cannot lower it.
     setRestoring(false);
   };
   return (
-    <div
-      className="group/turn-card flex w-full max-w-[300px] flex-col overflow-clip rounded-lg border border-border bg-card"
-      data-canvas-turn-card={workId}
+    <TurnPreviewCard
+      title={activity?.workTitle ?? workTitle}
+      summary={summary}
+      canvasId={workId}
+      indicator={<CanvasAgentIndicator active={running} scope="work" />}
+      preview={
+        <CanvasFrameStrip
+          frames={frames}
+          context={previewContext}
+          onOpenFrame={open}
+          frameLabel={(frame) => t("workspace:canvasOpenWork", { title: frame.title })}
+        />
+      }
     >
-      <CanvasFrameStrip
-        frames={frames}
-        context={previewContext}
-        onOpenFrame={open}
-        frameLabel={(frame) => t("workspace:canvasOpenWork", { title: frame.title })}
-      />
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-t border-border ps-3 pe-1.5 transition-colors group-hover/turn-card:bg-[var(--color-background-button-secondary-hover)]">
-        <div className="flex min-w-0 flex-1 flex-col gap-px">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-ui-sm leading-tight font-medium text-foreground">
-              {activity?.workTitle ?? workTitle}
-            </span>
-            <CanvasAgentIndicator active={running} scope="work" />
-          </span>
-          <span className="truncate text-ui-xs leading-tight text-muted-foreground">{summary}</span>
-        </div>
-        {activity?.restorable && !activity.restoredAt && turnId && (
-          <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
-            {/* Named on hover; the app's spinner while the restore runs, as Export does. */}
-            <PopoverTrigger
-              disabled={restoring}
-              render={
-                <IconButton
-                  size="icon-xs"
-                  label={t("workspace:canvasRestoreTurn")}
-                  tooltip={t("workspace:canvasRestoreTurn")}
-                >
-                  {restoring ? (
-                    <Spinner className="size-3.5" />
-                  ) : (
-                    <RestoreIcon className="size-3.5" />
-                  )}
-                </IconButton>
-              }
-            />
-            <PopoverPopup side="top" align="end" className="w-60">
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-col gap-0.5">
-                  <PopoverTitle className="text-ui-sm leading-tight font-semibold">
-                    {t("workspace:canvasRestoreTurnTitle")}
-                  </PopoverTitle>
-                  <PopoverDescription className="text-ui-xs leading-snug">
-                    {restoreDetail}
-                  </PopoverDescription>
-                </div>
-                <div className="flex justify-end gap-1">
-                  <Button size="xs" variant="subtle" onClick={() => setConfirmOpen(false)}>
-                    {t("workspace:canvasCancel")}
-                  </Button>
-                  <Button size="xs" disabled={restoring} onClick={() => void restore()}>
-                    {t("workspace:canvasRestore")}
-                  </Button>
-                </div>
+      {activity?.restorable && !activity.restoredAt && turnId && (
+        <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
+          <PopoverTrigger
+            disabled={restoring}
+            render={
+              <IconButton
+                size="icon-xs"
+                label={t("workspace:canvasRestoreTurn")}
+                tooltip={t("workspace:canvasRestoreTurn")}
+              >
+                {restoring ? (
+                  <Spinner className="size-3.5" />
+                ) : (
+                  <RestoreIcon className="size-3.5" />
+                )}
+              </IconButton>
+            }
+          />
+          <PopoverPopup side="top" align="end" className="w-60">
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-0.5">
+                <PopoverTitle className="text-ui-sm leading-tight font-semibold">
+                  {t("workspace:canvasRestoreTurnTitle")}
+                </PopoverTitle>
+                <PopoverDescription className="text-ui-xs leading-snug">
+                  {restoreDetail}
+                </PopoverDescription>
               </div>
-            </PopoverPopup>
-          </Popover>
-        )}
-        <Button size="xs" onClick={open}>
-          {t("workspace:canvasOpen")}
-        </Button>
-      </div>
-    </div>
+              <div className="flex justify-end gap-1">
+                <Button size="xs" variant="subtle" onClick={() => setConfirmOpen(false)}>
+                  {t("workspace:canvasCancel")}
+                </Button>
+                <Button size="xs" disabled={restoring} onClick={() => void restore()}>
+                  {t("workspace:canvasRestore")}
+                </Button>
+              </div>
+            </div>
+          </PopoverPopup>
+        </Popover>
+      )}
+      <Button size="xs" onClick={open}>
+        {t("workspace:canvasOpen")}
+      </Button>
+    </TurnPreviewCard>
   );
 }

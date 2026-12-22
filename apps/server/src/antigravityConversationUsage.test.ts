@@ -1,9 +1,3 @@
-// FILE: antigravityConversationUsage.test.ts
-// Purpose: agy's conversation databases become usage and turn records: per response, with
-// retries, model names, the workspace and repeated responses counted once. Reading never
-// writes into agy's folder, and a database agy is still writing includes its newest rows.
-// Layer: server usage reading tests (real SQLite files).
-
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,11 +8,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   antigravityConversationsDirectory,
   antigravityRateModel,
+  antigravityUsageModel,
   readAntigravityConversation,
 } from "./antigravityConversationUsage";
 import { defaultTranscriptRoots, makeTranscriptUsageReader } from "./transcriptUsage";
-
-// ── A protobuf writer for the fields the reader decodes ──────────────────
 
 type ProtoValue = number | string | ProtoMessage;
 type ProtoMessage = ReadonlyArray<readonly [field: number, value: ProtoValue]>;
@@ -49,7 +42,6 @@ function encode(message: ProtoMessage): Uint8Array {
 
 const at = (iso: string): ProtoMessage => [[1, Date.parse(iso) / 1000]];
 
-/** agy's ModelUsageStats: model ID, uncached input, output, cache read, response ID. */
 function usage(input: {
   modelId: number;
   input: number;
@@ -79,7 +71,6 @@ const PROMPT = 14;
 const RESPONSE = 15;
 const TOOL = 21;
 const NEON = 1532;
-// Not in the reader's table: only the conversation's generations name it.
 const UNLISTED = 9_999;
 
 const STEPS: ReadonlyArray<Step> = [
@@ -91,7 +82,6 @@ const STEPS: ReadonlyArray<Step> = [
       [9, usage({ modelId: NEON, input: 1_000, output: 100, cacheRead: 4_000, responseId: "r1" })],
     ],
   },
-  // agy sometimes lists one response under a second step.
   {
     type: RESPONSE,
     metadata: [
@@ -103,7 +93,6 @@ const STEPS: ReadonlyArray<Step> = [
     type: TOOL,
     metadata: [
       [8, at("2026-09-30T10:00:20Z")],
-      // No output total: thinking and response tokens are.
       [9, usage({ modelId: UNLISTED, input: 200, thinking: 30, response: 20, responseId: "r2" })],
       [28, [[2, usage({ modelId: UNLISTED, input: 50, output: 5, responseId: "r2-retry" })]]],
     ],
@@ -309,6 +298,8 @@ describe("readAntigravityConversation", () => {
 
 describe("antigravityRateModel", () => {
   it("prices effort and routing variants as their model", () => {
+    expect(antigravityUsageModel("Gemini 4 Neon")).toBe("gemini-4-neon");
+    expect(antigravityRateModel("gemini-4-hydrogen-tiered-high")).toBe("gemini-4-hydrogen");
     expect(antigravityRateModel("gemini-3.8-flash-high")).toBe("gemini-3.8-flash");
     expect(antigravityRateModel("gemini-pro-orchestrator-neon")).toBe("gemini-4-neon");
     expect(antigravityRateModel("gemini-3.1-pro")).toBe("gemini-3.1-pro-preview");
@@ -330,7 +321,6 @@ describe("makeTranscriptUsageReader with agy conversations", () => {
       path.join(antigravityConversationsDirectory(accountHome), "conv-b.db"),
       STEPS.slice(0, 2),
     ).close();
-    // Prompts without usage: a format this reader does not know.
     writeConversation(
       path.join(antigravityConversationsDirectory(accountHome), "conv-empty.db"),
       STEPS.slice(0, 1),

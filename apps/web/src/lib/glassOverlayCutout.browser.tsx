@@ -83,12 +83,22 @@ describe("glass overlay content cutouts", () => {
       return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     };
     toggle.click();
-    await frames();
-    expect(Number(getComputedStyle(surface).opacity)).toBeGreaterThan(0.5);
-    expect(content.style.clipPath).not.toBe("");
-    expect(point()).not.toBe(content);
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    expect(content.style.clipPath).toBe("");
+    for (;;) {
+      await frames(1);
+      if (Number(getComputedStyle(surface).opacity) < 0.5) break;
+      expect(content.style.clipPath).not.toBe("");
+      expect(point()).not.toBe(content);
+    }
+    await expect.poll(() => content.style.clipPath).toBe("");
+    await expect
+      .poll(async () => {
+        const scheduled = vi.spyOn(window, "requestAnimationFrame");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const count = scheduled.mock.calls.length;
+        scheduled.mockRestore();
+        return count;
+      })
+      .toBe(0);
     const requestFrame = vi.spyOn(window, "requestAnimationFrame");
     try {
       content.append(document.createTextNode("More transcript content"));
@@ -139,8 +149,6 @@ describe("glass overlay content cutouts", () => {
     const openSurface = root.querySelector<HTMLElement>(
       '[aria-hidden="false"] .chat-raised-panel-surface',
     )!;
-    // Make the clipped paint region inspectable by native hit testing. This only removes
-    // the closed host's interaction gate and the foreground card's hit target, not its geometry.
     closed.inert = false;
     openSurface.style.pointerEvents = "none";
     const rect = preview.getBoundingClientRect();

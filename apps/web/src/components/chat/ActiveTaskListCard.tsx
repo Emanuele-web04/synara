@@ -1,9 +1,3 @@
-// FILE: ActiveTaskListCard.tsx
-// Purpose: Renders the active plan/task activity panel opened from the composer's task
-// capsule (see ComposerActiveTaskListCard).
-// Layer: Chat composer UI
-// Exports: ActiveTaskListCard
-
 import { pluralize } from "@synara/shared/text";
 import { PiSidebarSimple, PiSlidersHorizontal } from "react-icons/pi";
 

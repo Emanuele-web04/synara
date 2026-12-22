@@ -1,12 +1,3 @@
-// FILE: GlobalAccountDialogs.tsx
-// Purpose: Mounts the single sign-in and onboarding dialogs and sequences them:
-// any successful auth with a null profile flows straight into onboarding, which
-// stays up (required) until the profile write succeeds. Also catches a session
-// recovered out-of-band (reconnect after a dropped completeSso) that has no
-// profile yet. While the first-run tour is open it owns both steps (sign-in and
-// profile are embedded there), so the modal waits for it to close.
-// Layer: Web account feature (rendered once from the root route).
-
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useAccount } from "~/hooks/useAccount";
 import { useProfileThemeAccentSync } from "~/hooks/useProfileThemeAccentSync";
@@ -28,8 +19,6 @@ export function GlobalAccountDialogs() {
   const close = useAccountDialogStore((state) => state.close);
   const tourOpen = useOnboardingDialogStore((state) => state.isOpen);
 
-  // A signed-in session without a profile means onboarding never finished —
-  // whether the sign-in just happened here or was recovered on reconnect.
   const needsOnboarding =
     !tourOpen &&
     account.profileSyncEnabled &&
@@ -39,15 +28,7 @@ export function GlobalAccountDialogs() {
     if (needsOnboarding && view !== "onboarding") openOnboarding();
   }, [needsOnboarding, view, openOnboarding]);
 
-  // Account STATUS, not the sign-in RPC promise, is the authority on whether
-  // sign-in happened. The dialog's own completeSso can time
-  // out, be aborted, or have its fiber interrupted while the session still
-  // lands (persisted server-side, observed by the status query on refetch or
-  // reconnect) — without this, the user is signed in behind a dialog stuck on
-  // "Waiting for your browser…". Only fires while the sign-in view is
-  // actually open, so an explicit close stays closed: a signed-out close is
-  // `view === "closed"` and never re-enters here, and the onboarding case is
-  // the effect above. `onSignedIn` remains the fast path; this is the net.
+  // Account status, not the sign-in RPC promise, is the authority: completeSso can time out while the session lands.
   const signedInProfile = account.me === null ? undefined : (account.me.profile ?? null);
   useEffect(() => {
     if (view !== "sign-in" || signedInProfile === undefined) return;

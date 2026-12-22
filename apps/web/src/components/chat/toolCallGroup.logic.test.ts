@@ -20,7 +20,6 @@ const command = (id: string, cmd = "bun run build") =>
   workEntry({ id, itemType: "command_execution", command: cmd });
 const edit = (id: string, files: string[]) =>
   workEntry({ id, itemType: "file_change", changedFiles: files });
-// Claude reports Read as a generic dynamic tool call with JSON arguments.
 const claudeRead = (id: string, filePath: string) =>
   workEntry({
     id,
@@ -84,8 +83,6 @@ describe("classifyToolCallSummaryCategory", () => {
   });
 
   it("classifies ACP native read and search tool names", () => {
-    // Grok/Cursor report reads through rawInput._toolName (read_file, view) and
-    // searches as `search`/`find`; all must count in the collapsed summary.
     expect(
       classifyToolCallSummaryCategory(
         workEntry({ id: "g1", itemType: "dynamic_tool_call", toolName: "read_file" }),
@@ -208,7 +205,6 @@ describe("summarizeToolCallGroup", () => {
   it("returns null below the minimum group size", () => {
     expect(summarizeToolCallGroup([])).toBeNull();
     expect(summarizeToolCallGroup([command("c1")])).toBeNull();
-    // A lone tool entry next to excluded entries still does not fold.
     expect(
       summarizeToolCallGroup([command("c1"), workEntry({ id: "e", tone: "error" })]),
     ).toBeNull();
@@ -285,8 +281,6 @@ describe("summarizeToolCallGroup", () => {
     ]);
     expect(summary?.label).toBe("Ran 1 command, 2 in background");
     expect(summary?.failedLabel).toBe("1 failed");
-    // A task still running is not a call in flight: its live state lives in
-    // the Environment panel.
     expect(summary?.runningCount).toBe(0);
     expect(summary?.runningLabel).toBeNull();
     expect(

@@ -44,9 +44,7 @@ private func appKitFrame(for windowBounds: CGRect) -> CGRect? {
 final class AppSnapCaptureFeedback {
     private var flashPanel: NSPanel?
 
-    // Visual flash only. The shutter sound is owned by the renderer, where the
-    // user's capture-sound preference gates it; playing audio here too would
-    // double the cue and ignore that setting.
+    // The shutter sound is owned by the renderer, where the capture-sound preference gates it; audio here would double the cue.
     func play(for windowBounds: CGRect, completion: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,

@@ -61,8 +61,6 @@ describe("ComputerProgressGuard", () => {
     expect(guard.check(click)?.code).toBe("repeated_computer_refusal");
   });
 
-  // One row per admission family (lease, pause, approval); membership in the
-  // transient-code set is one lookup, so the rest of the set walks this branch.
   it.each(["computer_controlled_by_other_thread", "computer_input_paused", "approval_denied"])(
     "permits admission recovery after repeated %s refusals",
     (code) => {
@@ -72,8 +70,6 @@ describe("ComputerProgressGuard", () => {
         guard.record(enter, { effect: attempt % 2 === 0 ? "refused" : "not-dispatched", code });
         expect(guard.check(enter)).toBeUndefined();
       }
-      // The native boundary can now admit the action, with no invented desktop
-      // verification required just to recover from a lease or setup refusal.
       guard.record(enter, uncertain);
       expect(guard.check(enter)).toBeUndefined();
     },
@@ -133,8 +129,6 @@ describe("ComputerProgressGuard", () => {
     const guard = new ComputerProgressGuard();
     const enter = action("press-key:enter");
     guard.record(enter, uncertain);
-    // Observation handlers call neither record nor recordVerifiedProgress.
-    // Checking a call is read-only, so a fresh screenshot cannot reset history.
     expect(guard.check(action("observation:screenshot-2"))).toBeUndefined();
     guard.record(action("click"), { effect: "not-dispatched" });
     guard.record(action("click"), refusal);

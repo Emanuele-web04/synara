@@ -1,10 +1,8 @@
-// FILE: threadHandoff.ts
-// Purpose: Builds client-side handoff commands and imported transcript payloads.
-// Layer: Web handoff utilities
-// Exports: target-provider, title, transcript, and model-selection helpers.
-
 import { t } from "~/i18n";
 import {
+  PROVIDER_HANDOFF_ACTIVITY_KIND,
+  PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON,
+  PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND,
   EventId,
   MessageId,
   type OrchestrationThreadActivity,
@@ -18,13 +16,7 @@ import {
 import { getDefaultModel } from "@synara/shared/model";
 import type { ProviderInstanceOption } from "../appSettings";
 import { type Thread } from "../types";
-import {
-  extractProviderHandoffInfo,
-  PROVIDER_HANDOFF_ACTIVITY_KIND,
-  PROVIDER_HANDOFF_BACKGROUND_TASKS_REASON,
-  PROVIDER_HANDOFF_FAILED_ACTIVITY_KIND,
-  type ProviderHandoffInfo,
-} from "../workLog";
+import { extractProviderHandoffInfo, type ProviderHandoffInfo } from "../workLog";
 import { DEFAULT_PROVIDER_ORDER } from "../providerOrdering";
 import { importedUserMessageText } from "@synara/shared/threadTranscript";
 import { isCompletedContextCompaction } from "./contextWindow";
@@ -52,7 +44,6 @@ function isImportableThreadMessage(
   return (message.role === "user" || message.role === "assistant") && message.streaming === false;
 }
 
-/** True when a handoff or fork of this thread would carry at least one message. */
 export function hasImportableThreadMessages(thread: Pick<Thread, "messages">): boolean {
   return thread.messages.some(isImportableThreadMessage);
 }
@@ -110,7 +101,6 @@ export function resolveThreadHandoffBadgeLabel(thread: Pick<Thread, "handoff">):
   });
 }
 
-// Preserve the visible source thread name when creating the destination thread.
 export function resolveThreadHandoffTitle(thread: Pick<Thread, "title">): string {
   const title = thread.title.trim().replace(/\s+/g, " ");
   return title.length > 0 ? title : "Handoff";
@@ -118,8 +108,6 @@ export function resolveThreadHandoffTitle(thread: Pick<Thread, "title">): string
 
 export function buildThreadHandoffImportedMessages(
   thread: Pick<Thread, "messages">,
-  // Forking from a message footer carries only the transcript up to that turn, so
-  // the new thread starts exactly where the user clicked. Omitted = whole thread.
   options?: { readonly throughMessageId?: MessageId | null },
 ): ReadonlyArray<ThreadHandoffImportedMessage> {
   const importable = thread.messages.filter(isImportableThreadMessage);
@@ -152,7 +140,6 @@ export function buildThreadHandoffImportedMessages(
                   name: attachment.name,
                   mimeType: attachment.mimeType,
                   sizeBytes: attachment.sizeBytes,
-                  // Keep the host's decoded alias with the snapshot when its source file is gone.
                   ...(attachment.type === "image" && attachment.sourcePath !== undefined
                     ? { sourcePath: attachment.sourcePath }
                     : {}),
@@ -166,8 +153,7 @@ export function buildThreadHandoffImportedMessages(
 export function buildThreadHandoffImportedActivities(
   thread: Pick<Thread, "activities">,
 ): ReadonlyArray<OrchestrationThreadActivity> {
-  // Activity appends are not transactional. Start context history at the latest
-  // durable boundary so a partial handoff can never persist already-invalid usage.
+  // Activity appends are not transactional; start at the latest durable boundary so a partial handoff never persists invalid usage.
   let latestCompactionIndex = -1;
   for (let index = thread.activities.length - 1; index >= 0; index -= 1) {
     const activity = thread.activities[index];
@@ -202,11 +188,6 @@ export function hasNativeThreadHandoffMessages(thread: Pick<Thread, "messages">)
   );
 }
 
-/**
- * Whether a thread is idle enough to change provider: no turn starting or running, nothing
- * busy on this client, and nothing waiting on the user. A mate's chat changes engine on this
- * alone (it keeps its one chat, so there is no handoff copy to check).
- */
 export function canSwitchThreadProviderNow(input: {
   readonly thread: Pick<Thread, "session">;
   readonly isBusy?: boolean;
@@ -239,8 +220,6 @@ export function canCreateThreadHandoff(input: {
   return true;
 }
 
-// Mirrors the outcome rows ProviderCommandReactor appends for a same-thread
-// handoff, keyed by the requesting command so the caller can await its result.
 export function providerHandoffOutcomeActivityIds(commandId: string): {
   readonly completed: string;
   readonly failed: string;
@@ -260,11 +239,6 @@ export type ProviderHandoffOutcome =
     }
   | { readonly status: "pending" };
 
-/**
- * Reads a same-thread handoff's outcome from the thread's activities. The
- * failure row carries the target's start error; "pending" means neither row
- * has arrived yet.
- */
 export function resolveProviderHandoffOutcome(
   thread: Pick<Thread, "activities"> | undefined,
   commandId: string,
@@ -291,11 +265,6 @@ export function resolveProviderHandoffOutcome(
   return { status: "pending" };
 }
 
-/**
- * Thrown when the server refused a same-thread handoff because the source
- * still runs background tasks. The composer explains it and offers to stop
- * them, so callers skip their generic error surface.
- */
 export class ProviderHandoffBackgroundTasksError extends Error {
   constructor(sourceProvider: ProviderKind, targetProvider: ProviderKind) {
     const sourceName = PROVIDER_DISPLAY_NAMES[sourceProvider] ?? sourceProvider;
@@ -312,11 +281,6 @@ export interface BlockedProviderHandoff {
   readonly info: ProviderHandoffInfo;
 }
 
-/**
- * The thread's latest same-thread handoff, when the source's background tasks
- * refused it and nothing has moved the thread on since: no later handoff, no
- * newer turn, and the thread still runs on that source provider.
- */
 export function deriveBlockedProviderHandoff(
   thread: Pick<Thread, "activities" | "latestTurn" | "modelSelection">,
 ): BlockedProviderHandoff | null {
@@ -346,19 +310,10 @@ export function deriveBlockedProviderHandoff(
 }
 
 export interface ThreadHandoffAvailability {
-  // "Hand off thread" — create a new thread on another provider.
   readonly providerHandoff: boolean;
-  // "Hand off to new worktree" / "Hand off to local" — move the same thread's workspace.
   readonly workspaceHandoff: boolean;
 }
 
-/**
- * Single gating decision for every Hand off surface (chat header, sidebar
- * context menu, composer "Work in" menu). Group chats hand off between
- * providers like ordinary threads but have no repo checkout to move, and the
- * coordinator is a single per-group identity — a hand-off copy would read as a
- * second coordinator.
- */
 export function resolveThreadHandoffAvailability(input: {
   readonly isGroupContainer: boolean;
   readonly isCoordinatorThread: boolean;

@@ -33,19 +33,14 @@ other non-code work.
 ## Create a hub
 
 1. Open the **Hubs** tab in the sidebar and choose **New hub**.
-2. Type a **Hub name** and choose **Create hub**. Synara creates a folder for the hub under
-   `~/Documents/Synara/Groups/`.
-3. The **Set up your hub** dialog opens. On **General**, set the goal, the hub's icon and
-   color, and the coordinator and thread models.
-4. Optionally add **Hub instructions** on **Memory** and link repositories on **Environment**.
-5. Choose **Create hub**. Setup does not launch a model.
+2. Enter a name. Add a goal or shared instructions if you already know them. Check the coordinator model shown below the form.
+3. Choose **Create hub** once. Synara creates the folder under `~/Documents/Synara/Groups/` and opens the coordinator chat. Send your first request when you're ready to start work.
 
-If you choose **Cancel** on a brand-new hub that has no threads, files, or linked repositories
-yet, Synara asks **Discard this hub?** Choose **Discard hub** to remove it, or **Keep hub** to
-finish setup later. A hub you keep shows its name with **Set up** in the sidebar; click it to
-reopen setup.
+If the folder already belongs to a hub, open it from the sidebar or choose another name.
+If setup is interrupted, retry from the form or choose **Set up** on the unfinished hub.
+Use **Hub settings** to change models, choose an icon or link repositories.
 
-![Set up your hub dialog](./screenshots/hubs-onboarding.png)
+![New hub with optional goal and instructions](./screenshots/hubs-create.png)
 
 The coordinator conversation opens with a welcome message. Until you send your first message, a
 **Suggestions** row offers three shortcuts: **Connect repositories**, **Add a goal**, and **Write
@@ -246,29 +241,22 @@ Open the **Hubs** panel with the **Hub** button in the chat header. It opens by 
 hub's chats, including a new hub's first visit, until you close it; Synara remembers the close
 for that hub.
 
-From top to bottom:
+The header names the hub. Use the gear for settings. When a thread needs attention,
+the count in the chat header opens **Activity**.
 
-- **Header**: **Pause goal** / **Resume goal** (only when the hub has a goal), **Hub
-  settings** (gear), and **Close**.
-- **Coordinator**: its model and a status dot (**Needs you**, **Working**, **Paused**, **Stopped**,
-  or **Idle**), with the coordinator's short summary of what matters now under it, refreshed after
-  coordinator turns. Click it to open the coordinator conversation.
-- **Threads**, always shown: one line per thread, grouped by state, so you can see at a glance what
-  is working, what is done, and what is waiting on you. **Resolved** starts collapsed.
-- **Pull requests**, **Automations**, and **Context** rows, each with a count. Click a row to open
-  that section in place under it; only one is open at a time.
+- **Activity** shows the coordinator, threads by state, pull requests and automations.
+  Start with **Waiting on you**. Open the thread to answer a question or review a permission.
+  You can also open a worker from the task beneath your original message. Expand the task for individual steps.
+- On a wide screen, opening a hub worker from the coordinator can keep both chats visible.
+  Use the worker's composer to reply to that worker. The main composer still addresses the coordinator.
+  The thread menu also offers **Open full screen** and split view. On a narrow screen, open the thread in the normal chat view.
+- **Mark task complete** applies to assigned work. **Archive chat** hides the conversation.
+  Archiving alone does not certify that the work is finished.
+- **Context** opens the Library, memory and linked repositories. Read Decisions and Playbook
+  here or edit Instructions directly.
 
-The panel grows with its content up to a height based on your screen; past that, its body scrolls.
-
-The sections:
-
-- **Threads**: every thread in the hub, sorted into the states below. Right-click a row (or hover
-  it and use its **…** button) for **Mark resolved** (or **Reopen**) and **Open in split view**.
-- **Pull requests**: PRs opened by hub threads, each with an **Open on GitHub** link.
-- **Automations**: scheduled work that belongs to the hub, with its last run and an on/off
-  switch.
-- **Context**: the hub's Instructions, Decisions, and Playbook files. Only Instructions can be
-  edited here.
+![Activity showing a worker waiting for permission](./screenshots/hubs-activity.png)
+![Context with links and shared instructions](./screenshots/hubs-context.png)
 
 | State                | Meaning                                                                                            |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
@@ -279,8 +267,6 @@ The sections:
 | **Resolved**         | Archived, its task is done or cancelled, or its PR was merged or closed (collapsed)                |
 
 Threads in linked repositories appear here too, labelled with their repository.
-
-![Hubs panel](./screenshots/hubs-overview.png)
 
 ## Instructions and memory
 
@@ -307,9 +293,7 @@ Edit these in hub settings → **Memory**:
 
 - **Hub instructions**: like a `CLAUDE.md`, rules every new thread reads and follows (up to
   16,000 characters). Changes apply immediately.
-- **Write memory notes**: notes the coordinator writes itself as it works. While this is on,
-  per-thread memory files (listed under **Thread memory**) are also added to the packet. The
-  MEMORY.md index is sent either way.
+- **Include extra thread notes** adds per-thread notes to the context packet. Turning this off keeps the shared `MEMORY.md` index available and does not disable writing notes.
 - **MEMORY.md**: choose **View** to read the coordinator's running memory.
 - **Memory files**: every saved memory note. Type in the note box (for example, "Note that
   releases go out on Tuesdays") to add one yourself. Your note is added to the MEMORY.md index
@@ -320,12 +304,14 @@ small model for reviews"), it saves a note and adds one line to the `MEMORY.md` 
 near-identical note updates the existing file instead of creating a second one. Any hub thread
 can remember or forget notes the same way. Ask the coordinator to forget a note when it is stale.
 
-![Hub memory settings](./screenshots/hubs-memory.png)
-
 ## The Library
 
 The Library is a folder of files for the hub, versioned as a Git repository. Every change is a
-commit. Open it with the **Library** button in the chat header.
+commit. Open it from **Context** or the **Library** button in the chat header.
+
+Search matches paths, including files inside unopened folders. It returns up to 50 matches per
+page and scans up to 5,000 entries and 24 folder levels per request. A notice identifies
+incomplete scans or searches limited to loaded folders on older hosts.
 
 - **+** (Add files) in the Library header uploads files. Right-click a folder for **Upload here**.
 - Search, filter by type (**All**, **Documents**, **Images**, **Code**, **Other**), sort by name or
@@ -376,6 +362,10 @@ zone**.
 | **Archive hub**         | Archives every thread and hides the hub. Find it under **Archived hubs** → **Unarchive**                     |
 | **Delete hub**          | Type the hub name to confirm. Deletes the hub, its coordinator, context, and automations                     |
 
+Unarchiving restores chats archived with the hub. Chats you archived separately stay archived.
+For an older archive without a record of affected chats, restore the coordinator first and reopen
+other chats individually.
+
 When you delete a hub:
 
 - Linked repositories and their threads are never deleted.
@@ -390,10 +380,10 @@ When you delete a hub:
 that provider is turned off or not installed, the save is refused and the coordinator keeps running
 on its old model.
 
-**Continue as a hub.** Right-click an ordinary thread and choose **Continue as a hub**. Synara
-creates a new hub named after the thread, links the thread's project, and opens hub setup. The
-coordinator is then asked to read the thread and continue its work. **Move to hub…** does the
-same for an existing hub.
+**Continue in a hub.** From an ordinary thread, choose **Continue as a hub** for a new hub
+or **Continue in** an existing hub. Confirmation explains which repository will be linked
+and which coordinator will receive a request. The original conversation stays in place.
+If delivery is uncertain, use **Check and retry** to check for the original request before resending.
 
 **Hand off.** Hub threads can hand off to another provider, and the new thread stays in the
 hub. Workspace hand off (to a new worktree or to local) is not available for hub threads. The
@@ -408,7 +398,7 @@ like the composer.
 | Section         | Settings                                                                                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | **General**     | Hub (Name, Icon and color, Goal); Models (Coordinator and Thread model and effort); Lifecycle                                              |
-| **Memory**      | Hub instructions; Auto memory (Write memory notes, MEMORY.md); Memory files; Thread memory                                                 |
+| **Memory**      | Hub instructions; Include extra thread notes, MEMORY.md; Memory files; Thread memory                                                       |
 | **Environment** | Linked repositories; Workspace (Hub folder, Worker environment: Local or Worktree); Library hosting (Location, Git remote, Push on change) |
 | **Plugins**     | Plugins discovered from the hub's folder                                                                                                   |
 
@@ -438,7 +428,7 @@ set `SYNARA_HOME`.
   10 minutes.
 - **A thread is stuck on Waiting on you**: open the coordinator conversation and choose **Retry**,
   **Stop worker**, or **Open thread** on that thread's line.
-- **A paused or archived hub is missing from Move to hub…**: only active hubs are listed.
+- **A paused or archived hub is missing from the list of destinations**: only active hubs are listed.
 
 ## How Hubs compare to Claude Code and Cursor Projects
 

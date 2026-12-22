@@ -35,9 +35,6 @@ import { detectCreatedPullRequestUrls } from "../pullRequestCommandDetection.ts"
 
 const THREAD_GIT_METADATA_REACTOR_CAPACITY = 128;
 const PULL_REQUEST_LINK_WORKER_CAPACITY = 64;
-// Linked open PRs are re-read on the server so every surface (sidebar, kanban, agents) sees the
-// current state without a client polling it. Active threads refresh faster; merged/closed PRs
-// are final and never re-read. A failed read keeps the last known state.
 const PULL_REQUEST_REFRESH_INITIAL_DELAY = "45 seconds";
 const PULL_REQUEST_REFRESH_TICK = "1 minute";
 const ACTIVE_PULL_REQUEST_REFRESH_INTERVAL_MS = 2 * 60_000;
@@ -240,9 +237,6 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // Mid-turn VCS transitions (commit/checkout/rebase) refresh the durable thread
-  // metadata immediately; long-running turns would otherwise leave the projected
-  // branch stale until the turn boundary reconciliation.
   const captureVcsMetadata = Effect.fnUntraced(function* (event: VcsStateChangedEvent) {
     const context = yield* resolveWorkspaceContext(event.threadId);
     if (!context) return;
@@ -361,7 +355,6 @@ const make = Effect.gen(function* () {
     capacity: THREAD_GIT_METADATA_REACTOR_CAPACITY,
   });
 
-  // Preserve command-created PRs across branch changes, even if discovery linked them first.
   const linkCommandCreatedPullRequests = Effect.fnUntraced(function* (
     job: CommandCreatedPullRequests,
   ) {
@@ -510,12 +503,8 @@ const make = Effect.gen(function* () {
   );
 
   const processProviderEvent = (event: ProviderRuntimeEvent) => {
-    // A PR created inside a native subagent still belongs to the parent thread's work, so this
-    // runs before the subagent filter below.
     if (event.type === "item.completed") return captureCommandCreatedPullRequests(event);
-    // Native subagent lifecycle events carry the parent Synara thread id and the child identity
-    // in providerRefs. Treating them as parent turns would make shared-root ownership ambiguous
-    // and suppress reconciliation when the actual parent turn completes.
+    // Native subagent events carry the parent thread id; treating them as parent turns would make ownership ambiguous.
     if (event.providerRefs?.providerParentThreadId !== undefined) return Effect.void;
     if (event.type === "turn.started") return trackTurnStart(event);
     if (event.type === "vcs.state.changed") return captureVcsMetadata(event);

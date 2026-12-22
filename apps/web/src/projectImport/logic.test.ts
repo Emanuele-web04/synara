@@ -11,6 +11,7 @@ import { Schema } from "effect";
 import { normalizeProjectImportCatalog } from "./normalizeCatalog";
 import {
   effectiveProjectImportDestinations,
+  forEachProjectImportItem,
   hasProjectImportDestinationChoice,
   pendingProjectImportCount,
   projectImportItemKey,
@@ -51,7 +52,6 @@ const project: ProjectImportProject = {
   existingProjectId: ProjectId.makeUnsafe("existing"),
   providers: ["codex", "claudeAgent"],
   lastActiveAt: "2026-09-01T00:00:00.000Z",
-  // Three inline, two more on later pages.
   threadCount: 5,
   archivedCount: 1,
   importedCount: 1,
@@ -134,7 +134,6 @@ describe("project import selection", () => {
   it("keeps a hand-picked selection to the checked conversations and drops it when empty", () => {
     let picks = setProjectImportThreadPicked(new Map(), project.key, "claude:two", true);
     expect(picks.get(project.key)).toEqual({ all: false, keys: new Set(["claude:two"]) });
-    // Archived conversations wait for the archived view.
     expect(
       projectImportPickItems(project, project.threads, picks.get(project.key), everyAccount),
     ).toEqual([]);
@@ -386,4 +385,60 @@ it("does not subtract an unscanned exact hit from an incomplete catalog selectio
       threads: [],
     }),
   ).toBe(1);
+});
+
+function settle() {
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+function gate() {
+  const releases: Array<() => void> = [];
+  const started: number[] = [];
+  let inFlight = 0;
+  let peak = 0;
+  const run = (item: number) => {
+    started.push(item);
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    return new Promise<void>((resolve) => {
+      releases.push(() => {
+        inFlight -= 1;
+        resolve();
+      });
+    });
+  };
+  return { releases, started, run, peak: () => peak };
+}
+
+describe("forEachProjectImportItem", () => {
+  it("starts items in order and never exceeds the limit", async () => {
+    const { releases, started, run, peak } = gate();
+    const done = forEachProjectImportItem([0, 1, 2, 3, 4, 5, 6], 3, () => false, run);
+    await settle();
+    expect(started).toEqual([0, 1, 2]);
+    while (releases.length > 0) {
+      releases.shift()!();
+      await settle();
+    }
+    await done;
+    expect(started).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(peak()).toBe(3);
+  });
+
+  it("lets started items finish after a stop without starting more", async () => {
+    const { releases, started, run } = gate();
+    let stopped = false;
+    const done = forEachProjectImportItem([0, 1, 2, 3, 4], 2, () => stopped, run);
+    await settle();
+    stopped = true;
+    for (const release of releases.splice(0)) release();
+    await done;
+    expect(started).toEqual([0, 1]);
+  });
+
+  it("resolves at once for an empty queue", async () => {
+    const { started, run } = gate();
+    await forEachProjectImportItem([], 4, () => false, run);
+    expect(started).toEqual([]);
+  });
 });

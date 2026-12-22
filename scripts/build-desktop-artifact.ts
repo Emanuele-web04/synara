@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// FILE: build-desktop-artifact.ts
-// Purpose: Stages and builds packaged desktop artifacts plus updater metadata for GitHub releases.
-// Layer: Release/build script
-// Depends on: apps/desktop package metadata, electron-builder, and GitHub release config.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -70,6 +66,7 @@ import {
 } from "effect";
 import { Command, Flag } from "effect/unstable/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
+import { WINDOWS_CMD_SHIM_SHELL } from "./lib/windows-cmd-shim.ts";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
@@ -231,9 +228,7 @@ interface ResolvedBuildOptions {
   readonly outputDir: string;
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
-  /** Stage everything that does not read portable outputs, then stop (see prepareDesktopStage). */
   readonly prepareOnly: boolean;
-  /** Absolute stage directory shared by a prepare-only run and the packaging run after it. */
   readonly stageDir: string | undefined;
   readonly checkSizeBudget: boolean;
   readonly signed: boolean;
@@ -246,7 +241,7 @@ interface StagePackageJson {
   readonly name: string;
   readonly productName: string;
   readonly synaraDesktopFlavor: SynaraPackagedDesktopFlavor;
-  /** Linux only: `<executableName>.desktop`, the source of Electron's app_id and WM_CLASS. */
+  /** Linux only: `<executableName>.desktop` is the source of Electron's app_id and WM_CLASS. */
   readonly desktopName?: string;
   readonly version: string;
   readonly buildVersion: string;
@@ -336,8 +331,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   }
 
   const target = mergeOptions(input.target, env.target, PLATFORM_CONFIG[platform].defaultTarget);
-  // Flavor is deliberately a build flag, never inherited from a source
-  // launcher's SYNARA_DESKTOP_FLAVOR environment variable.
+  // Flavor is deliberately a build flag, never inherited from a source launcher's SYNARA_DESKTOP_FLAVOR variable.
   const flavor = Option.getOrElse(input.flavor, () => "production" as const);
   const artifactIdentity = yield* Effect.try({
     try: () => createDesktopArtifactIdentity({ platform, flavor }),
@@ -386,8 +380,6 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     });
   }
   if (input.prepareOnly && signed) {
-    // Nothing the prepare phase stages is signed; signing inputs belong only
-    // to the packaging run.
     return yield* new BuildScriptError({
       message: "--prepare-only never signs; pass --signed only to the packaging run.",
     });
@@ -538,15 +530,12 @@ function stageMacIcons(
       })`sips -z 512 512 ${modernIconSource} --out ${iconPngPath}`,
     );
 
-    // The solid ICNS is the bundle icon on every macOS release; Icon Composer glass alters the mark.
     yield* runCommand(
       ChildProcess.make({
         ...commandOutputOptions(verbose),
       })`sips -z 1024 1024 ${legacyIconSource} --out ${dockIconPngPath}`,
     );
 
-    // The ICNS is the bundle icon Finder and Notification Center draw; it can
-    // differ from the runtime dock-icon.png that backs the "Light" choice.
     const bundleIconSource =
       iconPaths.macBundleLegacyIconPng === undefined
         ? legacyIconSource
@@ -558,14 +547,11 @@ function stageMacIcons(
     }
     yield* generateMacIconSet(bundleIconSource, iconIcnsPath, tmpRoot, path, verbose);
 
-    // macOS 26 renders the Liquid Glass material only from a layered Icon
-    // Composer asset, so compile one into the asset catalog that ships beside
-    // the ICNS. Older releases ignore Assets.car and keep the solid mark.
+    // macOS 26 renders Liquid Glass only from a layered Icon Composer asset; older releases ignore Assets.car and keep the solid mark.
     const assetCatalogPath = path.join(stageResourcesDir, "Assets.car");
     const precompiledCatalog = process.env.SYNARA_MAC_ICON_CATALOG?.trim();
     if (precompiledCatalog) {
-      // Release CI compiles this architecture-independent resource from the
-      // same checkout on macOS 26; native code retains the macOS 15 SDK.
+      // Release CI compiles this architecture-independent catalog on macOS 26 while native code keeps the macOS 15 SDK.
       yield* fs.copyFile(precompiledCatalog, assetCatalogPath);
     } else {
       yield* runCommand(
@@ -599,10 +585,6 @@ function stageLinuxIcons(stageResourcesDir: string, flavor: typeof BuildFlavor.T
   });
 }
 
-// The `icon` preference and the notification fallback resolve flavor-neutral
-// artwork that ships byte-identical in every flavor. The staged resource tree
-// normally carries these over from apps/desktop/resources; restore any the
-// pipeline omitted so the preference never resolves missing or stale art.
 const FLAVOR_NEUTRAL_ICON_RESOURCES = [
   "app-icon-macos.png",
   "app-icon-linux.png",
@@ -735,7 +717,7 @@ const verifyStagedNodePty = Effect.fn("verifyStagedNodePty")(function* (
         SYNARA_NODE_PTY_SMOKE_REQUIRE_ROOT: stageAppDir,
       },
       ...commandOutputOptions(verbose),
-      shell: process.platform === "win32",
+      shell: WINDOWS_CMD_SHIM_SHELL,
     })`node ${smokeScript}`,
   );
 });
@@ -769,9 +751,7 @@ function parsePatchAddedLines(patchContents: string): PatchFileExpectation[] {
   return expectations.filter((expectation) => expectation.addedLines.length > 0);
 }
 
-// Package managers can silently skip tracked patches when the staged install
-// diverges from the repo setup (that shipped broken Windows provider updates
-// in v0.5.2–v0.5.5), so fail the build unless every patched line is present.
+// Package managers can silently skip tracked patches (broke Windows updates in v0.5.2-v0.5.5), so fail if any is missing.
 const verifyStagedPatchedDependencies = Effect.fn("verifyStagedPatchedDependencies")(function* (
   repoRoot: string,
   stageAppDir: string,
@@ -834,22 +814,16 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
     "[desktop-artifact] Installing staged production dependencies from the repository lockfile...",
   );
   if (platform === "win") {
-    // Bun 1.3.12 needs a platform-only lockfile rewrite while resolving this
-    // copied workspace on Windows even though the repository-level frozen
-    // install already passed. Its --production flag also forces frozen mode,
-    // so use the equivalent dependency omission and allow only the temporary
-    // staging copy to update; the verified source lockfile remains untouched.
+    // Bun 1.3.12 rewrites the lockfile on Windows, and --production forces frozen, so omit dev deps and let only the staging copy update.
     yield* runCommand(
       ChildProcess.make({
         cwd: stageAppDir,
         ...commandOutputOptions(verbose),
-        // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-        shell: process.platform === "win32",
+        shell: WINDOWS_CMD_SHIM_SHELL,
       })`bun install --omit=dev --ignore-scripts --linker hoisted`,
     );
   } else {
-    // Optional per-CPU packages (Claude SDK, esbuild, msgpackr) must match the
-    // target, not the host: release CI builds the Intel app on Apple Silicon.
+    // Optional per-CPU packages (Claude SDK, esbuild, msgpackr) must match the target, not the host: CI builds Intel on Apple Silicon.
     const cpu = arch === "universal" ? "*" : arch;
     yield* runCommand(
       ChildProcess.make({
@@ -860,11 +834,7 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
   }
 
   if (platform === "linux") {
-    // node-pty's npm package does not ship Linux prebuilds. Keep the frozen
-    // install's blanket lifecycle-script block, then rebuild only node-pty so
-    // npm supplies node-gyp to its install script and compiles the native
-    // binding required by the packaged terminal. Set an explicit package prefix
-    // so npm does not parse the workspace's Bun-specific scoped overrides.
+    // node-pty ships no Linux prebuilds: rebuild it with npm, with an explicit prefix so npm ignores Bun-specific scoped overrides.
     yield* Effect.log("[desktop-artifact] Building staged Linux node-pty binding...");
     yield* runCommand(
       ChildProcess.make({
@@ -903,8 +873,7 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   };
   const publishConfig = resolveGitHubPublishConfig();
   if (artifactIdentity.identity.usesScriptedUpdates) {
-    // Experimental bundles must never contain a Stable updater feed, even
-    // when built from a shell used by the release workflow.
+    // Experimental bundles must never contain a Stable updater feed, even when built from the release workflow's shell.
     buildConfig.publish = null;
   } else if (publishConfig) {
     buildConfig.publish = [publishConfig];
@@ -973,8 +942,6 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   }
 });
 
-// Builds one of the macOS native pieces (AppSnap helper, window-material addon) into the
-// stage tree, where the mac build config's extraFiles picks it up.
 const stageMacNativeBuild = Effect.fn("stageMacNativeBuild")(function* (
   label: string,
   buildScriptName: string,
@@ -1036,7 +1003,6 @@ const assertPackagedMacDeviceHelper = Effect.fn("assertPackagedMacDeviceHelper")
   });
 });
 
-// Written last by a successful --prepare-only run, outside the packaged app.
 const PREPARED_STAGE_MARKER = "prepared-stage.json";
 
 const PreparedDesktopStage = Schema.Struct({
@@ -1081,14 +1047,12 @@ const openDesktopStage = Effect.fn("openDesktopStage")(function* (
       message: `${stageRoot} was not completed by a --prepare-only run (no ${PREPARED_STAGE_MARKER}).`,
     });
   }
-  // Like a single run, the stage is removed afterwards unless it is kept.
   if (!options.keepStage) {
     yield* Effect.addFinalizer(() => fs.remove(stageRoot, { recursive: true }).pipe(Effect.ignore));
   }
   return stageRoot;
 });
 
-// A stage is packaged once, by the build it was prepared for.
 const assertPreparedDesktopStage = Effect.fn("assertPreparedDesktopStage")(function* (
   stageRoot: string,
   stageAppDir: string,
@@ -1123,14 +1087,6 @@ const assertPreparedDesktopStage = Effect.fn("assertPreparedDesktopStage")(funct
   }
 });
 
-/**
- * Stages everything that reads neither the portable JavaScript outputs, the
- * macOS icon catalog nor any signing input: the desktop resources, Cua, the
- * macOS native helpers, cloudflared and the frozen production install. Release
- * CI runs it with --prepare-only while it waits for the portable build; a
- * single run calls it before packaging. Stages stay serial: the Swift build
- * beside the production install slowed the Intel leg (.github/CI.md).
- */
 const prepareDesktopStage = Effect.fn("prepareDesktopStage")(function* (
   options: ResolvedBuildOptions,
   repoRoot: string,
@@ -1215,7 +1171,6 @@ const prepareDesktopStage = Effect.fn("prepareDesktopStage")(function* (
     ),
   );
 
-  // Only third-party bundles under node_modules are minified.
   const minifySummary = yield* timedBuildStage(
     "minify-staged-dependencies",
     Effect.try({
@@ -1374,9 +1329,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       });
     }
   }
-  // A single run prepares and packages one temporary stage. Release CI splits
-  // it: --prepare-only stages everything that does not read portable outputs
-  // while the job waits for them, then a second run packages that stage.
   const mode: StageMode = options.prepareOnly
     ? "prepare"
     : options.stageDir !== undefined
@@ -1428,8 +1380,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
           ChildProcess.make({
             cwd: repoRoot,
             ...commandOutputOptions(options.verbose),
-            // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-            shell: process.platform === "win32",
+            shell: WINDOWS_CMD_SHIM_SHELL,
           })`bun run build:desktop`,
         ),
       );
@@ -1466,8 +1417,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
 
-  // Icons read the macOS icon catalog, which can arrive after the prepare
-  // phase started; runtime resources mirror the staged icons.
   yield* timedBuildStage(
     "platform-icons",
     assertPlatformBuildResources(
@@ -1597,8 +1546,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   if (options.platform === "mac") {
     const updateZip = timedBuildStage(
       "update-zip",
-      // Wait for archive subprocesses and extraction cleanup before the
-      // enclosing build scope removes the staging directory on interruption.
+      // Wait for archive subprocesses and extraction cleanup before the build scope removes the staging directory on interruption.
       Effect.tryPromise({
         try: () =>
           finalizeMacUpdateZip({
@@ -1619,10 +1567,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     );
     let finalizedZip: Effect.Success<typeof updateZip>;
     if (options.target === "dmg" && options.signed) {
-      // The app was notarized and stapled during packaging. DMG finalization
-      // verifies, notarizes and staples only the disk image; the update ZIP only
-      // reads that app and writes its own ZIP and feed. While Apple processes the
-      // DMG, the ZIP is packed from the same final app it always used.
       yield* Effect.log(
         "[desktop-artifact] Notarizing the signed macOS DMG while repacking the update zip...",
       );

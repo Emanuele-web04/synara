@@ -23,6 +23,7 @@ import { Config, Data, Effect, Hash, Layer, Logger, Option, Path, Schema } from 
 import * as ConfigProvider from "effect/ConfigProvider";
 import { Argument, Command, Flag } from "effect/unstable/cli";
 import { ChildProcess } from "effect/unstable/process";
+import { WINDOWS_CMD_SHIM_SHELL } from "./lib/windows-cmd-shim.ts";
 
 const BASE_SERVER_PORT = 3773;
 const BASE_WEB_PORT = 5733;
@@ -193,8 +194,7 @@ export function createDevRunnerEnv({
     const webPort = BASE_WEB_PORT + webOffset;
     const resolvedBaseDir = yield* resolveBaseDir(synaraHome, mode, baseEnv.SYNARA_DESKTOP_FLAVOR);
     const configuredHost = host ?? "127.0.0.1";
-    // Brackets are URL syntax, not valid listen-host syntax. Keep the bind host
-    // portable while adding brackets back only when constructing an IPv6 URL.
+    // Brackets are URL syntax, not valid listen-host syntax: bind without them and add them back only for IPv6 URLs.
     const serverHost = configuredHost.replace(/^\[([^\]]+)\]$/, "$1");
     const clientHost =
       serverHost === "0.0.0.0" ? "127.0.0.1" : serverHost === "::" ? "::1" : serverHost;
@@ -225,11 +225,7 @@ export function createDevRunnerEnv({
         output.PATH = augmentedPath;
       }
     }
-    // The dev runner itself is launched from the user's terminal environment.
-    // Tell the child server not to synchronously source the login shell again:
-    // that duplicate probe can block listening for the full timeout when a
-    // shell plugin hangs. An empty inherited PATH remains unmarked so the
-    // server still performs its normal recovery.
+    // Tell the child server not to source the login shell again: a duplicate probe can block listening for the full timeout if a plugin hangs.
     applyShellEnvironmentHydrationMarker(output, inheritedPathIsUsable);
 
     if (authToken !== undefined) {
@@ -266,8 +262,7 @@ export function createDevRunnerEnv({
       delete output.SYNARA_DESKTOP_WS_URL;
     }
 
-    // A web-mode server has no desktop shell to name its flavor. Name it Dev, so host gates see
-    // local development (SynMate is free there) rather than an unknown host, which fails closed.
+    // A web-mode server has no desktop shell to name its flavor, so name it Dev; an unknown host fails closed.
     if (mode !== "dev:desktop") {
       output[SYNARA_DESKTOP_BUNDLE_ID_ENV] ??= SYNARA_DEVELOPMENT_BUNDLE_ID;
     }
@@ -513,11 +508,8 @@ export function runDevRunnerWithInput(input: DevRunnerCliInput) {
         stderr: "inherit",
         env,
         extendEnv: false,
-        // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-        shell: process.platform === "win32",
-        // Keep turbo in the same process group so terminal signals (Ctrl+C)
-        // reach it directly. Effect defaults to detached: true on non-Windows,
-        // which would put turbo in a new group and require manual forwarding.
+        shell: WINDOWS_CMD_SHIM_SHELL,
+        // Keep turbo in the same process group so Ctrl+C reaches it; Effect defaults to detached: true on non-Windows.
         detached: false,
         forceKillAfter: "1500 millis",
       },

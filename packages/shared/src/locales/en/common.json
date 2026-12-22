@@ -580,6 +580,8 @@
   "loadingStashDetails": "Loading stash details...",
   "nothingOnTheBoardYet": "Nothing on the board yet",
   "readBrowserDiagnostics": "Read browser diagnostics",
+  "bugReportPrompt": "What happened? What did you expect? Include steps to reproduce if you can.",
+  "sendBugReport": "Send bug report",
   "shareDetailsRequired": "Share details (required)",
   "showAllDone": "Show all {{value0}} done",
   "synaraDownloadedAFile": "Synara downloaded a file",
@@ -1103,7 +1105,8 @@
   "synaraSwitchedBranchesAndKeptYourChangesInA": "Synara switched branches and kept your changes in a stash because they could not be restored onto this branch cleanly.",
   "alreadyExistsCloseAnyRunningGitOperationRemoveThe": "{{value0}} already exists. Close any running Git operation, remove the stale lock file if none is running, then retry.",
   "theLinkMayBeIncompleteExpiredOrAlreadyUsed": "The link may be incomplete, expired, or already used. Generate a new pairing link from the Synara server and try again.",
-  "diagnosticsIncludeAppVersionOSProviderModelModesAnd": "Diagnostics include app version, OS, provider/model, modes, and session state — never prompts, messages, paths, or logs.",
+  "bugReportDisclosure": "Synara sends your category and details and automatically attaches recent error logs from this window when available. Logs contain only operation names, error categories, line and column numbers, and timing.",
+  "feedbackSendsCategoryAndDetails": "Synara sends your selected category and the details you enter.",
   "useOneCodexResetThisSpendsOneBankedReset": "Use one Codex reset?\nThis spends one banked reset and cannot be undone. Synara will check your current account and usage first.",
   "theCaptureIsAttachedButSynaraCouldNotVerify": "The capture is attached, but Synara could not verify its draft metadata. If it is missing after a reload, Synara will attach it again.",
   "nameTheGroupThatHoldsProjectsYouHavenT": "Name the group that holds projects you haven't filed into a space. This is a local preference — the projects in it stay where they are.",
@@ -1236,5 +1239,8 @@
   "video_downloadVideo": "Download video",
   "video_couldNotDownload": "Could not download video",
   "video_downloadTooLarge": "This connection supports video downloads up to {{maxMiB}} MiB.",
-  "video_retryPreview": "Retry video preview"
+  "video_retryPreview": "Retry video preview",
+  "quickChat_shortcutUnavailable": "Quick chat shortcut unavailable",
+  "quickChat_shortcutTaken": "{{shortcut}} is already used by another app.",
+  "quickChat_changeShortcutHint": "Change it in Settings → Keyboard shortcuts."
 }

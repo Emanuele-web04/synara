@@ -1,19 +1,18 @@
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
+import { text } from "node:stream/consumers";
 import { generateKeyPair, SignJWT } from "jose";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkosApiConfig } from "../config";
 import { startFakeWorkos, type FakeWorkos } from "../testing/fakeWorkos";
+import { ACCESS_TOKEN_MAX_AGE_SECONDS } from "./sessionRevocationWindow";
 import {
   classifyAuthorizationCodeFailure,
   classifyMagicAuthFailure,
   createWorkosIdentityProvider,
 } from "./workos";
 
-/**
- * The flat surface these tests were written against: the verifier plus the
- * raw organization calls, which the provider now returns as two objects.
- */
 function createWorkosAuth(config: WorkosApiConfig) {
   const { verifier, organizations } = createWorkosIdentityProvider(config);
   return { ...verifier, ...organizations };
@@ -29,7 +28,6 @@ afterAll(async () => {
   await workos.close();
 });
 
-/** The metadata document the service fetches on its first verification. */
 function discoveryPath(clientId: string): string {
   return `/user_management/${clientId}/.well-known/openid-configuration`;
 }
@@ -139,7 +137,6 @@ describe("verifyAccessToken", () => {
     await expect(
       grants.resolveEnvironmentScope(session, user.email, { freshMembership: true }),
     ).resolves.toMatchObject({ kind: "selection_required", why: "not_a_member" });
-    // Account erasure addresses the mapped Production identity, never the old ID.
     await verifier.deleteUser!("user_existing_migration");
     await expect(verifier.getUser("user_existing_migration")).rejects.toMatchObject({
       status: 404,
@@ -165,6 +162,46 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
+  it("rejects an unexpired token older than the accepted age", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const stale = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      expiresIn: "24h",
+      issuedAt: nowSeconds - ACCESS_TOKEN_MAX_AGE_SECONDS - 60,
+    });
+    await expect(auth.verifyAccessToken(stale)).rejects.toThrow(/older than the accepted age/u);
+
+    const inHand = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      expiresIn: "24h",
+      issuedAt: nowSeconds - ACCESS_TOKEN_MAX_AGE_SECONDS + 60,
+    });
+    await expect(auth.verifyAccessToken(inHand)).resolves.toMatchObject({ userId: "user_123" });
+  });
+
+  it("rejects a token without an iat claim, whose age cannot be bounded", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const token = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      issuedAt: null,
+    });
+    await expect(auth.verifyAccessToken(token)).rejects.toThrow(/older than the accepted age/u);
+  });
+
+  it("accepts a token whose iat is slightly ahead of this clock", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const token = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      issuedAt: Math.floor(Date.now() / 1000) + 30,
+    });
+    await expect(auth.verifyAccessToken(token)).resolves.toMatchObject({ userId: "user_123" });
+  });
+
   it("rejects a token signed by a key the JWKS does not publish", async () => {
     const other = await generateKeyPair("RS256");
     const token = await new SignJWT({ sub: "user_123", sid: "session_456" })
@@ -176,8 +213,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // Guards against a token minted by some other WorkOS tenant/environment that
-  // happens to be signature-valid against a JWKS we trust.
   it("rejects a token from an unexpected issuer", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -188,9 +223,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // The bug this discovery path exists to fix: `iss` is scoped to the
-  // environment's client id, so the old `${apiUrl}/` guess rejected every real
-  // token. Pinning that guess must still be rejected.
   it("rejects a token when a wrong issuer is pinned", async () => {
     const auth = createWorkosAuth(workos.config({ workosIssuer: `${workos.origin}/` }));
     const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
@@ -207,8 +239,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).resolves.toMatchObject({ userId: "user_123" });
   });
 
-  // First sign-in mints org-less tokens, so "no org_id" is the ordinary
-  // case and must verify — the route layer, not this one, decides what to do.
   it("omits orgId for a token minted without the claim", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
@@ -232,12 +262,6 @@ describe("verifyAccessToken", () => {
     });
   });
 
-  /**
-   * One WorkOS environment serves one issuer across every AuthKit application
-   * in it, and they all share a JWKS. Signature, expiry and issuer therefore
-   * all pass for a token minted for a *sibling* application — `client_id` is
-   * the only claim that says the token was meant for us.
-   */
   it("rejects a token minted for a different application in the same environment", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -248,8 +272,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
   });
 
-  // Strict by default: a token with no `client_id` at all cannot be shown to
-  // belong to this application, so it is refused rather than waved through.
   it("rejects a token carrying no client_id claim", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -275,8 +297,6 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken("not-a-jwt")).rejects.toThrow();
   });
 
-  // Without `sid` there is no session identity to hang logout or session
-  // listing on, so an otherwise well-signed token is still not usable.
   it("rejects a token missing the session id", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({ sub: "user_123" });
@@ -286,8 +306,6 @@ describe("verifyAccessToken", () => {
 
 describe("issuer discovery", () => {
   it("verifies against the environment-scoped issuer the metadata advertises", async () => {
-    // Load-bearing: the fake mints `iss` under an environment client id that
-    // is not the app's, so only a discovered issuer can match.
     expect(workos.issuer.endsWith(`/${workos.clientId}`)).toBe(false);
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({ sub: "user_disco", sid: "session_disco" });
@@ -313,8 +331,6 @@ describe("issuer discovery", () => {
   });
 
   it("classifies unavailable discovery metadata as a provider fault", async () => {
-    // An unroutable origin: without a trusted issuer there is nothing safe to
-    // fall back to, so verification must fail loudly rather than relax.
     const auth = createWorkosAuth(workos.config({ workosApiUrl: "http://127.0.0.1:1" }));
     const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
     await expect(auth.verifyAccessToken(token)).rejects.toMatchObject({
@@ -323,10 +339,6 @@ describe("issuer discovery", () => {
     });
   });
 
-  // A stalled connection would otherwise wedge every verification behind a
-  // memoized promise that never settles — eviction only runs on rejection.
-  // Asserting the signal rather than simulating a real hang, which is
-  // expensive to stage and slow to run.
   it("bounds the discovery fetch with an abort signal", async () => {
     const realFetch = globalThis.fetch;
     const signals: Array<AbortSignal | null | undefined> = [];
@@ -388,7 +400,6 @@ describe("organizations", () => {
       ]),
     );
     expect(memberships).toHaveLength(2);
-    // One request, not one per organization: the name comes back inline.
     expect(workos.requests.slice(before)).toHaveLength(1);
     expect(workos.requests[before]?.authorization).toBe(`Bearer ${workos.apiKey}`);
     expect(workos.requests[before]?.path).toBe("/user_management/organization_memberships");
@@ -415,8 +426,6 @@ describe("organizations", () => {
     await expect(auth.listUserOrganizationMemberships(workos.addUser({}).id)).resolves.toEqual([]);
   });
 
-  // Isolation is decided on the org id, so a listing that leaked another
-  // user's membership would hand them someone else's hosts.
   it("does not return another user's memberships", async () => {
     const auth = createWorkosAuth(workos.config());
     const owner = workos.addUser({});
@@ -427,12 +436,6 @@ describe("organizations", () => {
     await expect(auth.listUserOrganizationMemberships(stranger.id)).resolves.toEqual([]);
   });
 
-  /**
-   * A membership list is an authorization input: it decides which hosts the
-   * caller can see, and an empty one triggers personal-org provisioning. A 200
-   * whose body is not the documented shape must therefore fail the request
-   * rather than be read as "this user belongs to nothing".
-   */
   describe("malformed listing responses", () => {
     const malformed: Array<[string, unknown]> = [
       ["a body with no data array", { object: "list" }],
@@ -474,7 +477,6 @@ describe("organizations", () => {
 
     expect(created.orgName).toBe("Personal — ada@example.com");
     expect(created.orgId).toMatch(/^org_/);
-    // Not /user_management/organizations: organizations are a top-level API.
     expect(workos.requests[before]?.path).toBe("/organizations");
     expect(workos.requests[before]?.authorization).toBe(`Bearer ${workos.apiKey}`);
   });
@@ -491,8 +493,6 @@ describe("organizations", () => {
     ]);
   });
 
-  // The conflict the provisioning race hinges on: WorkOS refuses a duplicate
-  // rather than absorbing it, so the caller must be able to see the refusal.
   it("throws a WorkosApiError when the membership already exists", async () => {
     const auth = createWorkosAuth(workos.config());
     const user = workos.addUser({});
@@ -547,134 +547,80 @@ describe("getUser", () => {
   });
 });
 
-/** The server's bound port, once it is actually listening. */
-function boundPort(server: import("node:http").Server): Promise<number> {
-  return new Promise((resolve, reject) => {
-    if (server.listening) {
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("failed to bind"));
-      return resolve(address.port);
+async function testWorkosAuth(
+  timeouts: Pick<WorkosApiConfig, "workosRequestTimeoutMs" | "workosGrantTimeoutMs">,
+  onGrant?: RequestListener,
+) {
+  const server = createServer((request, response) => {
+    if (!onGrant) return;
+    if (request.method !== "POST" || request.url !== "/user_management/authenticate") {
+      response.writeHead(404).end();
+      return;
     }
-    server.once("listening", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("failed to bind"));
-      resolve(address.port);
-    });
-    server.once("error", reject);
+    onGrant(request, response);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => {
+    server.closeAllConnections();
+    return server[Symbol.asyncDispose]();
   });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("failed to bind");
+  return createWorkosAuth(
+    workos.config({ ...timeouts, workosApiUrl: `http://127.0.0.1:${address.port}` }),
+  );
 }
 
 describe("request deadlines", () => {
-  // A connection that is accepted and then stalls must fail the one call at
-  // the per-attempt deadline as a retryable provider fault (504) — never a
-  // refusal of whatever credential it carried, and never a hang that pins
-  // the request behind it.
   it("aborts a hung provider call at the deadline as a 504 provider fault", async () => {
-    const { serve } = await import("@hono/node-server");
-    const { Hono } = await import("hono");
-    const app = new Hono();
-    // Accept and never answer.
-    app.all("*", () => new Promise<Response>(() => {}));
-    const server = serve({ fetch: app.fetch, port: 0 });
-    try {
-      const port = await boundPort(server as unknown as import("node:http").Server);
-      const auth = createWorkosAuth(
-        workos.config({
-          workosApiUrl: `http://127.0.0.1:${port}`,
-          workosRequestTimeoutMs: 200,
-        }),
-      );
-
-      const caught = await auth.getUser("user_1").catch((error: unknown) => error);
-      expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
-      // The message must name only the path — no request fields, which on
-      // credential routes include the secret.
-      expect((caught as Error).message).toBe("WorkOS /user_management/users/user_1 timed out");
-    } finally {
-      server.close();
-    }
+    const auth = await testWorkosAuth({ workosRequestTimeoutMs: 200 });
+    const caught = await auth.getUser("user_1").catch((error: unknown) => error);
+    expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
+    expect((caught as Error).message).toBe("WorkOS /user_management/users/user_1 timed out");
   });
 
-  // The grant deadline is the timeout-regression fix's backbone: a grant that
-  // outlives the cheap-call deadline must NOT be aborted, because aborting a
-  // call that spends a single-use credential turns a slow success into a
-  // reported failure for a user who is actually signed in.
   it("gives grant calls the longer grant deadline, not the request one", async () => {
     const { WORKOS_GRANT_TIMEOUT_MS, WORKOS_REQUEST_TIMEOUT_MS } = await import("./workos");
     expect(WORKOS_GRANT_TIMEOUT_MS).toBeGreaterThan(WORKOS_REQUEST_TIMEOUT_MS);
 
-    const { serve } = await import("@hono/node-server");
-    const { Hono } = await import("hono");
-    const app = new Hono();
-    // The grant answers AFTER the (tiny) request deadline but inside the
-    // grant one — a slow-but-successful provider.
-    app.post("/user_management/authenticate", async (c) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const body = (await c.req.json()) as Record<string, unknown>;
-      // Ride the real fake for token minting: answer through it.
-      const upstream = await fetch(`${workos.origin}/user_management/authenticate`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return c.json((await upstream.json()) as object, upstream.status as 200);
+    const auth = await testWorkosAuth(
+      { workosRequestTimeoutMs: 100, workosGrantTimeoutMs: 5_000 },
+      async (request, response) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const upstream = await fetch(`${workos.origin}/user_management/authenticate`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: await text(request),
+        });
+        response
+          .writeHead(upstream.status, { "content-type": "application/json" })
+          .end(await upstream.text());
+      },
+    );
+
+    workos.addUser({ email: "slow-grant@example.com" });
+    await fetch(`${workos.origin}/user_management/magic_auth`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "slow-grant@example.com" }),
     });
-    const server = serve({ fetch: app.fetch, port: 0 });
-    try {
-      const port = await boundPort(server as unknown as import("node:http").Server);
-      const auth = createWorkosAuth(
-        workos.config({
-          workosApiUrl: `http://127.0.0.1:${port}`,
-          // A request deadline the slow grant clearly exceeds…
-          workosRequestTimeoutMs: 100,
-          // …and a grant deadline it comfortably fits inside.
-          workosGrantTimeoutMs: 5_000,
-        }),
-      );
+    const live = workos.currentMagicAuth("slow-grant@example.com");
+    if (!live) throw new Error("no live magic auth");
 
-      workos.addUser({ email: "slow-grant@example.com" });
-      // Mint a live magic auth directly against the real fake.
-      await fetch(`${workos.origin}/user_management/magic_auth`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "slow-grant@example.com" }),
-      });
-      const live = workos.currentMagicAuth("slow-grant@example.com");
-      if (!live) throw new Error("no live magic auth");
-
-      const tokens = await auth.authenticateWithOtp({
-        email: "slow-grant@example.com",
-        code: live.code,
-      });
-      expect(tokens.user.email).toBe("slow-grant@example.com");
-    } finally {
-      server.close();
-    }
+    const tokens = await auth.authenticateWithOtp({
+      email: "slow-grant@example.com",
+      code: live.code,
+    });
+    expect(tokens.user.email).toBe("slow-grant@example.com");
   });
 
   it("still aborts a grant call that exceeds the grant deadline", async () => {
-    const { serve } = await import("@hono/node-server");
-    const { Hono } = await import("hono");
-    const app = new Hono();
-    app.all("*", () => new Promise<Response>(() => {}));
-    const server = serve({ fetch: app.fetch, port: 0 });
-    try {
-      const port = await boundPort(server as unknown as import("node:http").Server);
-      const auth = createWorkosAuth(
-        workos.config({
-          workosApiUrl: `http://127.0.0.1:${port}`,
-          workosRequestTimeoutMs: 50,
-          workosGrantTimeoutMs: 200,
-        }),
-      );
-      const caught = await auth
-        .authenticateWithOtp({ email: "hang@example.com", code: "123456" })
-        .catch((error: unknown) => error);
-      expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
-      expect((caught as Error).message).toBe("WorkOS /user_management/authenticate timed out");
-    } finally {
-      server.close();
-    }
+    const auth = await testWorkosAuth({ workosRequestTimeoutMs: 50, workosGrantTimeoutMs: 200 });
+    const caught = await auth
+      .authenticateWithOtp({ email: "hang@example.com", code: "123456" })
+      .catch((error: unknown) => error);
+    expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
+    expect((caught as Error).message).toBe("WorkOS /user_management/authenticate timed out");
   });
 });
 
@@ -704,25 +650,6 @@ it("revokes the verified session across refresh rotations without ending other s
 });
 
 describe("refreshTokens", () => {
-  async function withRefreshServer<A>(
-    respond: RequestListener,
-    exercise: (auth: ReturnType<typeof createWorkosAuth>) => Promise<A>,
-    options?: Pick<WorkosApiConfig, "workosGrantTimeoutMs">,
-  ): Promise<A> {
-    const server = createServer(respond).listen(0, "127.0.0.1");
-    try {
-      const port = await boundPort(server);
-      return await exercise(
-        createWorkosAuth(workos.config({ ...options, workosApiUrl: `http://127.0.0.1:${port}` })),
-      );
-    } finally {
-      server.close();
-      server.closeAllConnections();
-    }
-  }
-
-  // A 2s budget fits three attempts (backoff 250ms, then 500ms) and not a
-  // fourth (1s more), with jitter pinned to its midpoint.
   const SHORT_REFRESH_BUDGET = { workosGrantTimeoutMs: 2_000 };
 
   async function refreshAgainst(status: number, body: unknown) {
@@ -731,11 +658,10 @@ describe("refreshTokens", () => {
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     });
     const startedAt = performance.now();
-    const error = await withRefreshServer(
-      respond,
-      (auth) => auth.refreshTokens({ refreshToken: "rt_test" }).catch((error: unknown) => error),
-      SHORT_REFRESH_BUDGET,
-    );
+    const auth = await testWorkosAuth(SHORT_REFRESH_BUDGET, respond);
+    const error = await auth
+      .refreshTokens({ refreshToken: "rt_test" })
+      .catch((error: unknown) => error);
     return {
       error,
       attempts: respond.mock.calls.length,
@@ -747,7 +673,6 @@ describe("refreshTokens", () => {
     vi.restoreAllMocks();
   });
 
-  // Only the allowlisted OAuth refusal is terminal: HTTP 400 invalid_grant.
   it("classifies 400 invalid_grant as a terminal refusal", async () => {
     const { error, attempts } = await refreshAgainst(400, {
       error: "invalid_grant",
@@ -768,38 +693,27 @@ describe("refreshTokens", () => {
     expect(result.elapsedMs).toBeLessThan(SHORT_REFRESH_BUDGET.workosGrantTimeoutMs);
   });
 
-  // WorkOS answers short-lived refresh contention with 429 and asks callers
-  // to back off briefly and present the same token again.
   it("backs off contention and replays the same request until WorkOS answers", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const requests: Array<{ body: string; at: number }> = [];
-    const tokens = await withRefreshServer(
-      (request, response) => {
-        let body = "";
-        request.setEncoding("utf8");
-        request.on("data", (chunk: string) => {
-          body += chunk;
-        });
-        request.on("end", () => {
-          requests.push({ body, at: performance.now() });
-          if (requests.length < 3) {
-            response
-              .writeHead(429, { "content-type": "application/json" })
-              .end(JSON.stringify({ message: "slow down" }));
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" }).end(
-            JSON.stringify({
-              access_token: "access_rotated",
-              refresh_token: "refresh_rotated",
-              user: { id: "user_1", email: "ada@example.com" },
-            }),
-          );
-        });
-      },
-      (auth) => auth.refreshTokens({ refreshToken: "refresh_initial" }),
-      SHORT_REFRESH_BUDGET,
-    );
+    const auth = await testWorkosAuth(SHORT_REFRESH_BUDGET, async (request, response) => {
+      const body = await text(request);
+      requests.push({ body, at: performance.now() });
+      if (requests.length < 3) {
+        response
+          .writeHead(429, { "content-type": "application/json" })
+          .end(JSON.stringify({ message: "slow down" }));
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          access_token: "access_rotated",
+          refresh_token: "refresh_rotated",
+          user: { id: "user_1", email: "ada@example.com" },
+        }),
+      );
+    });
+    const tokens = await auth.refreshTokens({ refreshToken: "refresh_initial" });
 
     expect(tokens).toMatchObject({
       accessToken: "access_rotated",
@@ -821,30 +735,25 @@ describe("refreshTokens", () => {
       user: { id: "user_1", email: "ada@example.com" },
       organization_id: "org_1",
     };
-    const tokens = await withRefreshServer(
-      (request, response) => {
-        let body = "";
-        request.setEncoding("utf8");
-        request.on("data", (chunk: string) => {
-          body += chunk;
-        });
-        request.on("end", () => {
-          requests.push(body);
-          if (!minted) {
-            minted = JSON.stringify(pair);
-            response.writeHead(200, { "content-type": "application/json" });
-            response.write(minted.slice(0, 8), () => response.destroy());
-            return;
-          }
-          if (body !== requests[0]) {
-            response.writeHead(400).end(JSON.stringify({ error: "invalid_grant" }));
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" }).end(minted);
-        });
-      },
-      (auth) => auth.refreshTokens({ refreshToken: "refresh_initial", organizationId: "org_1" }),
-    );
+    const auth = await testWorkosAuth({}, async (request, response) => {
+      const body = await text(request);
+      requests.push(body);
+      if (!minted) {
+        minted = JSON.stringify(pair);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.write(minted.slice(0, 8), () => response.destroy());
+        return;
+      }
+      if (body !== requests[0]) {
+        response.writeHead(400).end(JSON.stringify({ error: "invalid_grant" }));
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end(minted);
+    });
+    const tokens = await auth.refreshTokens({
+      refreshToken: "refresh_initial",
+      organizationId: "org_1",
+    });
 
     expect(requests).toHaveLength(2);
     expect(tokens).toMatchObject({
@@ -859,23 +768,16 @@ describe("refreshTokens", () => {
       response.writeHead(200, { "content-type": "application/json" });
       response.write('{"access_token":');
     });
-    await withRefreshServer(
-      respond,
-      async (auth) => {
-        await expect(auth.refreshTokens({ refreshToken: "rt_test" })).rejects.toMatchObject({
-          name: "IdentityProviderError",
-          status: 504,
-        });
-      },
-      { workosGrantTimeoutMs: 500 },
-    );
+    const auth = await testWorkosAuth({ workosGrantTimeoutMs: 500 }, respond);
+    await expect(auth.refreshTokens({ refreshToken: "rt_test" })).rejects.toMatchObject({
+      name: "IdentityProviderError",
+      status: 504,
+    });
     expect(respond).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("grant failure classification", () => {
-  // The verification challenge flow was removed; the classified reason
-  // survives so the route can answer a terse dead-end instead of a 502.
   it("classifies email_verification_required off the Magic Auth grant", () => {
     expect(classifyMagicAuthFailure({ code: "email_verification_required" })).toBe(
       "email_verification_required",

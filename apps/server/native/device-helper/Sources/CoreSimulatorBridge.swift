@@ -1,11 +1,4 @@
-// CoreSimulator access.
-//
-// Every symbol here is private API reached by name at runtime: the frameworks
-// are dlopen'd from whatever `xcode-select -p` points at, and classes and
-// selectors are resolved through the Objective-C runtime. Nothing is linked at
-// build time, so the helper binary stays relocatable across Xcode installs and
-// fails with a diagnosable error (rather than a dyld crash) when Apple moves
-// something.
+// Private API is reached by name at runtime so the binary stays relocatable across Xcode installs and fails with a diagnosable error.
 
 import Foundation
 import IOSurface
@@ -32,8 +25,6 @@ enum SimulatorError: Error, CustomStringConvertible {
   }
 }
 
-/// Resolves the active developer directory, preferring an explicit override so
-/// callers can pin a toolchain without mutating machine-wide `xcode-select`.
 func resolveDeveloperDirectory() -> String {
   if let override = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !override.isEmpty {
     return override
@@ -56,12 +47,7 @@ func resolveDeveloperDirectory() -> String {
   return path.isEmpty ? "/Applications/Xcode.app/Contents/Developer" : path
 }
 
-/// Candidate locations for the SimulatorKit binary inside an Xcode bundle.
-///
-/// Xcode 27 beta 4 moved SimulatorKit from
-/// `Contents/Developer/Library/PrivateFrameworks` to `Contents/SharedFrameworks`;
-/// both are tried so one helper spans stable and beta toolchains. Order matters
-/// only for error messages — at most one exists in any given install.
+/// Xcode 27 beta 4 moved SimulatorKit to Contents/SharedFrameworks; try both paths so one helper spans stable and beta toolchains.
 func simulatorKitCandidatePaths(developerDirectory: String) -> [String] {
   let contentsDirectory = (developerDirectory as NSString).deletingLastPathComponent
   return [
@@ -70,25 +56,15 @@ func simulatorKitCandidatePaths(developerDirectory: String) -> [String] {
   ]
 }
 
-/// The dlopen handles the capability probe needs for `dlsym` lookups.
 struct PrivateFrameworkHandles {
-  /// nil when SimulatorKit itself would not load. The probe reports that as one
-  /// HID failure rather than listing every Indigo symbol as missing.
   let simulatorKit: UnsafeMutableRawPointer?
 }
 
-/// dlopens CoreSimulator, SimulatorKit and the accessibility translator.
-/// Idempotent; safe to call from any entry point.
-///
-/// Only CoreSimulator is load-fatal. `requireSimulatorKit: false` lets the probe
-/// keep going when SimulatorKit is missing, so it can report input as broken
-/// while still measuring framebuffer, accessibility and encoder.
 @discardableResult
 func loadPrivateFrameworks(
   developerDirectory: String,
   requireSimulatorKit: Bool = true
 ) throws -> PrivateFrameworkHandles {
-  // CoreSimulator lives outside the Xcode bundle and is required.
   let coreSimulator = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator"
   if dlopen(coreSimulator, RTLD_NOW) == nil {
     let message = String(cString: dlerror())
@@ -110,20 +86,16 @@ func loadPrivateFrameworks(
       "SimulatorKit at " + loadFailures.joined(separator: ", "))
   }
 
-  // Accessibility translation is optional: without it `describe-ui` degrades,
-  // but streaming and input still work.
   let accessibility =
     "/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/AccessibilityPlatformTranslation"
   _ = dlopen(accessibility, RTLD_NOW)
 
-  // The HID bridge re-derives the SimulatorKit path; hand it the same directory
-  // so an overridden DEVELOPER_DIR cannot pull the two out of agreement.
+  // The HID bridge re-derives the SimulatorKit path; pass it the same directory so an overridden DEVELOPER_DIR cannot diverge.
   setenv("SYNARA_DEVELOPER_DIR", developerDirectory, 1)
 
   return PrivateFrameworkHandles(simulatorKit: simulatorKit)
 }
 
-/// The CoreSimulator device-set, and lookups over it.
 struct SimulatorDeviceSet {
   let handle: NSObject
 
@@ -187,9 +159,7 @@ struct SimulatorDeviceSet {
   }
 }
 
-/// A single simulator device.
 struct SimulatorDevice {
-  /// CoreSimulator's `SimDeviceState` for a fully booted device.
   static let bootedState = 3
 
   let handle: NSObject
@@ -205,15 +175,7 @@ struct SimulatorDevice {
   var state: Int { (handle.value(forKey: "state") as? NSNumber)?.intValue ?? -1 }
   var isBooted: Bool { state == Self.bootedState }
 
-  /// A marker that changes on every boot of this device.
-  ///
-  /// `lastBootedAt` updates each time CoreSimulator boots the device (it is
-  /// also persisted in device.plist), so a changed value means an attachment's
-  /// HID client and display descriptor belong to a dead boot even though the
-  /// udid still matches. `bootSessionUUID` exists as a selector but returns
-  /// nil on current CoreSimulator (26.x), so the timestamp is the reliable
-  /// identity. Nil when the property is unavailable; callers must treat nil
-  /// as "cannot verify", never as "still valid".
+  /// `lastBootedAt` changes on every boot; `bootSessionUUID` returns nil on CoreSimulator 26.x. Nil means cannot verify, never still valid.
   var bootIdentity: String? {
     let selector = NSSelectorFromString("lastBootedAt")
     guard handle.responds(to: selector),
@@ -232,8 +194,6 @@ struct SimulatorDevice {
     return deviceType.value(forKey: "identifier") as? String
   }
 
-  /// Point size and scale of the main screen, from the device type. Used to map
-  /// pixel coordinates to the points a caller thinks in.
   var screenGeometry: (pointWidth: Int, pointHeight: Int, scale: Int)? {
     guard let deviceType = handle.value(forKey: "deviceType") as? NSObject,
       let size = deviceType.value(forKey: "mainScreenSize") as? NSValue,
@@ -246,9 +206,7 @@ struct SimulatorDevice {
     return (Int(pixels.width) / scale, Int(pixels.height) / scale, scale)
   }
 
-  /// The display descriptor backing the largest framebuffer, which is the main
-  /// screen. Devices publish several IO ports; only some are renderable, and an
-  /// early-boot device may publish a renderable port with no surface yet.
+  /// Devices publish several IO ports and an early-boot one can be renderable with no surface yet; pick the largest framebuffer.
   func mainDisplayDescriptor() throws -> NSObject {
     guard let renderable = NSProtocolFromString("SimDisplayIOSurfaceRenderable") else {
       throw SimulatorError.runtimeSymbolMissing("SimDisplayIOSurfaceRenderable")
@@ -289,7 +247,6 @@ struct SimulatorDevice {
 }
 
 extension NSObject {
-  /// The descriptor's current framebuffer, or nil when it has none yet.
   func currentFramebufferSurface() -> IOSurfaceRef? {
     let selector = NSSelectorFromString("framebufferSurface")
     guard responds(to: selector),

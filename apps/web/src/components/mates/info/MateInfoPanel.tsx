@@ -1,17 +1,3 @@
-// FILE: MateInfoPanel.tsx
-// Purpose: A mate's info panel, docked on the right of its chat (the name pill in the chat's top
-//          strip opens and closes it): a gear that opens the mate's settings sheet (MateSheet via
-//          useMateEditor), Close, the mate's face and name, then Activity | Library (the app's
-//          SegmentedPicker). Activity: the mate's watches, then what it did (tasks, hand-offs,
-//          its watches' runs), each row opening its task, the other mate's chat or the watch.
-//          Library: the images, links and files of its chat, searchable (SearchInput), filtered
-//          by kind (FilterPillGroup) and sorted, in "This week" and "Older" cards with Show
-//          more. The rules are mateInfo.logic.ts's.
-//          It slides open with the disclosure width motion (disclosureMotion.ts) and keeps its
-//          content through the closing slide only.
-// Layer: SynMate info UI
-// Exports: MateInfoPanel
-
 import type { AutomationDefinition, Mate, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -60,10 +46,8 @@ import "./mateInfo.css";
 type View = "activity" | "library";
 const VIEWS: readonly View[] = ["activity", "library"];
 
-/** Rows a card shows before Show more, and how many more each press adds. */
 const CARD_PAGE = 5;
 const MORE_PAGE = 10;
-/** Relative times ("2h ago") refresh this often. */
 const TIME_TICK_MS = 60_000;
 
 const VIEW_LABEL: Record<View, string> = {
@@ -91,7 +75,6 @@ export function MateInfoPanel({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  // The content stays through the closing slide, so it does not vanish first.
   const present = useDisclosurePresence(open);
   return (
     <aside
@@ -142,7 +125,6 @@ function MateInfoBody({ mate, onClose }: { readonly mate: Mate; readonly onClose
   );
 }
 
-/** A rounded card of rows, the first few shown and the rest behind Show more. */
 function RowCard<Item extends { readonly id: string }>({
   title,
   items,
@@ -177,7 +159,6 @@ function RowCard<Item extends { readonly id: string }>({
   );
 }
 
-/** One row: a leading thumbnail or icon, a one-line title, a quiet trailing line. */
 function InfoRow({
   lead,
   title,
@@ -188,7 +169,6 @@ function InfoRow({
   readonly lead: ReactNode;
   readonly title: string;
   readonly meta?: string | null;
-  /** The row's tooltip (the full title, a URL or a path). */
   readonly hint?: string;
   readonly onOpen: (() => void) | null;
 }) {
@@ -210,8 +190,6 @@ function InfoRow({
 function EmptyLine({ children }: { readonly children: ReactNode }) {
   return <p className="mate-info__empty">{children}</p>;
 }
-
-// ── Library ──────────────────────────────────────────────────────────
 
 const EMPTY_MESSAGES: readonly never[] = [];
 
@@ -299,8 +277,6 @@ function LibraryRow({ item }: { readonly item: LibraryItem }) {
     />
   );
 }
-
-// ── Activity ─────────────────────────────────────────────────────────
 
 function ActivityView({ mate }: { readonly mate: Mate }) {
   const { t } = useTranslation();

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDb } from "../db";
+import { ARTIFACT_SITE_ORIGIN } from "../artifactSite";
 import { createIsolatedTestDatabase } from "../testing/isolatedDatabase";
 import { createV1Routes } from "./v1";
 import { createWorkosIdentityProvider } from "../identity/workos";
@@ -45,7 +46,7 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
   });
   beforeEach(() =>
     database.pool.query(
-      "TRUNCATE billing_environment,billing_accounts,billing_webhook_events,account_deletions",
+      "TRUNCATE billing_environment,billing_accounts,billing_webhook_events,account_deletions,artifact_publications",
     ),
   );
   afterAll(async () => {
@@ -61,7 +62,7 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     };
   }
-  function fixture(environment: BillingProvider["environment"] = "sandbox") {
+  function fixture(environment: BillingProvider["environment"] = "sandbox", hosted = false) {
     const provider: BillingProvider = {
       environment,
       plans: vi.fn(async () => [
@@ -85,10 +86,148 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
     const billing = createBillingService({ pool: database.pool, provider });
     const app = new Hono().route(
       "/api/v1",
-      createV1Routes({ ...deps, billing, webCheckoutOrigin: webOrigin }),
+      createV1Routes({
+        ...deps,
+        billing,
+        webCheckoutOrigin: webOrigin,
+        ...(hosted ? { artifactPublicOrigin: ARTIFACT_SITE_ORIGIN } : {}),
+      }),
     );
     return { app, provider, billing };
   }
+
+  it("reports the rollout only for the authenticated account", async () => {
+    const { app, provider } = fixture();
+    const allowed = await login();
+    const other = await login();
+    provider.canSwitchPlan = (userId) => userId === allowed.user.id;
+    for (const [headers, expected] of [
+      [allowed.headers, "enabled"],
+      [other.headers, "disabled"],
+      [{}, null],
+    ] as const) {
+      const response = await app.request("/api/v1/billing/status", { headers });
+      expect(response.headers.get("X-Synara-Plan-Switch")).toBe(expected);
+    }
+  });
+  it.each([true, false])(
+    "publishes only with Alto, isolates owners, updates the same link and retires revoked URLs (hosted=%s)",
+    async (hosted) => {
+      const { app, provider } = fixture("sandbox", hosted);
+      const creator = await login();
+      const other = await login();
+      vi.mocked(provider.state).mockImplementation(async (userId) =>
+        userId === creator.user.id
+          ? {
+              customerId: "artifact-customer",
+              accessGranted: true,
+              subscriptionStatus: "active",
+              validUntil: new Date(Date.now() + 60_000).toISOString(),
+              cancelAtPeriodEnd: false,
+              hasSubscription: true,
+              productIds: ["test-product"],
+              settledCheckoutAttempts: [],
+            }
+          : null,
+      );
+      const path = "/api/v1/artifacts/" + "a".repeat(32);
+      const request = (
+        method: string,
+        headers: Record<string, string>,
+        content = "First draft",
+        expectedPublicationUrl: string | null = null,
+      ) =>
+        app.request(path, {
+          method,
+          headers,
+          ...(method === "PUT"
+            ? {
+                body: JSON.stringify({
+                  title: "Report",
+                  revision: "vis_" + "1".repeat(32),
+                  html: content,
+                  expectedPublicationUrl,
+                }),
+              }
+            : {}),
+        });
+      expect((await request("PUT", {})).status).toBe(401);
+      expect((await request("PUT", other.headers)).status).toBe(403);
+      const currentPublicationUrl = async () => {
+        const { publication } = (await (await request("GET", creator.headers)).json()) as {
+          publication: { url: string } | null;
+        };
+        return publication?.url ?? null;
+      };
+      const publish = async (content: string) => {
+        const result = await request(
+          "PUT",
+          creator.headers,
+          content,
+          await currentPublicationUrl(),
+        );
+        expect(result.status).toBe(200);
+        const { publication } = (await result.json()) as { publication: { url: string } };
+        const url = new URL(publication.url);
+        if (hosted) {
+          expect(url.origin).toBe(ARTIFACT_SITE_ORIGIN);
+          expect(url.pathname).toMatch(/^\/a\/[a-f0-9-]{36}$/);
+          return "/api/v1" + url.pathname;
+        }
+        return url.pathname;
+      };
+      const link = await publish("First public page");
+      const firstPublicationUrl = await currentPublicationUrl();
+      expect(await (await request("GET", other.headers)).json()).toEqual({ publication: null });
+      expect(await (await request("DELETE", other.headers)).json()).toEqual({ publication: null });
+      expect((await app.request(link, { method: "PUT" })).status).toBe(404);
+      const page = await app.request(link);
+      expect(page.status).toBe(200);
+      expect(page.headers.get("cache-control")).toContain("no-store");
+      if (hosted) {
+        expect(page.headers.get("content-type")).toContain("application/json");
+        expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(await page.json()).toEqual({ title: "Report", html: "First public page" });
+      } else {
+        expect(page.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+        expect(await page.text()).toContain("First public page");
+      }
+      expect(await publish("New public page")).toBe(link);
+      expect(await (await app.request(link)).text()).toContain("New public page");
+      await database.pool.query(
+        "UPDATE billing_accounts SET access_granted=false WHERE user_id=$1",
+        [creator.user.id],
+      );
+      expect((await app.request(link)).status).toBe(404);
+      expect((await request("DELETE", creator.headers)).status).toBe(200);
+      await database.pool.query(
+        "UPDATE billing_accounts SET access_granted=true WHERE user_id=$1",
+        [creator.user.id],
+      );
+      expect(
+        (await request("PUT", creator.headers, "Stale update", firstPublicationUrl)).status,
+      ).toBe(409);
+      expect(await currentPublicationUrl()).toBeNull();
+      expect(await publish("New link")).not.toBe(link);
+      expect(
+        (await request("PUT", creator.headers, "Stale update", firstPublicationUrl)).status,
+      ).toBe(409);
+      expect((await app.request(link)).status).toBe(404);
+      await database.pool.query(
+        "INSERT INTO artifact_publications (user_id,artifact_id,title,html,revision) SELECT $1, md5(n::text), 'Title','page','rev' FROM generate_series(1,99) n",
+        [creator.user.id],
+      );
+      expect(
+        (await request("PUT", creator.headers, "At limit", await currentPublicationUrl())).status,
+      ).toBe(200);
+      expect((await request("DELETE", creator.headers)).status).toBe(200);
+      await database.pool.query(
+        "INSERT INTO artifact_publications (user_id,artifact_id,title,html,revision) VALUES ($1,md5('extra'),'Title','page','rev')",
+        [creator.user.id],
+      );
+      expect((await request("PUT", creator.headers)).status).toBe(409);
+    },
+  );
 
   it("starts website checkout for the email-code account and never returns account tokens", async () => {
     const { app, provider } = fixture();
@@ -160,6 +299,37 @@ describe.skipIf(!url)("authenticated sandbox billing API", () => {
       ).status,
     ).toBe(503);
   });
+  it("uses the same authenticated no-store route for background checks and full prices by default", async () => {
+    const { app, provider } = fixture();
+    const { headers } = await login();
+    const path = "/api/v1/billing/status";
+    const poll = path + "?view=entitlement";
+    expect((await app.request(poll)).status).toBe(401);
+    const light = await app.request(poll, { headers });
+    expect(light.status).toBe(200);
+    expect(light.headers.get("cache-control")).toBe("private, no-store");
+    expect(await light.json()).toMatchObject({
+      available: true,
+      access: "none",
+      canCheckout: false,
+      plans: [],
+    });
+    expect(provider.state).toHaveBeenCalledOnce();
+    expect(provider.plans).not.toHaveBeenCalled();
+    for (const suffix of ["", "?view=unknown"]) {
+      const full = await app.request(path + suffix, { headers });
+      expect(await full.json()).toMatchObject({
+        canCheckout: true,
+        plans: [{ amountMinor: 1500 }],
+      });
+    }
+    expect(provider.plans).toHaveBeenCalledTimes(2);
+    vi.mocked(provider.state).mockRejectedValueOnce(new Error("private provider error"));
+    const failed = await app.request(poll, { headers });
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).not.toContain("private provider error");
+  });
+
   it("preserves paid access and management while rejecting checkout on catalog failure", async () => {
     const { app, provider } = fixture();
     const subscriber = await login();

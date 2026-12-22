@@ -188,7 +188,6 @@ describe("draft thread creation", () => {
         else if (change === "file") store.addFiles(id, [makeFile({ id: "next-file" })]);
         else if (change === "model") store.setRuntimeMode(id, "full-access");
         else if (change === "deferred-attachment") {
-          // Restored persistence can contain an image that has not hydrated to a File yet.
           useComposerDraftStore.setState({
             draftsByThreadId: {
               ...store.draftsByThreadId,
@@ -207,7 +206,6 @@ describe("draft thread creation", () => {
             },
           });
         } else if (change === "same-prompt") store.setPrompt(id, "Original task");
-        // This action runs on composer mount even when no images exist.
         else store.clearPersistedAttachments(id);
       };
       if (stage === "dispatch") {

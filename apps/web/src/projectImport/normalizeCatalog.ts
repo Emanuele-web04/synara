@@ -1,4 +1,3 @@
-// Normalizes the complete inline catalog returned by older hosts.
 import {
   defaultInstanceIdForDriver,
   type ListProjectImportsResult,

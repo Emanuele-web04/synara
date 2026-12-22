@@ -778,7 +778,6 @@ describe("resolveCommitDialogActions", () => {
     assert.equal(actions.commit?.disabledReason, "Select at least one file to commit.");
     assert.equal(actions.commit_new_branch?.disabled, true);
     assert.equal(actions.commit_push?.disabled, true);
-    // The PR row hands off to the Create PR dialog, so it ignores the file selection.
     assert.equal(actions.create_pr?.disabled, false);
   });
 

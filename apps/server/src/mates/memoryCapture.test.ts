@@ -63,7 +63,22 @@ describe("planMemoryCapture", () => {
   const pending = (count: number) =>
     Array.from({ length: count }, (_, index) => message(`m${index}`, `text ${index}`, 10_000));
 
-  it("waits while fewer than 3 messages are new", () => {
+  it("reviews a single explicit standing preference after quiet, never based on a question or secret", () => {
+    const plan = (text: string, turnRunning = false) =>
+      planMemoryCapture({
+        pending: [message("m1", text)],
+        lastActivityMs: NOW - MEMORY_CAPTURE_QUIET_MS,
+        nowMs: NOW,
+        turnRunning,
+      }).kind;
+    expect(plan("Ricorda per le prossime review di mostrarmi i test")).toBe("review");
+    expect(plan("I prefer concise reviews")).toBe("review");
+    expect(plan("Remember that tests come first", true)).toBe("wait");
+    expect(plan("Ricorda che password: example")).toBe("wait");
+    expect(plan("What do you remember about me?")).toBe("wait");
+  });
+
+  it("waits while fewer than 3 ordinary messages are new", () => {
     expect(
       planMemoryCapture({ pending: pending(2), lastActivityMs: 0, turnRunning: false, nowMs: NOW }),
     ).toEqual({ kind: "wait" });
@@ -122,7 +137,6 @@ describe("planMemoryCapture", () => {
     expect(plan.batch.length).toBeGreaterThan(0);
     expect(plan.batch.length).toBeLessThan(MEMORY_CAPTURE_BATCH_MAX);
     expect(plan.cursor.messageId).toBe(plan.batch.at(-1)!.id);
-    // The model sees every message of the batch.
     const { prompt } = buildMemoryNotesExtractionPrompt({
       messages: plan.batch.map((entry) => entry.text),
       memoryIndex: "",
@@ -130,7 +144,6 @@ describe("planMemoryCapture", () => {
     for (const [index, entry] of plan.batch.entries()) {
       expect(prompt).toContain(`[${index + 1}] ${entry.text.slice(0, 1_000)}`);
     }
-    // The next review starts with the first message left out.
     expect(pendingCaptureMessages({ messages: long, cursor: plan.cursor, nowMs: NOW })[0]?.id).toBe(
       long[plan.batch.length]!.id,
     );
@@ -275,7 +288,6 @@ describe("acceptCapturedNotes", () => {
       quote: `Please fix the header`,
     }));
     const kept = acceptCapturedNotes({ candidates: many, messages, memoryIndex: "" });
-    // One quote backs one note.
     expect(kept).toHaveLength(1);
     expect(kept[0]).toEqual({
       title: "Rule 0 with a break",

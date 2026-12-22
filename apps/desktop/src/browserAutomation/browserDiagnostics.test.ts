@@ -105,7 +105,6 @@ describe("browser diagnostics store", () => {
       "Log.clear",
     ]);
     expect(listenerCount()).toBe(1);
-    // Runtime/Log are disabled, but the shared listener keeps capturing Network.
 
     sendCommand.mockClear();
     const output = await diagnostics.read(runtime, {
@@ -139,7 +138,6 @@ describe("browser diagnostics store", () => {
       const diagnostics = new BrowserDiagnosticsStore();
       await diagnostics.observe(runtime);
       await vi.advanceTimersByTimeAsync(BROWSER_DIAGNOSTICS_IDLE_QUIESCE_MS - 1_000);
-      // A new acquisition restarts the idle window.
       await diagnostics.observe(runtime);
       await vi.advanceTimersByTimeAsync(BROWSER_DIAGNOSTICS_IDLE_QUIESCE_MS - 1_000);
       expect(sentMethods(sendCommand)).not.toContain("Runtime.disable");

@@ -1,0 +1,284 @@
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
+import { decodeString } from "micromark-util-decode-string";
+
+import {
+  isLocalImageMarkdownSrc,
+  localImageFileName,
+  normalizeMarkdownImagePath,
+} from "~/lib/localImageUrls";
+import type { ChatAttachment } from "~/types";
+
+export interface ReplyImage {
+  readonly key: string;
+  readonly src: string;
+  readonly label: string;
+  readonly kind: "local" | "remote" | "attachment";
+  readonly attachmentId?: string;
+  readonly thumbnailSrc?: string;
+}
+
+export interface ReplyImages {
+  readonly text: string;
+  readonly images: readonly ReplyImage[];
+}
+
+type ImageAttachment = Extract<ChatAttachment, { type: "image" }>;
+
+const TABLE_ROW = /^\s*\|/;
+const SEPARATOR_GAP = /^[\s·•|,/–—]*$/;
+const LEADING_SEPARATOR = /^[ \t]*[·•|,–—]?[ \t]*/;
+const TRAILING_SEPARATOR = /[ \t]*[·•|,–—]?[ \t]*$/;
+const EMPTY_LINE = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s*)?$/;
+const CLOSING = /^[)\]}.,;:!?]/;
+const OPENING = /[([{]$/;
+const REMOTE_IMAGE = /^(?:https?:\/\/|data:image\/)/i;
+
+interface Found {
+  readonly start: number;
+  readonly end: number;
+  readonly image: ReplyImage;
+}
+
+function labelEnd(line: string, open: number): number {
+  let depth = 0;
+  for (let index = open; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "\\") {
+      index += 1;
+    } else if (char === "`") {
+      const close = line.indexOf("`", index + 1);
+      if (close < 0) return -1;
+      index = close;
+    } else if (char === "[") {
+      depth += 1;
+    } else if (char === "]") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function destination(
+  line: string,
+  open: number,
+): { readonly dest: string; readonly end: number } | null {
+  let index = open + 1;
+  while (line[index] === " ") index += 1;
+  let dest: string;
+  if (line[index] === "<") {
+    const close = line.indexOf(">", index + 1);
+    if (close < 0) return null;
+    dest = line.slice(index + 1, close);
+    index = close + 1;
+  } else {
+    const begin = index;
+    let depth = 0;
+    for (; index < line.length; index += 1) {
+      const char = line[index]!;
+      if (char === "\\") {
+        index += 1;
+      } else if (char === "(") {
+        depth += 1;
+      } else if (char === ")") {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (/\s/.test(char)) {
+        break;
+      }
+    }
+    dest = line.slice(begin, index);
+  }
+  while (line[index] === " ") index += 1;
+  const quote = line[index];
+  if (quote === '"' || quote === "'") {
+    const close = line.indexOf(quote, index + 1);
+    if (close < 0) return null;
+    index = close + 1;
+    while (line[index] === " ") index += 1;
+  }
+  if (line[index] !== ")" || !dest) return null;
+  return { dest: decodeString(dest), end: index + 1 };
+}
+
+function plainLabel(label: string): string {
+  return label
+    .replace(/\\(.)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .trim();
+}
+
+function findOnLine(line: string, attachmentIds: ReadonlyMap<string, string>): readonly Found[] {
+  const found: Found[] = [];
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
+    if (char === "`") {
+      const run = /^`+/.exec(line.slice(index))![0];
+      const close = line.indexOf(run, index + run.length);
+      if (close < 0) {
+        index += run.length - 1;
+        continue;
+      }
+      index = close + run.length - 1;
+      continue;
+    }
+    if (char !== "[") continue;
+    const isImage = line[index - 1] === "!" && line[index - 2] !== "\\";
+    const close = labelEnd(line, index);
+    if (close < 0 || line[close + 1] !== "(") continue;
+    const target = destination(line, close + 1);
+    if (!target) continue;
+    const label = line.slice(index + 1, close);
+    const start = isImage ? index - 1 : index;
+    if (!isImage && label.includes("![")) {
+      index = target.end - 1;
+      continue;
+    }
+    const dest: string = target.dest;
+    const normalized = normalizeMarkdownImagePath(dest);
+    const attachmentId = attachmentIds.get(normalized);
+    const localFile: boolean = isLocalImageMarkdownSrc(dest);
+    const local = attachmentId !== undefined || localFile;
+    const remote = isImage && !local && REMOTE_IMAGE.test(dest.trim());
+    if (local || remote) {
+      const name = plainLabel(label) || localImageFileName(target.dest);
+      found.push({
+        start,
+        end: target.end,
+        image: {
+          key: attachmentId ? `attachment:${attachmentId}` : remote ? dest : normalized,
+          src: target.dest,
+          label: name,
+          kind: local ? "local" : "remote",
+          ...(attachmentId ? { attachmentId } : {}),
+        },
+      });
+    }
+    index = target.end - 1;
+  }
+  return found;
+}
+
+function removeFromLine(line: string, found: readonly Found[]): string {
+  const runs: { start: number; end: number }[] = [];
+  for (const item of found) {
+    const last = runs.at(-1);
+    if (last && SEPARATOR_GAP.test(line.slice(last.end, item.start))) {
+      last.end = item.end;
+    } else {
+      runs.push({ start: item.start, end: item.end });
+    }
+  }
+  let result = "";
+  let cursor = 0;
+  for (const run of runs) {
+    let before = result + line.slice(cursor, run.start);
+    let after = line.slice(run.end);
+    const indent = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+)?/.exec(before)![0];
+    const beforeText = before.slice(indent.length).replace(TRAILING_SEPARATOR, "");
+    before = indent + beforeText;
+    const lead = LEADING_SEPARATOR.exec(after)![0];
+    after = after.slice(lead.length);
+    if (/[:.,;!?]$/.test(beforeText) && /^[.,;]/.test(after)) after = after.slice(1);
+    const joinWithSpace =
+      beforeText.length > 0 && after.length > 0 && !CLOSING.test(after) && !OPENING.test(before);
+    result = before + (joinWithSpace ? " " : "");
+    cursor = line.length - after.length;
+  }
+  return result + line.slice(cursor);
+}
+
+function markdownProtectedLines(text: string): ReadonlySet<number> | null {
+  if (!/`{3,}|~{3,}| {4}|\t|\|/.test(text)) return null;
+  const lines = new Set<number>();
+  const visit = (node: Nodes) => {
+    if ((node.type === "code" || node.type === "table") && node.position) {
+      for (let index = node.position.start.line - 1; index < node.position.end.line; index++) {
+        lines.add(index);
+      }
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  };
+  visit(
+    fromMarkdown(text, { extensions: [gfmTable()], mdastExtensions: [gfmTableFromMarkdown()] }),
+  );
+  return lines;
+}
+
+export function splitReplyImages(
+  text: string,
+  attachments?: readonly ChatAttachment[] | undefined,
+): ReplyImages {
+  const imageAttachments = (attachments ?? []).filter(
+    (attachment): attachment is ImageAttachment => attachment.type === "image",
+  );
+  const attachmentIds = new Map<string, string>();
+  for (const attachment of imageAttachments) {
+    if (attachment.sourcePath) attachmentIds.set(attachment.sourcePath, attachment.id);
+  }
+  const images: ReplyImage[] = [];
+  const seen = new Set<string>();
+  const mayHavePictures = text.includes("](");
+  const lines = mayHavePictures ? text.split("\n") : [];
+  const kept: string[] = [];
+  const protectedLines = mayHavePictures ? markdownProtectedLines(text) : null;
+  let dropped = false;
+  for (const [index, line] of lines.entries()) {
+    if (protectedLines?.has(index)) {
+      kept.push(line);
+      dropped = false;
+      continue;
+    }
+    const found = TABLE_ROW.test(line) ? [] : findOnLine(line, attachmentIds);
+    if (found.length === 0) {
+      if (dropped && line.trim() === "" && (kept.length === 0 || kept.at(-1)!.trim() === "")) {
+        continue;
+      }
+      dropped = false;
+      kept.push(line);
+      continue;
+    }
+    for (const item of found) {
+      if (seen.has(item.image.key)) continue;
+      seen.add(item.image.key);
+      images.push(item.image);
+    }
+    const rest = removeFromLine(line, found);
+    if (EMPTY_LINE.test(rest)) {
+      dropped = true;
+      continue;
+    }
+    dropped = false;
+    kept.push(rest);
+  }
+  const hasWrittenImages = images.length > 0;
+  for (const attachment of imageAttachments) {
+    const key = `attachment:${attachment.id}`;
+    const src = attachment.previewUrl ?? attachment.thumbnailUrl;
+    if (seen.has(key) || !src) continue;
+    seen.add(key);
+    images.push({
+      key,
+      src,
+      label: attachment.name,
+      kind: "attachment",
+      ...(attachment.thumbnailUrl ? { thumbnailSrc: attachment.thumbnailUrl } : {}),
+    });
+  }
+  if (images.length === 0) return { text, images };
+  const words = hasWrittenImages
+    ? kept
+        .join("\n")
+        .replace(/^\s*\n/, "")
+        .replace(/(?:\n[\t \r]*)+$/, "")
+    : text;
+  return { text: words, images };
+}

@@ -34,8 +34,6 @@ const median = (values: readonly number[]) => {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 };
 
-// Opt-in only (issue #1900): grows one thread's activity history through the real
-// engine and times the per-event reads that scale with that history.
 it.skipIf(!process.env.SYNARA_HISTORY_BENCHMARK_OUTPUT)(
   "measures thread reads as activity history grows",
   async () => {
@@ -97,8 +95,6 @@ it.skipIf(!process.env.SYNARA_HISTORY_BENCHMARK_OUTPUT)(
       for (const target of milestones) {
         const appendStarted = performance.now();
         for (; appended < target; appended += 1) {
-          // One approval request per 50 rows, most of them answered: the requests
-          // that leave the window are what made each detail read quadratic.
           const approval = appended % 50;
           const requestId = `request-${Math.floor(appended / 50)}`;
           await runtime.runPromise(
@@ -142,7 +138,6 @@ it.skipIf(!process.env.SYNARA_HISTORY_BENCHMARK_OUTPUT)(
           detailMs.push(performance.now() - started);
           expect(detail._tag).toBe("Some");
           started = performance.now();
-          // Absent on builds before #1900; the field then stays empty.
           if ("getThreadDetailWithoutActivitiesById" in snapshots) {
             await runtime.runPromise(snapshots.getThreadDetailWithoutActivitiesById(threadId));
             withoutActivitiesMs.push(performance.now() - started);

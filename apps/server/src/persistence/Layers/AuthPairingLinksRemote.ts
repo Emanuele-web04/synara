@@ -48,7 +48,6 @@ function decode(row: Row): RemotePairingRecord {
   };
 }
 
-/** Extends the existing pairing repository; legacy bootstrap never sees this purpose. */
 export function makeRemotePairingQueries(sql: SqlClient): RemotePairingRepositoryShape {
   const query = (scope: RemoteTrustScope, id?: string) =>
     Effect.gen(function* () {
@@ -126,7 +125,6 @@ export function makeRemotePairingQueries(sql: SqlClient): RemotePairingRepositor
         label = excluded.label, generation = remote_device_trust.generation + 1,
         approved_at = excluded.approved_at, approved_invite_id = excluded.approved_invite_id, revoked_at = NULL,
         enrolled_via = excluded.enrolled_via`;
-          // `enabled` marks a live identity; the owner's allow_connections switch is left untouched.
           yield* sql`INSERT INTO remote_access_state (environment_id, root_fingerprint, enabled) VALUES (${scope.environmentId}, ${scope.rootFingerprint}, 1)
       ON CONFLICT(environment_id, root_fingerprint) DO UPDATE SET enabled = 1`;
           return true;

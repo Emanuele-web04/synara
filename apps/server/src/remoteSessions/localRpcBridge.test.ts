@@ -13,18 +13,12 @@ import { bridgeRemoteSocketToLocalRpc, normalizeRelayFrame } from "./localRpcBri
 
 interface FakeInternalSocket extends EventEmitter {
   readyState: number;
-  /** Marks the local `/ws` connection as established. */
   accept(): void;
-  /** Reproduces `ws` REPORTING a close on the internal socket. */
   reportClose(code: number, reason?: string): void;
 }
 
 const internalSockets = vi.hoisted(() => ({ created: [] as FakeInternalSocket[] }));
 
-// The internal `/ws` socket is faked at the module boundary rather than dialled
-// for real. The close codes this bridge must survive — 1005/1006/1015 and
-// anything outside 1000-4999 — are ones `ws` reports LOCALLY and refuses to put
-// on the wire, so no genuine peer can be made to produce them.
 vi.mock("ws", async () => {
   const { EventEmitter: Emitter } = await import("node:events");
   class FakeWebSocket extends Emitter {
@@ -96,7 +90,6 @@ function stubSessions(revoked: string[] = []): SessionCredentialServiceShape {
   } as unknown as SessionCredentialServiceShape;
 }
 
-/** A fully established bridge, with a handle on each end of it. */
 async function establishedBridge(): Promise<{
   external: TestRelaySocket;
   internal: FakeInternalSocket;
@@ -184,10 +177,6 @@ describe("bridgeRemoteSocketToLocalRpc", () => {
     expect(revoked).toEqual(["session-1"]);
   });
 
-  // `ws` throws SYNCHRONOUSLY when one of these reserved codes is handed to
-  // close(). Raised from inside a close listener, with no uncaughtException
-  // handler in this process, it takes the whole host down — and 1006 is the
-  // ordinary code for any TCP reset or relay restart.
   it.each([
     ["1005 (no status received)", 1005],
     ["1006 (abnormal closure)", 1006],
@@ -200,8 +189,6 @@ describe("bridgeRemoteSocketToLocalRpc", () => {
     expect(external.closes).toEqual([{ code: 1001, reason: "internal gone" }]);
   });
 
-  // Anything outside 1000-4999 is illegal on the wire, so close() rejects it
-  // just as loudly as the reserved codes above.
   it.each([
     ["0", 0],
     ["999", 999],

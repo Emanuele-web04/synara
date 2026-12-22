@@ -1,4 +1,3 @@
-// The editable surface inside Synara: shared buffers, history, layout changes, and the native pickers.
 import "../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAppTypography } from "../../hooks/useAppTypography";
@@ -6,7 +5,6 @@ import { createRef, useState } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, expect, it, vi } from "vitest";
 
-// Resolve the real feature policy as a packaged Stable host, independent of HTTP test hosting.
 vi.mock("@synara/shared/betaFeatures", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synara/shared/betaFeatures")>()),
   desktopFlavorFromProtocol: () => "production",
@@ -114,21 +112,16 @@ async function ready() {
     )
     .toBe(true);
   const editor = activeEditor();
-  // Let the initial editor frame settle before focus or viewport interactions.
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   editor.focus();
   return editor;
 }
 const buffer = () => page.getByTestId("buffer").element().textContent ?? "";
-// Inline diffs include an original-lines view zone before the editable lines.
-// Inspect all rendered rows, not the first (potentially original) view-lines node.
 const rendered = () =>
   Array.from(activeEditor().getDomNode()?.querySelectorAll(".view-lines") ?? [])
     .map((lines) => lines.textContent ?? "")
     .join("\n");
 
-// Close (the editor-edge button, both editor modes) and the Find textbox (its own label branch)
-// cover the shared Monaco hover path; Previous/Next Match reuse Close's button tooltip path.
 it.each([
   { diff: false, name: "Close" },
   { diff: true, name: "Close" },
@@ -163,7 +156,6 @@ it.each([
       await expect.poll(tooltip).toBeDefined();
       const original = tooltip();
       if (!original) throw new Error("Find's close tooltip did not open.");
-      // Hold the physical pointer still long enough to catch a hide/reopen loop.
       const deadline = performance.now() + 1200;
       while (performance.now() < deadline) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -177,7 +169,6 @@ it.each([
             ? undefined
             : `Tooltip overlaps trigger: ${JSON.stringify({ tooltip: bounds, trigger: target })}`,
         ).toBe(true);
-        // A DOM-visible tooltip can still be clipped by the editor or covered by its header.
         for (const [x, y] of [
           [bounds.left + 8, bounds.top + bounds.height / 2],
           [bounds.right - 8, bounds.top + bounds.height / 2],
@@ -203,7 +194,6 @@ it.each([false, true])("overlays Find without moving the code (diff: %s)", async
   const editor = await ready();
   if (diff) {
     await expect.poll(() => monaco.editor.getDiffEditors()[0]?.getLineChanges()).not.toBeNull();
-    // Diff alignment inserts view zones asynchronously; finish that initial layout first.
     for (let frame = 0; frame < 2; frame++)
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
@@ -285,9 +275,6 @@ it.each(["file", "split", "unified"])(
   },
 );
 
-// File surface only: the engine's diff view model (0.57) can throw a
-// BugIndicatingError from UnchangedRegion.fromDiffs when a diff result lands on
-// a model that changed under it, which this rapid edit sequence provokes.
 it("keeps following rows visible after repeated Enter and joining lines", async () => {
   {
     const diff = false;
@@ -463,7 +450,6 @@ it("keeps both diff inputs labelled after layout and theme updates", async () =>
 it("colours bracket pairs from the Shiki theme and leaves brackets inside strings plain", async () => {
   const view = await mount(false, 'const pair = ("x(");\n');
   await ready();
-  // Two coloured brackets: the pair around the string, not the one inside it.
   await expect
     .poll(
       () =>
@@ -505,7 +491,6 @@ it("collapses a long unchanged diff region behind a bar", async () => {
         .join(" "),
     )
     .toContain("hidden lines");
-  // The engine renders spaces as no-break spaces; match the identifier only.
   await expect.poll(rendered).toContain("last");
   await view.unmount();
   client.clear();

@@ -1,7 +1,4 @@
-/**
- * Verifies that the watch-gate migration only adds two nullable columns: existing automation
- * rows keep every value and read as ungated, and replaying it changes nothing.
- */
+/** Name columns in reads: a prepared SELECT * keeps its pre-ALTER column shape until its next step (Node <= 24.13; fixed in 24.22). */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -21,8 +18,14 @@ it.effect("adds the watch gate columns without touching existing automations", (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations({ toMigrationInclusive: 153 });
+    const readDefinitions = Effect.gen(function* () {
+      const shape = yield* sql<ColumnInfo>`PRAGMA table_info(automation_definitions)`;
+      const projection = shape.map((column) => `"${column.name}"`).join(", ");
+      return yield* sql.unsafe<Record<string, unknown>>(
+        `SELECT ${projection} FROM automation_definitions`,
+      );
+    });
     const columns = yield* sql<ColumnInfo>`PRAGMA table_info(automation_definitions)`;
-    // One row with a value in every required column, whatever the table looks like at 153.
     const required = columns.filter((column) => column.notnull === 1 && column.dflt_value === null);
     const values = required.map((column) =>
       column.name === "automation_id"
@@ -36,15 +39,14 @@ it.effect("adds the watch gate columns without touching existing automations", (
        VALUES (${required.map(() => "?").join(", ")})`,
       values,
     );
-    const readRows = sql`SELECT * FROM automation_definitions`;
-    const before = yield* readRows;
+    const before = yield* readDefinitions;
 
     assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 154 }), [
       [154, "AutomationWatchGate"],
     ]);
-    const after = yield* readRows;
+    const after = yield* readDefinitions;
     yield* migration;
-    const replayed = yield* readRows;
+    const replayed = yield* readDefinitions;
 
     assert.strictEqual(after.length, 1);
     assert.deepEqual(

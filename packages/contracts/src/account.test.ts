@@ -84,8 +84,6 @@ describe("AccountHost", () => {
 });
 
 describe("AccountMe", () => {
-  // Every authorized caller is inside an organization by construction, so a
-  // response without one means the server skipped the org resolution entirely.
   it("rejects a caller with no organization", () => {
     expect(() =>
       decodeAccountMe({ id: "user_1", name: "Ada Lovelace", email: "ada@example.com" }),
@@ -104,8 +102,6 @@ describe("OrganizationRequiredBody", () => {
     ).toEqual([]);
   });
 
-  // The client tries this shape before the generic error body, so anything
-  // that is merely an error must not pass as one of these.
   it("rejects another error code and a body with no organizations", () => {
     expect(() =>
       decodeOrganizationRequired({
@@ -119,8 +115,6 @@ describe("OrganizationRequiredBody", () => {
     ).toThrow();
   });
 
-  // Both shapes travel as the body of a 403; only the organizations list tells
-  // them apart, and the generic decoder is deliberately the looser of the two.
   it("also decodes as the generic error body, since organization_required is a real code", () => {
     expect(
       Schema.decodeUnknownSync(AccountErrorBody)({
@@ -145,7 +139,6 @@ describe("InstanceInfo", () => {
   });
 });
 
-// Optional/null wire semantics allow old clients to keep updating their profiles.
 describe("profile theme accent", () => {
   const base = { handle: "ada", displayName: "Ada", avatarColor: "#22c55e" };
   const decode = Schema.decodeUnknownSync(UpdateProfileRequest);
@@ -167,7 +160,6 @@ describe("profile theme accent", () => {
   });
 });
 
-// Usernames only on the wire: a URL is normalized by the client or the API before decoding.
 describe("profile social links", () => {
   const base = { handle: "ada", displayName: "Ada", avatarColor: "#22c55e" };
   const decode = Schema.decodeUnknownSync(UpdateProfileRequest);

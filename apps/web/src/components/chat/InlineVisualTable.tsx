@@ -1,10 +1,4 @@
-// FILE: InlineVisualTable.tsx
-// Purpose: The table block of a native inline visual: hairline rows, tabular numbers,
-//          click-to-sort headers, an emphasized row, and long tables folded to ten rows.
-// Layer: Chat transcript row content
-// Exports: InlineVisualTable
-
-import type { InlineVisualBlock } from "@synara/contracts";
+import type { InlineVisualBlock, InlineVisualTone } from "@synara/contracts";
 
 import { ArrowDownIcon, ArrowUpIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -16,13 +10,25 @@ import {
   type TableCell,
   type TableSort,
 } from "./inlineVisualBlocks.logic";
+import { StatusChip } from "../ui/status-chip";
 import { InlineVisualSurface } from "./InlineVisualSurface";
 import { useTranslation } from "~/i18n";
 
 type TableBlock = Extract<InlineVisualBlock, { type: "table" }>;
-type ColumnFormat = TableBlock["columns"][number]["format"];
+type TableColumn = TableBlock["columns"][number];
+type ColumnFormat = TableColumn["format"];
 
 const FOLDED_ROWS = 10;
+const NARROW_ROW_CHARACTERS = 40;
+
+function widestRowLength(block: TableBlock): number {
+  return block.columns.reduce(
+    (sum, column, index) =>
+      sum +
+      Math.max(column.label.length, ...block.rows.map((row) => String(row[index] ?? "").length)),
+    0,
+  );
+}
 
 export function InlineVisualTable({
   block,
@@ -38,7 +44,6 @@ export function InlineVisualTable({
   const rows = sortTableRows(block.rows, sort, formatLocale);
   const foldable = rows.length > FOLDED_ROWS + 2;
   const shown = foldable && !expanded ? rows.slice(0, FOLDED_ROWS) : rows;
-  // Numeric columns right-align: declared, or every non-empty cell is a number.
   const numeric = block.columns.map(
     (column, index) =>
       column.format === "number" ||
@@ -55,41 +60,58 @@ export function InlineVisualTable({
           : null,
     );
 
+  const stacks = block.columns.length >= 3 && widestRowLength(block) > NARROW_ROW_CHARACTERS;
+  const stacked = (className: string) => (stacks ? className : undefined);
+  const textMinWidth = block.columns.length >= 4 ? "min-w-28" : undefined;
+
   return (
-    <InlineVisualSurface title={block.title} className="pb-1.5">
-      <div className="-mx-4 overflow-x-auto px-4">
-        <table className="w-full border-collapse text-chat-sm tabular-nums">
-          <thead>
-            <tr>
+    <InlineVisualSurface title={block.title} className="-mb-2">
+      <div className="-mx-(--visual-inset) overflow-x-auto px-(--visual-inset)">
+        <table
+          role="table"
+          className={cn(
+            "w-full border-collapse text-chat-sm tabular-nums",
+            stacked("@max-lg/visual:block"),
+          )}
+        >
+          <thead role="rowgroup" className={stacked("@max-lg/visual:block")}>
+            <tr
+              role="row"
+              className={stacked(
+                "@max-lg/visual:flex @max-lg/visual:flex-wrap @max-lg/visual:gap-x-4 @max-lg/visual:gap-y-1 @max-lg/visual:border-b @max-lg/visual:border-(--rule) @max-lg/visual:pb-2",
+              )}
+            >
               {block.columns.map((column, index) => {
                 const active = sort?.column === index ? sort.direction : null;
                 return (
                   <th
                     key={`${column.label}:${index}`}
+                    role="columnheader"
                     scope="col"
                     aria-sort={
                       active === "asc" ? "ascending" : active === "desc" ? "descending" : undefined
                     }
                     className={cn(
-                      "border-b border-[var(--rule)] p-0 pb-2 font-medium text-muted-foreground",
-                      numeric[index] ? "text-right" : "text-left",
+                      "border-b border-[var(--rule)] p-0 pb-2 align-bottom font-medium text-muted-foreground",
+                      numeric[index] ? "text-right" : cn("text-left", textMinWidth),
                       index > 0 && "ps-4",
+                      stacked("@max-lg/visual:min-w-0 @max-lg/visual:border-0 @max-lg/visual:p-0"),
                     )}
                   >
                     <button
                       type="button"
                       onClick={() => toggleSort(index)}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded px-0 whitespace-nowrap hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
-                        numeric[index] && "flex-row-reverse",
+                        "inline-flex items-center gap-1 rounded px-0 text-pretty hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                        numeric[index] ? "flex-row-reverse text-right" : "text-left",
                         active && "text-foreground",
                       )}
                     >
                       {column.label}
                       {active === "asc" ? (
-                        <ArrowUpIcon className="size-3" aria-hidden />
+                        <ArrowUpIcon className="size-3 shrink-0" aria-hidden />
                       ) : active === "desc" ? (
-                        <ArrowDownIcon className="size-3" aria-hidden />
+                        <ArrowDownIcon className="size-3 shrink-0" aria-hidden />
                       ) : null}
                     </button>
                   </th>
@@ -97,27 +119,44 @@ export function InlineVisualTable({
               })}
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup" className={stacked("@max-lg/visual:block")}>
             {shown.map((row) => (
               <tr
                 key={row.index}
+                role="row"
                 className={cn(
                   "border-b border-[var(--rule)] last:border-b-0",
                   row.index === block.highlightRow &&
                     "bg-[color:color-mix(in_srgb,var(--chart-accent)_8%,transparent)] font-medium",
+                  stacked(
+                    "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2",
+                  ),
                 )}
               >
                 {block.columns.map((column, index) => (
                   <td
                     key={index}
+                    role="cell"
+                    data-label={index === 0 ? undefined : column.label}
                     className={cn(
-                      "py-2 align-top",
+                      "py-2 align-top text-foreground",
                       index > 0 && "ps-4",
-                      numeric[index] ? "text-right whitespace-nowrap" : "text-left",
-                      index === 0 ? "text-foreground" : "text-foreground",
+                      index === 0 && "font-medium",
+                      numeric[index]
+                        ? "text-right whitespace-nowrap"
+                        : cn("text-left text-pretty", textMinWidth),
+                      stacked(
+                        index === 0
+                          ? "@max-lg/visual:block @max-lg/visual:min-w-0 @max-lg/visual:py-0 @max-lg/visual:pb-0.5"
+                          : "@max-lg/visual:grid @max-lg/visual:min-w-0 @max-lg/visual:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @max-lg/visual:gap-x-3 @max-lg/visual:py-0 @max-lg/visual:ps-0 @max-lg/visual:text-left @max-lg/visual:whitespace-normal @max-lg/visual:before:text-muted-foreground @max-lg/visual:before:content-[attr(data-label)]",
+                      ),
                     )}
                   >
-                    {formatCell(row.cells[index] ?? null, column.format, formatLocale)}
+                    <TableCellContent
+                      cell={row.cells[index] ?? null}
+                      column={column}
+                      formatLocale={formatLocale}
+                    />
                   </td>
                 ))}
               </tr>
@@ -126,7 +165,7 @@ export function InlineVisualTable({
         </table>
       </div>
       {foldable ? (
-        <div className="-mx-4 border-t border-[var(--rule)] px-4 pt-1.5">
+        <div className="-mx-(--visual-inset) mt-0.5 mb-1 border-t border-[var(--rule)] px-(--visual-inset) pt-2">
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
@@ -137,6 +176,50 @@ export function InlineVisualTable({
         </div>
       ) : null}
     </InlineVisualSurface>
+  );
+}
+
+function TableCellContent({
+  cell,
+  column,
+  formatLocale,
+}: {
+  readonly cell: TableCell;
+  readonly column: TableColumn;
+  readonly formatLocale: string;
+}) {
+  if (column.tones !== undefined && typeof cell === "string") {
+    const tone = column.tones[cell] ?? column.tones[cell.trim().toLowerCase()];
+    return <StatusPill text={cell} tone={tone} />;
+  }
+  return formatCell(cell, column.format, formatLocale);
+}
+
+const STATUS_PILL_CLASS_NAME: Record<InlineVisualTone, string> = {
+  neutral: "bg-muted text-muted-foreground",
+  accent: "bg-info/12 text-info",
+  success: "bg-success/12 text-success",
+  warning: "bg-warning/14 text-warning",
+  danger: "bg-destructive/12 text-destructive",
+};
+
+function StatusPill({
+  text,
+  tone,
+}: {
+  readonly text: string;
+  readonly tone: InlineVisualTone | undefined;
+}) {
+  return (
+    <StatusChip
+      variant="pill"
+      className={cn(
+        "w-fit justify-self-start whitespace-nowrap",
+        STATUS_PILL_CLASS_NAME[tone ?? "neutral"],
+      )}
+    >
+      {text}
+    </StatusChip>
   );
 }
 

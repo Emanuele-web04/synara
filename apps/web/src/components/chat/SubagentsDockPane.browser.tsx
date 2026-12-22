@@ -144,7 +144,6 @@ it("opens a subagent from the split dock beside its parent, never in the parent'
       .element(page.getByRole("button", { name: "Open subagent Scout (Running)" }))
       .toBeVisible();
     await page.getByRole("button", { name: "Open subagent Scout (Running)" }).click();
-    // The parent keeps its pane (and the list beside it); the pane next to it shows the child.
     await expect
       .poll(() =>
         collectLeaves(useSplitViewStore.getState().splitViewsById[split]!.root).map((leaf) => [
@@ -159,7 +158,6 @@ it("opens a subagent from the split dock beside its parent, never in the parent'
     expect(state.navigate.mock.calls.at(-1)?.[0]).toMatchObject({
       params: { threadId: child.threadId },
     });
-    // The subagent takes the list's place on the right, so the parent keeps its width.
     await expect
       .poll(
         () => page.getByRole("button", { name: "Open subagent Scout (Running)" }).elements().length,

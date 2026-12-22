@@ -1,4 +1,3 @@
-// Provider adapters classify terminal refusals; orchestration owns recovery timing.
 import { Schema } from "effect";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString, TurnId } from "./baseSchemas";
 import { ProviderInstanceId } from "./providerInstance";
@@ -18,7 +17,6 @@ export const UsageLimitRecovery = Schema.Struct({
   provider: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
-  // Opaque, non-secret fingerprint of the account and launch configuration.
   bindingKey: TrimmedNonEmptyString,
   policyEpoch: NonNegativeInt,
   goalStartedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -27,7 +25,6 @@ export const UsageLimitRecovery = Schema.Struct({
 export type UsageLimitRecovery = typeof UsageLimitRecovery.Type;
 
 export const UsageLimitRecoverySource = Schema.Struct({
-  // Executing provider intent, retained before the native turn id exists.
   admissionSequence: Schema.optional(NonNegativeInt),
   turnId: TurnId,
   bindingKey: TrimmedNonEmptyString,

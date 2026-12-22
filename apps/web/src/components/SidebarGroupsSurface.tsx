@@ -1,16 +1,15 @@
-// FILE: SidebarGroupsSurface.tsx
-// Purpose: Groups sidebar surface — a "New group" action plus one expandable row per
-//          group container (coordinator row first, then the group's chats). Threads in a
-//          group are started by its coordinator. Replaces the old flat Studio list.
-// Layer: Web component
-// Exports: SidebarGroupsSurface
-
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { ProjectId, ThreadId } from "@synara/contracts";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Textarea } from "./ui/textarea";
+import {
+  buildGroupConfigureInput,
+  buildGroupSettingsBaseline,
+  GROUP_NAME_MAX_CHARS,
+} from "./chat/group/groupSettingsDialog.logic";
+import type { ModelSelection, ProjectId, ThreadId } from "@synara/contracts";
 
 import { createGroupProject, findLegacyStudioContainerForAdoption } from "../lib/groupProjects";
 import { NewThreadIcon, SettingsIcon } from "../lib/icons";
-import { newCommandId } from "../lib/utils";
+import { newCommandId, newProjectId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { useStore } from "../store";
@@ -66,20 +65,14 @@ import {
 } from "../sidebarRowStyles";
 import { useTranslation } from "~/i18n";
 
-// The hub row's hover toolbar holds two actions (pin, settings); only the truncating
-// name yields to it, so the trailing status fades in place instead of sliding.
 const HUB_ROW_TOOLBAR_RESERVE_CLASS_NAME =
   "group-hover/project-header:pr-[3.25rem] project-header-focus:pr-[3.25rem]";
 
-// Rename fires once per project per session; the effect re-runs on every snapshot
-// while the server has not yet echoed the new title. `inFlight` only dedupes the
-// outstanding call — an id moves into the done set once the dispatch resolves, so a
-// transient failure retries on the next snapshot instead of being swallowed.
+// Rename fires once per project per session; inFlight only dedupes the outstanding call, so a failure retries on the next snapshot.
 const studioAdoptionDispatchedIds = new Set<string>();
 const studioAdoptionInFlightIds = new Set<string>();
 
-// Browser tests remount the surface inside one test and must start from a clean
-// slate — the module-level set otherwise leaks "already dispatched" across mounts.
+// Browser tests remount the surface inside one test; the module-level set otherwise leaks "already dispatched" across mounts.
 export function resetStudioAdoptionDispatchedIdsForTests(): void {
   studioAdoptionDispatchedIds.clear();
   studioAdoptionInFlightIds.clear();
@@ -106,6 +99,8 @@ export function SidebarGroupsSurface({
   renderThreadRow,
   renderListSectionHeader,
   renderPinnedThreadsSection,
+  onCreated,
+  defaultModelSelection,
   onOpenThread,
   onOpenGroupSettings,
   onProjectContextMenu,
@@ -124,6 +119,8 @@ export function SidebarGroupsSurface({
   ) => ReactNode;
   readonly renderListSectionHeader: (label: string, toolbar: ReactNode) => ReactNode;
   readonly renderPinnedThreadsSection: () => ReactNode;
+  readonly onCreated?: (threadId: ThreadId) => void;
+  readonly defaultModelSelection?: ModelSelection;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenGroupSettings: (
     projectId: ProjectId,
@@ -149,8 +146,6 @@ export function SidebarGroupsSurface({
     }
     return map;
   }, [projects]);
-  // One shared selector answers "which groups have a thread Waiting on you" for
-  // every row — the chat-header Group toggle reads the same result.
   const attentionGroups = useMemo(() => {
     const groups = new Map<ProjectId, GroupNeedsAttentionGroup>();
     for (const project of groupProjects) {
@@ -184,11 +179,7 @@ export function SidebarGroupsSurface({
     (project) => summariesByProjectId.get(project.id)?.archivedAt != null,
   );
 
-  // Adopt the legacy Studio container in place: retitle it "Hubs" once so its
-  // existing chats stay under it. Idempotent — the row stops matching once renamed.
-  // threadsHydrated doubles as the connected-api signal: the hydrated snapshot only
-  // lands after the API negotiated, so gating on it retries adoption once the
-  // transport is live instead of silently returning on a null api.
+  // threadsHydrated doubles as the connected-api signal, so adoption retries once the transport is live instead of returning on a null api.
   useEffect(() => {
     if (!threadsHydrated) {
       return;
@@ -237,33 +228,102 @@ export function SidebarGroupsSurface({
     threadsHydrated,
   ]);
 
+  const [goal, setGoal] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const creating = useRef(false);
+  const attempt = useRef<{
+    title: string;
+    projectId: ProjectId;
+    requestId: string;
+    fingerprint: string;
+    created: boolean;
+    projectTitle: string | null;
+  } | null>(null);
   const createGroup = async (title: string) => {
     const trimmed = title.trim();
     if (trimmed.length === 0) {
       return;
     }
-    let projectId: ProjectId | null = null;
-    try {
-      projectId = await createGroupProject({ title: trimmed });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: t("workspace:unableToCreateHub"),
-        description: error instanceof Error ? error.message : t("common:proposedPlan_unknownError"),
+    if (creating.current) return;
+    const api = readNativeApi()?.projectAgent;
+    if (!api || !defaultModelSelection) throw new Error("Missing Hub defaults");
+    creating.current = true;
+    const fingerprint = JSON.stringify([trimmed, goal, instructions, defaultModelSelection]);
+    const previous = attempt.current;
+    // A project that already exists is the one to finish, whatever the name is now:
+    // a new id would leave it half set up next to a second Hub.
+    const projectId =
+      previous && (previous.created || previous.title === trimmed)
+        ? previous.projectId
+        : newProjectId();
+    const requestId =
+      previous?.projectId === projectId && previous.fingerprint === fingerprint
+        ? previous.requestId
+        : crypto.randomUUID();
+    let created = previous?.projectId === projectId && previous.created;
+    const currentAttempt = {
+      title: trimmed,
+      projectId,
+      requestId,
+      fingerprint,
+      created,
+      projectTitle: created ? (previous?.projectTitle ?? null) : null,
+    };
+    attempt.current = currentAttempt;
+    const submit = async () => {
+      const id = created ? projectId : await createGroupProject({ title: trimmed, projectId });
+      if (!id) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
+      if (id !== projectId) throw new Error(t("workspace:hubDuplicate"));
+      if (api !== readNativeApi()?.projectAgent) return;
+      if (!created) currentAttempt.projectTitle = trimmed;
+      created = true;
+      currentAttempt.created = true;
+      if (currentAttempt.projectTitle !== trimmed) {
+        const orchestration = readNativeApi()?.orchestration;
+        if (!orchestration) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
+        await orchestration.dispatchCommand({
+          type: "project.meta.update",
+          commandId: newCommandId(),
+          projectId,
+          title: trimmed,
+        });
+        currentAttempt.projectTitle = trimmed;
+      }
+      const baseline = buildGroupSettingsBaseline({
+        config: null,
+        projectName: trimmed,
+        defaultModelSelection,
       });
-      // Re-throw so the dialog stays open for a retry instead of closing silently.
-      throw error;
-    }
-    if (!projectId) {
-      toastManager.add({
-        type: "error",
-        title: t("workspace:unableToCreateHub"),
-        description: t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"),
+      const overview = await api.configure(
+        buildGroupConfigureInput({
+          projectId,
+          mode: "onboarding",
+          requestId,
+          baseline,
+          draft: { ...baseline.draft, goal: goal.trim() },
+          expectedRevision: 0,
+          importedInstructions: instructions.trim(),
+        }),
+      );
+      if (api !== readNativeApi()?.projectAgent) return;
+      useProjectAgentSummariesStore.getState().applyOverview(overview);
+      if (attempt.current === currentAttempt) attempt.current = null;
+      if (overview.config) (onCreated ?? onOpenThread)(overview.config.coordinatorThreadId);
+      else onOpenGroupSettings(projectId, "onboarding");
+    };
+    return submit()
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: t(created ? "workspace:hubSetupIncomplete" : "workspace:unableToCreateHub"),
+          description:
+            error instanceof Error ? error.message : t("common:proposedPlan_unknownError"),
+        });
+        throw error;
+      })
+      .finally(() => {
+        creating.current = false;
       });
-      throw new Error("Hub creation is not ready yet.");
-    }
-    // This dialog opening just created the group — Cancel may offer discard.
-    onOpenGroupSettings(projectId, "onboarding", { discardable: true });
   };
 
   const emptyState = resolveGroupsListEmptyState({
@@ -279,8 +339,7 @@ export function SidebarGroupsSurface({
             icon={NewThreadIcon}
             iconClassName="size-3.5"
             label={t("workspace:newHub")}
-            // The /hubs route gates on the same root: without it
-            // createGroupProject can only fail, so hold the action off.
+            // The /hubs route gates on the same root; without it createGroupProject can only fail, so hold the action off.
             disabled={!groupsWorkspaceRoot}
             onClick={() => {
               setNewGroupDialogOpen(true);
@@ -333,9 +392,6 @@ export function SidebarGroupsSurface({
               return (
                 <SidebarMenuItem key={project.id} className="rounded-md">
                   <div className="group/collapsible">
-                    {/* The coordinator IS the hub's row, laid out like a project row: clicking
-                        opens its chat, and on hover the leading glyph gives its slot to the
-                        thread disclosure while the toolbar replaces the trailing status. */}
                     <div className="group/project-header relative">
                       <SidebarMenuButton
                         size="sm"
@@ -570,9 +626,48 @@ export function SidebarGroupsSurface({
         initialValue=""
         placeholder={t("workspace:hubName")}
         saveLabel={t("workspace:createHub")}
-        onOpenChange={setNewGroupDialogOpen}
+        maxLength={GROUP_NAME_MAX_CHARS}
+        isValueValid={() => Boolean(defaultModelSelection)}
+        onOpenChange={(open) => {
+          if (creating.current) return;
+          setNewGroupDialogOpen(open);
+          if (!open) {
+            attempt.current = null;
+            setGoal("");
+            setInstructions("");
+          }
+        }}
         onSave={createGroup}
-      />
+      >
+        <div className="mt-3 grid gap-3">
+          <label className="grid gap-1 text-ui-sm font-medium">
+            {t("workspace:optionalHubGoal")}
+            <Textarea
+              rows={2}
+              maxLength={8000}
+              aria-label={t("workspace:optionalHubGoal")}
+              placeholder={t("workspace:hubGoalHint")}
+              value={goal}
+              onChange={(event) => setGoal(event.target.value)}
+            />
+          </label>
+          <label className="grid gap-1 text-ui-sm font-medium">
+            {t("workspace:optionalHubInstructions")}
+            <Textarea
+              rows={3}
+              maxLength={16000}
+              aria-label={t("workspace:optionalHubInstructions")}
+              placeholder={t("workspace:instructionsEveryThreadInThisHubFollows")}
+              value={instructions}
+              onChange={(event) => setInstructions(event.target.value)}
+            />
+          </label>
+          <p className="text-ui-sm text-muted-foreground">
+            {t("workspace:coordinatorModel")} ·{" "}
+            {defaultModelSelection?.model ?? t("workspace:missingHubModel")}
+          </p>
+        </div>
+      </RenameDialog>
     </>
   );
 }

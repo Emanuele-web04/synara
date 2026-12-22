@@ -1,6 +1,3 @@
-// FILE: AppRailUsage.logic.ts
-// Purpose: Pure selection rules for the provider usage rings at the bottom of the app rail.
-
 import { t } from "~/i18n";
 import type { ProviderInstanceId, ProviderKind } from "@synara/contracts";
 import type { ResolvedProviderInstance } from "@synara/shared/providerInstances";
@@ -10,7 +7,6 @@ import type { RailUsageWindow } from "~/appSettings";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import type { ProviderUsageDisplayRow } from "~/lib/providerUsageDisplay";
 
-/** The rail is one icon wide, so the stacked rings stay capped to keep room for navigation. */
 export const MAX_RAIL_USAGE_ACCOUNTS = 4;
 
 export interface RailUsageAccount {
@@ -19,7 +15,6 @@ export interface RailUsageAccount {
   readonly dotted: boolean;
 }
 
-/** Enabled usage-capable accounts, named consistently in Settings and the rail. */
 export function getRailUsageAccounts(
   instances: ReadonlyArray<ResolvedProviderInstance>,
   disabledProviders: ReadonlyArray<ProviderKind> = [],
@@ -52,7 +47,6 @@ export function getRailUsageAccounts(
   });
 }
 
-/** Stored selection → unique available accounts, capped after dropping stale ids. */
 export function resolveRailUsageAccounts(
   selected: ReadonlyArray<ProviderInstanceId>,
   available: ReadonlyArray<RailUsageAccount>,
@@ -66,7 +60,6 @@ export function resolveRailUsageAccounts(
     .slice(0, MAX_RAIL_USAGE_ACCOUNTS);
 }
 
-/** Next selection after a Settings toggle; an account past the cap is ignored. */
 export function toggleRailUsageAccount(
   selected: ReadonlyArray<ProviderInstanceId>,
   instanceId: ProviderInstanceId,
@@ -86,12 +79,6 @@ export function toggleRailUsageAccount(
   return [...current, instanceId];
 }
 
-/**
- * The rows a rail ring draws, outermost first. Named model/pool sublimits can share the
- * account windows' durations, so the account rows are picked by label. A provider that does
- * not report the chosen window shows its other account window, and one with neither keeps
- * its most constrained row, so a chosen provider never loses its ring.
- */
 export function selectRailUsageRows(
   rows: ReadonlyArray<ProviderUsageDisplayRow>,
   primaryRow: ProviderUsageDisplayRow | null,
@@ -114,7 +101,6 @@ export function selectRailUsageRows(
 
 export type RailUsageRingTone = "healthy" | "fair" | "low" | "critical";
 
-/** Remaining quota → ring colour step; the last two match the usage bars' warning/danger. */
 export function railUsageRingTone(remainingPercent: number): RailUsageRingTone {
   if (remainingPercent <= 10) return "critical";
   if (remainingPercent <= 25) return "low";

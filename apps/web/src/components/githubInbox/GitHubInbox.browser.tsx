@@ -1,10 +1,3 @@
-// FILE: GitHubInbox.browser.tsx
-// Purpose: Browser coverage for the GitHub inbox page body: filter combinations (kind, several
-//          projects, involvement, labels), persistence across remount and URL overrides,
-//          selection and deep links, the loading / empty / unavailable / rate-limited states,
-//          and focus returning to the row after the narrow layout's back control.
-// Layer: GitHub inbox test
-
 import "../../index.css";
 
 import {
@@ -245,6 +238,7 @@ const api = {
   list: vi.fn<(input: GitHubInboxListInput) => Promise<GitHubInboxListResult>>(),
   issueDetail: vi.fn(),
   pullRequestDetail: vi.fn(),
+  editTitle: vi.fn(),
   openExternal: vi.fn(),
 };
 
@@ -259,6 +253,7 @@ function installNativeApi() {
       detail: api.pullRequestDetail,
       setPinned: vi.fn(),
       comment: vi.fn(),
+      editTitle: api.editTitle,
       action: vi.fn(),
       diff: vi.fn(),
     },
@@ -274,7 +269,6 @@ let latestSearch: GitHubInboxSearch = {};
 
 function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
   const [search, setSearch] = useState(initialSearch);
-  // Reports the committed search to the test.
   useLayoutEffect(() => {
     latestSearch = search;
   }, [search]);
@@ -297,7 +291,6 @@ function mount(initialSearch: GitHubInboxSearch = {}) {
   );
 }
 
-// Rows inside a folded section stay mounted but inert; only open sections count as visible.
 function visibleRowNumbers(): number[] {
   return Array.from(document.querySelectorAll<HTMLElement>("button[data-pull-request-row]"))
     .filter((row) => row.closest("[inert]") === null)
@@ -309,7 +302,6 @@ async function expectRows(numbers: number[]) {
 }
 
 async function closeMenu() {
-  // An open submenu takes its own Escape before the menu's.
   await expect
     .poll(async () => {
       if (document.querySelector('[role="menu"]')) await userEvent.keyboard("{Escape}");
@@ -324,7 +316,6 @@ const ALL_SECTIONS_OPEN = JSON.stringify({
 
 beforeEach(async () => {
   localStorage.clear();
-  // Sections past the first two start folded; most tests want every row in view.
   localStorage.setItem("synara:app-settings:v1", ALL_SECTIONS_OPEN);
   latestSearch = {};
   api.list
@@ -334,6 +325,13 @@ beforeEach(async () => {
     );
   api.issueDetail.mockReset().mockResolvedValue(ISSUE_42_DETAIL);
   api.pullRequestDetail.mockReset().mockResolvedValue(PULL_REQUEST_41_DETAIL);
+  api.editTitle.mockReset().mockResolvedValue({
+    projectId: projectA,
+    repository: "acme/widgets",
+    number: 41,
+    workspaceRoot: "/work/alpha",
+    mergeOutcome: null,
+  });
   api.openExternal.mockReset().mockResolvedValue(undefined);
   installNativeApi();
   useStore.setState({
@@ -393,16 +391,13 @@ describe("GitHubInbox list", () => {
   it("combines kind, project, involvement, and label filters, then clears them", async () => {
     await mount();
     await expectRows([44, 43, 42, 41]);
-    // Each kind segment counts what it would show under the other filters.
     await expect.element(page.getByRole("radio", { name: "All, 4" })).toBeChecked();
     await expect.element(page.getByRole("radio", { name: "Pull requests, 2" })).toBeVisible();
-    // No filter is away from its default, so no chips and nothing to clear.
     expect(document.querySelector('[aria-label="Active filters"]')).toBeNull();
 
     await page.getByRole("radio", { name: "Issues, 2" }).click();
     await expectRows([43, 42]);
 
-    // One Filter menu holds every filter; projects and labels are submenus.
     await page.getByRole("button", { name: /^Filter/ }).click();
     await expect.element(page.getByText("Status", { exact: true })).toBeVisible();
     await page.getByRole("menuitem", { name: /^Projects/ }).click();
@@ -412,7 +407,6 @@ describe("GitHubInbox list", () => {
     await page.getByRole("menuitemcheckbox", { name: "Alpha" }).click();
     await expectRows([43, 42]);
     await closeMenu();
-    // Each active filter is a removable chip; two projects in view means rows name theirs.
     await expect.element(page.getByRole("button", { name: "Remove filter: Alpha" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Remove filter: Beta" })).toBeVisible();
     expect(document.querySelector('[data-pull-request-number="43"]')?.textContent).toContain(
@@ -425,7 +419,6 @@ describe("GitHubInbox list", () => {
     await closeMenu();
     await expect.element(page.getByRole("button", { name: "Filter (2 active)" })).toBeVisible();
 
-    // A chip removes just its own filter.
     await page.getByRole("button", { name: "Remove filter: Assigned to me" }).click();
     await expectRows([43, 42]);
     await page.getByRole("button", { name: "Clear", exact: true }).click();
@@ -460,7 +453,6 @@ describe("GitHubInbox list", () => {
     await expect.element(page.getByRole("radio", { name: /^Issues/ })).toBeChecked();
     await second.unmount();
 
-    // The sidebar's per-project button: one project for this visit, saved filters untouched.
     await mount({ type: "pullRequest", projectId: projectB });
     await expectRows([44]);
     await expect.element(page.getByRole("button", { name: "Remove filter: Beta" })).toBeVisible();
@@ -582,8 +574,7 @@ describe("GitHubInbox selection", () => {
     await page.getByRole("button", { name: "Open on GitHub" }).click();
     expect(api.openExternal).toHaveBeenCalledWith("https://github.com/acme/widgets/issues/42");
 
-    // The same tab row as a pull request: Summary, then the issue's Timeline.
-    await page.getByRole("button", { name: "Timeline" }).click();
+    await page.getByRole("radio", { name: "Timeline" }).click();
     await expect.element(page.getByText(/opened this issue/)).toBeVisible();
   });
 
@@ -596,7 +587,7 @@ describe("GitHubInbox selection", () => {
 
     await expect.element(page.getByRole("heading", { name: "Fix login redirect" })).toBeVisible();
     await expect.element(page.getByText("widgets #41")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Summary" })).toBeVisible();
+    await expect.element(page.getByRole("radio", { name: "Summary" })).toBeVisible();
     expect(api.pullRequestDetail).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: projectA,
@@ -604,6 +595,44 @@ describe("GitHubInbox selection", () => {
         number: 41,
       }),
     );
+  });
+
+  it("switches PR detail tabs with the keyboard while keeping the diff stats visible", async () => {
+    await mount({
+      selectedProjectId: projectA,
+      selectedRepo: "acme/widgets",
+      number: 41,
+    });
+
+    const tabs = page.getByRole("radiogroup", { name: "Pull request detail tabs" });
+    const summary = tabs.getByRole("radio", { name: "Summary" });
+    const changes = tabs.getByRole("radio", { name: /^Changes/ });
+    const timeline = tabs.getByRole("radio", { name: "Timeline" });
+    await expect.element(summary).toHaveAttribute("aria-checked", "true");
+    await expect.element(summary).toHaveAttribute("tabindex", "0");
+    await expect.element(changes).toHaveAttribute("tabindex", "-1");
+    await expect.element(changes.getByText("+12", { exact: true })).toBeVisible();
+    await expect.element(changes.getByText("-3", { exact: true })).toBeVisible();
+
+    (summary.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(changes).toHaveFocus();
+    await expect.element(changes).toHaveAttribute("aria-checked", "true");
+    await expect.element(changes).toHaveAttribute("tabindex", "0");
+    await expect.element(summary).toHaveAttribute("tabindex", "-1");
+
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(timeline).toHaveFocus();
+    await expect.element(timeline).toHaveAttribute("aria-checked", "true");
+    await expect.element(changes.getByText("+12", { exact: true })).toBeVisible();
+    await expect.element(changes.getByText("-3", { exact: true })).toBeVisible();
+
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(summary).toHaveFocus();
+    await expect.element(summary).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(timeline).toHaveFocus();
+    await expect.element(timeline).toHaveAttribute("aria-checked", "true");
   });
 
   it("returns focus to the row after going back on a narrow window", async () => {
@@ -616,7 +645,6 @@ describe("GitHubInbox selection", () => {
       .first()
       .click();
     await expect.element(page.getByRole("heading", { name: "Crash on launch" })).toBeVisible();
-    // The detail takes the list's place.
     expect(visibleRowNumbers()).toEqual([]);
 
     await page.getByRole("button", { name: "Back to code review" }).first().click();
@@ -672,7 +700,6 @@ describe("GitHubInbox states", () => {
 describe("GitHubInbox sections", () => {
   it("lists every row by latest activity in one open list, own rows included", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ githubInboxSort: "updated" }));
-    // The viewer's own pull request is the oldest; it sits last, not in a section above the rest.
     api.list.mockResolvedValue(
       listResult({
         items: [
@@ -727,7 +754,6 @@ describe("GitHubInbox sections", () => {
     await page.getByRole("button", { name: "Show more" }).click();
     await expect.poll(() => visibleRowNumbers().length).toBe(25);
     expect(document.body.textContent).not.toContain("Show more");
-    // Paged like the sidebar's lists: Show less takes a page back.
     await page.getByRole("button", { name: "Show less" }).click();
     await expect.poll(() => visibleRowNumbers().length).toBe(20);
   });
@@ -775,7 +801,23 @@ describe("GitHubInbox search box", () => {
 });
 
 describe("GitHubInbox detail layout", () => {
-  it("puts the info in a right-hand column when the pane is wide", async () => {
+  async function expectInfoCardUnderHeader() {
+    const heading = page.getByRole("heading", { name: "Fix login redirect" });
+    await expect.element(heading).toBeVisible();
+    await expect
+      .poll(() => document.querySelector("[data-github-item-info]")?.checkVisibility())
+      .toBe(true);
+    const card = document.querySelector("[data-github-item-info]");
+    expect(
+      heading.element().compareDocumentPosition(card!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(card?.textContent).toContain("Request review");
+    expect(card?.textContent).toContain("No checks");
+    expect(card?.textContent).toContain("No labels");
+    expect(document.querySelector("aside[aria-label='Details']")).toBeNull();
+  }
+
+  it("keeps the info in a card under the header when the pane is wide", async () => {
     await page.viewport(1400, 800);
     await mount({
       kind: "pullRequest",
@@ -783,14 +825,10 @@ describe("GitHubInbox detail layout", () => {
       selectedRepo: "acme/widgets",
       number: 41,
     });
-    await expect.element(page.getByRole("heading", { name: "Fix login redirect" })).toBeVisible();
-
-    await expect.element(page.getByRole("complementary", { name: "Details" })).toBeVisible();
-    await expect.element(page.getByText("Can merge without conflicts")).toBeVisible();
-    expect(document.querySelector('[data-info-variant="rows"]')?.checkVisibility()).toBe(false);
+    await expectInfoCardUnderHeader();
   });
 
-  it("folds the info into rows under the header when the pane is narrow", async () => {
+  it("keeps the info in a card under the header when the pane is narrow", async () => {
     await page.viewport(900, 800);
     await mount({
       kind: "pullRequest",
@@ -798,18 +836,74 @@ describe("GitHubInbox detail layout", () => {
       selectedRepo: "acme/widgets",
       number: 41,
     });
-    await expect.element(page.getByRole("heading", { name: "Fix login redirect" })).toBeVisible();
-
-    await expect
-      .poll(() => document.querySelector('[data-info-variant="rows"]')?.checkVisibility())
-      .toBe(true);
-    expect(document.querySelector("aside[aria-label='Details']")?.checkVisibility()).toBe(false);
-    expect(document.querySelector('[data-info-variant="rows"]')?.textContent).toContain(
-      "No reviews",
-    );
+    await expectInfoCardUnderHeader();
   });
 
-  it("shows assignees, labels, and comments for an issue, and no merge control", async () => {
+  it("adds a conflicts row while the branch conflicts with its base", async () => {
+    api.pullRequestDetail.mockResolvedValue({
+      ...PULL_REQUEST_41_DETAIL,
+      mergeable: "CONFLICTING",
+      mergeability: "conflicting",
+    });
+    await mount({
+      kind: "pullRequest",
+      selectedProjectId: projectA,
+      selectedRepo: "acme/widgets",
+      number: 41,
+    });
+    await expect.element(page.getByText("Conflicts with main")).toBeVisible();
+  });
+
+  it("renames the pull request from the pencil beside the title", async () => {
+    api.editTitle.mockImplementation(async (input: { title: string }) => {
+      api.pullRequestDetail.mockResolvedValue({ ...PULL_REQUEST_41_DETAIL, title: input.title });
+      return {
+        projectId: projectA,
+        repository: "acme/widgets",
+        number: 41,
+        workspaceRoot: "/work/alpha",
+        mergeOutcome: null,
+      };
+    });
+    await mount({
+      kind: "pullRequest",
+      selectedProjectId: projectA,
+      selectedRepo: "acme/widgets",
+      number: 41,
+    });
+    await page.getByRole("button", { name: "Edit title" }).click();
+    const field = page.getByRole("textbox", { name: "Pull request title" });
+    await expect.element(field).toHaveValue("Fix login redirect");
+    await field.fill("  Fix the login redirect  ");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(page.getByRole("heading", { name: "Fix the login redirect" }))
+      .toBeVisible();
+    expect(api.editTitle).toHaveBeenCalledWith({
+      projectId: projectA,
+      repository: "acme/widgets",
+      number: 41,
+      title: "Fix the login redirect",
+    });
+  });
+
+  it("keeps the old title when the edit is cancelled with Escape", async () => {
+    await mount({
+      kind: "pullRequest",
+      selectedProjectId: projectA,
+      selectedRepo: "acme/widgets",
+      number: 41,
+    });
+    await page.getByRole("button", { name: "Edit title" }).click();
+    await page.getByRole("textbox", { name: "Pull request title" }).fill("Something else");
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(page.getByRole("heading", { name: "Fix login redirect" })).toBeVisible();
+    expect(api.editTitle).not.toHaveBeenCalled();
+  });
+
+  it("shows assignees, labels, and comments for an issue, and no merge or title edit", async () => {
     await page.viewport(1400, 800);
     await mount({
       kind: "issue",
@@ -819,10 +913,10 @@ describe("GitHubInbox detail layout", () => {
     });
     await expect.element(page.getByRole("heading", { name: "Crash on launch" })).toBeVisible();
 
-    const aside = page.getByRole("complementary", { name: "Details" });
-    await expect.element(aside.getByText("Assignees")).toBeVisible();
-    await expect.element(aside.getByText("Labels")).toBeVisible();
-    await expect.element(aside.getByText("1 comment")).toBeVisible();
+    await expect.element(page.getByRole("region", { name: "Assignees" })).toBeVisible();
+    await expect.element(page.getByRole("region", { name: "Labels" })).toBeVisible();
+    await expect.element(page.getByText("Reproduced on the beta build.")).toBeVisible();
+    expect(page.getByRole("button", { name: "Edit title" }).elements()).toHaveLength(0);
     expect(document.body.textContent).not.toContain("Merge");
   });
 
@@ -841,10 +935,7 @@ describe("GitHubInbox detail layout", () => {
     await expect.element(page.getByRole("menuitem", { name: "Close pull request" })).toBeVisible();
     await closeMenu();
 
-    await page
-      .getByRole("complementary", { name: "Details" })
-      .getByRole("button", { name: "Request" })
-      .click();
+    await page.getByRole("button", { name: "Request review" }).click();
     expect(api.openExternal).toHaveBeenCalledWith("https://github.com/acme/widgets/pull/41");
   });
 });
@@ -893,7 +984,6 @@ describe("GitHubInbox GitLab issues", () => {
       .element(page.getByRole("heading", { name: "Upload stalls on large files" }))
       .toBeVisible();
     await expect.element(page.getByText("2 GB")).toBeVisible();
-    // The description is markdown, never raw HTML.
     expect(document.querySelector('img[src="x"]')).toBeNull();
     await expect.element(page.getByText(/Comments are not shown for GitLab issues/)).toBeVisible();
     expect(document.body.textContent).not.toContain("Leave a comment");

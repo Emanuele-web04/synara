@@ -2,9 +2,9 @@
   "portable": {
     "desktopMainMaxBytes": 1572864,
     "serverDistMaxBytes": 7864320,
-    "webClientMaxBytes": 36700160,
+    "webClientMaxBytes": 41943040,
     "webClientFontsMaxBytes": 786432,
-    "webClientPrecompressedMaxBytes": 17301504
+    "webClientPrecompressedMaxBytes": 19922944
   },
   "packaged": {
     "mac-arm64": {

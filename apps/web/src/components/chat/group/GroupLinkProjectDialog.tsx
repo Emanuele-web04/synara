@@ -1,7 +1,3 @@
-// FILE: GroupLinkProjectDialog.tsx
-// Purpose: Lets a group link an existing ordinary project as a repository.
-// Layer: Group settings dialog
-
 import type { ProjectId } from "@synara/contracts";
 import { useMemo, useState } from "react";
 
@@ -37,7 +33,6 @@ export function GroupLinkProjectDialog(props: {
   const studioWorkspaceRoot = useWorkspacePathsStore((state) => state.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
 
-  // Each opening starts with an empty search, reset during render so the old one never paints.
   const [seenOpen, setSeenOpen] = useState(props.open);
   if (props.open !== seenOpen) {
     setSeenOpen(props.open);

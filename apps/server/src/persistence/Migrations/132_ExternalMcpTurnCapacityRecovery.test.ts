@@ -163,7 +163,6 @@ layer("132_ExternalMcpTurnCapacityRecovery", (it) => {
         .map((scenario) => ({ operationId: scenario.name }))
         .toSorted((left, right) => left.operationId.localeCompare(right.operationId));
       assert.deepEqual(yield* activeOperations(), expected);
-      // A restart uses the already-migrated view and must not reintroduce a claim.
       assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 132 }), []);
       assert.deepEqual(yield* activeOperations(), expected);
     }),

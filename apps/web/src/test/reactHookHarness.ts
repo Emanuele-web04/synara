@@ -1,14 +1,3 @@
-// FILE: reactHookHarness.ts
-// Purpose: Minimal React hook runtime for unit-testing hooks in node without a renderer.
-// Layer: Test helper
-// Exports: reactHookHarness (render lifecycle controls), reactHookHarnessMock (the module
-// shape for vi.mock("react")). One harness instance per test file (vitest isolates modules
-// per file), so state never leaks across suites.
-// Usage:
-//   vi.mock("react", async () => (await import("../test/reactHookHarness")).reactHookHarnessMock);
-//   import { reactHookHarness } from "../test/reactHookHarness";
-//   Call beginRender() before each hook invocation, reset() in beforeEach, unmount() to run cleanups.
-
 interface HookSlot {
   value?: unknown;
   deps?: readonly unknown[];
@@ -77,7 +66,6 @@ export const reactHookHarnessMock = {
     slot.value ??= { current: initialValue };
     return slot.value as { current: T };
   },
-  // Reads the store on every render; tests re-render after they change it.
   useSyncExternalStore<T>(_subscribe: (listener: () => void) => () => void, getSnapshot: () => T) {
     return getSnapshot();
   },

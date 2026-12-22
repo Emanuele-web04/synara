@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Prints results files as Markdown tables, raw samples next to the median.
-//   node benchmarks/desktop-perf/report.mjs <results.json> [<results.json> ...]
-// Every (file, build) pair becomes a column; with two or more columns the last column
-// also shows the change of its median against the first.
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 

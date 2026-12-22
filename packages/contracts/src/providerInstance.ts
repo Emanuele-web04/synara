@@ -1,8 +1,3 @@
-// FILE: providerInstance.ts
-// Purpose: Defines generic provider-instance routing keys and config envelopes.
-// Layer: Shared contracts
-// Exports: ProviderInstanceId, ProviderDriverKind, config map schemas, helpers
-
 import { Schema, SchemaTransformation } from "effect";
 import { TrimmedNonEmptyString } from "./baseSchemas";
 
@@ -11,7 +6,6 @@ const PROVIDER_SLUG_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const ENVIRONMENT_VARIABLE_NAME_MAX_CHARS = 128;
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-// Preserve the opaque runtime type while declaring its JSON transport shape.
 const JsonUnknown: Schema.Codec<unknown, unknown> = Schema.Json.pipe(
   Schema.decodeTo(
     Schema.Unknown,
@@ -27,14 +21,12 @@ const ProviderSlug = TrimmedNonEmptyString.check(
   Schema.isPattern(PROVIDER_SLUG_PATTERN),
 );
 
-// Driver kind names the implementation (codex, claudeAgent, cursor, ...).
 export const ProviderDriverKind = ProviderSlug;
 export type ProviderDriverKind = typeof ProviderDriverKind.Type;
 const isProviderDriverKindValue = Schema.is(ProviderDriverKind);
 export const isProviderDriverKind = (value: unknown): value is ProviderDriverKind =>
   isProviderDriverKindValue(value);
 
-// Instance id is the routing key: multiple ids may share the same driver.
 export const ProviderInstanceId = ProviderSlug;
 export type ProviderInstanceId = typeof ProviderInstanceId.Type;
 
@@ -62,7 +54,6 @@ export type ProviderInstanceEnvironmentVariable = typeof ProviderInstanceEnviron
 export const ProviderInstanceEnvironment = Schema.Array(ProviderInstanceEnvironmentVariable);
 export type ProviderInstanceEnvironment = typeof ProviderInstanceEnvironment.Type;
 
-// Opaque driver-specific config. Drivers decode this at the runtime boundary.
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
@@ -76,7 +67,6 @@ export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
 export const ProviderInstanceConfigMap = Schema.Record(ProviderInstanceId, ProviderInstanceConfig);
 export type ProviderInstanceConfigMap = typeof ProviderInstanceConfigMap.Type;
 
-// Legacy single-provider ids remain the default instance ids for migrations.
 export function defaultInstanceIdForDriver(driver: ProviderDriverKind): ProviderInstanceId {
   return driver;
 }

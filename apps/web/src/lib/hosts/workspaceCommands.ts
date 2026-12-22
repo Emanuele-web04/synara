@@ -18,7 +18,6 @@ type ChatCreationHandler = (
 let createChat: ChatCreationHandler | undefined;
 let openTerminal: (() => void) | undefined;
 
-/** Handlers remain in the execution window with its router, drafts, and focused pane. */
 export function registerWorkspaceChatCreation(handler: ChatCreationHandler): () => void {
   createChat = handler;
   return () => {
@@ -80,7 +79,6 @@ function selectedWorkspaceNavigation(href: string): WorkspaceNavigation | undefi
   return navigation;
 }
 
-/** A selected remote route never falls back to creation in the controller's stores. */
 export async function dispatchSelectedWorkspaceChatCreation(
   command: WorkspaceChatCreationCommand,
   href: string,

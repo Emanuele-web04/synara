@@ -99,7 +99,6 @@ describe("toast focus and visible lifetime", () => {
     dismissButton().focus();
     await Promise.resolve();
 
-    // Focusing navigation and changing route can happen in the same event.
     host.querySelector<HTMLButtonElement>("button")!.focus();
     route.threadId = "another-thread";
     renderToasts();

@@ -103,7 +103,6 @@ const planEntry = (id: string, createdAt: string, turnId: string): TimelineEntry
     updatedAt: createdAt,
   },
 });
-/** One settled turn: request, tool work, narration, final answer. */
 function settledTurn(index: number, seconds: number): TimelineEntry[] {
   const turnId = `turn-${index}`;
   return [
@@ -120,7 +119,6 @@ function settledTurn(index: number, seconds: number): TimelineEntry[] {
 }
 const settledThread = (turns: number): TimelineEntry[] =>
   Array.from({ length: turns }, (_, index) => settledTurn(index, index * 10)).flat();
-/** A live turn appended after `settledThread`: request, work, streaming answer. */
 const liveTail = (seconds: number, text = "partial"): TimelineEntry[] => [
   userEntry("live-u", isoAt(seconds), "turn-live"),
   workEntry("live-w", isoAt(seconds + 1), "Reading", { turnId: "turn-live" }),
@@ -208,10 +206,6 @@ const withTiming = (id: string, timing: TurnTiming): InputOverrides => ({
 });
 const referenceRows = (entries: TimelineEntry[], overrides: InputOverrides = {}) =>
   deriveMessagesTimelineRows({ ...baseInput, ...overrides, timelineEntries: entries });
-/**
- * Feeds one transcript through the incremental derivation, asserting at every
- * flush that it reproduces the full derivation row for row.
- */
 function harness(scopeKey = "thread-1") {
   let cache: MessagesTimelineRowsCache | null = null;
   let hits = 0;
@@ -551,7 +545,6 @@ describe("deriveMessagesTimelineRowsIncremental", () => {
     expect(test.flush([]).cache).toBeNull();
   });
 });
-// Deterministic churn: every flush must match the full derivation row for row.
 describe("deriveMessagesTimelineRowsIncremental under churn", () => {
   function mulberry32(seed: number) {
     let state = seed;
@@ -655,4 +648,91 @@ describe("deriveMessagesTimelineRowsIncremental under churn", () => {
       expect(test.stats().misses).toBeGreaterThan(0);
     });
   }
+});
+describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
+  const steerEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => {
+    const entry = userEntry(id, createdAt, turnId);
+    return isMessageEntry(entry)
+      ? { ...entry, message: { ...entry.message, startsNewTurn: false, dispatchMode: "steer" } }
+      : entry;
+  };
+  const steeredTurn = (
+    steer: TimelineEntry = steerEntry("steer-u", isoAt(26), "turn-x"),
+  ): TimelineEntry[] => [
+    ...settledThread(2),
+    userEntry("x-u", isoAt(20), "turn-x"),
+    workEntry("x-w-a", isoAt(21), "Inspected files", { turnId: "turn-x" }),
+    assistantEntry("x-a", isoAt(22), { turnId: "turn-x", completedAt: isoAt(23) }),
+    steer,
+    workEntry("x-w-b", isoAt(27), "Ran tests", { turnId: "turn-x" }),
+  ];
+
+  it("keeps a stopped steered turn in one range so no stop marker appears on a cache hit", () => {
+    const entries = steeredTurn();
+    const overrides: InputOverrides = {
+      ...idleInput,
+      ...withTiming("turn-x", {
+        startedAt: isoAt(20),
+        completedAt: isoAt(28),
+        interrupted: true,
+        stoppedByUser: true,
+      }),
+    };
+    const test = harness();
+    const first = test.flush(entries, overrides);
+    const second = test.flush([...entries], overrides);
+    expect(test.stats()).toEqual({ hits: 1, misses: 1 });
+    expect(second.cache?.settledCount).toBe(settledThread(2).length);
+    expect(second.rows).toEqual(first.rows);
+  });
+
+  const unboundSteers: Array<[string, Record<string, unknown>]> = [
+    ["an unbound steer", { startsNewTurn: false, dispatchMode: "steer" }],
+    ["a steer saved before startsNewTurn existed", { dispatchMode: "steer" }],
+  ];
+  for (const [name, steerFields] of unboundSteers) {
+    it(`keeps a stopped turn in one range across ${name}`, () => {
+      const steer = userEntry("steer-u", isoAt(26));
+      const entries = steeredTurn(
+        isMessageEntry(steer) ? { ...steer, message: { ...steer.message, ...steerFields } } : steer,
+      );
+      const overrides: InputOverrides = {
+        ...idleInput,
+        ...withTiming("turn-x", {
+          startedAt: isoAt(20),
+          completedAt: isoAt(28),
+          interrupted: true,
+          stoppedByUser: true,
+        }),
+      };
+      const test = harness();
+      test.flush(entries, overrides);
+      const second = test.flush([...entries], overrides);
+      expect(test.stats()).toEqual({ hits: 1, misses: 1 });
+      expect(second.cache?.settledCount).toBe(settledThread(2).length);
+    });
+  }
+
+  it("keeps the live steered turn's opening request in the tail", () => {
+    const entries = [
+      ...steeredTurn(),
+      assistantEntry("x-live", isoAt(28), { turnId: "turn-x", text: "partial", streaming: true }),
+    ];
+    const overrides: InputOverrides = workingInput("turn-x", isoAt(20));
+    const test = harness();
+    test.flush(entries, overrides);
+    const next = test.flush(
+      replaceTail(
+        entries,
+        assistantEntry("x-live", isoAt(28), {
+          turnId: "turn-x",
+          text: "partial 2",
+          streaming: true,
+        }),
+      ),
+      overrides,
+    );
+    expect(test.stats()).toEqual({ hits: 1, misses: 1 });
+    expect(next.cache?.settledCount).toBe(settledThread(2).length);
+  });
 });

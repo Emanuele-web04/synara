@@ -19,8 +19,6 @@ import {
 
 export type Icon = React.FC<SVGProps<SVGSVGElement>>;
 
-// Provider brand glyphs live in @synara/profile-ui (shared with the public profile
-// page); re-exported here under their historical names so call sites keep working.
 export {
   AntigravityIcon,
   ClaudeIcon as ClaudeAI,
@@ -34,7 +32,6 @@ export {
   OmpIcon,
 } from "@synara/profile-ui/provider-icon";
 
-// Adapts Simple Icons components to the app's SVG icon shape without changing call sites.
 function adaptSimpleIcon(Component: IconType): Icon {
   return function SimpleIcon({ color, ...props }) {
     const iconProps = props as Omit<SVGProps<SVGElement>, "color">;

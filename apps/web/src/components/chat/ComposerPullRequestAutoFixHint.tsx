@@ -1,9 +1,3 @@
-// FILE: ComposerPullRequestAutoFixHint.tsx
-// Purpose: Composer tip offering Auto-fix CI on the chat's open pull request, with
-// one-click "Turn on" (same switch as the PR menu checkbox) and a permanent dismiss.
-// Layer: Chat composer UI
-// Exports: ComposerPullRequestAutoFixHint
-
 import type { ThreadId } from "@synara/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -29,7 +23,6 @@ import { useTranslation } from "~/i18n";
 interface ComposerPullRequestAutoFixHintProps {
   threadId: ThreadId;
   isServerThread: boolean;
-  /** The PR git status reports for the chat's checked-out branch. */
   pullRequest: { url: string; state: "open" | "closed" | "merged" } | null;
   isWorking: boolean;
 }
@@ -45,7 +38,6 @@ export function ComposerPullRequestAutoFixHint({
   const queryClient = useQueryClient();
   const { settings, updateSettings } = useAppSettings();
   const dismissed = settings.dismissedPullRequestAutoFixHint;
-  // Only ask the server once the cheap local checks pass.
   const candidate =
     PULL_REQUEST_AUTO_FIX_ON && isServerThread && !dismissed && pullRequest?.state === "open";
   const autoFixQuery = useQuery(pullRequestAutoFixQueryOptions(threadId, candidate));

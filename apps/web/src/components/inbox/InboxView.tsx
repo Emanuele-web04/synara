@@ -1,11 +1,3 @@
-// FILE: InboxView.tsx
-// Purpose: The Inbox page (all builds): a task column (what needs the user, what is running,
-//          what finished, and today's to-dos) beside the day told as short written cards ("Your best model
-//          was ..."). Cards and groups exist only when the user's data does, and the grid
-//          closes the gaps they leave. Colors come from the theme.
-// Layer: Inbox route surface
-// Exports: InboxView (default)
-
 import type {
   SavedInboxRecap,
   ServerProviderUsageSnapshot,
@@ -56,7 +48,7 @@ import { WorkspaceSurfaceComputerPicker } from "../hosts/ComputerPicker";
 import { resolvePullRequestReviewBadge } from "../Sidebar.logic";
 import {
   collectUnreadActivityThreads,
-  resolveActivityThreadReadAt,
+  markActivityThreadsRead,
 } from "../SidebarActivityView.logic";
 import { TaskCardSurface, useTaskSelection } from "../tasks/TaskCardSurface";
 import { toLocalDueDate } from "../tasks/tasks.logic";
@@ -93,8 +85,7 @@ import { InboxRecapHistory } from "./InboxRecapHistory";
 import { InboxTasks } from "./InboxTasks";
 import { useTranslation } from "~/i18n";
 
-// A turn finishing refreshes the recap, at most this often, so busy automations cannot
-// keep the server's recap query running back to back.
+// Refresh at most this often so busy automations cannot keep the server's recap query running back to back.
 const RECAP_REFETCH_MIN_INTERVAL_MS = 20_000;
 
 const CLOCK_TIME_OPTIONS = {
@@ -107,7 +98,6 @@ const LONG_DATE_OPTIONS = {
   day: "numeric",
 } as const;
 
-/** The server refuses the recap (a Stable server): retrying cannot help. */
 function isRecapUnavailableError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -123,10 +113,7 @@ const GREETINGS: Record<InboxSlotId, string> = {
   evening: "Good evening",
 };
 
-// The page and the recap column are size containers: cards follow the room they actually
-// get beside the sidebar and panels, from a phone (one column) through an iPad to a desktop
-// (task column plus digest and tiles). Tailwind only ships classes it reads in source, so
-// the column counts are spelled out.
+// Tailwind only ships classes it reads in source, so the column counts are spelled out.
 const SLOT_GRID_COLUMNS: Record<number, string> = {
   1: "",
   2: "grid-cols-2",
@@ -138,11 +125,6 @@ const TILE_SPAN_WIDE: Record<number, string> = {
   6: "@2xl:col-span-6",
 };
 
-/**
- * Tiles sit on a six-column grid when wide, so any count fills its rows: three per row,
- * and a last row of two or one stretches across (four tiles become two by two).
- * Narrower, they pair up two by two and an odd last tile takes the whole row.
- */
 function tileSpanClassName(index: number, count: number): string {
   const perRow = count === 4 ? 2 : 3;
   const lastRowStart = count - (count % perRow || perRow);
@@ -157,7 +139,6 @@ function Tile({ className, children }: { className?: string | undefined; childre
   return <section className={cn("min-w-0 rounded-2xl bg-muted", className)}>{children}</section>;
 }
 
-/** A provider logo or project favicon sized by the caller (text-sized in the digest). */
 function InboxGlyph({
   icon,
   projectById,
@@ -187,7 +168,6 @@ const TONE_CLASS_NAME: Record<InboxTone, string> = {
   bad: "text-destructive",
 };
 
-/** Morning, afternoon, and evening side by side, each with its prompts and hourly bars. */
 function SlotColumns({ slots }: { slots: readonly InboxSlotSummary[] }) {
   const { t, formatLocale } = useTranslation();
 
@@ -232,7 +212,6 @@ function SlotColumns({ slots }: { slots: readonly InboxSlotSummary[] }) {
   );
 }
 
-// A part's key is its offset in the sentence: stable for the same text, unique within it.
 function keyedParts(parts: readonly DigestPart[]) {
   let offset = 0;
   return parts.map((part) => {
@@ -242,11 +221,6 @@ function keyedParts(parts: readonly DigestPart[]) {
   });
 }
 
-/**
- * The day told in a few sentences. Facts read in the foreground color with their logo
- * inline; the rest of the sentence stays quiet. This is the page's lede, so it reads a size
- * above body text.
- */
 function DigestCard({
   sentences,
   slots,
@@ -256,7 +230,6 @@ function DigestCard({
 }: {
   sentences: readonly DigestSentence[];
   slots: readonly InboxSlotSummary[];
-  /** Left out when the sentences do not come from a recap. */
   updatedAt?: string | undefined;
   projectById: ReadonlyMap<string, Project>;
   title?: string;
@@ -322,11 +295,9 @@ function tokenLine(values: readonly number[], count: number, max: number): strin
     .join(" ");
 }
 
-/** A tiny tokens-by-hour line on a whole-day axis, so it stops where "now" is. */
 function TokenSpark({ today, hoursInDay }: { today: readonly number[]; hoursInDay: number }) {
   const max = Math.max(1, ...today);
   return (
-    // Only where the tile has room beside the value; on a phone the number matters more.
     <svg
       viewBox="0 0 64 20"
       className="ml-auto hidden h-5 w-16 shrink-0 text-foreground @2xl:block"
@@ -344,7 +315,6 @@ function TokenSpark({ today, hoursInDay }: { today: readonly number[]; hoursInDa
   );
 }
 
-/** One compact tile: a quiet lead, the value with its logo, and one short line. */
 function CompactTile({
   tile,
   projectById,
@@ -394,7 +364,6 @@ function CompactTile({
 
 function useQuotaSummaries(snapshots: readonly ServerProviderUsageSnapshot[]): InboxQuotaSummary[] {
   const { t } = useTranslation();
-  // Rate-limit activities only: this stays put while other activities stream in.
   const threads = useStore(useMemo(() => createAccountRateLimitThreadsSelector(), []));
   const accountRateLimits = useMemo(() => deriveAccountRateLimits(threads), [threads]);
   return useMemo(
@@ -451,8 +420,6 @@ function RecapDigest({
   const { t, formatLocale } = useTranslation();
 
   const slots = summarizeInboxSlots(recap, day, nowMs);
-  // Yesterday up to the time today's numbers were taken, so a morning is never compared
-  // with a whole day and a recap that is a few minutes old is not compared with a newer one.
   const asOfMs = Date.parse(recap.generatedAt) || nowMs;
   const yesterdaySoFar = previousRecap
     ? sumRecapBefore(previousRecap, day.previousDay, previousDayCutoffMs(asOfMs))
@@ -597,7 +564,6 @@ export default function InboxView() {
     [dismissedStatusKeys, visibleNonGroupThreads],
   );
 
-  // The recap windows only move when the working day does (keyed by its start).
   const dayStartMs = day.fromMs;
   const { todayInput, previousDayInput } = useMemo(() => {
     const workingDay = resolveInboxDay(dayStartMs);
@@ -607,9 +573,6 @@ export default function InboxView() {
     };
   }, [dayStartMs]);
   const recapQuery = useQuery(serverRecapQueryOptions(todayInput, { enabled: inboxAvailable }));
-  // Refresh the recap when a turn finishes while the Inbox is open, instead of waiting for
-  // the next poll: the newest completion across the visible threads changes exactly then.
-  // Completions that land close together share one refresh.
   const latestCompletionAt = useMemo(() => {
     let latest = "";
     for (const thread of visibleNonGroupThreads) {
@@ -634,19 +597,16 @@ export default function InboxView() {
     }, waitMs);
     return () => window.clearTimeout(timer);
   }, [inboxAvailable, latestCompletionAt, refetchRecap]);
-  // Yesterday waits for today so the page never holds two expensive reads at once.
   const previousRecapQuery = useQuery(
     serverRecapQueryOptions(previousDayInput, {
       enabled: inboxAvailable && recapQuery.isSuccess,
       live: false,
     }),
   );
-  // Only asked when there is a GitHub-backed project to ask about.
   const reviewRequestQuery = useQuery({
     ...githubInboxReviewBadgeQueryOptions(settings.githubInboxSort),
     enabled: inboxAvailable && projects.some((project) => project.kind === "project"),
   });
-  // Shares the ["automations"] cache the sidebar keeps live.
   const automationsQuery = useQuery({
     queryKey: automationQueryKey,
     queryFn: () => ensureNativeApi().automation.list({}),
@@ -684,23 +644,16 @@ export default function InboxView() {
   const openThread = (threadId: ThreadId) => {
     void navigate({ to: "/$threadId", params: { threadId } });
   };
-  // Same set as the Activity view's "Mark all as read": finished and failed alike.
   const unreadThreads = useMemo(
     () => collectUnreadActivityThreads(visibleNonGroupThreads),
     [visibleNonGroupThreads],
   );
-  const markAllRead = () => {
-    for (const thread of unreadThreads) {
-      markThreadVisited(thread.id, resolveActivityThreadReadAt(thread));
-    }
-  };
+  const markAllRead = () => markActivityThreadsRead(unreadThreads, markThreadVisited);
   const dateLabel = new Intl.DateTimeFormat(formatLocale, LONG_DATE_OPTIONS).format(nowMs);
 
-  // Today's to-dos, where the connected server offers Tasks.
   const tasksAvailable = useTasksSurfaceEnabled() && inboxAvailable;
   const { todos } = useTodoList(tasksAvailable);
   const todoMutations = useTodoMutations();
-  // Ticks faster than the page: a just-linked chat settles from Starting to missing.
   const taskNowMs = useNowMs(tasksAvailable, 15_000);
   const now = useMemo(() => new Date(taskNowMs), [taskNowMs]);
   const taskRows = useTaskRows(todos, now);
@@ -716,9 +669,7 @@ export default function InboxView() {
         overdue: inboxTasks.overdue,
       }
     : undefined;
-  // Any to-do, not only today's: one whose due day was just moved keeps its card open.
   const taskSelection = useTaskSelection(taskRows, todoMutations);
-  // Without a recap to tell, today's to-dos are still worth their sentence.
   const taskDigest = buildTaskDigest(taskCounts);
   const openTaskCount = tasksAvailable ? inboxTasks.open.length : 0;
   const taskSummary =
@@ -762,7 +713,6 @@ export default function InboxView() {
           mutations={todoMutations}
           className="@container"
         >
-          {/* Nearly the whole page, with the same room on every side. */}
           <div className="mx-auto flex w-full max-w-[1760px] flex-col gap-5 p-5 @2xl:gap-7 @2xl:p-8 @5xl:p-10">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -820,7 +770,6 @@ export default function InboxView() {
                 </div>
               ) : null}
               <div className={cn("@container min-w-0", showsTaskColumn && "@5xl:col-span-8")}>
-                {/* A failed refresh keeps the last good recap on screen. */}
                 {recapQuery.data ? (
                   <RecapDigest
                     day={day}

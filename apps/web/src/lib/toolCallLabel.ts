@@ -1,9 +1,3 @@
-// FILE: toolCallLabel.ts
-// Purpose: Normalizes generic tool-call titles and humanizes command executions for timeline rows.
-// Layer: UI utility
-// Exports: deriveReadableToolTitle, deriveReadableCommandDisplay, deriveFriendlyCommandTarget, command icon classifiers, deriveInlineCommandCall, deriveLiteralCommand, deriveCommandReadTargets, normalizeCompactToolLabel, isGenericToolTitle, extractWebFetchUrl
-// Depends on: @synara/contracts tool lifecycle item types
-
 import type { ToolLifecycleItemType } from "@synara/contracts";
 import { t } from "~/i18n";
 import { BROWSER_TOOL_TITLES } from "@synara/shared/browserAutomationPresentation";
@@ -22,9 +16,6 @@ export function normalizeCompactToolLabel(value: string): string {
     .trim();
 }
 
-// Canonical form for comparing tool display strings (heading vs preview vs
-// label): ignores case, whitespace runs, and trailing status words so dedup
-// decisions behave identically in the work-log builder and the timeline rows.
 export function normalizeToolTextForComparison(value: string | undefined): string {
   return normalizeCompactToolLabel(value ?? "")
     .toLowerCase()
@@ -88,11 +79,6 @@ function isWebFetchToolName(toolName: string | null | undefined): boolean {
   );
 }
 
-// Pulls the first http(s) URL out of a web-fetch tool call's argument summary.
-// Prefers the JSON `url`/`uri` field (the actual shape) and falls back to a bare
-// URL token so a slightly different summary still resolves. Returns null for
-// non-fetch tools or when no usable URL is present, so callers fall back to the
-// generic tool-call rendering.
 export function extractWebFetchUrl(input: {
   readonly toolName?: string | null | undefined;
   readonly detail?: string | null | undefined;
@@ -113,7 +99,6 @@ export function extractWebFetchUrl(input: {
   return null;
 }
 
-// Turns internal MCP identifiers into readable inline labels for timeline rows.
 function humanizeMcpToolIdentifier(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed.startsWith("mcp__")) {
@@ -142,13 +127,7 @@ function humanizeMcpServerTool(server: string, tool: string): string | null {
   return `${normalizedServer}: ${normalizedTool}`;
 }
 
-/**
- * Splits an MCP tool identifier into its server and tool halves.
- *
- * Claude names tools `mcp__<server>__<tool>`; Code Mode metadata names them
- * `<server>.<tool>` (for example `searxng.web_url_read`). Paths and URLs are
- * rejected so a filesystem path can never be misread as a server call.
- */
+/** Claude names tools mcp__<server>__<tool>; Code Mode names them <server>.<tool>; paths and URLs are rejected. */
 export function parseMcpToolPair(
   value: string,
 ): { readonly server: string; readonly tool: string } | null {
@@ -170,7 +149,6 @@ export function parseMcpToolPair(
   return { server: trimmed.slice(0, separator), tool: trimmed.slice(separator + 1) };
 }
 
-/** Humanized `server: tool` label for an MCP tool identifier, or null. */
 export function humanizeMcpToolPair(value: string): string | null {
   const pair = parseMcpToolPair(value);
   return pair ? humanizeMcpServerTool(pair.server, pair.tool) : null;
@@ -178,7 +156,6 @@ export function humanizeMcpToolPair(value: string): string | null {
 
 const CODE_MODE_TOOL_NAMES = new Set(["execute", "executecode", "codemode", "codemodeexecute"]);
 
-/** Whether a provider tool name is a Code Mode script wrapper such as `execute`. */
 export function isCodeModeToolName(value: string | null | undefined): boolean {
   return CODE_MODE_TOOL_NAMES.has(value?.toLowerCase().replace(/[^a-z]/g, "") ?? "");
 }
@@ -207,7 +184,6 @@ interface SynaraMcpToolSourcePresentation {
 
 type SynaraMcpToolPresentation = Readonly<Record<SynaraMcpToolStatus, string>>;
 
-// Historical messages still contain retired tools; presentation does not expose them to agents.
 const BROWSER_HISTORY_TITLES = {
   ...BROWSER_TOOL_TITLES,
   browser_snapshot: "Snapshot browser page",
@@ -235,16 +211,6 @@ const SYNARA_BROWSER_TOOL_PRESENTATIONS = Object.fromEntries(
   }),
 ) as Record<SynaraBrowserToolName, SynaraMcpToolSourcePresentation>;
 
-/**
- * The desktop tools, spoken. Every browser tool had a curated presentation and
- * every computer tool had none, so the most consequential rows in the
- * transcript — an agent moving a pointer on the user's own machine — fell
- * through to the invented "Synara is handling computer click" fallback.
- *
- * The wording deliberately keeps the machine in the sentence ("this computer's
- * desktop") rather than saying "the desktop", because on the backends that
- * matter it is the user's own.
- */
 const SYNARA_COMPUTER_TOOL_PRESENTATIONS = {
   synara_computer_screenshot: presentComputerTool("taking a screenshot", "took a screenshot"),
   synara_computer_get_state: presentComputerTool("reading the screen", "read the screen"),
@@ -574,7 +540,6 @@ const SYNARA_MCP_TOOL_PRESENTATIONS = {
   ...SYNARA_COMPUTER_TOOL_PRESENTATIONS,
 } as const satisfies Record<string, SynaraMcpToolSourcePresentation>;
 
-// Semantic presentation IDs are separate from the source titles used to classify historical events.
 const SYNARA_MCP_TOOL_PRESENTATION_KEYS = {
   synara_computer_screenshot: {
     running: "common:synaraIsTakingAScreenshot",
@@ -1365,9 +1330,6 @@ function resolveSynaraMcpToolPresentation(
         translate,
       );
     }
-    // Free-text summaries (e.g. reconciler activity lines) can begin with the
-    // word "Synara" and normalize into a fake tool identifier; only
-    // identifier-shaped candidates may take an invented fallback presentation.
     if (/\s/.test(candidate.trim())) {
       continue;
     }
@@ -1410,9 +1372,6 @@ export function isSynaraBrowserToolCall(input: SynaraMcpToolTitleInput): boolean
   return resolveSynaraBrowserToolName([input.toolName, input.title, input.fallbackLabel]) !== null;
 }
 
-// Every provider exposes Synara's MCP tools differently: MCP, dynamic, and even
-// file-change rows can all represent the same gateway action. Normalize by tool
-// identity instead of provider item type so transport details never reach the UI.
 export function deriveSynaraMcpToolTitle(
   input: SynaraMcpToolTitleInput,
   translate: typeof t = t,
@@ -1461,7 +1420,6 @@ export function deriveReadableToolTitle(
     : null;
   const commandLike = input.itemType === "command_execution" || input.requestKind === "command";
 
-  // Derive a verbal label from requestKind when the title is generic
   const requestKindLabel = humanizeRequestKind(input.requestKind, input.itemType, translate);
 
   if (normalizedTitle.length > 0 && !isGenericToolTitle(normalizedTitle)) {
@@ -1483,8 +1441,6 @@ export function deriveReadableToolTitle(
     return descriptor;
   }
 
-  // A generic request kind describes the transport, while the payload can name
-  // the actual tool. Only use it after the provider metadata has been checked.
   if (requestKindLabel) {
     return requestKindLabel;
   }
@@ -1507,8 +1463,6 @@ export interface ReadableCommandDisplay {
   readonly fullCommand: string;
 }
 
-// "read" and "search" split the read-only inspections so a file read and a
-// pattern search wear different glyphs; listings (`ls`) are plain commands.
 export type CommandVisualKind = "read" | "search" | "git" | "github" | "terminal";
 
 function humanizeRequestKind(
@@ -1520,7 +1474,6 @@ function humanizeRequestKind(
   if (requestKind === "file-change" || itemType === "file_change")
     return translate("chat:timeline_edited");
   if (requestKind === "tool") return translate("chat:tool");
-  // Don't handle command types here — let humanizeCommandToolLabel produce more specific labels
   if (itemType === "web_search") return translate("chat:searchedTheWeb");
   if (itemType === "image_generation") return translate("chat:generatedImage_generatedImage");
   if (itemType === "image_view") return translate("chat:viewedImage");
@@ -1645,7 +1598,6 @@ function extractMcpServerToolDescriptor(value: unknown, depth: number): string |
   return pair ? humanizeMcpServerTool(pair.server, pair.tool) : null;
 }
 
-// Codex reports MCP calls as `{ server, tool }` somewhere inside the payload.
 function findMcpServerToolPair(
   value: unknown,
   depth: number,
@@ -1686,10 +1638,6 @@ function findMcpServerToolPair(
   return null;
 }
 
-/**
- * The MCP server behind a tool call: Claude names tools `mcp__<server>__<tool>`,
- * Codex reports a `{ server, tool }` pair in the payload. Null for other tools.
- */
 export function extractMcpServerName(
   toolName: string | null | undefined,
   payload: unknown,
@@ -1751,16 +1699,11 @@ function collectDescriptorCandidates(
   }
 }
 
-// Read-only inspection commands: file reads wear the file glyph, searches and
-// finds the magnifier; listings and everything else keep the terminal icon.
-// These sets are the single source of truth for both the command labels below
-// and the icon decision.
 const READ_FILE_COMMAND_TOOLS = new Set(["cat", "nl", "head", "tail", "sed", "less", "more"]);
 const SEARCH_COMMAND_TOOLS = new Set(["rg", "grep", "ag", "ack"]);
 const FIND_COMMAND_TOOLS = new Set(["find", "fd"]);
 const LIST_COMMAND_TOOLS = new Set(["ls"]);
 
-// Derives the compact command sentence shown inline while preserving the full command for hover/detail UI.
 export function deriveReadableCommandDisplay(
   rawCommand: string,
   isRunning = false,
@@ -1864,9 +1807,6 @@ function firstCommandExecutable(rawCommand: string): string {
   return executable.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "";
 }
 
-// The object half of a command row's sentence ("Searched <for foo in src>"),
-// kept short enough to read inline. Shell wrappers that carry no meaning for a
-// human (a full pwsh.exe path) collapse to the shell's friendly name.
 export function deriveFriendlyCommandTarget(rawCommand: string): string {
   const executable = firstCommandExecutable(rawCommand);
   if (
@@ -1885,8 +1825,6 @@ export function deriveFriendlyCommandTarget(rawCommand: string): string {
   return target.length <= 72 ? target : `${target.slice(0, 69).trimEnd()}…`;
 }
 
-// Classifies command rows for transcript glyphs after peeling away shell/env wrappers.
-// This keeps `git -C`, `env ... gh`, and `/bin/zsh -lc "cd ... && git ..."` visually branded.
 export function resolveCommandVisualKind(rawCommand: string): CommandVisualKind {
   if (deriveCommandReadTargets(rawCommand) !== null) {
     return "read";
@@ -1909,10 +1847,6 @@ export function deriveInlineCommandCall(rawCommand: string): string {
   return stripCommandDisplayWrappers(unwrapShellCommandIfPresent(rawCommand));
 }
 
-// The command a row shows: what actually ran, minus the shell wrapper
-// (`/bin/zsh -lc "…"`) and leading `cd <dir> &&` preambles. Pipes, chains and
-// quoting stay verbatim, unlike `deriveInlineCommandCall`, which keeps only the
-// first pipeline stage for classification.
 export function deriveLiteralCommand(rawCommand: string): string {
   let value = rawCommand.trim();
   const lowered = value.toLowerCase();
@@ -1933,10 +1867,6 @@ export function deriveLiteralCommand(rawCommand: string): string {
   return stripLeadingShellPreambles(value).replace(/\s+/g, " ").trim();
 }
 
-// Files a command only reads, or null when the command does anything else.
-// A row may say "Read <file>" instead of the literal command only when that
-// is the whole story: no pipes, chains, redirects or substitutions, and no
-// in-place edit (`sed -i`).
 export function deriveCommandReadTargets(rawCommand: string): string[] | null {
   const literal = deriveLiteralCommand(rawCommand);
   if (literal.length === 0 || hasUnquotedShellOperator(literal)) {
@@ -2005,7 +1935,6 @@ const SHELL_WRAPPER_PREFIXES = [
   "sh -c ",
 ];
 
-// Pipes, chains, redirects, background jobs and substitutions outside quotes.
 function hasUnquotedShellOperator(value: string): boolean {
   let quote: '"' | "'" | null = null;
   for (let index = 0; index < value.length; index += 1) {

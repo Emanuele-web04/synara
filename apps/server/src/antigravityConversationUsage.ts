@@ -1,9 +1,6 @@
-// FILE: antigravityConversationUsage.ts
-// Purpose: Reads the usage agy keeps for every request in its own conversation databases
+// Reads the usage agy keeps for every request in its own conversation databases
 // (~/.gemini/antigravity-cli/conversations/<id>.db), so Usage → Analytics counts what
 // Antigravity really processed instead of how much its context grew.
-// Layer: server usage reading (read-only SQLite). Rows become TranscriptRecords.
-// Exports: readAntigravityConversation, antigravityConversationsDirectory, antigravityRateModel
 //
 // The databases are agy's own and undocumented: rows hold protobuf messages. The field map,
 // the model ID table and the rate-model rules follow t3code's antigravityUsageReader
@@ -22,19 +19,15 @@ import {
 } from "./providerUsage/sqlite";
 import type { TranscriptRecord, TranscriptTokenCounts } from "./transcriptUsageParsers";
 
-/** Where agy keeps its conversations under a home folder. */
 export function antigravityConversationsDirectory(homeDir: string): string {
   return nodePath.join(homeDir, ".gemini", "antigravity-cli", "conversations");
 }
-
-// ── Protobuf ─────────────────────────────────────────────────────────────
 
 type FieldValue = number | Uint8Array;
 type Fields = ReadonlyMap<number, ReadonlyArray<FieldValue>>;
 
 const EMPTY: Fields = new Map();
 
-/** The fields of one protobuf message. Throws on bytes that are not one. */
 function fields(bytes: Uint8Array): Fields {
   let offset = 0;
   const result = new Map<number, FieldValue[]>();
@@ -100,13 +93,10 @@ const textAt = (message: Fields, field: number): string => {
   }
 };
 
-/** A google.protobuf.Timestamp in epoch ms, or null when unset. */
 const timestampMs = (message: Fields): number | null => {
   const seconds = numberAt(message, 1);
   return seconds > 0 ? seconds * 1000 + Math.floor(numberAt(message, 2) / 1_000_000) : null;
 };
-
-// ── Models ───────────────────────────────────────────────────────────────
 
 // Names for model IDs, for records whose conversation never names its model.
 // From t3code, which cross-checked them against ccusage and agent-cost-dashboard.
@@ -169,10 +159,9 @@ const MODEL_IDS: Readonly<Record<number, string>> = {
   1681: "gemini-pro-orchestrator-argon",
 };
 
-/** The model whose API price a record takes: effort and routing variants share it. */
 export function antigravityRateModel(model: string): string {
   const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/u,
+    /(?:-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r))+$/u,
     "",
   );
   if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/u.test(model)) return "gemini-3.5-flash";
@@ -189,31 +178,26 @@ export function antigravityRateModel(model: string): string {
 
 const CONCRETE_MODEL = /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/u;
 
-/** `Gemini 4 Neon (High)` → `gemini-4-neon-high`. */
-function slugFromDisplayName(name: string): string {
-  return name
+export function antigravityUsageModel(name: string): string {
+  const slug = name
+    .trim()
     .toLowerCase()
     .replace(/\s*\(([^)]*)\)\s*$/u, "-$1")
     .replace(/\s+/gu, "-");
+  return CONCRETE_MODEL.test(slug) ? slug : name;
 }
 
-/** The model a generation names: its ID when concrete, else its display name. */
 function generationModel(generation: Fields): string {
   const id = textAt(generation, 19);
   if (CONCRETE_MODEL.test(id)) return id;
-  const display = slugFromDisplayName(textAt(generation, 21));
+  const display = antigravityUsageModel(textAt(generation, 21));
   return CONCRETE_MODEL.test(display) ? display : "";
 }
 
-// ── Records ──────────────────────────────────────────────────────────────
-
-// agy's step types (Windsurf's CortexStepType): a message the user sent, and one model
-// response. Other steps are tool calls and their results.
 const USER_INPUT_STEP = 14;
 const STEP_PAGE_ROWS = 256;
 // Generation rows can hold megabytes of context, so they are read one at a time.
 const GENERATION_PAGE_ROWS = 1;
-// Generations read to name the models a conversation used, newest first.
 const MAX_GENERATIONS_FOR_NAMES = 32;
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -221,18 +205,15 @@ const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resol
 interface Usage {
   readonly modelId: number;
   readonly tokens: TranscriptTokenCounts;
-  /** agy's response ID: one response is one record, retries included. */
   readonly responseId: string;
 }
 
-/** The usage of one request (agy's ModelUsageStats), or null when it holds no tokens. */
 function readUsage(message: Fields): Usage | null {
   const tokens: TranscriptTokenCounts = {
     inputTokens: numberAt(message, 2),
     cacheReadTokens: numberAt(message, 5),
     cacheWrite5mTokens: numberAt(message, 4),
     cacheWrite1hTokens: 0,
-    // Thinking and response tokens, when the total is not reported.
     outputTokens: Math.max(numberAt(message, 3), numberAt(message, 9) + numberAt(message, 10)),
   };
   const total =
@@ -245,7 +226,6 @@ function readUsage(message: Fields): Usage | null {
   };
 }
 
-/** The request's usage, then a usage per retry. */
 function usagesOf(message: Fields, usageField: number, retryField: number): Usage[] {
   const usages: Usage[] = [];
   const primary = bytesAt(message, usageField);
@@ -283,7 +263,6 @@ function asRow(value: unknown): Row | null {
   };
 }
 
-/** Every row of a query paged by rowid, yielding between pages. */
 async function* pagedRows(
   database: ReadonlyDatabase,
   query: string,
@@ -305,7 +284,6 @@ async function* pagedRows(
   }
 }
 
-/** The folder the conversation worked in, from its first workspace. */
 function workspaceOf(database: ReadonlyDatabase): {
   readonly cwd: string;
   readonly startedAtMs: number | null;
@@ -337,20 +315,14 @@ interface PendingUsage {
 
 interface ConversationInput {
   readonly path: string;
-  /** When the file last changed, for records that carry no time of their own. */
   readonly fallbackTimestampMs: number;
 }
 
-/**
- * The usage and user turns in one agy conversation database. Null when it cannot be read;
- * an empty list when it is not a conversation (agy's own search index sits next to them).
- */
 export async function readAntigravityConversation(
   input: ConversationInput,
 ): Promise<ReadonlyArray<TranscriptRecord> | null> {
-  // agy keeps its conversations in WAL mode and removes the log when it closes one. While
-  // agy writes, the log holds the newest requests, so the reader goes through SQLite's
-  // locks; otherwise it reads the file as it is and creates nothing in agy's folder.
+  // agy uses WAL mode and removes the log on close; while it writes the log holds the newest requests, so read through SQLite locks.
+  // Otherwise read the file as is and create nothing in agy's folder.
   const writing = await access(`${input.path}-wal`).then(
     () => true,
     () => false,
@@ -418,7 +390,6 @@ async function readConversationDatabase(
       }
     }
 
-    // Older agy versions keep usage only with the generations.
     const fromGenerations = usages.length === 0;
     const names = new Map<number, string>();
     if (tables.has("gen_metadata")) {
@@ -464,8 +435,6 @@ async function readConversationDatabase(
     const modelOf = (modelId: number) => names.get(modelId) ?? MODEL_IDS[modelId] ?? "unknown";
     const fallback = workspace.startedAtMs ?? input.fallbackTimestampMs;
     const records: TranscriptRecord[] = [];
-    // Generation-only databases do not have a step-level usage offset. Match
-    // timestamped responses to the prompt interval and leave ambiguous turns unknown.
     const datedGenerations = fromGenerations
       ? usages
           .flatMap((entry) =>
@@ -502,7 +471,6 @@ async function readConversationDatabase(
     }
     const recorded = new Set<string>();
     for (const entry of usages) {
-      // agy sometimes lists one response under two steps.
       if (recorded.has(entry.key)) continue;
       recorded.add(entry.key);
       const model = modelOf(entry.usage.modelId);
@@ -526,8 +494,6 @@ async function readConversationDatabase(
   } finally {
     try {
       database.close();
-    } catch {
-      // A failed close leaves nothing to undo.
-    }
+    } catch {}
   }
 }

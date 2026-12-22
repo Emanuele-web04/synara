@@ -1,9 +1,5 @@
 #!/usr/bin/env node
 
-// Builds the macOS window-material Node-API addon (native/window-material) that lets the
-// translucent shell set an adjustable desktop blur. Mirrors the AppSnap helper build:
-// cached by source fingerprint, ad-hoc signed for dev, re-signed by electron-builder.
-
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +19,6 @@ export const defaultWindowMaterialAddonPath = join(
   "synara-window-material.node",
 );
 
-// Matches the AppSnap helper's deployment target.
 const MACOS_DEPLOYMENT_TARGET = "12.3";
 
 function clangArchArguments(arch) {
@@ -59,7 +54,6 @@ export function buildWindowMaterialAddon({
     "-Werror",
     ...clangArchArguments(arch),
     `-mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}`,
-    // Node-API symbols resolve against the host Electron binary at load time.
     "-bundle",
     "-undefined",
     "dynamic_lookup",
@@ -116,7 +110,6 @@ function parseCommandLine(arguments_) {
     }
     if (argument === "--arch") arch = value;
     else if (argument === "--output") outputPath = value;
-    // Accepted for parity with the AppSnap helper build; the addon is always optimized.
     else if (argument === "--release") continue;
     else throw new Error(`Unknown window-material addon build argument: ${argument}`);
     index += 1;

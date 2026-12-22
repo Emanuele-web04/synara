@@ -1,37 +1,3 @@
-// space-ctl: Space enumeration and verified-mutation helper for agent window
-// isolation research on macOS. Read-only subcommands are safe anywhere.
-// Mutating subcommands act only on exactly the ids given on the command line.
-//
-// Usage:
-//   space-ctl list                         managed Spaces per display (attached)
-//   space-ctl all-spaces                   every Space object incl. orphans (type-3)
-//   space-ctl active-space                 active Space id of the main connection
-//   space-ctl windows [--pid <pid>]        CGWindowList window ids
-//   space-ctl window-spaces <wid> [...]    Space ids each window belongs to
-//   space-ctl create-orphan                create an unmanaged type-3 Space
-//   space-ctl destroy <spaceId>            destroy an orphan Space
-//   space-ctl show <spaceId> [...]         probe: ask WindowServer to attach
-//   space-ctl move <spaceId> <wid> [...]   probe: move windows into a Space
-//   space-ctl add <spaceId> <wid> [...]    probe: add windows to a Space
-//   space-ctl remove <spaceId> <wid> [...] probe: remove windows from a Space
-//   space-ctl set-current <spaceId>        probe: switch the active Space
-//   space-ctl set-current-instant <id>     switch without the slide animation
-//                                        (SLSDisableUpdate/SLSReenableUpdate)
-//
-// Exit codes: 0 ok, 1 usage/arg error, 2 call returned an error or the
-// post-call read-back did not confirm the requested state.
-//
-// Verified on macOS 26.5.2 (arm64, SIP enabled): only the read commands plus
-// create-orphan/destroy actually change anything. show/move/add/remove and
-// set-current are entitlement-gated no-ops for an unentitled process — the
-// WindowServer returns success (or ignores the call) without applying it, so
-// every mutating command performs a read-back and exits non-zero when the
-// effect did not land. "verified=0" is the honest answer, not a crash.
-//
-// Orphan (type-3) spaces are real SpaceServer objects visible via
-// SLSCopySpaces, but they are never listed by SLSCopyManagedDisplaySpaces,
-// cannot become the active Space, and do not accept windows. They are NOT a
-// usable agent Space — create/destroy exist here to document that boundary.
 #include <stdio.h>
 #include <dlfcn.h>
 #include <stdlib.h>
@@ -106,8 +72,6 @@ static CFArrayRef u64_array(int argc, char **argv, int from) {
   return out;
 }
 
-// Is `space` in the set of ids SLSCopySpaces reports (mask 0xf = every object
-// the SpaceServer will admit exists for this connection)?
 static int space_in_copy_spaces(int cid, uint64_t space) {
   if (!copy_spaces) return 0;
   CFArrayRef all = (CFArrayRef)copy_spaces(cid, 0xf);
@@ -122,7 +86,6 @@ static int space_in_copy_spaces(int cid, uint64_t space) {
   return found;
 }
 
-// Is `space` attached to a managed display (the real "is a usable Space" test)?
 static int space_is_managed(int cid, uint64_t space) {
   CFArrayRef displays = (CFArrayRef)copy_managed(cid);
   if (!displays) return 0;
@@ -143,8 +106,6 @@ static int space_is_managed(int cid, uint64_t space) {
   return found;
 }
 
-// Re-queries the membership of every requested window and reports whether
-// they all sit on `space` (want_present=1) or all avoid it (want_present=0).
 static int space_membership_ok(int cid, CFArrayRef windows, uint64_t space, int want_present) {
   CFArrayRef result = (CFArrayRef)spaces_for_windows(cid, 0x7, windows);
   if (!result) return 0;
@@ -160,8 +121,6 @@ static int space_membership_ok(int cid, CFArrayRef windows, uint64_t space, int 
 }
 
 static void pump_events(void) {
-  // Give the WindowServer a beat to apply asynchronous mutations before we
-  // read state back.
   while (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.15, true) == kCFRunLoopRunHandledSource) {}
 }
 
@@ -223,7 +182,7 @@ int main(int argc, char **argv) {
     if (!copy_window_info) { printf("CGWindowListCopyWindowInfo unavailable\n"); return 2; }
     int filterPid = 0;
     for (int i = 2; i + 1 < argc; i++) if (!strcmp(argv[i], "--pid")) filterPid = atoi(argv[i + 1]);
-    CFArrayRef list = (CFArrayRef)copy_window_info(17, 0); // exclude desktop elements
+    CFArrayRef list = (CFArrayRef)copy_window_info(17, 0);
     if (!list) { printf("no windows\n"); return 2; }
     for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
       CFDictionaryRef w = (CFDictionaryRef)CFArrayGetValueAtIndex(list, i);
@@ -287,8 +246,6 @@ int main(int argc, char **argv) {
     int type = space_get_type(cid, sid);
     printf("created space %llu type=%d exists=%d managed=%d\n",
            (unsigned long long)sid, type, exists, managed);
-    // An orphan space is still a real created object; success means the object
-    // exists. managed=0 is reported honestly — attach is entitlement-gated.
     return exists ? 0 : 2;
   }
 
@@ -334,9 +291,7 @@ int main(int argc, char **argv) {
     if (instant && (!disable_update || !reenable_update)) { printf("instant symbols missing\n"); return 2; }
     CFStringRef uuid = copy_display_for_space(cid, target);
     if (!uuid) { printf("no display for space %llu\n", (unsigned long long)target); return 2; }
-    // SLSDisableUpdate suppresses the compositor's slide animation: the
-    // space change lands in a few ms instead of the ~0.3s animated sweep.
-    // Reenable must always run, or every later window update stalls.
+    // SLSDisableUpdate suppresses the slide animation; Reenable must always run or every later window update stalls.
     if (instant) disable_update(cid);
     int rc = set_current(cid, uuid, target);
     if (instant) reenable_update(cid);

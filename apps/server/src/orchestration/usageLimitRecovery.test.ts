@@ -1,6 +1,3 @@
-// FILE: usageLimitRecovery.test.ts
-// Purpose: Verify serialized recovery admission and user cancellation ownership.
-
 import {
   CommandId,
   MessageId,

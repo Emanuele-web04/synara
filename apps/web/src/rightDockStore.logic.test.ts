@@ -380,7 +380,6 @@ describe("movePaneInState", () => {
     );
     const moved = movePaneInState(state, "a.md", "c.md");
     expect(moved.panes.map((pane) => pane.id)).toEqual(["b.md", "c.md", "a.md"]);
-    // Reordering is not a selection: the active pane stays the one last opened.
     expect(moved.activePaneId).toBe("c.md");
     expect(movePaneInState(state, "c.md", "a.md").panes.map((pane) => pane.id)).toEqual([
       "c.md",

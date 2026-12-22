@@ -1,4 +1,3 @@
-// Reads WebP dimensions without decoding pixels.
 export function webpDimensions(data: Uint8Array) {
   const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   if (

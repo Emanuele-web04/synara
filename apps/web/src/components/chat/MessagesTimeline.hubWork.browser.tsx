@@ -106,6 +106,7 @@ describe("Hub work in the coordinator transcript", () => {
 
       await page.getByRole("button", { name: "Complete work" }).click();
       await expect.element(page.getByText("Login repaired", { exact: true })).toBeInTheDocument();
+      await page.getByRole("button", { name: "Show progress for Fix login" }).click();
       await expect
         .element(page.getByRole("listitem", { name: "Verify login: completed" }))
         .toBeInTheDocument();

@@ -1,8 +1,3 @@
-// FILE: settingsSearchRows.test.ts
-// Purpose: The settings search index is generated from the settings rows themselves, so
-//          it cannot drift: this fails when a row is added, renamed, or moved to another
-//          page and the generated module was not refreshed.
-
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +41,6 @@ describe("generated settings search rows", () => {
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Files with `id="setting-…"` rows that are deliberately not read row by row. */
 const NOT_SEARCHED_ROW_FILES: Readonly<Record<string, string>> = {
   "src/components/chat/group/GroupEnvironmentSection.tsx": "a hub's settings, not Settings",
   "src/components/chat/group/GroupGeneralSection.tsx": "a hub's settings, not Settings",

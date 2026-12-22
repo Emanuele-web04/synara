@@ -16,7 +16,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ago = (ms: number) => new Date(Date.now() - ms);
 
 describe.skipIf(!TEST_DATABASE_URL)("stale host retirement (PostgreSQL)", () => {
-  // The sweep scans every host, so this file owns its database.
   let isolated: Awaited<ReturnType<typeof createIsolatedTestDatabase>>;
   let database: ReturnType<typeof createDb>;
   let registry: ReturnType<typeof createHostKeyRegistry>;
@@ -46,7 +45,6 @@ describe.skipIf(!TEST_DATABASE_URL)("stale host retirement (PostgreSQL)", () => 
     lastSeenAt: Date;
     appVersion?: string;
     platform?: "darwin" | "linux" | "windows";
-    /** Remote-enabled hosts own a desired tunnel allocation and poll the API. */
     remote?: boolean;
   }) {
     const [row] = await database.db
@@ -93,7 +91,6 @@ describe.skipIf(!TEST_DATABASE_URL)("stale host retirement (PostgreSQL)", () => 
       .where(inArray(revocationEvents.hostId, ids));
   }
 
-  /** An old install of a machine and the reinstall that replaced it. */
   async function reinstalledMachine(oldLastSeenAt: Date, appVersions?: [string, string]) {
     const owner = randomUUID();
     const old = await insertHost({
@@ -281,7 +278,6 @@ describe.skipIf(!TEST_DATABASE_URL)("stale host retirement (PostgreSQL)", () => 
       superseded: 0,
       abandoned: STALE_HOST_SWEEP_BATCH,
     });
-    // The most recently seen row is the one left for the next pass.
     expect((await read(rows[0]!.id)).publicKeyJwk).not.toBeNull();
     expect(await registry.retireStaleHosts()).toEqual({ superseded: 0, abandoned: 1 });
     expect((await read(rows[0]!.id)).publicKeyJwk).toBeNull();

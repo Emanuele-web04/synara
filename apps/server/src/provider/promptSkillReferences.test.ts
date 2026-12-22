@@ -1,8 +1,3 @@
-// FILE: promptSkillReferences.test.ts
-// Purpose: Verifies typed skill tokens resolve against the shared skills catalog, with
-//          each provider preferring its own copy of a name several providers share.
-// Layer: Server provider tests
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import * as os from "node:os";

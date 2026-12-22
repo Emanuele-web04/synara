@@ -1,7 +1,3 @@
-// FILE: CheckpointStore.test.ts
-// Purpose: Verifies filesystem checkpoint store behavior around expensive Git capture work.
-// Layer: Checkpointing tests.
-// Exports: Vitest coverage for CheckpointStoreLive.
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -18,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Effect, Fiber, Layer, ManagedRuntime, Option } from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, ManagedRuntime, Option } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CheckpointStoreLive } from "./CheckpointStore.ts";
@@ -39,8 +35,6 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
   throw new Error("Timed out waiting for condition");
 }
 
-// Mocked repositories have no HEAD to record and checkpoints without a recorded
-// HEAD, so captures and diffs keep their pre-trailer command sequence.
 function legacyCheckpointLookup(args: string) {
   return args === "rev-parse --verify --quiet HEAD^{commit}" || args.startsWith("cat-file commit ")
     ? Effect.succeed({ code: 1, stdout: "", stderr: "" })
@@ -243,8 +237,6 @@ describe("CheckpointStoreLive", () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 25)));
 
         yield* Fiber.interrupt(first);
-        // The owner's interruption must surface to waiters as a typed store
-        // error, not replay as the waiter's own fiber being interrupted.
         const waiterResult = yield* Fiber.join(waiter);
         expect(waiterResult).toBe("CheckpointInvariantError");
 
@@ -464,7 +456,6 @@ describe("CheckpointStoreLive", () => {
       writeFileSync(join(cwd, "binary.dat"), Buffer.from([0, 3, 2]));
       git(["add", "."]);
       const providerPatch = git(["diff", "--cached", "--binary", "--full-index", baseline]);
-      // Real staged/working content can diverge after the selected provider event.
       writeFileSync(join(cwd, "real.txt"), "another session\n");
       writeFileSync(join(cwd, "peer.txt"), "unrelated staged work\n");
       git(["add", "peer.txt", "real.txt"]);
@@ -556,8 +547,6 @@ describe("CheckpointStoreLive", () => {
       for (const ref of [...ownRefs, ...keptRefs]) git(["update-ref", ref, "HEAD"]);
       writeFileSync(join(cwd, "file.txt"), "working changes\n");
       const index = readFileSync(join(cwd, ".git", "index"));
-      // Linux/macOS Git emits LF; retain the same real Git deletion proof while
-      // exercising the Windows-style command-output boundary as well.
       const crlfGit = Layer.effect(
         GitCore,
         Effect.map(Effect.service(GitCore), (core) => ({
@@ -632,7 +621,6 @@ describe("CheckpointStoreLive", () => {
       }),
     );
 
-    // Every ref is still attempted; one loser must not abandon the batch.
     expect(execute).toHaveBeenCalledTimes(2);
     expect(result).not.toBe("success");
     expect(result).toContain(lockedRef);
@@ -667,14 +655,174 @@ describe("CheckpointStoreLive", () => {
 
     expect(result).toBe("success");
   });
+
+  it("reports a git probe failure as a failure instead of reporting no repository", async () => {
+    const probeFailure = new GitCommandError({
+      operation: "CheckpointStore.isGitRepository",
+      command: "git rev-parse --is-inside-work-tree",
+      cwd: "/repo",
+      detail: "git rev-parse --is-inside-work-tree timed out.",
+    });
+    const execute = vi.fn<GitCoreShape["execute"]>(() => Effect.fail(probeFailure));
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* Effect.exit(store.isGitRepository("/repo"));
+      }),
+    );
+
+    expect(Exit.isFailure(outcome)).toBe(true);
+    const error = Exit.isFailure(outcome) ? Cause.findErrorOption(outcome.cause) : Option.none();
+    expect(Option.getOrThrow(error)).toBe(probeFailure);
+  });
+
+  it("reports a refused repository as a failure with git's own reason", async () => {
+    // Git refuses a worktree owned by another user with exit 128 as well, so
+    // absence must be recognised by its fatal line, not by a non-zero exit.
+    const stderr = "fatal: detected dubious ownership in repository at '/repo'";
+    const execute = vi.fn<GitCoreShape["execute"]>(() =>
+      Effect.succeed({ code: 128, stdout: "", stderr: `${stderr}\n` }),
+    );
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* Effect.exit(store.isGitRepository("/repo"));
+      }),
+    );
+
+    expect(Exit.isFailure(outcome)).toBe(true);
+    const error = Exit.isFailure(outcome) ? Cause.findErrorOption(outcome.cause) : Option.none();
+    expect(Option.getOrThrow(error).detail).toBe(stderr);
+  });
+
+  it("treats git's own not-a-repository exit as absence", async () => {
+    const execute = vi.fn<GitCoreShape["execute"]>(() =>
+      Effect.succeed({
+        code: 128,
+        stdout: "",
+        stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+      }),
+    );
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* Effect.exit(store.isGitRepository("/plain"));
+      }),
+    );
+
+    expect(outcome).toEqual(Exit.succeed(false));
+  });
+
+  it("probes a real worktree and a plain directory through git", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "synara-checkpoint-probe-"));
+    try {
+      runtime = ManagedRuntime.make(
+        CheckpointStoreLive.pipe(
+          Layer.provide(
+            GitCoreLive.pipe(
+              Layer.provide(ServerConfig.layerTest(cwd, { prefix: "synara-checkpoint-probe-" })),
+            ),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+      const probe = () =>
+        runtime!.runPromise(
+          Effect.gen(function* () {
+            const store = yield* CheckpointStore;
+            return yield* store.isGitRepository(cwd);
+          }),
+        );
+
+      await expect(probe()).resolves.toBe(false);
+      execFileSync("git", ["init", "-q", "--initial-branch=main"], { cwd });
+      await expect(probe()).resolves.toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a working folder that no longer exists as no repository", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "synara-checkpoint-probe-missing-"));
+    try {
+      runtime = ManagedRuntime.make(
+        CheckpointStoreLive.pipe(
+          Layer.provide(
+            GitCoreLive.pipe(
+              Layer.provide(
+                ServerConfig.layerTest(cwd, { prefix: "synara-checkpoint-probe-missing-" }),
+              ),
+            ),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+
+      const outcome = await runtime.runPromise(
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore;
+          return yield* Effect.exit(store.isGitRepository(join(cwd, "removed-worktree")));
+        }),
+      );
+
+      expect(outcome).toEqual(Exit.succeed(false));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("runs the probe with Git's messages in English", async () => {
+    const execute = vi.fn<GitCoreShape["execute"]>(() =>
+      Effect.succeed({
+        code: 128,
+        stdout: "",
+        stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+      }),
+    );
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* store.isGitRepository("/plain");
+      }),
+    );
+
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "CheckpointStore.isGitRepository",
+        env: expect.objectContaining({ LC_ALL: "C" }),
+      }),
+    );
+  });
 });
 
 const diffedPaths = (diff: string) =>
   [...diff.matchAll(/^diff --git a\/(.+) b\//gm)].map((match) => match[1]);
 
 describe("CheckpointStoreLive history integration", () => {
-  // Commits dated before the starting checkpoint model history that already
-  // existed (another branch, a remote); undated commits are made during the turn.
   const existingHistoryDate = "2020-01-01T00:00:00Z";
   const fromRef = CheckpointRef.makeUnsafe("refs/synara-checkpoints/thread/turn/start");
   const toRef = CheckpointRef.makeUnsafe("refs/synara-checkpoints/thread/turn/end");
@@ -751,7 +899,6 @@ describe("CheckpointStoreLive history integration", () => {
       }),
     );
 
-  // main gains CI files and a shared change; feature diverges from it.
   const prepareDivergedBranches = () => {
     cwd = mkdtempSync(join(tmpdir(), "synara-history-integration-"));
     git(["init", "--initial-branch=main"]);
@@ -790,9 +937,7 @@ describe("CheckpointStoreLive history integration", () => {
 
     try {
       git(["merge", "main", "--no-edit"]);
-    } catch {
-      // Expected: both conflicted files need a resolution.
-    }
+    } catch {}
     write("conflict-theirs.txt", "main side\n");
     write("conflict-resolved.txt", "feature side\nmain side\n");
     git(["add", "-A"]);
@@ -833,9 +978,7 @@ describe("CheckpointStoreLive history integration", () => {
     cwd = repositoryRoot;
     try {
       git(["merge", "main", "--no-edit"]);
-    } catch {
-      // Expected: resolve both conflicts to main's side.
-    }
+    } catch {}
     git(["checkout", "--theirs", "--", "conflict-theirs.txt", "conflict-resolved.txt"]);
     git(["add", "-A"]);
     git(["commit", "--no-edit"]);

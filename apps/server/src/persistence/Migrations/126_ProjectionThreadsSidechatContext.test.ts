@@ -33,7 +33,6 @@ describe("126_ProjectionThreadsSidechatContext", () => {
       `;
       assert.deepStrictEqual(row, { source: "source-thread", context: null });
 
-      // Reapplying the additive migration must not erase a stored context.
       const context =
         '{"kind":"github-item","itemKind":"issue","repository":"o/r","number":7,"url":"https://github.com/o/r/issues/7"}';
       yield* sql`
