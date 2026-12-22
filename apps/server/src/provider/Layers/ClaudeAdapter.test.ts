@@ -1756,6 +1756,43 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect.each(["sendTurn", "steerTurn"] as const)(
+    "keeps a prompt out of the queue when Claude disables bypass during %s",
+    (operation) => {
+      const harness = makeHarness();
+      const detail =
+        "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration";
+      const control = vi
+        .spyOn(harness.query, "setPermissionMode")
+        .mockRejectedValueOnce(new Error(detail));
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId, input: "First" });
+        const failure = yield* adapter[operation]({ threadId, input: "Refused" }).pipe(Effect.flip);
+        assert.instanceOf(failure, ProviderAdapterRequestError);
+        assert.equal(control.mock.calls[0]?.[0], "bypassPermissions");
+        assert.include(failure, {
+          provider: "claudeAgent",
+          method: "turn/setPermissionMode",
+          detail,
+        });
+
+        yield* adapter.sendTurn({ threadId, input: "Next", interactionMode: "plan" });
+        const iterator = harness.getLastCreateQueryInput()!.prompt[Symbol.asyncIterator]();
+        yield* Effect.promise(() => iterator.next());
+        const next = yield* Effect.promise(() => iterator.next());
+        assert.include(next.value?.message.content[0]?.text ?? "", "User request:\nNext");
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => control.mockRestore())),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
   it.effect("steers a live turn through the prompt queue without opening a new turn", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

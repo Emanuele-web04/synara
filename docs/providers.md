@@ -213,6 +213,13 @@ When an interrupted send's claim expires and no active runtime or projected turn
 Synara can clear the block without replaying the message. The provider may have accepted
 the original send. Check the conversation before resending.
 
+If Claude Code settings disable **Full access**, Claude can refuse the permission
+change before a message enters its queue. Switch to **Ask for approval** and resend
+the message. This refusal leaves the thread available. On restart, Synara also
+clears older blocks on idle threads when the recorded failure shows that this
+refusal alone prevented a turn from starting. Synara never resends the original
+message or skipped follow-ups during recovery.
+
 A Claude steer can wait for permission-mode control or attachment preparation before entering
 the native prompt queue. If its original turn ends or the runtime is replaced during that wait,
 Synara rejects the unsent steer and preserves the newer session state. The final ownership check
