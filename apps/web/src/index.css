@@ -3291,26 +3291,31 @@ diffs-container {
   --surface-border: color-mix(in srgb, var(--info) 50%, transparent);
 }
 
-/* Synara Infinity: a pane whose chat has a status wears its colour (currentColor) on its border,
-   with a ring outside it that keeps its screen width at any zoom. The selected (or centred)
-   pane is the strongest, in the accent when it has no status. Full screen covers the canvas,
-   so it needs no mark. */
+/* Synara Infinity: the selected (or centred) pane wears the accent on its border, with a
+   one-screen-pixel ring outside it at any zoom, and it eases there when the selection moves.
+   Full screen covers the canvas, so it needs no mark. */
 .infinity-pane-surface {
-  --infinity-pane-mark: var(--info);
   transition:
     border-color 180ms ease-out,
     box-shadow 180ms ease-out;
 }
-.infinity-pane-surface[data-infinity-status-border]:not([data-infinity-full-screen]) {
-  --infinity-pane-mark: currentColor;
-  border-color: color-mix(in srgb, var(--infinity-pane-mark) 50%, transparent);
-  box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
-    color-mix(in srgb, var(--infinity-pane-mark) 25%, transparent);
-}
 .infinity-pane-surface[data-split-pane-focused="true"]:not([data-infinity-full-screen]) {
-  border-color: var(--infinity-pane-mark);
+  border-color: color-mix(in srgb, var(--info) 55%, transparent);
+  box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, var(--info) 30%, transparent);
+}
+/* A chat with a status wears its colour (currentColor) instead, stronger when selected. */
+.infinity-pane-surface[data-infinity-status-border]:not([data-infinity-full-screen]) {
+  border-color: color-mix(in srgb, currentColor 50%, transparent);
+  box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, currentColor 25%, transparent);
+}
+.infinity-pane-surface[data-infinity-status-border][data-split-pane-focused="true"]:not(
+    [data-infinity-full-screen]
+  ) {
+  border-color: currentColor;
   box-shadow: 0 0 0 calc(2px / var(--infinity-world-zoom, 1))
-    color-mix(in srgb, var(--infinity-pane-mark) 60%, transparent);
+    color-mix(in srgb, currentColor 60%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
   .infinity-pane-surface {

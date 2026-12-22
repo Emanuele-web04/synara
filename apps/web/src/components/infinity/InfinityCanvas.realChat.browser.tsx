@@ -360,6 +360,66 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
     );
   }
 
+  it("drops a finished chat's highlight once its pane is touched", async () => {
+    const ids = [threadId("seen-0"), threadId("seen-1")];
+    seedRichThreads(ids, 4);
+    const finished = ids[1]!;
+    const latestTurn = {
+      turnId: TurnIdSchema.makeUnsafe("turn-finished"),
+      state: "completed" as const,
+      requestedAt: "2026-09-01T00:54:00.000Z",
+      startedAt: "2026-09-01T00:54:00.000Z",
+      completedAt: "2026-09-01T00:55:00.000Z",
+      assistantMessageId: null,
+    };
+    useStore.setState((state) => ({
+      threadTurnStateById: {
+        ...state.threadTurnStateById,
+        [finished]: { ...state.threadTurnStateById?.[finished], latestTurn },
+      },
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [finished]: { ...state.sidebarThreadSummaryById[finished]!, latestTurn },
+      },
+    }));
+    seedMultiDesktopLayout(ids, [], 2);
+    const screen = await mountInfinity();
+    try {
+      const [first, second] = activeInfinityDesktop(useInfinityStore.getState()).panes;
+      const paneOf = (id: string) =>
+        document.querySelector<HTMLElement>(`[data-infinity-pane="${id}"]`);
+      await expect
+        .poll(() => document.querySelectorAll('[data-chat-scroll-container="true"]').length, {
+          timeout: 10_000,
+        })
+        .toBeGreaterThanOrEqual(2);
+      await sleep(250);
+      const selectedBorder = getComputedStyle(paneOf(first!.id)!).borderTopColor;
+      // On screen but not touched: still highlighted, on the pane and on its desktop.
+      expect(paneOf(second!.id)!.hasAttribute("data-infinity-status-border")).toBe(true);
+      expect(document.querySelector('[data-infinity-desktop-status="Completed"]')).not.toBeNull();
+
+      paneOf(second!.id)!.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "mouse" }),
+      );
+      await expect
+        .poll(() => paneOf(second!.id)!.hasAttribute("data-infinity-status-border"))
+        .toBe(false);
+      expect(document.querySelector("[data-infinity-desktop-status]")).toBeNull();
+      // Only the ordinary selection line is left, and nothing once another pane is selected.
+      await expect
+        .poll(() => getComputedStyle(paneOf(second!.id)!).borderTopColor)
+        .toBe(selectedBorder);
+      useInfinityStore
+        .getState()
+        .setFocusedPane(activeInfinityDesktop(useInfinityStore.getState()).id, first!.id);
+      await sleep(250);
+      expect(paneOf(second!.id)!.hasAttribute("data-infinity-status-border")).toBe(false);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("keeps zoomed row geometry gap-free and overlap-free on non-bottom row growth and updates scrollbar edge after pan", async () => {
     const ids = [threadId("zoom-0"), threadId("zoom-1")];
     seedRichThreads(ids, 30);
