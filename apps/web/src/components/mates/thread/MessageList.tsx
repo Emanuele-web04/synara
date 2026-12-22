@@ -60,6 +60,7 @@ import {
 } from "../../chat/MessageActionButton";
 import { MessageCopyButton } from "../../chat/MessageCopyButton";
 import { ThreadDetailHydrationState } from "../../chat/ThreadDetailHydrationState";
+import { ClaudeLoginExpiredDivider } from "../../chat/ClaudeLoginExpiredDivider";
 import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
 import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
@@ -402,6 +403,12 @@ const Row = memo(function Row({
               createdAt={row.entry.createdAt}
               cause={failure.cause}
               timestampFormat={settings.timestampFormat}
+              onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
+              continueDisabled={recovery.disabled}
+            />
+          ) : failure.loginExpired ? (
+            <ClaudeLoginExpiredDivider
+              threadId={thread}
               onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
               continueDisabled={recovery.disabled}
             />

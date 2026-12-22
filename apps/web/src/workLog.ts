@@ -206,6 +206,7 @@ export interface WorkLogEntry {
     errorCode?: string;
     provider?: string;
     usageLimit?: boolean;
+    loginExpired?: boolean;
   };
   userInputExchange?: ReadonlyArray<WorkLogUserInputExchangeItem>;
   inlineVisual?: InlineVisualActivityPayload;
@@ -1314,6 +1315,7 @@ function deriveTurnFailureEntries(
         ...(errorCode ? { errorCode } : {}),
         ...(provider ? { provider } : {}),
         ...(errorCode && USAGE_LIMIT_ERROR_CODES.has(errorCode) ? { usageLimit: true } : {}),
+        ...(loginExpired ? { loginExpired: true } : {}),
       },
     });
   }

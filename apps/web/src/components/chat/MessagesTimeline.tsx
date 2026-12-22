@@ -85,6 +85,7 @@ import { CrossTaskOriginLabel, type CrossTaskOrigin } from "./CrossTaskOriginLab
 import { ForkSourceDivider, type ForkSourceReference } from "./ForkSourceDivider";
 import { ProviderHandoffDivider } from "./ProviderHandoffDivider";
 import { UsageLimitPauseDivider } from "./UsageLimitPauseDivider";
+import { ClaudeLoginExpiredDivider } from "./ClaudeLoginExpiredDivider";
 import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
@@ -1752,6 +1753,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 createdAt={entry.createdAt}
                 cause={entry.turnFailure.cause}
                 timestampFormat={timestampFormat}
+                onContinue={
+                  entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
+                    ? () => {
+                        void onContinueFailedTurn(entry.turnId!);
+                      }
+                    : undefined
+                }
+                continueDisabled={turnRecoveryDisabled ?? false}
+              />
+            </div>
+          ) : entry.turnFailure?.loginExpired ? (
+            <div key={entry.id} data-turn-failure={entry.turnId ?? entry.id}>
+              <ClaudeLoginExpiredDivider
+                threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
                 onContinue={
                   entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
                     ? () => {

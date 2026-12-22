@@ -412,6 +412,7 @@
   "summaryIncluded": "Summary included",
   "taskInterrupted": "Task interrupted",
   "claudeLoginExpired": "Claude login expired",
+  "runClaudeLogin": "Run {{command}}",
   "runClaudeAuthLoginThenRetry": "Run `claude auth login`, then retry.",
   "toggleHubPanel": "Toggle hub panel",
   "timeline_unpinFromPanel": "Unpin from panel",
