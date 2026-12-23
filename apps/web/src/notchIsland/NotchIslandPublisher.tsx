@@ -28,12 +28,8 @@ import { useThrottledPublish } from "../hooks/useThrottledPublish";
 const PUBLISH_INTERVAL_MS = 250;
 /** The island is always dark, so monochrome glyphs are drawn in its ink colour. */
 const ISLAND_GLYPH_INK = "#F5F5F5";
-/**
- * OpenCode's glyph carries its own dark plate and disappears on the dark island;
- * Antigravity's masks and filters are not drawn by macOS's SVG renderer. Both
- * fall back to the island's plain dot.
- */
-const GLYPHS_WITHOUT_ISLAND_ICON = new Set(["opencode", "antigravity"]);
+/** OpenCode's glyph carries its own dark plate and disappears on the dark island, so it falls back to the plain dot. */
+const GLYPHS_WITHOUT_ISLAND_ICON = new Set(["opencode"]);
 
 const glyphMarkupCache = new Map<string, string | null>();
 
