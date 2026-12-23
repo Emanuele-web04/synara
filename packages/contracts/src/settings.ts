@@ -102,6 +102,11 @@ export const DroidServerProviderSettings = Schema.Struct({
 });
 export type DroidServerProviderSettings = typeof DroidServerProviderSettings.Type;
 
+export const MistralVibeServerProviderSettings = Schema.Struct({
+  ...ProviderSettingsBase,
+});
+export type MistralVibeServerProviderSettings = typeof MistralVibeServerProviderSettings.Type;
+
 export const CursorServerProviderSettings = Schema.Struct({
   ...ProviderSettingsBase,
   binaryPath: StringSetting.pipe(Schema.withDecodingDefault(() => "cursor-agent")),
@@ -201,6 +206,7 @@ export const ServerSettings = Schema.Struct({
     opencode: OpenCodeServerProviderSettings.pipe(Schema.withDecodingDefault(() => ({}))),
     pi: PiServerProviderSettings.pipe(Schema.withDecodingDefault(() => ({}))),
     omp: OmpServerProviderSettings.pipe(Schema.withDecodingDefault(() => ({}))),
+    mistralVibe: MistralVibeServerProviderSettings.pipe(Schema.withDecodingDefault(() => ({}))),
   }).pipe(Schema.withDecodingDefault(() => ({}))),
   providerInstances: ProviderInstanceConfigMap.pipe(Schema.withDecodingDefault(() => ({}))),
   skills: SkillsServerSettings.pipe(Schema.withDecodingDefault(() => ({}))),
@@ -293,6 +299,7 @@ export const ServerSettingsPatch = Schema.Struct({
         }),
       ),
       devin: Schema.optionalKey(Schema.Struct(ProviderSettingsBasePatch)),
+      mistralVibe: Schema.optionalKey(Schema.Struct(ProviderSettingsBasePatch)),
       omp: Schema.optionalKey(
         Schema.Struct({
           ...ProviderSettingsBasePatch,

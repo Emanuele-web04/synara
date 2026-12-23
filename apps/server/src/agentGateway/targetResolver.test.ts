@@ -461,6 +461,13 @@ describe("agent gateway target resolver", () => {
           rejectedValue: "invented",
         },
         {
+          provider: "mistralVibe",
+          descriptor: makeEffortDescriptor("mistral-vibe-model", "low"),
+          optionKey: "thinkingLevel",
+          acceptedValue: "low",
+          rejectedValue: "invented",
+        },
+        {
           provider: "antigravity",
           descriptor: makeEffortDescriptor("antigravity-model", "low"),
           optionKey: "reasoningEffort",

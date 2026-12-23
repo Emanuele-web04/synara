@@ -215,6 +215,7 @@ export const AGENT_MENTION_ALIASES_BY_PROVIDER: Record<
   opencode: OPENCODE_AGENT_MENTION_ALIASES,
   pi: {},
   omp: {},
+  mistralVibe: {},
 } as const satisfies Record<ProviderKind, Record<string, AgentAliasDefinition>>;
 
 export const AGENT_MENTION_ALIASES: Record<string, AgentAliasDefinition> = Object.assign(
@@ -233,6 +234,7 @@ const AGENT_MENTION_AUTOCOMPLETE_ALIASES_BY_PROVIDER: Record<ProviderKind, reado
   opencode: [],
   pi: [],
   omp: [],
+  mistralVibe: [],
 };
 
 function mapAgentEntries(input: Record<string, AgentAliasDefinition>): ResolvedAgentAlias[] {

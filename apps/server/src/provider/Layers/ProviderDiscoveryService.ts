@@ -126,6 +126,7 @@ const PROVIDER_DISCOVERY_OPTION_KEYS = {
   opencode: ["binaryPath", "serverUrl", "serverPassword", "experimentalWebSockets", "environment"],
   pi: ["binaryPath", "agentDir", "environment"],
   omp: ["binaryPath", "agentDir", "environment"],
+  mistralVibe: ["binaryPath", "environment"],
 } as const satisfies Record<ProviderKind, readonly string[]>;
 
 const make = Effect.gen(function* () {
@@ -270,6 +271,12 @@ const make = Effect.gen(function* () {
         return disabledCapabilitiesForProvider(resolved.provider);
       }
       const adapter = yield* registry.getByProvider(resolved.provider);
+      if (resolved.provider === "mistralVibe") {
+        return {
+          ...disabledCapabilitiesForProvider(resolved.provider),
+          supportsRuntimeModelList: adapter.listModels !== undefined,
+        };
+      }
       const capabilities = adapter.getComposerCapabilities
         ? yield* adapter.getComposerCapabilities()
         : disabledCapabilitiesForProvider(resolved.provider);
@@ -294,6 +301,9 @@ const make = Effect.gen(function* () {
           source: "disabled",
           cached: false,
         };
+      }
+      if (resolved.provider === "mistralVibe") {
+        return { skills: [], source: "unsupported", cached: false };
       }
       const adapter = yield* registry.getByProvider(resolved.provider);
       const nativeResult: ProviderListSkillsResult | null = adapter.listSkills
@@ -389,6 +399,16 @@ const make = Effect.gen(function* () {
           remoteSyncError: null,
           featuredPluginIds: [],
           source: "disabled",
+          cached: false,
+        };
+      }
+      if (resolved.provider === "mistralVibe") {
+        return {
+          marketplaces: [],
+          marketplaceLoadErrors: [],
+          remoteSyncError: null,
+          featuredPluginIds: [],
+          source: "unsupported",
           cached: false,
         };
       }

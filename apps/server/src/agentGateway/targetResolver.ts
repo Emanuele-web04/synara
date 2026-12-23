@@ -254,6 +254,12 @@ const PROVIDER_TARGET_OPTION_RULES = {
       }),
     },
   }),
+  mistralVibe: defineProviderOptionConfig<"mistralVibe">({
+    primaryOptionKey: "thinkingLevel",
+    options: {
+      thinkingLevel: providerOptionRule("string", [], "model-discovery"),
+    },
+  }),
   devin: defineProviderOptionConfig<"devin">({
     primaryOptionKey: "modelVariant",
     options: {

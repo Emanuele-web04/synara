@@ -19,6 +19,7 @@ import {
   DevinModelOptions,
   DroidModelOptions,
   GrokModelOptions,
+  MistralVibeModelOptions,
   OpenCodeModelOptions,
   OmpModelOptions,
   PiModelOptions,
@@ -104,6 +105,7 @@ export const ProviderKind = Schema.Literals([
   "pi",
   "devin",
   "omp",
+  "mistralVibe",
 ]);
 export type ProviderKind = typeof ProviderKind.Type;
 
@@ -172,6 +174,9 @@ function inferProviderFromInstanceId(instanceId: string): ProviderKind | undefin
   }
   if (lowerInstanceId.startsWith("omp")) {
     return "omp";
+  }
+  if (lowerInstanceId.startsWith("mistralvibe") || lowerInstanceId.startsWith("vibe")) {
+    return "mistralVibe";
   }
   if (lowerInstanceId.startsWith("pi")) {
     return "pi";
@@ -316,6 +321,14 @@ export const OmpModelSelection = Schema.Struct({
 });
 export type OmpModelSelection = typeof OmpModelSelection.Type;
 
+export const MistralVibeModelSelection = Schema.Struct({
+  provider: Schema.Literal("mistralVibe"),
+  instanceId: ProviderInstanceIdForDriver("mistralVibe"),
+  model: TrimmedNonEmptyString,
+  options: Schema.optional(MistralVibeModelOptions),
+});
+export type MistralVibeModelSelection = typeof MistralVibeModelSelection.Type;
+
 export const DevinModelSelection = Schema.Struct({
   provider: Schema.Literal("devin"),
   instanceId: ProviderInstanceIdForDriver("devin"),
@@ -335,6 +348,7 @@ const ModelSelectionByProvider = Schema.Union([
   OpenCodeModelSelection,
   PiModelSelection,
   OmpModelSelection,
+  MistralVibeModelSelection,
 ]);
 
 const ModelSelectionJsonValue: Schema.Codec<unknown, unknown> = Schema.Json.pipe(
@@ -446,6 +460,11 @@ export const OmpProviderStartOptions = Schema.Struct({
   environment: Schema.optional(ProcessEnvRecord),
 });
 
+export const MistralVibeProviderStartOptions = Schema.Struct({
+  binaryPath: Schema.optional(TrimmedNonEmptyString),
+  environment: Schema.optional(ProcessEnvRecord),
+});
+
 export const DevinProviderStartOptions = Schema.Struct({
   binaryPath: Schema.optional(TrimmedNonEmptyString),
   environment: Schema.optional(ProcessEnvRecord),
@@ -462,6 +481,7 @@ export const ProviderStartOptions = Schema.Struct({
   opencode: Schema.optional(OpenCodeProviderStartOptions),
   pi: Schema.optional(PiProviderStartOptions),
   omp: Schema.optional(OmpProviderStartOptions),
+  mistralVibe: Schema.optional(MistralVibeProviderStartOptions),
 });
 export type ProviderStartOptions = typeof ProviderStartOptions.Type;
 

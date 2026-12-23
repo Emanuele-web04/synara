@@ -17,6 +17,7 @@ const PROVIDER_STATUS_CACHE_IDS = [
   "opencode",
   "pi",
   "omp",
+  "mistralVibe",
 ] as const satisfies ReadonlyArray<ServerProviderStatus["provider"]>;
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(

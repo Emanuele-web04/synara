@@ -41,6 +41,7 @@ which tool policy treats as trusted.
 | Codex                                      | Yes, in the per-thread config only (re-sent on every credential renewal)                 |
 | OpenCode                                   | Yes, through `mcp.add` on the managed server; a connector that fails to start is skipped |
 | Cursor, Grok, Droid, Oh My Pi, Antigravity | HTTP when advertised by the agent, otherwise Synara's session-aware stdio proxy          |
+| Mistral Vibe                               | HTTP and stdio servers passed with each new or resumed ACP session                       |
 | Pi, Devin                                  | No                                                                                       |
 
 Running sessions keep the connector set they started with. A disconnected connector answers its

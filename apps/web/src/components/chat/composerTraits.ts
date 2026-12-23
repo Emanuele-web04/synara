@@ -122,6 +122,7 @@ const GENERATED_EFFORT_LABEL_PROVIDERS = new Set<ProviderKind>([
   "cursor",
   "pi",
   "omp",
+  "mistralVibe",
   "devin",
   "grok",
   "antigravity",
@@ -350,7 +351,9 @@ export function hasVisibleComposerTraitControls(
 
 function fallbackEffortOptionId(provider: ProviderKind): string {
   if (provider === "opencode") return "variant";
-  if (provider === "pi" || provider === "omp") return "thinkingLevel";
+  if (provider === "pi" || provider === "omp" || provider === "mistralVibe") {
+    return "thinkingLevel";
+  }
   if (provider === "claudeAgent") return "effort";
   return "reasoningEffort";
 }

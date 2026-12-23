@@ -22,6 +22,7 @@ import { GrokAdapter, GrokAdapterShape } from "../Services/GrokAdapter.ts";
 import { OpenCodeAdapter, OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import { PiAdapter, PiAdapterShape } from "../Services/PiAdapter.ts";
 import { OmpAdapter, OmpAdapterShape } from "../Services/OmpAdapter.ts";
+import { MistralVibeAdapter, MistralVibeAdapterShape } from "../Services/MistralVibeAdapter.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
 import { ProviderAdapterRegistryLive } from "./ProviderAdapterRegistry.ts";
 import { ProviderAdapterProcessError, ProviderUnsupportedError } from "../Errors.ts";
@@ -190,6 +191,11 @@ const fakeOmpAdapter: OmpAdapterShape = {
   streamEvents: Stream.empty,
 };
 
+const fakeMistralVibeAdapter: MistralVibeAdapterShape = {
+  ...fakeOmpAdapter,
+  provider: "mistralVibe",
+};
+
 const fakeAntigravityAdapter: AntigravityAdapterShape = {
   provider: "antigravity",
   capabilities: { sessionModelSwitch: "restart-session" },
@@ -222,6 +228,7 @@ const registryLayer = (codexAdapter = fakeCodexAdapter) =>
         Layer.succeed(OpenCodeAdapter, fakeOpenCodeAdapter),
         Layer.succeed(PiAdapter, fakePiAdapter),
         Layer.succeed(OmpAdapter, fakeOmpAdapter),
+        Layer.succeed(MistralVibeAdapter, fakeMistralVibeAdapter),
         ServerSettingsService.layerTest({
           providerInstances: {
             codex_work: {
@@ -260,6 +267,7 @@ layer("ProviderAdapterRegistryLive", (it) => {
       const opencode = yield* registry.getByProvider("opencode");
       const pi = yield* registry.getByProvider("pi");
       const omp = yield* registry.getByProvider("omp");
+      const mistralVibe = yield* registry.getByProvider("mistralVibe");
       assert.equal(codex, fakeCodexAdapter);
       assert.equal(claude, fakeClaudeAdapter);
       assert.equal(cursor, fakeCursorAdapter);
@@ -270,6 +278,7 @@ layer("ProviderAdapterRegistryLive", (it) => {
       assert.equal(opencode, fakeOpenCodeAdapter);
       assert.equal(pi, fakePiAdapter);
       assert.equal(omp, fakeOmpAdapter);
+      assert.equal(mistralVibe, fakeMistralVibeAdapter);
 
       const providers = yield* registry.listProviders();
       assert.deepEqual(providers, [
@@ -283,6 +292,7 @@ layer("ProviderAdapterRegistryLive", (it) => {
         "opencode",
         "omp",
         "pi",
+        "mistralVibe",
       ]);
     }),
   );

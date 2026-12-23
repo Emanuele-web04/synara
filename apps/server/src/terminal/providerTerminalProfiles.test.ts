@@ -87,6 +87,7 @@ describe("deriveManagedTerminalProfiles", () => {
   it.each([
     ["antigravity", "agy"],
     ["droid", "droid"],
+    ["mistralVibe", "vibe"],
   ] as const)(
     "does not isolate the default %s profile through its internal driver alias",
     async (provider, executable) => {
@@ -107,6 +108,34 @@ describe("deriveManagedTerminalProfiles", () => {
       expect(profile?.environment.HOME).toBe(homeDir);
     },
   );
+
+  it("keeps Mistral Vibe terminal profiles on vibe when the ACP binary path is custom", async () => {
+    const { binDir, homeDir, stateDir } = fixture();
+    installCli(binDir, "vibe");
+    const acpBinaryPath = path.join(binDir, "vibe-acp");
+    installCli(binDir, "vibe-acp");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providers: {
+        ...DEFAULT_SERVER_SETTINGS.providers,
+        mistralVibe: {
+          ...DEFAULT_SERVER_SETTINGS.providers.mistralVibe,
+          binaryPath: acpBinaryPath,
+        },
+      },
+    };
+
+    const profiles = await deriveManagedTerminalProfiles({
+      settings,
+      baseEnv: { PATH: binDir, HOME: homeDir },
+      homeDir,
+      stateDir,
+    });
+
+    expect(profiles.find((profile) => profile.commandName === "vibe-default")?.targetPath).toBe(
+      path.join(binDir, "vibe"),
+    );
+  });
 
   it("preserves an imported Devin profile directory", async () => {
     const { binDir, homeDir, stateDir, root } = fixture();

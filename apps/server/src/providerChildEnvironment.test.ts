@@ -121,6 +121,7 @@ describe("buildProviderChildEnvironment", () => {
     ["droid", "FACTORY_API_KEY", "XAI_API_KEY"],
     ["antigravity", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"],
     ["grok", "XAI_API_KEY", "GOOGLE_API_KEY"],
+    ["mistralVibe", "MISTRAL_API_KEY", "XAI_API_KEY"],
   ] as const)(
     "grants %s only its declared provider credential group",
     (provider, grantedKey, unrelatedKey) => {
@@ -138,7 +139,7 @@ describe("buildProviderChildEnvironment", () => {
     },
   );
 
-  it.each(["claude", "cursor", "droid", "antigravity", "grok"] as const)(
+  it.each(["claude", "cursor", "droid", "antigravity", "grok", "mistralVibe"] as const)(
     "does not leak OpenAI credentials into restricted %s children",
     (provider) => {
       const env = buildProviderChildEnvironment({
@@ -153,6 +154,14 @@ describe("buildProviderChildEnvironment", () => {
     },
   );
 
+  it("scrubs Mistral credentials from restricted non-Vibe children", () => {
+    const env = buildProviderChildEnvironment({
+      provider: "claude",
+      baseEnv: { MISTRAL_API_KEY: "mistral-secret" },
+    });
+    expect(env.MISTRAL_API_KEY).toBeUndefined();
+  });
+
   it.each(["codex", "opencode", "pi"] as const)(
     "preserves upstream credential discovery for multi-provider %s",
     (provider) => {
@@ -162,12 +171,14 @@ describe("buildProviderChildEnvironment", () => {
           ANTHROPIC_API_KEY: "anthropic-secret",
           GEMINI_API_KEY: "gemini-secret",
           OPENAI_API_KEY: "openai-secret",
+          MISTRAL_API_KEY: "mistral-secret",
         },
       });
 
       expect(env.ANTHROPIC_API_KEY).toBe("anthropic-secret");
       expect(env.GEMINI_API_KEY).toBe("gemini-secret");
       expect(env.OPENAI_API_KEY).toBe("openai-secret");
+      expect(env.MISTRAL_API_KEY).toBe("mistral-secret");
     },
   );
 

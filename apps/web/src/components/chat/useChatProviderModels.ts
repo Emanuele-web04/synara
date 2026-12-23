@@ -9,6 +9,7 @@ import { normalizeModelSlug } from "@synara/shared/model";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
+import { isBetaFeatureOn } from "~/betaFeatures";
 import {
   findUsableProviderStatus,
   providerStatusInstanceKey,
@@ -70,7 +71,11 @@ export function useChatProviderModels({
   const queryClient = useQueryClient();
   const prompt = composerDraft.prompt;
   const sessionProvider = activeThread?.session?.provider ?? null;
-  const providerInstances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
+  const providerInstances = useMemo(
+    () =>
+      getProviderInstanceOptions(settings).filter((instance) => isBetaFeatureOn(instance.provider)),
+    [settings],
+  );
   const selectedProviderInstanceIdByThreadId = composerDraft.activeProvider ?? null;
   const selectedProviderByThreadId = selectedProviderInstanceIdByThreadId
     ? (composerDraft.modelSelectionByProvider[selectedProviderInstanceIdByThreadId]?.provider ??
@@ -225,6 +230,7 @@ export function useChatProviderModels({
       antigravity: resolveHint("antigravity"),
       grok: resolveHint("grok"),
       droid: resolveHint("droid"),
+      mistralVibe: resolveHint("mistralVibe"),
       opencode: resolveHint("opencode"),
       pi: resolveHint("pi"),
       devin: resolveHint("devin"),
@@ -340,7 +346,9 @@ export function useChatProviderModels({
   const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
   const selectedModelSelection = useMemo<ModelSelection>(() => {
     if (
-      (selectedProvider === "pi" || selectedProvider === "omp") &&
+      (selectedProvider === "pi" ||
+        selectedProvider === "omp" ||
+        selectedProvider === "mistralVibe") &&
       draftModelSelectionForSelectedProvider?.provider === selectedProvider
     ) {
       return buildModelSelection(
@@ -406,6 +414,7 @@ export function useChatProviderModels({
     selectedProvider === "cursor" ||
     selectedProvider === "antigravity" ||
     selectedProvider === "droid" ||
+    selectedProvider === "mistralVibe" ||
     selectedProvider === "opencode" ||
     selectedProvider === "pi" ||
     selectedProvider === "devin" ||

@@ -233,6 +233,28 @@ export const OmpIcon: ProviderGlyph = (props) => {
   );
 };
 
+export const MistralVibeIcon: ProviderGlyph = (props) => (
+  <svg
+    {...props}
+    width="1em"
+    height="1em"
+    viewBox="0 0 28 28"
+    fill="currentColor"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <path d="M8.8147 5.35803H5.35791V8.46914H8.8147V5.35803Z" />
+    <path d="M22.6419 5.35803H19.1851V8.46914H22.6419V5.35803Z" />
+    <path d="M15.7283 15.7284H12.2715V18.8395H15.7283V15.7284Z" />
+    <path d="M8.8147 15.7284H5.35791V18.8395H8.8147V15.7284Z" />
+    <path d="M22.6419 15.7284H19.1851V18.8395H22.6419V15.7284Z" />
+    <path d="M12.2715 8.81482H5.35791V11.9259H12.2715V8.81482Z" />
+    <path d="M12.2718 19.1852H1.90137V22.2963H12.2718V19.1852Z" />
+    <path d="M26.0989 19.1852H15.7285V22.2963H26.0989V19.1852Z" />
+    <path d="M22.6419 12.2716H5.35791V15.3827H22.6419V12.2716Z" />
+    <path d="M22.6421 8.81482H15.7285V11.9259H22.6421V8.81482Z" />
+  </svg>
+);
+
 export const PROVIDER_GLYPHS = {
   codex: OpenAIIcon,
   claudeAgent: ClaudeIcon,
@@ -244,6 +266,7 @@ export const PROVIDER_GLYPHS = {
   opencode: OpenCodeIcon,
   pi: PiIcon,
   omp: OmpIcon,
+  mistralVibe: MistralVibeIcon,
 } satisfies Record<string, ProviderGlyph>;
 
 export type ProviderGlyphKey = keyof typeof PROVIDER_GLYPHS;
@@ -259,6 +282,7 @@ export const PROVIDER_LABELS: Record<ProviderGlyphKey, string> = {
   opencode: "OpenCode",
   pi: "Pi",
   omp: "Oh My Pi",
+  mistralVibe: "Mistral Vibe",
 };
 
 export function providerLabel(provider: string): string {

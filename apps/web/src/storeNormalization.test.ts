@@ -332,6 +332,7 @@ const KNOWN_PROVIDERS: ReadonlyArray<ProviderKind> = [
   "antigravity",
   "grok",
   "droid",
+  "mistralVibe",
   "devin",
   "opencode",
   "pi",

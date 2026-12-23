@@ -48,6 +48,7 @@ describe("createProviderInstallResetPatch", () => {
         "devinBinaryPath",
         "droidBinaryPath",
         "grokBinaryPath",
+        "mistralVibeBinaryPath",
         "ompAgentDir",
         "ompBinaryPath",
         "openCodeBinaryPath",

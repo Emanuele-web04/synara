@@ -61,6 +61,7 @@ function makeSettings(
     antigravityBinaryPath: "",
     grokBinaryPath: "",
     droidBinaryPath: "",
+    mistralVibeBinaryPath: "",
     openCodeBinaryPath: "",
     piBinaryPath: "",
     piAgentDir: "",
@@ -635,6 +636,29 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
 });
 
 describe("prefetchModelsForNewThread — warm-option invariants", () => {
+  it("keeps Mistral Vibe discovery out of automatic new-thread warming", () => {
+    const queryClient = new QueryClient();
+    const prefetchQuery = vi.spyOn(queryClient, "prefetchQuery").mockResolvedValue(undefined);
+    const cancelQueries = vi.spyOn(queryClient, "cancelQueries").mockResolvedValue(undefined);
+
+    prefetchModelsForNewThread(queryClient, {
+      settings: makeSettings(),
+      newChatDefault: newChatDefaultForProvider("codex"),
+      providerOverride: "mistralVibe",
+      projectCwd: "/tmp/project",
+    });
+
+    expect(NEW_THREAD_MODEL_PREFETCH_PROVIDERS).not.toContain("mistralVibe");
+    expect(prefetchQuery).not.toHaveBeenCalled();
+    const cancelOptions = cancelQueries.mock.calls[0]?.[0];
+    const vibeQueryKey = providerModelsPrefetchQueryOptions({
+      provider: "mistralVibe",
+      settings: makeSettings(),
+      cwd: "/tmp/project",
+    }).queryKey;
+    expect(cancelOptions?.predicate?.({ queryKey: vibeQueryKey } as never)).toBe(false);
+  });
+
   it("warms each provider's catalog once after exhausted transport admission", async () => {
     const capacity = Object.assign(new Error("Capacity exhausted"), {
       code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED",

@@ -187,7 +187,7 @@ describe("buildProviderProcessEnv", () => {
     },
   );
 
-  it.each(["cursor", "gemini", "grok", "kilo", "opencode"] as const)(
+  it.each(["cursor", "gemini", "grok", "kilo", "opencode", "mistralVibe"] as const)(
     "moves explicit-empty %s instances off ambient HOME and XDG account stores",
     (driver) => {
       const isolationRootDir = mkdtempSync(join(tmpdir(), "synara-provider-home-"));
@@ -220,6 +220,26 @@ describe("buildProviderProcessEnv", () => {
       expect(env.PATH).toBe("/usr/bin");
     },
   );
+
+  it("scrubs ambient model-provider credentials from isolated Mistral Vibe accounts", () => {
+    const env = buildProviderProcessEnv({
+      driver: "mistralVibe",
+      instanceId: "mistralVibe_work",
+      isolationRootDir: "/synara/state",
+      skipHomePreparation: true,
+      env: {
+        HOME: "/accounts/ambient",
+        MISTRAL_API_KEY: "ambient-mistral",
+        OPENROUTER_API_KEY: "ambient-openrouter",
+        PATH: "/usr/bin",
+      },
+      environment: { MISTRAL_API_KEY: "selected-mistral" },
+    });
+
+    expect(env.OPENROUTER_API_KEY).toBeUndefined();
+    expect(env.MISTRAL_API_KEY).toBe("selected-mistral");
+    expect(env.PATH).toBe("/usr/bin");
+  });
 
   it("lets an explicit instance HOME override the synthetic root without retaining ambient XDG", () => {
     const env = buildProviderProcessEnv({
@@ -353,6 +373,7 @@ describe("buildProviderProcessEnv", () => {
       driver: "grok",
       instanceId: "grok_work",
       platform: "win32",
+      skipHomePreparation: true,
       env: {
         Path: "C:\\Windows\\System32",
         xai_api_key: "ambient-account-a",
@@ -374,6 +395,7 @@ describe("buildProviderProcessEnv", () => {
       driver: "cursor",
       instanceId: "cursor_work",
       platform: "win32",
+      skipHomePreparation: true,
       env: {
         Path: "C:\\Windows\\System32",
         cursor_api_key: "ambient-account-a",

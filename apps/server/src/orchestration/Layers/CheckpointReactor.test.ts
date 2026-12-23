@@ -94,6 +94,7 @@ import { DevinAdapter } from "../../provider/Services/DevinAdapter.ts";
 import { DroidAdapter } from "../../provider/Services/DroidAdapter.ts";
 import { GrokAdapter } from "../../provider/Services/GrokAdapter.ts";
 import { OmpAdapter } from "../../provider/Services/OmpAdapter.ts";
+import { MistralVibeAdapter } from "../../provider/Services/MistralVibeAdapter.ts";
 import { OpenCodeAdapter } from "../../provider/Services/OpenCodeAdapter.ts";
 import { PiAdapter } from "../../provider/Services/PiAdapter.ts";
 import { ProviderAdapterRegistryLive } from "../../provider/Layers/ProviderAdapterRegistry.ts";
@@ -332,6 +333,7 @@ function createRetainingPiProviderServiceLayer(options?: {
         Layer.succeed(DroidAdapter, adapterFor("droid")),
         Layer.succeed(OpenCodeAdapter, adapterFor("opencode")),
         Layer.succeed(OmpAdapter, adapterFor("omp")),
+        Layer.succeed(MistralVibeAdapter, adapterFor("mistralVibe")),
         Layer.succeed(PiAdapter, adapterFor("pi")),
         settingsLayer,
       ),

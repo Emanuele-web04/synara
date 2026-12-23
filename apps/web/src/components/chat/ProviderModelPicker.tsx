@@ -170,7 +170,8 @@ function providerIconClassName(
   return provider === "claudeAgent" ||
     provider === "antigravity" ||
     provider === "pi" ||
-    provider === "omp"
+    provider === "omp" ||
+    provider === "mistralVibe"
     ? "text-foreground"
     : fallbackClassName;
 }
@@ -196,7 +197,12 @@ function defaultProviderInstance(provider: ProviderKind): ProviderModelPickerIns
   return {
     instanceId: provider,
     provider,
-    label: provider === "claudeAgent" ? "Claude" : provider,
+    label:
+      provider === "claudeAgent"
+        ? "Claude"
+        : provider === "mistralVibe"
+          ? "Mistral Vibe"
+          : provider,
     enabled: true,
     isDefault: true,
   };
@@ -608,7 +614,8 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
         provider === "cursor" ||
         provider === "devin" ||
         provider === "pi" ||
-        provider === "omp") &&
+        provider === "omp" ||
+        provider === "mistralVibe") &&
       providerOptions.length >= SEARCHABLE_MODEL_PICKER_THRESHOLD;
     const normalizedModelSearchQuery = deferredModelSearchQuery.trim().toLowerCase();
     const filteredOptions =

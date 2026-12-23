@@ -25,6 +25,7 @@ const GENERIC_DRIVER_BY_PROVIDER = {
   opencode: "opencode",
   pi: "pi",
   omp: "omp",
+  mistralVibe: "mistralVibe",
 } as const;
 
 const PROFILE_ENVIRONMENT_KEYS = new Set([
@@ -94,7 +95,8 @@ function binaryPathForProvider(
   config: Readonly<Record<string, unknown>>,
   baseEnv: NodeJS.ProcessEnv,
 ): string | null {
-  const configured = readConfigString(config, "binaryPath");
+  const configured =
+    provider === "mistralVibe" ? undefined : readConfigString(config, "binaryPath");
   return resolveExecutable(configured ?? PROVIDER_CLI_COMMAND_BY_KIND[provider], { env: baseEnv });
 }
 

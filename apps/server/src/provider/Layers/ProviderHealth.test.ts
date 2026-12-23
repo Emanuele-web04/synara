@@ -1,4 +1,12 @@
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import * as OS from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +51,7 @@ import {
   checkCursorProviderStatus,
   checkDevinProviderStatus,
   checkGrokProviderStatus,
+  checkMistralVibeProviderStatus,
   checkOpenCodeProviderStatus,
   checkOmpProviderStatus,
   checkPiProviderStatus,
@@ -246,6 +255,7 @@ const allProvidersDisabledSettings = {
     opencode: { enabled: false },
     pi: { enabled: false },
     omp: { enabled: false },
+    mistralVibe: { enabled: false },
   },
 } as const;
 
@@ -262,6 +272,7 @@ const allProvidersDisabledServerSettings = {
     opencode: { ...DEFAULT_SERVER_SETTINGS.providers.opencode, enabled: false },
     pi: { ...DEFAULT_SERVER_SETTINGS.providers.pi, enabled: false },
     omp: { ...DEFAULT_SERVER_SETTINGS.providers.omp, enabled: false },
+    mistralVibe: { ...DEFAULT_SERVER_SETTINGS.providers.mistralVibe, enabled: false },
   },
 } satisfies typeof DEFAULT_SERVER_SETTINGS;
 
@@ -1038,7 +1049,7 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         const providerHealth = yield* ProviderHealth;
         const statuses = yield* providerHealth.refresh;
 
-        assert.strictEqual(statuses.length, 10);
+        assert.strictEqual(statuses.length, 11);
         for (const status of statuses) {
           assert.strictEqual(status.available, false);
           assert.strictEqual(status.message, "Provider is disabled in Synara settings.");
@@ -2810,6 +2821,70 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         ),
       );
     });
+  });
+
+  describe("checkMistralVibeProviderStatus", () => {
+    it.effect("probes the version without creating an isolated account home", () => {
+      const root = mkdtempSync(join(OS.tmpdir(), "synara-mistral-vibe-health-"));
+      const isolationRootDir = join(root, "state");
+      return Effect.gen(function* () {
+        try {
+          yield* scopedEnv({ OPENROUTER_API_KEY: "ambient-openrouter" });
+          const status = yield* checkMistralVibeProviderStatus(
+            "/opt/mistral/vibe-acp",
+            { MISTRAL_API_KEY: "selected-mistral", PROVIDER_TEST_INSTANCE: "vibe-work" },
+            "mistralVibe_work",
+            { homeDir: root, isolationRootDir },
+          );
+
+          assert.strictEqual(status.provider, "mistralVibe");
+          assert.strictEqual(status.status, "ready");
+          assert.strictEqual(status.available, true);
+          assert.strictEqual(status.authStatus, "authenticated");
+          assert.strictEqual(status.authType, "apiKey");
+          assert.strictEqual(status.version, "3.2.7");
+          assert.strictEqual(existsSync(isolationRootDir), false);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer((args, command, env) => {
+            assert.strictEqual(command, "/opt/mistral/vibe-acp");
+            assert.deepEqual(args, ["--version"]);
+            assertProviderInstanceEnv(env, "MISTRAL_API_KEY", "selected-mistral");
+            assertProviderInstanceEnv(env, "PROVIDER_TEST_INSTANCE", "vibe-work");
+            assert.strictEqual(env?.OPENROUTER_API_KEY, undefined);
+            return { stdout: "vibe-acp 3.2.7\n", stderr: "", code: 0 };
+          }),
+        ),
+      );
+    });
+
+    it.effect("does not claim a browser login is missing when no API key is present", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ MISTRAL_API_KEY: undefined });
+        const status = yield* checkMistralVibeProviderStatus();
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.authStatus, "unknown");
+        assert.include(status.message ?? "", "browser login could not be verified");
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer(() => ({ stdout: "vibe-acp 3.2.7\n", stderr: "", code: 0 })),
+        ),
+      ),
+    );
+
+    it.effect("reports an unavailable ACP executable", () =>
+      Effect.gen(function* () {
+        const status = yield* checkMistralVibeProviderStatus();
+        assert.strictEqual(status.provider, "mistralVibe");
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.available, false);
+        assert.strictEqual(status.installed, false);
+        assert.include(status.message ?? "", "was not found");
+      }).pipe(Effect.provide(failingSpawnerLayer("spawn vibe-acp ENOENT"))),
+    );
   });
 
   describe("checkAntigravityProviderStatus", () => {

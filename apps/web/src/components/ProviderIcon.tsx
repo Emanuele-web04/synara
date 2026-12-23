@@ -50,9 +50,37 @@ const OpenCodeProviderIcon = ({
   );
 };
 
+const MistralVibeProviderIcon = ({
+  className,
+  style,
+  title,
+  role,
+  "aria-hidden": ariaHidden,
+  "aria-label": ariaLabel,
+}: SVGProps<SVGSVGElement> & { title?: string }) => {
+  const label =
+    ariaHidden === true || ariaHidden === "true" || typeof ariaLabel !== "string"
+      ? undefined
+      : ariaLabel;
+
+  return (
+    <CentralIcon
+      name="mistral"
+      label={label}
+      title={title}
+      role={role}
+      aria-hidden={ariaHidden}
+      aria-label={ariaLabel}
+      className={className}
+      style={style}
+    />
+  );
+};
+
 export const PROVIDER_ICON_COMPONENT_BY_PROVIDER: Record<ProviderKind, Icon> = {
   ...PROVIDER_GLYPHS,
   opencode: OpenCodeProviderIcon,
+  mistralVibe: MistralVibeProviderIcon,
 };
 
 export type ProviderIconProps = Omit<SVGProps<SVGSVGElement>, "ref"> & {

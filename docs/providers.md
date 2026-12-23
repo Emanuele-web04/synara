@@ -28,13 +28,14 @@ within a single turn and pause for native compaction.
 
 ## Turn inactivity
 
-Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
+Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok, Mistral Vibe and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
 
 The host override is a per-provider server environment variable:
 `SYNARA_ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS`, `SYNARA_CODEX_TURN_IDLE_TIMEOUT_MS`,
 `SYNARA_CURSOR_TURN_IDLE_TIMEOUT_MS`, `SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS`,
-`SYNARA_DROID_TURN_IDLE_TIMEOUT_MS`, `SYNARA_GROK_TURN_IDLE_TIMEOUT_MS` and
-`SYNARA_OMP_TURN_IDLE_TIMEOUT_MS`. Each takes a positive number of milliseconds
+`SYNARA_DROID_TURN_IDLE_TIMEOUT_MS`, `SYNARA_GROK_TURN_IDLE_TIMEOUT_MS`,
+`SYNARA_MISTRAL_VIBE_TURN_IDLE_TIMEOUT_MS` and `SYNARA_OMP_TURN_IDLE_TIMEOUT_MS`.
+Each takes a positive number of milliseconds
 and replaces the built-in provider default; an unset, empty, non-numeric or
 non-positive value keeps that default, so `0` does not disable the watchdog. A
 timeout selected in Settings replaces the host override, while Provider default
@@ -54,9 +55,20 @@ keeps it.
 | [Pi](https://www.trysynara.com/docs/providers/pi)                       | Pi and the model providers configured through it               |
 | [Oh My Pi](https://www.trysynara.com/docs/providers/omp)                | Your installed Oh My Pi runtime and configured model providers |
 | [Factory Droid](https://www.trysynara.com/docs/providers/factory-droid) | Your installed and authenticated Droid runtime                 |
+| [Mistral Vibe](https://github.com/mistralai/mistral-vibe)               | Your installed `vibe-acp` runtime and Mistral credentials      |
 
 Provider availability can differ between the current stable release and development builds. Use the
 provider settings in your installed Synara version as the authoritative list for that build.
+
+Mistral Vibe stays user-installed. Install `vibe-acp` with
+`curl -LsSf https://mistral.ai/vibe/install.sh | bash` or
+`uv tool install --python 3.14 mistral-vibe`, then authenticate with `vibe --setup`.
+Synara launches `vibe-acp` directly, reads the model and thinking choices advertised over ACP,
+and does not edit Vibe's configuration or credentials. A custom ACP executable path can be set in
+provider settings. Mistral Vibe is currently Beta-only: Stable hides and refuses it without deleting
+saved settings, while Remote, Canary, Cua and development builds keep it available. The model
+picker's **Auto** option preserves Vibe's current model; Synara reads the advertised current value
+after session start and changes model or thinking only for an explicit selection.
 
 Provider settings report a provider as connected when an enabled account is ready.
 A ready secondary account keeps the provider available when its default account is
@@ -1007,6 +1019,7 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | OpenCode      | `opencode auth login`           | Model provider selection and OAuth or API-key onboarding    |
 | Pi            | `pi`, then **Sign-in options**  | Startup prompts followed by model provider selection        |
 | Oh My Pi      | `omp`, then **Sign-in options** | Startup prompts followed by OAuth/key selection             |
+| Mistral Vibe  | `vibe --setup`                  | Mistral browser sign-in or API-key registration             |
 
 Antigravity's login opens Google's page in your browser. When agy prints the link and asks for a
 code instead, paste the code, or the address of the page it lands on, into the sign-in window. The

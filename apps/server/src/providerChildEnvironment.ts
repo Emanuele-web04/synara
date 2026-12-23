@@ -9,7 +9,8 @@ export type ProviderChildKind =
   | "grok"
   | "opencode"
   | "pi"
-  | "omp";
+  | "omp"
+  | "mistralVibe";
 
 const PROVIDER_CREDENTIAL_KEYS = new Set([
   "ANTHROPIC_API_KEY",
@@ -27,6 +28,7 @@ const PROVIDER_CREDENTIAL_KEYS = new Set([
   "FACTORY_API_KEY",
   "CURSOR_API_KEY",
   "DEVIN_API_KEY",
+  "MISTRAL_API_KEY",
   "WINDSURF_API_KEY",
   "DOCKER_AUTH_CONFIG",
 ]);
@@ -66,6 +68,7 @@ const PROVIDER_CREDENTIAL_GRANTS: Record<ProviderChildKind, "all" | ReadonlySet<
   opencode: "all",
   pi: "all",
   omp: "all",
+  mistralVibe: new Set(["MISTRAL_API_KEY"]),
 };
 
 export function providerCredentialKeysFor(provider: ProviderChildKind): readonly string[] {

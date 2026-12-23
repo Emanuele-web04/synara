@@ -10,6 +10,7 @@ import {
   type GrokReasoningEffort,
   type ModelSelection,
   type ModelSlug,
+  type MistralVibeModelOptions,
   type OmpModelOptions,
   type PiThinkingLevel,
   type ProviderModelOptions,
@@ -44,6 +45,7 @@ export const COMPOSER_PROVIDER_KINDS = [
   "antigravity",
   "grok",
   "droid",
+  "mistralVibe",
   "opencode",
   "pi",
   "omp",
@@ -287,6 +289,17 @@ export function makeModelSelection(
           ? { options: options as Extract<ModelSelection, { provider: "droid" }>["options"] }
           : {}),
       };
+    case "mistralVibe":
+      return {
+        provider,
+        model,
+        ...(instance ? { instanceId: instance } : {}),
+        ...(options
+          ? {
+              options: options as Extract<ModelSelection, { provider: "mistralVibe" }>["options"],
+            }
+          : {}),
+      };
     case "opencode":
       return {
         provider,
@@ -350,6 +363,10 @@ export function normalizeProviderModelOptions(
   const droidCandidate =
     candidate?.droid && typeof candidate.droid === "object"
       ? (candidate.droid as Record<string, unknown>)
+      : null;
+  const mistralVibeCandidate =
+    candidate?.mistralVibe && typeof candidate.mistralVibe === "object"
+      ? (candidate.mistralVibe as Record<string, unknown>)
       : null;
   const openCodeCandidate =
     candidate?.opencode && typeof candidate.opencode === "object"
@@ -455,6 +472,11 @@ export function normalizeProviderModelOptions(
   );
   const droid =
     droidReasoningEffort !== undefined ? { reasoningEffort: droidReasoningEffort } : undefined;
+  const mistralVibeThinkingLevel = trimStringOrUndefined(mistralVibeCandidate?.thinkingLevel);
+  const mistralVibe: MistralVibeModelOptions | undefined =
+    mistralVibeThinkingLevel !== undefined
+      ? { thinkingLevel: mistralVibeThinkingLevel }
+      : undefined;
   const openCodeVariant = trimStringOrUndefined(openCodeCandidate?.variant);
   const openCodeAgent = trimStringOrUndefined(openCodeCandidate?.agent);
   const opencode =
@@ -503,6 +525,7 @@ export function normalizeProviderModelOptions(
     !antigravity &&
     !grok &&
     !droid &&
+    !mistralVibe &&
     !opencode &&
     !pi &&
     !omp
@@ -517,6 +540,7 @@ export function normalizeProviderModelOptions(
     ...(antigravity ? { antigravity } : {}),
     ...(grok ? { grok } : {}),
     ...(droid ? { droid } : {}),
+    ...(mistralVibe ? { mistralVibe } : {}),
     ...(opencode ? { opencode } : {}),
     ...(pi ? { pi } : {}),
     ...(omp ? { omp } : {}),
@@ -578,17 +602,19 @@ export function normalizeModelSelection(
             ? normalizeGrokModelOptions(model, modelOptions?.grok)
             : provider === "droid"
               ? modelOptions?.droid
-              : provider === "cursor"
-                ? modelOptions?.cursor
-                : provider === "opencode"
-                  ? modelOptions?.opencode
-                  : provider === "pi"
-                    ? modelOptions?.pi
-                    : provider === "devin"
-                      ? modelOptions?.devin
-                      : provider === "omp"
-                        ? modelOptions?.omp
-                        : undefined;
+              : provider === "mistralVibe"
+                ? modelOptions?.mistralVibe
+                : provider === "cursor"
+                  ? modelOptions?.cursor
+                  : provider === "opencode"
+                    ? modelOptions?.opencode
+                    : provider === "pi"
+                      ? modelOptions?.pi
+                      : provider === "devin"
+                        ? modelOptions?.devin
+                        : provider === "omp"
+                          ? modelOptions?.omp
+                          : undefined;
   const normalizedOptions =
     provider === "antigravity" && hasLegacyAntigravityEffort
       ? {

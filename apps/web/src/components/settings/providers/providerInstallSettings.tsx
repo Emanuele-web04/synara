@@ -17,6 +17,7 @@ type ProviderInstallTextKey =
   | "antigravityBinaryPath"
   | "grokBinaryPath"
   | "droidBinaryPath"
+  | "mistralVibeBinaryPath"
   | "openCodeBinaryPath"
   | "openCodeServerUrl"
   | "piBinaryPath"
@@ -264,6 +265,33 @@ export const PROVIDER_INSTALL_SETTINGS: readonly ProviderInstallSettings[] = [
             message="settings:binaryPathDescription"
             values={{ command: "droid" }}
             components={{ command: <code /> }}
+          />
+        ),
+      },
+    ],
+  },
+  {
+    provider: "mistralVibe",
+    docs: [
+      {
+        label: "settings:providers_docInstall",
+        href: "https://mistral.ai/vibe/install.sh",
+      },
+      {
+        label: "settings:providers_docConfig",
+        href: "https://docs.mistral.ai/vibe/code/overview",
+      },
+    ],
+    fields: [
+      {
+        kind: "text",
+        settingsKey: "mistralVibeBinaryPath",
+        label: "settings:mistralVibeBinaryPath",
+        placeholder: "vibe-acp",
+        description: () => (
+          <Translation
+            message="settings:mistralVibeBinaryDescription"
+            components={{ command: <code />, install: <code />, login: <code /> }}
           />
         ),
       },

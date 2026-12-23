@@ -23,6 +23,8 @@ import {
   type GrokModelOptions,
   type GrokModelSelection,
   type ModelSelection,
+  type MistralVibeModelOptions,
+  type MistralVibeModelSelection,
   type OmpModelOptions,
   type OmpModelSelection,
   type OpenCodeModelOptions,
@@ -106,7 +108,12 @@ export function formatProviderModelOptionName(input: {
     return trimmedSlug;
   }
 
-  if (input.provider === "opencode" || input.provider === "pi" || input.provider === "omp") {
+  if (
+    input.provider === "opencode" ||
+    input.provider === "pi" ||
+    input.provider === "omp" ||
+    input.provider === "mistralVibe"
+  ) {
     const modelIdentifier = trimmedSlug.includes("/")
       ? trimmedSlug.slice(trimmedSlug.lastIndexOf("/") + 1)
       : trimmedSlug;
@@ -256,10 +263,10 @@ export function mergeDynamicModelOptions(input: {
       }, new Map<string, number>())
     : undefined;
 
-  // Droid validates model values against its live ACP select options, so an
+  // Droid and Mistral Vibe validate model values against their live ACP select options, so an
   // arbitrary custom slug is guaranteed to fail at session configuration.
   const customOnlyModels =
-    input.provider === "droid"
+    input.provider === "droid" || input.provider === "mistralVibe"
       ? []
       : input.staticOptions.filter((model) => {
           if (!("isCustom" in model) || !model.isCustom) {
@@ -288,6 +295,7 @@ export function mergeDynamicModelOptions(input: {
         input.provider === "opencode" ||
         input.provider === "cursor" ||
         input.provider === "droid" ||
+        input.provider === "mistralVibe" ||
         input.provider === "grok" ||
         input.provider === "devin"));
   const missingStaticBuiltIns = hasAuthoritativeCatalog
@@ -438,6 +446,12 @@ export function buildNextProviderOptions(
       ...patch,
     } as DroidModelOptions;
   }
+  if (provider === "mistralVibe") {
+    return {
+      ...(modelOptions as MistralVibeModelOptions | undefined),
+      ...patch,
+    } as MistralVibeModelOptions;
+  }
   if (provider === "devin") {
     return {
       ...(modelOptions as DevinModelOptions | undefined),
@@ -507,6 +521,12 @@ export function buildModelSelection(
   options?: DroidModelOptions | null | undefined,
   metadata?: ModelSelectionBuildMetadata,
 ): DroidModelSelection;
+export function buildModelSelection(
+  provider: "mistralVibe",
+  model: string,
+  options?: MistralVibeModelOptions | null | undefined,
+  metadata?: ModelSelectionBuildMetadata,
+): MistralVibeModelSelection;
 export function buildModelSelection(
   provider: "opencode",
   model: string,
@@ -590,6 +610,13 @@ export function buildModelSelection(
     case "droid":
       return attachModelSelectionMetadata(
         options ? { provider, model, options: options as DroidModelOptions } : { provider, model },
+        metadata,
+      );
+    case "mistralVibe":
+      return attachModelSelectionMetadata(
+        options
+          ? { provider, model, options: options as MistralVibeModelOptions }
+          : { provider, model },
         metadata,
       );
     case "opencode":

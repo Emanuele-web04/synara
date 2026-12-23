@@ -140,6 +140,7 @@ it("adds Computer guidance only for an explicitly enabled scoped session across 
     "opencode",
     "pi",
     "antigravity",
+    "mistralVibe",
   ] as const;
   for (const provider of providers) {
     const off = takeSynaraHarnessPolicyForProviderSession(
