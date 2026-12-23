@@ -5,6 +5,7 @@ import { defaultInstanceIdForDriver } from "@synara/contracts";
 
 import { expandProviderAccountHomePath } from "../providerAccountHomePath.ts";
 import { buildClaudeProcessEnv, isClaudeAccountIsolationEnvKey } from "./claudeProcessEnv.ts";
+import { withClaudeNativePath } from "./providerBinaryResolution.ts";
 
 const DEFAULT_CLAUDE_INSTANCE_ID = defaultInstanceIdForDriver("claudeAgent");
 const FALLBACK_CLAUDE_INSTANCE_SCOPE = "environment-only";
@@ -94,7 +95,10 @@ export function buildClaudeInstanceProcessEnv(
   const platform = options?.platform ?? process.platform;
   const selectedEnvironment =
     environment === undefined ? undefined : normalizeEnvironmentKeys(environment, platform);
-  const env = normalizeEnvironmentKeys(options?.baseEnvironment ?? process.env, platform);
+  const host = normalizeEnvironmentKeys(options?.baseEnvironment ?? process.env, platform);
+  // Locate the host CLI before account isolation replaces USERPROFILE.
+  const env =
+    selectedEnvironment?.PATH === undefined ? withClaudeNativePath(host, { platform }) : host;
   const trimmedHomePath = homePath?.trim();
   const resolvedHomePath = trimmedHomePath
     ? expandProviderAccountHomePath(trimmedHomePath, options?.homeDir ?? homedir())
