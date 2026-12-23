@@ -75,7 +75,7 @@ export async function listSshAliases(): Promise<readonly string[]> {
       if (aliases.size >= SSH_ALIAS_LIMIT) return;
       const directive = /^\s*(host|include)(?:\s*=\s*|\s+)([^#]*)/i.exec(line);
       if (!directive?.[2]) continue;
-      const tokens = directive[2].trim().split(/\s+/);
+      const tokens = directive[2].match(/"[^"]*"|\S+/g) ?? [];
       if (directive[1]!.toLowerCase() === "include") {
         for (const token of tokens)
           for (const included of await expandInclude(token)) await visit(included, depth + 1);
