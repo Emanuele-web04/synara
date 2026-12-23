@@ -156,7 +156,10 @@ export async function stageCodexImportRollout(
   signal?: AbortSignal,
 ): Promise<CodexImportSnapshot> {
   const match = ROLLOUT_NAME.exec(path.basename(source.rolloutPath));
-  if (!path.isAbsolute(source.rolloutPath) || match?.[4] !== threadId) {
+  if (
+    !path.isAbsolute(source.rolloutPath) ||
+    match?.[4]?.toLowerCase() !== threadId.toLowerCase()
+  ) {
     throw new Error("The selected Codex conversation has an invalid rollout path.");
   }
   const roots = await historyRoots(source.home);
@@ -167,13 +170,13 @@ export async function stageCodexImportRollout(
     let meta = await readSessionMeta(snapshotPath);
     if (meta.paginated) {
       lineage.push({ threadId, snapshotPath });
-      const seen = new Set([threadId]);
+      const seen = new Set([threadId.toLowerCase()]);
       while (meta.paginated && meta.forkedFromId) {
         const ancestorId = meta.forkedFromId;
-        if (seen.has(ancestorId) || seen.size >= LINEAGE_LIMIT) {
+        if (seen.has(ancestorId.toLowerCase()) || seen.size >= LINEAGE_LIMIT) {
           throw new Error("The Codex conversation has an invalid fork history.");
         }
-        seen.add(ancestorId);
+        seen.add(ancestorId.toLowerCase());
         const ancestorPath = await findRollout(roots, ancestorId);
         if (!ancestorPath) {
           throw new Error(
