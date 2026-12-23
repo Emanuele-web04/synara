@@ -1039,6 +1039,50 @@ describe("queued composer drain watcher", () => {
     expect(dispatch.mock.calls[0]?.[0].queuedTurn.id).toBe("queued-after-chat-send");
   });
 
+  it("drains after a new turn completes before send acknowledgement", async () => {
+    vi.useFakeTimers();
+    const steeredThread = makeThread({
+      id: THREAD_ID,
+      session: makeSession("running", LIVE_TURN_ID),
+      latestTurn: makeLatestTurn("running"),
+    });
+    seedThread(steeredThread);
+    claimQueuedComposerAutoDispatch(THREAD_ID);
+    useComposerDraftStore
+      .getState()
+      .enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-behind-steer"));
+    updateThreadDispatch(THREAD_ID, (current) => ({
+      ...current,
+      localDispatch: createLocalDispatchSnapshot(steeredThread),
+    }));
+    const steer = startHeldSend();
+    releaseQueuedComposerAutoDispatch(THREAD_ID);
+    await flushDrain();
+
+    const nextId = TurnId.makeUnsafe("turn-early");
+    seedThread(
+      makeThread({
+        id: THREAD_ID,
+        session: makeSession("running", nextId),
+        latestTurn: makeLatestTurn("running", nextId),
+      }),
+    );
+    await flushDrain();
+    seedThread(
+      makeThread({
+        id: THREAD_ID,
+        session: makeSession("ready"),
+        latestTurn: makeLatestTurn("completed", nextId),
+      }),
+    );
+    await flushDrain();
+    expect(dispatch).not.toHaveBeenCalled();
+    steer.settle(true);
+    await steer.send;
+    await flushDrain();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
   it("holds the queue for a slow steer that outlives its turn and its view", async () => {
     vi.useFakeTimers();
     const steeredThread = makeThread({

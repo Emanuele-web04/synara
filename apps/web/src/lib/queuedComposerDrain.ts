@@ -515,14 +515,20 @@ function advanceAwaitingTurnStarts(): number | null {
     }
     const thread = getThreadFromState(useStore.getState(), threadId);
     if (waiting.fromChatView && hasActiveComposerSend(threadId)) {
-      // A turn seen before the send settles predates it, so it cannot be the turn this send starts.
-      waiting.sendBaseline = {
+      waiting.sendBaseline ??= {
         turn: {
-          latestTurnStartedAt: thread?.latestTurn?.startedAt ?? null,
-          latestTurnCompletedAt: thread?.latestTurn?.completedAt ?? null,
+          latestTurnStartedAt: waiting.snapshot.latestTurnStartedAt,
+          latestTurnCompletedAt: waiting.snapshot.latestTurnCompletedAt,
         },
         settledAt: null,
       };
+      // Only the pre-steer turn can finish without acknowledging the new send.
+      if (thread?.latestTurn && thread.latestTurn.turnId === waiting.snapshot.latestTurnTurnId) {
+        waiting.sendBaseline.turn = {
+          latestTurnStartedAt: thread.latestTurn.startedAt,
+          latestTurnCompletedAt: thread.latestTurn.completedAt,
+        };
+      }
       continue;
     }
     const { sendBaseline } = waiting;
@@ -549,6 +555,10 @@ function advanceAwaitingTurnStarts(): number | null {
       },
     );
     if (
+      (sendBaseline &&
+        thread?.latestTurn &&
+        thread.latestTurn.turnId !== waiting.snapshot.latestTurnTurnId &&
+        thread.latestTurn.completedAt != null) ||
       hasLiveTurnTakenOver({
         localDispatch,
         phase: derivePhase(thread?.session ?? null),
