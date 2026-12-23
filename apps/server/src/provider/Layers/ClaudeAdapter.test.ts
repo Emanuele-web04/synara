@@ -6228,6 +6228,58 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
       );
     });
 
+    const STARTUP_LOGIN_ERROR =
+      "Claude Code couldn't verify your sign-in with Anthropic yet (its sign-in token was still being refreshed, often by another Claude Code process), so it couldn't load your organization's settings.";
+    const failStartupLogin = {
+      result: (query: FakeClaudeQuery) =>
+        query.emit({
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [STARTUP_LOGIN_ERROR],
+          session_id: "sdk-startup-login",
+          uuid: "result-startup-login",
+        } as unknown as SDKMessage),
+      "stream exit": (query: FakeClaudeQuery) =>
+        query.fail(new Error(`Claude Code returned an error result: ${STARTUP_LOGIN_ERROR}`)),
+    };
+
+    for (const [source, fail] of Object.entries(failStartupLogin)) {
+      it.effect(`renews once and asks to sign in when startup fails by ${source}`, () => {
+        const { refreshes, refreshClaudeCredential } = recordRefreshes();
+        const harness = makeHarness({ refreshClaudeCredential });
+        return Effect.gen(function* () {
+          const { adapter, observed, turn } = yield* startInPlaceRetryTurn(harness);
+
+          fail(harness.query);
+          harness.query.fail(
+            new Error(`Claude Code returned an error result: ${STARTUP_LOGIN_ERROR}`),
+          );
+          const completed = yield* observed.next("turn.completed");
+          yield* observed.next("session.exited");
+
+          assert.equal(refreshes.length, 1);
+          assert.equal(completed.type, "turn.completed");
+          if (completed.type === "turn.completed") {
+            assert.equal(String(completed.turnId), String(turn.turnId));
+            assert.equal(completed.payload.state, "failed");
+            assert.equal(completed.payload.errorCode, "login_expired");
+            assert.equal(
+              completed.payload.errorMessage,
+              "Claude login expired. Run `claude auth login`, then retry.",
+            );
+          }
+          for (const type of ["turn.completed", "runtime.error"]) {
+            assert.equal(observed.events.filter((event) => event.type === type).length, 1);
+          }
+          assert.isFalse(yield* adapter.hasSession(THREAD_ID));
+        }).pipe(
+          Effect.provideService(Random.Random, makeDeterministicRandomService()),
+          Effect.provide(harness.layer),
+        );
+      });
+    }
+
     it.effect("settles the turn stopped while the login refreshes", () => {
       let markRefreshStarted!: () => void;
       const refreshStarted = new Promise<void>((resolve) => {

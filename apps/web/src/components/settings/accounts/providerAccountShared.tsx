@@ -75,7 +75,8 @@ export function useProviderAccountSignIn(
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>,
   options?: {
     readonly closeWhenAuthenticated?: boolean;
-    readonly onClosed?: () => void;
+    readonly savedLoginExpired?: boolean;
+    readonly onClosed?: (signedIn: boolean) => void;
   },
 ): {
   startSignIn: (account: ProviderSignInAccount) => Promise<boolean>;
@@ -134,9 +135,10 @@ export function useProviderAccountSignIn(
         instanceId={String(signInAccount.instanceId)}
         accountLabel={signInAccount.label}
         closeWhenAuthenticated={options?.closeWhenAuthenticated === true}
-        onClose={() => {
+        savedLoginExpired={options?.savedLoginExpired === true}
+        onClose={(signedIn) => {
           setSignInAccount(null);
-          onClosedRef.current?.();
+          onClosedRef.current?.(signedIn);
         }}
       />
     </Suspense>

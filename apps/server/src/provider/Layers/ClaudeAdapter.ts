@@ -13,7 +13,10 @@ import {
   CLAUDE_AUTH_REFRESH_CONTINUATION_PROMPT,
   CLAUDE_AUTH_REFRESH_TIMEOUT_MS,
   claudeLoginIsRefreshable,
+  CLAUDE_LOGIN_EXPIRED_ERROR_CODE,
+  CLAUDE_LOGIN_EXPIRED_MESSAGE,
   isClaudeExpiredLoginError,
+  isClaudeStartupLoginExpiredText,
   nudgeClaudeTokenRefresh,
 } from "../claudeAuthRefreshRetry.ts";
 import {
@@ -291,7 +294,10 @@ interface ClaudeResumeState {
   readonly tokenAccountingVersion?: 1;
 }
 
-type ClaudeTurnErrorCode = SDKAssistantMessageError | typeof CLAUDE_EDGE_BLOCKED_ERROR_CODE;
+type ClaudeTurnErrorCode =
+  | SDKAssistantMessageError
+  | typeof CLAUDE_EDGE_BLOCKED_ERROR_CODE
+  | typeof CLAUDE_LOGIN_EXPIRED_ERROR_CODE;
 
 interface ClaudeTurnState {
   readonly turnId: TurnId;
@@ -1014,6 +1020,14 @@ function canRetryExpiredLogin(
     context.turnState.authRefreshRetried !== true &&
     isClaudeExpiredLoginError(error, httpStatus) &&
     claudeLoginIsRefreshable(context.credentialRefresh.env)
+  );
+}
+
+function isStartupLoginExpired(context: ClaudeSessionContext, errorText: string): boolean {
+  return (
+    context.credentialRefresh !== undefined &&
+    claudeLoginIsRefreshable(context.credentialRefresh.env) &&
+    isClaudeStartupLoginExpiredText(errorText)
   );
 }
 
@@ -5341,6 +5355,61 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const refreshClaudeCredential =
       options?.refreshClaudeCredential ??
       ((input) => nudgeClaudeTokenRefresh(input.binaryPath, undefined, input.signal, input.env));
+    const renewClaudeLogin = (
+      credentialRefresh: NonNullable<ClaudeSessionContext["credentialRefresh"]>,
+      logFields: { readonly threadId: ThreadId; readonly turnId?: TurnId },
+    ): Effect.Effect<void> =>
+      Effect.tryPromise((signal) => refreshClaudeCredential({ ...credentialRefresh, signal })).pipe(
+        Effect.timeoutOption(Duration.millis(CLAUDE_AUTH_REFRESH_TIMEOUT_MS)),
+        Effect.flatMap((refreshed) =>
+          Option.isNone(refreshed)
+            ? Effect.logWarning("claude.auth_refresh.timed_out", logFields)
+            : Effect.void,
+        ),
+        // Callers continue: another process may have refreshed the token meanwhile.
+        Effect.catch((error) =>
+          Effect.logWarning("claude.auth_refresh.failed", {
+            ...logFields,
+            detail: toMessage(error, "claude auth status failed."),
+          }),
+        ),
+      );
+
+    // The CLI is exiting, so the turn cannot continue in place; one renewal lets the user's retry start with a working login.
+    const failStartupLoginExpired = (
+      context: ClaudeSessionContext,
+      result?: SDKResultMessage,
+    ): Effect.Effect<void, ProviderAdapterProcessError> =>
+      Effect.gen(function* () {
+        if (context.credentialRefresh !== undefined && !hasPendingUserInterrupt(context)) {
+          yield* renewClaudeLogin(context.credentialRefresh, {
+            threadId: context.session.threadId,
+          }).pipe(Effect.raceFirst(Deferred.await(context.stoppedSignal)));
+        }
+        if (context.stopped) return;
+        if (hasPendingUserInterrupt(context)) {
+          yield* completeTurn(context, "interrupted", undefined, result);
+        } else {
+          if (context.turnState) {
+            context.turnState = {
+              ...context.turnState,
+              assistantError: {
+                code: CLAUDE_LOGIN_EXPIRED_ERROR_CODE,
+                message: CLAUDE_LOGIN_EXPIRED_MESSAGE,
+              },
+            };
+          }
+          yield* emitRuntimeError(
+            context,
+            CLAUDE_LOGIN_EXPIRED_MESSAGE,
+            undefined,
+            CLAUDE_LOGIN_EXPIRED_ERROR_CODE,
+          );
+          yield* completeTurn(context, "failed", CLAUDE_LOGIN_EXPIRED_MESSAGE, result);
+        }
+        yield* stopSessionInternal(context, { emitExitEvent: true, interruptStream: false });
+      });
+
     const retryExpiredLoginTurn = (
       context: ClaudeSessionContext,
       result: SDKResultMessage,
@@ -5350,26 +5419,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const turnId = context.turnState?.turnId;
         if (credentialRefresh === undefined || turnId === undefined) return false;
         const logFields = { threadId: context.session.threadId, turnId };
-        const refresh = Effect.tryPromise((signal) =>
-          refreshClaudeCredential({ ...credentialRefresh, signal }),
-        ).pipe(
-          Effect.timeoutOption(Duration.millis(CLAUDE_AUTH_REFRESH_TIMEOUT_MS)),
-          Effect.flatMap((refreshed) =>
-            Option.isNone(refreshed)
-              ? Effect.logWarning("claude.auth_refresh.timed_out", logFields)
-              : Effect.void,
-          ),
-          // The retry still runs: another process may have refreshed the token meanwhile.
-          Effect.catch((error) =>
-            Effect.logWarning("claude.auth_refresh.failed", {
-              ...logFields,
-              detail: toMessage(error, "claude auth status failed."),
-            }),
-          ),
-        );
         const retrying = yield* retryTurnInPlace(context, result, {
           retryState: { authRefreshRetried: true },
-          waitBeforeRetry: refresh,
+          waitBeforeRetry: renewClaudeLogin(credentialRefresh, logFields),
           waitForCredentialRefresh: true,
           continuationPrompt: CLAUDE_AUTH_REFRESH_CONTINUATION_PROMPT,
         });
@@ -5429,6 +5481,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           context.turnState?.assistantError?.code === CLAUDE_EDGE_BLOCKED_ERROR_CODE &&
           (yield* retryEdgeBlockedTurn(context, message))
         ) {
+          return;
+        }
+        const resultErrorText =
+          message.subtype === "success" ? message.result : resultErrorsText(message);
+        if (message.is_error && isStartupLoginExpired(context, resultErrorText ?? "")) {
+          yield* failStartupLoginExpired(context, message);
           return;
         }
         const failure = context.turnState?.assistantError;
@@ -6667,6 +6725,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               exit.cause,
               "Claude runtime stream failed.",
             );
+            if (isStartupLoginExpired(context, message)) {
+              yield* failStartupLoginExpired(context);
+              return;
+            }
             if (isClaudeMissingResumeConversationCause(exit.cause)) {
               // The SDK can accept a resumed query and report the missing conversation only after queueing; drop dead ids so the cursor has no `resume`.
               context.resumeSessionId = undefined;
