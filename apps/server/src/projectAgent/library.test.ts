@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -231,6 +232,38 @@ it.layer(TestLayer)("hub library", (it) => {
       expect(names).not.toContain("a.md");
       const history = yield* libraryHistory(git, root, "b.md");
       expect(history[0]?.message).toBe(`Restore b.md from ${added.commitSha.slice(0, 7)}`);
+    }),
+  );
+
+  it.effect("restores a renamed file with signed commits and log.showSignature", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTmpDir;
+      const git = yield* GitCore;
+      yield* ensureLibraryRepo(git, root, testProjectId);
+      const key = path.join(root, ".git", "signing-key");
+      execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+      for (const [name, value] of [
+        ["gpg.format", "ssh"],
+        ["user.signingKey", `${key}.pub`],
+        ["commit.gpgSign", "true"],
+        ["log.showSignature", "true"],
+      ] as const) {
+        yield* git.execute({ operation: "test.config", cwd: root, args: ["config", name, value] });
+      }
+
+      const source = yield* resolveLibraryWriteTarget(root, "a.md");
+      yield* Effect.promise(() => fs.writeFile(source, "original", "utf8"));
+      const added = yield* commitLibraryChange(git, root, "Add a.md");
+      const renamed = yield* resolveLibraryCreateTarget(root, "b.md");
+      yield* Effect.promise(() => fs.rename(source, renamed));
+      yield* commitLibraryChange(git, root, "Rename a.md to b.md");
+      yield* Effect.promise(() => fs.writeFile(renamed, "edited", "utf8"));
+      yield* commitLibraryChange(git, root, "Update b.md");
+
+      yield* restoreLibraryEntry(git, root, "b.md", added.commitSha);
+
+      const contents = yield* Effect.promise(() => fs.readFile(renamed, "utf8"));
+      expect(contents).toBe("original");
     }),
   );
 

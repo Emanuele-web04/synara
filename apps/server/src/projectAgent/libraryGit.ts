@@ -234,6 +234,7 @@ function resolveLibraryPathAtCommit(
     }
     const log = yield* runGitStdout(git, "library.pathHistory", root, [
       "log",
+      "--no-show-signature",
       "--format=%H",
       "--follow",
       "-M",
