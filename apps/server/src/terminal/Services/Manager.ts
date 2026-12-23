@@ -46,6 +46,7 @@ export interface TerminalSessionState {
   managedAgentObserved: boolean;
   runtimeEnv: Record<string, string> | null;
   providerAuthInstanceId?: string;
+  authExpiryTimer?: ReturnType<typeof setTimeout> | undefined;
   clientOpensSignInLink?: boolean;
   pendingInputBuffer: string;
   modeReplayTracker: TerminalModeReplayTracker | null;

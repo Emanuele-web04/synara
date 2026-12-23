@@ -131,6 +131,21 @@ it("does not take the expired login for a new one while the command runs", async
   expect(harness.refresh).not.toHaveBeenCalled();
 });
 
+it("keeps the login command alive while its window waits for browser approval", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  await render(<ClaudeLoginExpiredDivider threadId={null} onContinue={vi.fn()} />);
+  const { dialog, input } = await runLogin();
+  await expect.element(dialog.getByText("0:00")).toBeVisible();
+  harness.api.terminal.ackOutput.mockClear();
+
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(harness.api.terminal.ackOutput).toHaveBeenCalledWith({
+    threadId: input.threadId,
+    terminalId: input.terminalId,
+    bytes: 1,
+  });
+});
+
 it("leaves the task stopped when the login command fails", async () => {
   const onContinue = vi.fn();
   await render(<ClaudeLoginExpiredDivider threadId={null} onContinue={onContinue} />);

@@ -40,6 +40,7 @@ const ignoreMetadata = () => {};
 
 const STALLED_AFTER_SECONDS = 120;
 const STATUS_POLL_MS = 6_000;
+const SIGN_IN_KEEP_ALIVE_MS = 5 * 60_000;
 const CONNECTED_CLOSE_MS = 2_500;
 const OUTPUT_BUFFER_CHARACTERS = 64 * 1024;
 
@@ -256,11 +257,18 @@ function ProviderSignInAttempt(
     const poll = savedLoginExpired
       ? undefined
       : window.setInterval(() => void checkStatus(), STATUS_POLL_MS);
+    // The server stops a sign-in no client has used for 30 minutes; browser approval needs no input here.
+    const keepAlive = window.setInterval(() => {
+      void readNativeApi()
+        ?.terminal.ackOutput?.({ ...session, bytes: 1 })
+        .catch(() => undefined);
+    }, SIGN_IN_KEEP_ALIVE_MS);
     return () => {
       window.clearInterval(clock);
+      window.clearInterval(keepAlive);
       window.clearInterval(poll);
     };
-  }, [checkStatus, running, savedLoginExpired]);
+  }, [checkStatus, running, savedLoginExpired, session]);
 
   const [detailsPhase, setDetailsPhase] = useState<SignInPhase | null>(null);
   if (detailsPhase !== phase) {

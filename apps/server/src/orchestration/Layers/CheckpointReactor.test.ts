@@ -53,6 +53,7 @@ import { GitCommandError } from "../../git/Errors.ts";
 import { GitCoreLive } from "../../git/Layers/GitCore.ts";
 import { CheckpointReactorLive, makeCheckpointReactorLive } from "./CheckpointReactor.ts";
 import { TurnCheckpointCoordinatorLive } from "./TurnCheckpointCoordinator.ts";
+import { probeMapEntries } from "../../testing/mapEntryProbe.ts";
 import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "./ProjectionSnapshotQuery.ts";
@@ -5399,6 +5400,73 @@ describe("CheckpointReactor", () => {
     expect(
       thread.activities.some((activity) => activity.kind === "checkpoint.capture.failed"),
     ).toBe(false);
+  });
+
+  it("forgets per-thread turn starts in a plain folder and when the thread is deleted", async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "synara-checkpoint-forget-plain-"));
+    tempDirs.push(workspace);
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const turnId = asTurnId("turn-forget-plain");
+    const firstMessageId = MessageId.makeUnsafe("forget-plain-first");
+    const secondMessageId = MessageId.makeUnsafe("forget-plain-second");
+    const pendingMessages = probeMapEntries(
+      (key, value) => key === threadId && (value === firstMessageId || value === secondMessageId),
+    );
+    const plainFolderTurns = probeMapEntries((key, value) => key === threadId && value === turnId);
+    try {
+      const harness = await createHarness({
+        seedFilesystemCheckpoints: false,
+        providerName: "claudeAgent",
+        projectWorkspaceRoot: workspace,
+        threadWorktreePath: workspace,
+        providerSessionCwd: workspace,
+        simulateProviderBaseline: false,
+      });
+      const requestTurn = (messageId: MessageId) =>
+        Effect.runPromise(
+          harness.engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`start-${messageId}`),
+            threadId,
+            message: { messageId, role: "user", text: "initialize", attachments: [] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: new Date().toISOString(),
+          }),
+        );
+      await requestTurn(firstMessageId);
+      await harness.drain();
+      expect(pendingMessages.retained()).toBe(1);
+
+      harness.provider.emit({
+        type: "turn.started",
+        eventId: EventId.makeUnsafe("evt-forget-plain-started"),
+        provider: "claudeAgent",
+        createdAt: new Date().toISOString(),
+        threadId,
+        turnId,
+      });
+      await harness.drain();
+      expect(pendingMessages.retained()).toBe(0);
+      expect(plainFolderTurns.retained()).toBe(1);
+
+      await requestTurn(secondMessageId);
+      await harness.drain();
+      expect(pendingMessages.retained()).toBe(1);
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.makeUnsafe("forget-plain-delete"),
+          threadId,
+        }),
+      );
+      await harness.drain();
+      expect(pendingMessages.retained()).toBe(0);
+      expect(plainFolderTurns.retained()).toBe(0);
+    } finally {
+      plainFolderTurns.restore();
+      pendingMessages.restore();
+    }
   });
 
   it("uses the durable workspace marker when completion follows a reactor restart", async () => {

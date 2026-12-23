@@ -1773,6 +1773,7 @@ describe("Devin adapter lifecycle", () => {
         const afterFirst = yield* adapter.readThread(threadId);
         expect(afterFirst.turns.map((turn) => turn.id)).toEqual([first.turnId]);
         expect(afterFirst.turns[0]?.items.length).toBeGreaterThan(0);
+        expect(afterFirst.turns[0]?.items[0]).toMatchObject({ prompt: first.turnId });
 
         const second = yield* adapter.sendTurn({ threadId, input: "second", attachments: [] });
         yield* Deferred.succeed(secondPrompt, { stopReason: "end_turn" } as Acp.PromptResponse);

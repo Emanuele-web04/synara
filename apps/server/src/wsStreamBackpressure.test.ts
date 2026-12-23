@@ -1,6 +1,6 @@
 import { WsRpcError } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
-import { Cause, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, PubSub, Queue, Stream } from "effect";
 
 import {
   bufferLiveUiStream,
@@ -42,6 +42,42 @@ describe("wsStreamBackpressure", () => {
       ),
     ).rejects.toThrow("resync");
   });
+
+  it.each([
+    { onOverflow: "fails", subscribers: 0 },
+    { onOverflow: "drops the oldest events", subscribers: 1 },
+  ])(
+    "keeps no source backlog for a stalled client when overflow $onOverflow",
+    async ({ onOverflow, subscribers: expected }) => {
+      const events = Effect.runSync(PubSub.unbounded<number>());
+      let subscribers = 0;
+      const source = Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(events);
+          subscribers += 1;
+          yield* Effect.addFinalizer(() => Effect.sync(() => (subscribers -= 1)));
+          return Stream.fromSubscription(subscription);
+        }),
+      );
+      const client = Effect.runFork(
+        bufferLiveUiStream(source, {
+          capacity: 2,
+          ...(onOverflow === "fails"
+            ? { onDroppedEvents: () => Effect.fail(new Error("resync")) }
+            : {}),
+        }).pipe(Stream.runForEach(() => Effect.never)),
+      );
+      try {
+        await expect.poll(() => subscribers).toBe(1);
+        for (let index = 0; index < 50; index += 1) Effect.runSync(PubSub.publish(events, index));
+        await expect.poll(() => subscribers).toBe(expected);
+        await expect.poll(() => Effect.runSync(PubSub.size(events))).toBe(0);
+      } finally {
+        await Effect.runPromise(Fiber.interrupt(client));
+      }
+      expect(subscribers).toBe(0);
+    },
+  );
 
   it("preserves unrelated sliding-hook errors without orchestration overflow metadata", async () => {
     const failure = new WsRpcError({ message: "dev-server resubscribe failed" });

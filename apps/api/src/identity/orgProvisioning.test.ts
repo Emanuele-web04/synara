@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   clearOrgCache,
   ensurePersonalOrg,
+  invalidateOrgCacheForOrganization,
   personalOrgName,
   type OrgProvisioningDeps,
 } from "./orgProvisioning";
@@ -245,6 +246,46 @@ describe("membership cache", () => {
     await expect(ensurePersonalOrg(deps, "user_1", "ada@example.com")).resolves.toEqual([
       { orgId: "org_new", orgName: personalOrgName("ada@example.com") },
     ]);
+  });
+
+  it("drops expired entries of users who never return as later reads pass by", async () => {
+    let now = 1_000_000;
+    let scanned = 0;
+    const deps = makeDeps({
+      listUserOrganizationMemberships: (userId: string) =>
+        Promise.resolve([
+          {
+            get orgId() {
+              scanned += 1;
+              return `org_${userId}`;
+            },
+            orgName: userId,
+          },
+        ]),
+      now: () => now,
+    });
+    const cachedEntries = () => {
+      scanned = 0;
+      invalidateOrgCacheForOrganization("org_unrelated");
+      return scanned;
+    };
+    const readFresh = async () => {
+      for (let pass = 0; pass < 10; pass += 1)
+        await ensurePersonalOrg(deps, "user_0", "ada@example.com", { fresh: true });
+    };
+    for (let index = 0; index < 40; index += 1)
+      await ensurePersonalOrg(deps, `user_${index}`, "ada@example.com");
+
+    now += 59_999;
+    await readFresh();
+    expect(cachedEntries()).toBe(40);
+    const listed = deps.calls.length;
+    await ensurePersonalOrg(deps, "user_39", "ada@example.com");
+    expect(deps.calls).toHaveLength(listed);
+
+    now += 1;
+    await readFresh();
+    expect(cachedEntries()).toBe(1);
   });
 
   it("clearOrgCache forces the next lookup back to WorkOS", async () => {

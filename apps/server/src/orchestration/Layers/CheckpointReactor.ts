@@ -1176,6 +1176,7 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       return;
     }
     if (!workspace.isGitRepository) {
+      pendingMessageStartByThread.delete(thread.id);
       turnsStartedWithoutGitWorkspace.set(thread.id, turnId);
       yield* Effect.logDebug(
         "checkpoint turn start baseline skipped: workspace is not a git repository",
@@ -1242,7 +1243,11 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
     event: Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>,
   ) {
     const thread = yield* getThreadShell(event.payload.threadId);
-    if (!thread) return;
+    if (!thread) {
+      // This event can wait behind another capture until after the thread's delete was handled.
+      pendingMessageStartByThread.delete(event.payload.threadId);
+      return;
+    }
     const project = yield* getProjectShell(thread.projectId);
     if (!project) return;
     const workspace = yield* resolveCheckpointWorkspace({
@@ -2099,6 +2104,8 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       }
     } else if (event.type === "thread.deleted") {
       liveTurnDiffThrottles.delete(event.payload.threadId);
+      pendingMessageStartByThread.delete(event.payload.threadId);
+      turnsStartedWithoutGitWorkspace.delete(event.payload.threadId);
     } else if (event.type === "thread.session-set") {
       workspaceConfigurationSequence = event.sequence;
       if (keys.has(event.aggregateId)) changedSessionThreads.add(event.aggregateId);

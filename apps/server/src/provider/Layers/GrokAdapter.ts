@@ -1775,7 +1775,7 @@ export function makeGrokAdapter(
                   return;
                 }
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
-                ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, error }] });
+                ctx.turns.push({ id: turnId, items: [{ prompt: turnId, error }] });
                 const detail = error.message;
                 ctx.session = {
                   ...ctx.session,
@@ -1831,7 +1831,7 @@ export function makeGrokAdapter(
                   return;
                 }
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
-                ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
+                ctx.turns.push({ id: turnId, items: [{ prompt: turnId, result }] });
                 const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
                 ctx.session = {
                   ...sessionWithoutLastError,
@@ -1876,7 +1876,7 @@ export function makeGrokAdapter(
                 return;
               }
               const completedCost = finalizeAcpActiveTurnCost(ctx);
-              ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, interrupted: true }] });
+              ctx.turns.push({ id: turnId, items: [{ prompt: turnId, interrupted: true }] });
               const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
               ctx.session = {
                 ...sessionWithoutLastError,

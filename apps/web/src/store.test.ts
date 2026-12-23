@@ -126,6 +126,27 @@ describe("store facade", () => {
     );
   });
 
+  it("markThreadUnread keeps the plan flag of a thread whose detail was evicted", () => {
+    const next = markThreadUnread(
+      makeState(
+        makeThread({
+          hasActionableProposedPlan: true,
+          proposedPlans: [],
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("turn-1"),
+            state: "completed",
+            requestedAt: "2026-02-25T12:28:00.000Z",
+            startedAt: "2026-02-25T12:28:30.000Z",
+            completedAt: "2026-02-25T12:30:00.000Z",
+            assistantMessageId: null,
+          },
+        }),
+      ),
+      ThreadId.makeUnsafe("thread-1"),
+    );
+    expect(threadsOf(next)[0]?.hasActionableProposedPlan).toBe(true);
+  });
+
   it("markThreadUnread does not change a thread without a completed turn", () => {
     const initialState = makeState(
       makeThread({

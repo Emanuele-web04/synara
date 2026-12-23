@@ -92,12 +92,16 @@ async function dispatchQueuedComposerTurnOnce(
       thread.proposedPlans,
       thread.latestTurn?.turnId,
     );
+    const loadedSourceProposedPlan = buildSourceProposedPlanReference({
+      threadId: input.threadId,
+      proposedPlan: hasActionableProposedPlan(latestProposedPlan) ? latestProposedPlan : null,
+    });
+    // An evicted thread has no loaded plans, so the reference captured when the turn was queued stands in.
     const sourceProposedPlan =
       queuedTurn.interactionMode === "default"
-        ? buildSourceProposedPlanReference({
-            threadId: input.threadId,
-            proposedPlan: hasActionableProposedPlan(latestProposedPlan) ? latestProposedPlan : null,
-          })
+        ? latestProposedPlan
+          ? loadedSourceProposedPlan
+          : queuedTurn.sourceProposedPlan
         : undefined;
 
     markPendingTurnDispatch(input.threadId);

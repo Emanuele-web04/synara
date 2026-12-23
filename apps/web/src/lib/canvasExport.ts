@@ -16,13 +16,14 @@ import {
   type CanvasExportQuality,
 } from "./canvasExportSettings";
 import {
+  acquireDesignFont,
   attachDesignFrameRenderer,
   authoredDesignFontName,
   blobToBase64,
   buildDesignFrameExport,
   designFontFamily,
   exportRenderContext,
-  registerDesignFont,
+  releaseDesignFont,
   rewriteDesignFontFamily,
   type LoadedCanvasAsset,
 } from "./designCanvas";
@@ -467,9 +468,10 @@ export async function measureCanvasFrameLayers(
   host.style.cssText = `position:fixed;left:-${frame.width + 10_000}px;top:0;width:${frame.width}px;height:${frame.height}px;visibility:hidden;pointer-events:none;`;
   const renderer = attachDesignFrameRenderer(host.attachShadow({ mode: "open" }));
   const { context } = exportRenderContext(assets);
-  for (const asset of assets)
-    if (asset.mimeType === "font/woff2")
-      registerDesignFont(asset, context.fonts.get(designFontFamily(asset).toLowerCase())!);
+  const fonts = assets.flatMap((asset) => {
+    const family = context.fonts.get(designFontFamily(asset).toLowerCase());
+    return family && acquireDesignFont(asset, family) ? [{ asset, family }] : [];
+  });
   document.body.append(host);
   try {
     renderer.update(frame, context);
@@ -498,6 +500,7 @@ export async function measureCanvasFrameLayers(
     });
   } finally {
     host.remove();
+    for (const { asset, family } of fonts) releaseDesignFont(asset, family);
   }
 }
 

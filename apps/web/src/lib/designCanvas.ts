@@ -545,7 +545,11 @@ export function releaseAssetUrl(asset: CanvasAsset): void {
 export { designFontFamily };
 const registeredFontSets = new Map<string, string>();
 const authoredFontNames = new Map<string, string>();
-const registeredFaces = new Set<string>();
+const registeredFaces = new Map<
+  string,
+  { face: FontFace; uses: number; remove?: ReturnType<typeof setTimeout> | undefined }
+>();
+const FONT_FACE_GRACE_MS = 60_000;
 
 const faceKey = (asset: CanvasAsset) =>
   JSON.stringify([
@@ -582,13 +586,20 @@ export function designFontMap(assets: readonly CanvasAsset[]): Map<string, strin
 export const authoredDesignFontName = (registered: string) =>
   authoredFontNames.get(registered.toLowerCase());
 
-export const isDesignFontRegistered = (asset: CanvasAsset, registeredFamily: string) =>
-  registeredFaces.has(`${registeredFamily}:${faceKey(asset)}`);
+/** Takes a reference on a face that is already registered; false means its data must be loaded first. */
+export function retainDesignFont(asset: CanvasAsset, registeredFamily: string): boolean {
+  const existing = registeredFaces.get(`${registeredFamily}:${faceKey(asset)}`);
+  if (!existing) return false;
+  clearTimeout(existing.remove);
+  existing.remove = undefined;
+  existing.uses++;
+  return true;
+}
 
-export function registerDesignFont(asset: LoadedCanvasAsset, registeredFamily: string): void {
-  const key = `${registeredFamily}:${faceKey(asset)}`;
-  if (asset.mimeType !== "font/woff2" || registeredFaces.has(key)) return;
-  if (typeof FontFace === "undefined") return;
+export function acquireDesignFont(asset: LoadedCanvasAsset, registeredFamily: string): boolean {
+  if (asset.mimeType !== "font/woff2") return false;
+  if (retainDesignFont(asset, registeredFamily)) return true;
+  if (typeof FontFace === "undefined") return false;
   try {
     const face = new FontFace(registeredFamily, base64ToBytes(asset.data), {
       weight: asset.font?.weight ?? "100 900",
@@ -597,9 +608,22 @@ export function registerDesignFont(asset: LoadedCanvasAsset, registeredFamily: s
       display: "swap",
     });
     document.fonts.add(face);
-    registeredFaces.add(key);
+    registeredFaces.set(`${registeredFamily}:${faceKey(asset)}`, { face, uses: 1 });
     void face.load().catch(() => {});
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function releaseDesignFont(asset: CanvasAsset, registeredFamily: string): void {
+  const key = `${registeredFamily}:${faceKey(asset)}`;
+  const existing = registeredFaces.get(key);
+  if (!existing || --existing.uses > 0) return;
+  existing.remove = setTimeout(() => {
+    document.fonts.delete(existing.face);
+    registeredFaces.delete(key);
+  }, FONT_FACE_GRACE_MS);
 }
 
 /** Inline data URLs for isolated SVG rasterization, where blob URLs and FontFace do not reach. */

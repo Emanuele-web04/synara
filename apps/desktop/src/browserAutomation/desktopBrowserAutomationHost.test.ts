@@ -687,6 +687,61 @@ describe("DesktopBrowserAutomationHost", () => {
     ).toHaveLength(1);
   });
 
+  it("caps idle session affinities without evicting recent or in-flight sessions", async () => {
+    const { manager, webContents } = createManager();
+    const layout = deferred<{
+      cssLayoutViewport: { clientWidth: number; clientHeight: number };
+    }>();
+    const layoutStarted = deferred<void>();
+    const sendCommand = webContents.debugger.sendCommand as ReturnType<typeof vi.fn>;
+    const original = sendCommand.getMockImplementation() as SendCommand;
+    let holdLayout = false;
+    sendCommand.mockImplementation((method: string, params?: Record<string, unknown>) => {
+      if (method === "Page.getLayoutMetrics" && holdLayout) {
+        holdLayout = false;
+        layoutStarted.resolve();
+        return layout.promise;
+      }
+      return original(method, params);
+    });
+    const host = new DesktopBrowserAutomationHost(manager);
+    const resize = (sessionId: string) =>
+      host.executeTool({
+        sessionId,
+        provider: "codex",
+        threadId: THREAD_ID,
+        name: "browser_resize",
+        arguments: { idempotencyKey: `resize-${sessionId}`, width: 800, height: 600 },
+      });
+    const assignedTab = async (sessionId: string) =>
+      (
+        (await host.executeTool({
+          sessionId,
+          provider: "codex",
+          threadId: THREAD_ID,
+          name: "browser_status",
+          arguments: {},
+        })) as { assignedTabId: string | null }
+      ).assignedTabId;
+
+    await resize("idle");
+    await resize("recent");
+    holdLayout = true;
+    const inFlight = resize("in-flight");
+    await layoutStarted.promise;
+
+    for (let index = 0; index < 1_023; index += 1) {
+      await assignedTab(`filler-${index}`);
+      if (index === 511) expect(await assignedTab("recent")).toBe(TAB_ID);
+    }
+    layout.resolve({ cssLayoutViewport: { clientWidth: 1024, clientHeight: 768 } });
+    await inFlight;
+
+    expect(await assignedTab("in-flight")).toBe(TAB_ID);
+    expect(await assignedTab("recent")).toBe(TAB_ID);
+    expect(await assignedTab("idle")).toBeNull();
+  });
+
   it("reconciles an evicted mutating result instead of duplicating its effect", async () => {
     const { manager, webContents } = createManager();
     const host = new DesktopBrowserAutomationHost(manager);

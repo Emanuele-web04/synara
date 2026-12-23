@@ -1,6 +1,9 @@
 import type { CanvasPage, CanvasStreamEvent } from "@synara/contracts";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { answerCanvasRenderRequest } from "./canvasExport";
+import { acquireDesignFont, designFontMap, releaseDesignFont } from "./designCanvas";
+
+afterEach(() => vi.useRealTimers());
 
 type RenderEvent = Extract<CanvasStreamEvent, { type: "render" }>;
 
@@ -115,6 +118,32 @@ it("measures layer boxes in frame pixels, off screen, skipping text and hidden l
     "border-radius": "8px",
     width: "93px",
   });
+});
+
+it("releases the fonts it measured with, without taking them from an open editor", async () => {
+  const font = {
+    id: "measured",
+    name: "Measured",
+    mimeType: "font/woff2" as const,
+    sha256: "f".repeat(64),
+    sizeBytes: 4,
+    data: "d09GMg==",
+  };
+  const family = designFontMap([font]).get("canvas-measured")!;
+  const registered = () =>
+    [...document.fonts].filter((face) => face.family.replaceAll('"', "") === family).length;
+  const measure = () =>
+    answerCanvasRenderRequest(request({ measure: { layerIds: ["button"] } }), page, [font]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  acquireDesignFont(font, family);
+  await measure();
+  vi.advanceTimersByTime(60_000);
+  expect(registered()).toBe(1);
+  releaseDesignFont(font, family);
+  await measure();
+  expect(registered()).toBe(1);
+  vi.advanceTimersByTime(60_000);
+  expect(registered()).toBe(0);
 });
 
 it("crops a screenshot to one layer at the requested scale, within maxSide", async () => {

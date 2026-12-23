@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 
 import { ThreadId } from "@synara/contracts";
-import { nativeTheme, type BrowserWindow, type WebContents } from "electron";
+import { nativeTheme, type BrowserWindow, type IpcMain, type WebContents } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { browserSession, rendererWebContentsById, rendererWebContentsFromId } = vi.hoisted(() => {
@@ -37,7 +37,9 @@ vi.mock("electron", async () => ({
   WebContentsView: class {},
 }));
 
+import { registerBrowserIpcHandlers } from "./browserIpc";
 import { DesktopBrowserManager } from "./browserManager";
+import { BROWSER_IPC_CHANNELS } from "./ipcChannels";
 
 interface WindowOpenDetails {
   url: string;
@@ -662,5 +664,98 @@ describe("DesktopBrowserManager repeated workflow characterization", () => {
       });
       expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(initialEpoch);
     }
+  });
+});
+
+describe("DesktopBrowserManager.forgetThread", () => {
+  const OTHER_THREAD_ID = ThreadId.makeUnsafe("thread-2");
+
+  beforeEach(() => {
+    rendererWebContentsById.clear();
+  });
+
+  function retainedThreadIds(manager: DesktopBrowserManager): string[] {
+    return Object.entries(manager)
+      .filter(([, value]) => value instanceof Map || value instanceof Set)
+      .flatMap(([name, value]) =>
+        [...(value as Map<unknown, unknown> | Set<unknown>).keys()]
+          .filter((key) => typeof key === "string" && key.startsWith(THREAD_ID))
+          .map((key) => `${name}:${String(key)}`),
+      );
+  }
+
+  function openWithGuest(manager: DesktopBrowserManager) {
+    const tabId = manager.open({ threadId: THREAD_ID }).activeTabId!;
+    const guest = new FakeRendererWebContents(17);
+    rendererWebContentsById.set(guest.id, guest);
+    manager.attachWebview(
+      { threadId: THREAD_ID, tabId, webContentsId: guest.id },
+      guest.hostWebContents.id,
+    );
+    manager.setPanelBounds({
+      threadId: THREAD_ID,
+      surface: "renderer",
+      bounds: { x: 0, y: 0, width: 640, height: 480 },
+      preview: true,
+    });
+    return { guest, tabId };
+  }
+
+  it("drops every record of the thread over IPC and leaves other threads alone", async () => {
+    const manager = new DesktopBrowserManager();
+    openWithGuest(manager);
+    const other = manager.open({ threadId: OTHER_THREAD_ID });
+    const handlers = new Map<string, (event: unknown, input: unknown) => Promise<unknown>>();
+    registerBrowserIpcHandlers(
+      {
+        removeHandler: vi.fn(),
+        removeAllListeners: vi.fn(),
+        on: vi.fn(),
+        handle: (channel: string, handler: never) => handlers.set(channel, handler),
+      } as unknown as IpcMain,
+      manager,
+    );
+    const interrupted = vi.fn();
+    const unsubscribe = manager.subscribeAutomationHumanControl(THREAD_ID, interrupted);
+    const publication = vi.fn();
+    manager.subscribe(publication);
+    expect(retainedThreadIds(manager)).not.toEqual([]);
+
+    await handlers.get(BROWSER_IPC_CHANNELS.forgetThread)!({}, { threadId: THREAD_ID });
+    unsubscribe();
+
+    expect(interrupted).toHaveBeenCalledOnce();
+    expect(retainedThreadIds(manager)).toEqual([]);
+    expect(publication).not.toHaveBeenCalled();
+    expect(manager.getState({ threadId: OTHER_THREAD_ID })).toBe(other);
+  });
+
+  it("stays forgotten when panel teardown calls and a failed load arrive late", async () => {
+    const manager = new DesktopBrowserManager();
+    const { guest, tabId } = openWithGuest(manager);
+    let failLoad!: (error: Error) => void;
+    guest.loadURL.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        failLoad = reject;
+      }),
+    );
+    manager.navigate({ threadId: THREAD_ID, tabId, url: "https://slow.example" });
+    manager.forgetThread({ threadId: THREAD_ID });
+    const publication = vi.fn();
+    manager.subscribe(publication);
+
+    failLoad(new Error("Object has been destroyed"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    manager.setPanelBounds({
+      threadId: THREAD_ID,
+      surface: "renderer",
+      bounds: null,
+      preview: true,
+    });
+    manager.hide({ threadId: THREAD_ID });
+
+    expect(manager.getState({ threadId: THREAD_ID })).toMatchObject({ version: 0, tabs: [] });
+    expect(retainedThreadIds(manager)).toEqual([]);
+    expect(publication).not.toHaveBeenCalled();
   });
 });

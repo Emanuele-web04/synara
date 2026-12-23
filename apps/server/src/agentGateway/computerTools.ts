@@ -1136,15 +1136,29 @@ export function makeAgentGatewayComputerTools(
   }
   const elementRefTables = new Map<string, ElementRefTable>();
   const MAX_ELEMENT_REFS = 512;
+  const MAX_ELEMENT_REF_THREADS = 256;
+  // An evicted thread may still name its old refs, so its next table must not reuse those numbers for other elements.
+  let firstUnusedElementRef = 0;
+  const touchElementRefTable = (threadId: string, table: ElementRefTable) => {
+    elementRefTables.delete(threadId);
+    elementRefTables.set(threadId, table);
+  };
 
   const syncElementRefs = (
     threadId: string,
     elements: ComputerActionableElements,
   ): ComputerActionableElements => {
-    let table = elementRefTables.get(threadId);
-    if (table === undefined) {
-      table = { next: 0, generation: undefined, byKey: new Map(), entries: new Map() };
-      elementRefTables.set(threadId, table);
+    const table = elementRefTables.get(threadId) ?? {
+      next: firstUnusedElementRef,
+      generation: undefined,
+      byKey: new Map(),
+      entries: new Map(),
+    };
+    touchElementRefTable(threadId, table);
+    for (const [evictedThreadId, evicted] of elementRefTables) {
+      if (elementRefTables.size <= MAX_ELEMENT_REF_THREADS) break;
+      firstUnusedElementRef = Math.max(firstUnusedElementRef, evicted.next);
+      elementRefTables.delete(evictedThreadId);
     }
     if (table.entries.size + elements.items.length > MAX_ELEMENT_REFS) {
       table.byKey.clear();
@@ -1347,6 +1361,7 @@ export function makeAgentGatewayComputerTools(
         );
       }
       const table = elementRefTables.get(threadId);
+      if (table !== undefined) touchElementRefTable(threadId, table);
       const entry = table?.entries.get(target.ref);
       if (entry === undefined) {
         throw new ToolInputError(
@@ -1819,6 +1834,9 @@ export function makeAgentGatewayComputerTools(
             const disclosureKey = `${context.callerThreadId}:${context.callerTurnId ?? "no-turn"}`;
             if (!disclosedFirstMutations.has(disclosureKey)) {
               disclosedFirstMutations.add(disclosureKey);
+              if (disclosedFirstMutations.size > 256) {
+                disclosedFirstMutations.delete(disclosedFirstMutations.values().next().value!);
+              }
               result = withDisclosureOnResult(result, COMPUTER_CONTROL_FIRST_MUTATION_DISCLOSURE);
             }
           }

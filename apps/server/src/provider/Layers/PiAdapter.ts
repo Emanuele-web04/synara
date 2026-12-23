@@ -2568,6 +2568,10 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
         );
       }
       context.activeTurnId = undefined;
+      if (turn && context.runtime.session.messages.length > 0) {
+        turn.items.length = 0;
+        turn.toolItemIndexes.clear();
+      }
       delete context.activeTurnErrorMessage;
       context.activeAssistantItemId = undefined;
       context.activeReasoningItemId = undefined;

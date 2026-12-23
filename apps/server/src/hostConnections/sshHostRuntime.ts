@@ -195,21 +195,26 @@ export function makeSshHostRuntime(options: {
     });
     try {
       await new Promise<void>((resolve, reject) => {
-        const abort = () => reject(new Error("SSH connection cancelled"));
+        const fail = (error: Error) => {
+          signal.removeEventListener("abort", abort);
+          reject(error);
+        };
+        const abort = () => fail(new Error("SSH connection cancelled"));
         signal.addEventListener("abort", abort, { once: true });
         socket.once("open", () => {
           signal.removeEventListener("abort", abort);
           resolve();
         });
         socket.once("unexpected-response", (_request, response) =>
-          reject(
+          fail(
             new HostDialError("The SSH host refused this desktop's session key", {
               stage: "handshake",
               closeCode: response.statusCode ?? 0,
             }),
           ),
         );
-        socket.once("error", reject);
+        socket.once("error", fail);
+        if (signal.aborted) abort();
       });
       const ready = await exchangeRemoteFrame(
         socket,
@@ -295,6 +300,12 @@ export function makeSshHostRuntime(options: {
       }
       try {
         await assertBinding(current);
+        // `session` stops its recheck timer on "close", which never fires again for a closed socket.
+        if (opened.socket.readyState !== WebSocket.OPEN)
+          throw new HostDialError("The SSH host closed the connection", {
+            stage: "handshake",
+            closeCode: 1006,
+          });
       } catch (error) {
         opened.socket.terminate();
         throw error;

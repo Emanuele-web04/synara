@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { isSessionOrLatestTurnStartingOrRunning } from "./session-logic";
 import { registerIdleCacheReclaimer } from "./lib/rendererIdleCacheRegistry";
 import { useStore } from "./store";
+import { sourceProposedPlansEqual } from "./storeNormalization";
 import type { AppState } from "./storeState";
 
 export const THREAD_DETAIL_RETENTION_EVICTION_MS = 5 * 60 * 1000;
@@ -135,6 +136,19 @@ function emitEviction(threadId: ThreadId): void {
   }
 }
 
+/** Snapshots keep the pending plan set after its turn starts, so only a plan no turn has picked up is still pending. */
+function isAwaitingPlanTurnStart(
+  turnState: NonNullable<AppState["threadTurnStateById"]>[ThreadId] | undefined,
+): boolean {
+  return (
+    turnState?.pendingSourceProposedPlan !== undefined &&
+    !sourceProposedPlansEqual(
+      turnState.pendingSourceProposedPlan,
+      turnState.latestTurn?.sourceProposedPlan,
+    )
+  );
+}
+
 function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
   const state = useStore.getState();
   const sidebarThread = state.sidebarThreadSummaryById[threadId];
@@ -143,7 +157,6 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
     if (
       sidebarThread.hasPendingApprovals ||
       sidebarThread.hasPendingUserInput ||
-      sidebarThread.hasActionableProposedPlan ||
       sidebarThread.hasLiveTailWork ||
       (sidebarThread.pendingBackgroundWorkCount ?? 0) > 0
     ) {
@@ -169,7 +182,7 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
       isSessionOrLatestTurnStartingOrRunning(
         hiddenSession?.orchestrationStatus,
         hiddenTurnState?.latestTurn?.state,
-      ) || hiddenTurnState?.pendingSourceProposedPlan !== undefined
+      ) || isAwaitingPlanTurnStart(hiddenTurnState)
     );
   }
 
@@ -179,7 +192,7 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
     isSessionOrLatestTurnStartingOrRunning(
       session?.orchestrationStatus,
       turnState?.latestTurn?.state,
-    ) || turnState?.pendingSourceProposedPlan !== undefined
+    ) || isAwaitingPlanTurnStart(turnState)
   );
 }
 
