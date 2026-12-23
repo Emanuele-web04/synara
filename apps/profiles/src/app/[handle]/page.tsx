@@ -34,6 +34,7 @@ import { handleFromParam } from "../../lib/handleParam";
 
 const CHART_WINDOW_DAYS = 30;
 const RING_MODELS = 3;
+const LISTED_MODELS = 10;
 const CONTENT_WIDTH = "max-w-[1040px]";
 
 type Params = { params: Promise<{ handle: string }> };
@@ -140,6 +141,7 @@ export default async function ProfilePage({ params }: Params) {
                   <ModelShareRing
                     shares={ringShares(groups)}
                     total={groups.reduce((sum, group) => sum + group.tokens, 0)}
+                    modelCount={groups.length}
                   />
                 </ProfileSection>
               ) : null}
@@ -266,6 +268,11 @@ function ProviderGlyph({ provider, className }: { provider: string; className: s
   );
 }
 
+function formatShare(tokens: number, total: number): string {
+  const percent = (tokens / total) * 100;
+  return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
+}
+
 function TopModels({
   groups,
   lifetimeTokens,
@@ -275,27 +282,72 @@ function TopModels({
 }) {
   if (groups.length === 0) return null;
   const total = Math.max(1, lifetimeTokens);
+  const listed = groups.slice(0, LISTED_MODELS);
+  const rest = groups.slice(LISTED_MODELS);
+  const maxTokens = Math.max(1, listed[0]?.tokens ?? 0);
+  const numeric = "py-2 pl-3 text-right tabular-nums sm:pl-6";
   return (
-    <ProfileSection title="Models">
-      <ol className="m-0 grid list-none grid-cols-1 gap-5 p-0 sm:grid-cols-3 sm:gap-4">
-        {groups.slice(0, 3).map((group, index) => (
-          <li
-            key={`${group.provider}/${group.model}`}
-            className="flex min-w-0 items-start justify-between gap-3"
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <ProviderGlyph provider={group.provider} className="size-4" />
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-[15px] leading-snug">{group.displayName}</span>
-                <span className="truncate text-xs tabular-nums text-muted-foreground">
-                  {Math.round((group.tokens / total) * 100)}% · {formatCompact(group.tokens)}
+    <ProfileSection
+      title="Models"
+      detail={rest.length > 0 ? `Top ${LISTED_MODELS} of ${groups.length}` : undefined}
+    >
+      <table className="w-full table-fixed border-collapse text-ui">
+        <thead className="text-ui-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="w-6 pb-1.5 text-left font-normal">
+              <span className="sr-only">Rank</span>
+            </th>
+            <th scope="col" className="pb-1.5 text-left font-normal">
+              Model
+            </th>
+            <th scope="col" className="w-12 pb-1.5 text-right font-normal sm:w-52">
+              Share
+            </th>
+            <th scope="col" className="w-12 pb-1.5 text-right font-normal sm:w-24">
+              Turns
+            </th>
+            <th scope="col" className="w-[60px] pb-1.5 text-right font-normal sm:w-24">
+              Tokens
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {listed.map((group, index) => (
+            <tr
+              key={`${group.provider}/${group.model}`}
+              className="border-t border-[var(--hairline)]"
+            >
+              <td className="py-2 text-ui-xs tabular-nums text-muted-foreground">{index + 1}</td>
+              <th scope="row" className="py-2 text-left font-normal">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <ProviderGlyph provider={group.provider} className="size-4" />
+                  <span className="truncate" title={group.displayName}>
+                    {group.displayName}
+                  </span>
                 </span>
-              </div>
-            </div>
-            <span className="text-[11px] tabular-nums text-muted-foreground">{index + 1}</span>
-          </li>
-        ))}
-      </ol>
+              </th>
+              <td className="py-2 pl-3 sm:pl-6">
+                <span className="flex items-center justify-end gap-3">
+                  <span
+                    aria-hidden
+                    className="hidden h-1.5 flex-1 overflow-hidden rounded-full bg-muted sm:block"
+                  >
+                    <span
+                      className="block h-full min-w-1.5 rounded-full bg-[var(--info)]"
+                      style={{ width: `${(group.tokens / maxTokens) * 100}%` }}
+                    />
+                  </span>
+                  <span className="w-9 text-right tabular-nums text-muted-foreground">
+                    {formatShare(group.tokens, total)}
+                  </span>
+                </span>
+              </td>
+              <td className={`${numeric} text-muted-foreground`}>{formatCompact(group.turns)}</td>
+              <td className={numeric}>{formatCompact(group.tokens)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </ProfileSection>
   );
 }
