@@ -227,3 +227,15 @@ do not change a user's publication setting merely to run a smoke test.
 
 See the [implementation plan](../../docs/implementation/cloudflare-profiles/PLAN.md)
 for evidence, remaining dependencies and rollback.
+
+## API equivalent
+
+Public profiles value all historical tokens at the snapshot's standard USD input
+rate for each original model before grouping dated builds. This comparison does
+not represent a bill or use output, cache, tier or subscription prices. Unknown
+rates are excluded from the lifetime subtotal and incomplete rows show a dash.
+
+Refresh the bundled LiteLLM snapshot with `bun run --cwd apps/profiles prices:refresh`
+before a Profiles deployment and review the diff. The generator uses the same
+[LiteLLM catalog](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)
+and rate parser as Synara. No profile data is sent to the catalog.

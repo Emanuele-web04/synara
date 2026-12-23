@@ -88,6 +88,10 @@
       "types": "./src/socialLinks.ts",
       "import": "./src/socialLinks.ts"
     },
+    "./modelRate": {
+      "types": "./src/modelRate.ts",
+      "import": "./src/modelRate.ts"
+    },
     "./modelName": {
       "types": "./src/modelName.ts",
       "import": "./src/modelName.ts"

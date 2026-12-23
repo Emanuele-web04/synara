@@ -17,3 +17,17 @@ export function joinedAgo(createdAt: string, localToday?: string): string | null
 export function formatStreakShort(days: number): string {
   return days <= 0 ? "—" : `${days.toLocaleString("en-US")}d`;
 }
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const compactUsd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+export function formatInputUsd(amount: number | null, compact = false): string {
+  if (amount === null) return "—";
+  if (amount > 0 && amount < 0.01) return "<$0.01";
+  return compact && amount >= 1000 ? compactUsd.format(amount) : usd.format(amount);
+}

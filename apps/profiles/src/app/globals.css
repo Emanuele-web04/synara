@@ -89,3 +89,8 @@
     letter-spacing: normal;
   }
 }
+
+.model-usage:not(:has(input[value="APIs"]:checked)) .api-metric,
+.model-usage:has(input[value="APIs"]:checked) .token-metric {
+  display: none;
+}
