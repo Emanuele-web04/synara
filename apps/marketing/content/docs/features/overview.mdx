@@ -1,134 +1,53 @@
 ---
 title: All features
-description: The complete map of what Synara puts in your hands — every capability, one page, with links to the guide for each.
+description: Find the right Synara workflow for your project, from model selection and chat controls to parallel work, review and recovery.
 ---
 
-<Callout type="info" title="Stable availability">
-  Tasks is available in **Synara 1.0.1 Stable**. Hubs and the other 1.0.2 features are available in
-  **Synara 1.0.2 Stable** and later.
-</Callout>
+## Start with a project
 
-Synara is built to make agentic development deliberate, parallel, and reviewable. This is the complete feature map; every entry links to the page that covers it in depth.
+- [Connect a provider](/docs/providers) and [manage accounts](/docs/features/provider-accounts). Check the provider guide for supported models, effort levels, permission modes and sign-in recovery.
+- [Import Codex or Claude Code chats](/docs/features/project-import) or open [multiple folders](/docs/features/multi-folder-projects) in one project. Check which folder owns the Git checkout before creating a worktree.
+- [Write a prompt](/docs/features/composer) with files, screenshots or a selection. On macOS, use Quick chat or pop out a mini chat for free. The Notch island requires Alto.
+- Set a [persistent goal](/docs/features/thread-goals) for one chat or [schedule an automation](/docs/features/automations) for recurring work.
 
-## New in 2.7.0 Stable
+## Choose a way to work in parallel
 
-[Run a swarm (Beta)](/docs/features/subagents#swarms) to split independent tasks across connected accounts. [Choose an interface language](/docs/features/customization#interface-language), follow Priority chats in [Infinity](/docs/features/organize#synara-infinity) or find [chat files in Synara Design](/docs/features/organize#chat-files-in-synara-design).
+| Tool                                                       | When to use it                                                                                                                                                          |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Infinity (Beta)](/docs/features/organize#synara-infinity) | Arrange existing chats on desktops. Stack a column, move a group or connect two chats with a mention. Priority chats can join the active desktop automatically.         |
+| [Swarms (Beta)](/docs/features/swarms)                     | Split a project objective into independent tasks. Approve a plan, test a small batch and review workers that need input. Each worker uses a connected provider account. |
+| [Subagents](/docs/features/subagents)                      | Follow the child agents a supported provider starts inside one conversation.                                                                                            |
+| [Hubs](/docs/features/hubs)                                | Coordinate related work across repositories with shared instructions, memory and a Library.                                                                             |
+| [Mates (Beta)](/docs/features/mates)                       | Give a recurring specialist its own chats and memory. Requires Alto on Stable.                                                                                          |
+| [Tasks, Kanban and Inbox](/docs/features/tasks-and-inbox)  | Track to-dos, delegate when ready and find approvals or replies waiting for you.                                                                                        |
 
-## New in 2.6.0 Stable
+[Worktrees](/docs/workflows/worktrees) isolate Git changes. [Forks](/docs/workflows/forks) let you explore another direction from a message. Use a [handoff](/docs/workflows/handoffs) to continue with a different provider.
 
-[Synara Infinity (Beta)](/docs/features/organize#synara-infinity) puts chats on a zoomable canvas. Group work into desktops, reply from the dock and follow a selected chat in the inspector. You can also [refresh Claude models](/docs/providers/claude-code#refresh-models) across enabled accounts.
+## Follow a conversation
 
-## New in 2.5.0 Stable
+- [Organize chats](/docs/features/organize), mark messages as read and find running threads or pull requests in the Environment panel.
+- [Manage conversation history](/docs/features/conversation-history). For long Codex and Claude Code chats, optional [background compaction](/docs/features/composer#background-compaction) can use additional tokens.
+- [Inspect diagrams and artifacts](/docs/features/inline-visuals). Zoom into a Mermaid diagram or copy its source.
+- [Find chat files in Synara Design](/docs/features/synara-design). Browse images, PDFs and the latest artifact revisions without Alto. Creating and opening designs requires Alto.
 
-After an agent edits files, the card below its reply shows up to three paths and the total lines added and removed. Expand the list to see more files or choose **View changes** for the full diff. Hover over a file or focus it with the keyboard to copy its path or open it in your editor.
+## Edit, test and deliver
 
-Switching chats releases more inactive history, and queued messages recover more reliably after interruptions. Agents can also [share one local MCP server](/docs/features/connectors#start-a-connected-session).
+- Review the [edited files and diffs](/docs/features/workspace-editor), run commands in [terminal panels](/docs/features/terminal-panels) and [debug a failure](/docs/workflows/debugging).
+- Check [browser logins](/docs/features/browser-sessions) before [verifying a page](/docs/workflows/browser-verification). For iOS work on a Mac, [attach a simulator](/docs/features/ios-simulator).
+- [Review a pull request](/docs/workflows/pull-requests) and check the branch, changes and tests before merging.
 
-## New in 2.4.0 Stable
+## Connect tools and computers
 
-On Mac, [start a free Quick chat or follow agents from the Notch island with Alto](/docs/features/composer#quick-chat-and-mini-chat-on-mac). On all platforms, [read Mermaid diagrams](/docs/features/inline-visuals#mermaid-diagrams), [comment on several Artifact elements](/docs/features/composer#comment-on-several-artifact-elements) and [choose a project’s worktree base](/docs/workflows/worktrees#before-creating-the-worktree).
+- [Connectors](/docs/features/connectors) give agents access to external tools. [External MCP](/docs/workflows/external-mcp) lets another client request actions in Synara. Review each integration’s permissions separately.
+- [Agent Gateway](/docs/workflows/agent-gateway) supports coordination between chats. Use [Hubs](/docs/features/hubs) for ongoing projects with shared deliverables.
+- [Computer Use (Beta)](/docs/features/computer-use) works with Mac apps under your control. Read the setup and interruption instructions before granting permissions.
+- [Remote Connections](/docs/features/remote-connections) let you work on another computer. For a server without a desktop, follow the [headless guide](/docs/workflows/headless-server).
 
-## New in 1.0.0 Stable
+## Manage your workspace
 
-[Inbox and Kanban](/docs/features/tasks-and-inbox) bring attention, daily activity, and actionable chat cards to Stable. [Auto-fix CI](/docs/workflows/pull-requests#auto-fix-ci) can ask a linked chat to repair failing checks. [Oh My Pi](/docs/providers/omp) is now available in Stable. [Hubs and Library](/docs/features/hubs) are available in Stable 1.0.2 and later. Tasks is available in Stable 1.0.1.
+- [Customize the interface](/docs/features/customization), select a language and configure shortcuts.
+- [Inspect disk usage](/docs/features/storage) and review which chats depend on a worktree before removing it.
+- [Review usage](/docs/features/usage-analytics) and check what appears on your [public profile](/docs/features/customization#public-profiles).
+- Check [release channels](/docs/reference/main-preview), [keyboard shortcuts](/docs/reference/keyboard-shortcuts) and [slash commands](/docs/reference/slash-commands). For the full release history, see the [changelog](/changelog).
 
-[Provider accounts](/docs/features/provider-accounts) add independent sign-in, account tabs, and account-specific usage. [Workspace navigation](/docs/features/organize) adds the rail, saved chat tabs, and snooze reminders. [Provider handoffs](/docs/workflows/handoffs) continue the same conversation from the model picker. Kanban adds an attention view and Send as goal.
-
-[Terminal panels](/docs/features/terminal-panels) now keep one session per chat. [Git writing preferences](/docs/workflows/pull-requests#source-control-writing-style) control generated messages, and [Git reconnect recovery](/docs/troubleshooting/git-and-worktrees#connection-interrupted-during-a-git-action) preserves long-running actions.
-
-## New in 0.9.2
-
-Synara 0.9.2 introduced a separate Synara Beta app. Synara Beta has since been retired; see [Desktop and updates](/docs/troubleshooting/desktop-and-updates#synara-beta-no-longer-updates).
-
-## New in 0.9.0
-
-[Computer Use beta](/docs/features/computer-use) lets Synara work with Mac apps and browsers. It is macOS-only for now; Linux is coming soon. [Project import](/docs/features/project-import) brings local Codex and Claude Code conversations into your workspace. Provider guides cover [Claude cache review and Artifacts](/docs/providers/claude-code) and [Codex question cards and banked resets](/docs/providers/codex).
-
-## Agent runtimes and models
-
-- **Multi-provider workspace** — use Claude Code, Codex, Cursor, OpenCode, Antigravity, Grok, Devin CLI, Pi, Oh My Pi, and Factory Droid from one app, with the subscriptions you already pay for. → [Providers](/docs/getting-started/providers)
-- **Provider handoff** — hand a thread to a different provider mid-task; the new model continues with the same context, environment, and Git state. → [Handoffs](/docs/workflows/handoffs)
-- **Model quick-switching** — cycle models with `alt+]` / `alt+[`, favorite the ones you use, and drag providers into your own order. → [Customization](/docs/features/customization)
-- **Reasoning & effort control** — per-provider effort ladders up to maximum reasoning, a dedicated picker (`mod+shift+e`), and `/fast` for quick turns. → [Composer](/docs/features/composer)
-- **Context management** — live context-usage reporting, warnings before compaction, million-token context tracking, and in-session model switches without a restart. → [Slash commands](/docs/reference/slash-commands)
-- **Usage panels** — provider limits and pace surfaced in the Environment panel and settings, so you see rate limits coming. → [Customization](/docs/features/customization)
-
-## Parallel work
-
-- **Git worktree isolation** — every task can run in its own worktree with its own branch, so parallel agents never collide. → [Worktrees](/docs/workflows/worktrees)
-- **Native subagents & workflows** — agents delegate to parallel child agents, shown live with phases, usage meters, and pause/stop controls. → [Parallel agents](/docs/workflows/parallel-agents)
-- **Thread forks** — `/fork` or **Fork from here** creates a source-linked task from the full conversation or one exact turn, using native provider forks where supported. → [Thread forks](/docs/workflows/forks)
-- **Side threads** — `/side` opens a guarded side-conversation for a narrower question without branching the main task into another full workflow. → [Slash commands](/docs/reference/slash-commands)
-- **Automations** — schedule recurring agent runs in plain language, with run history, evaluated stop conditions, and configurable consecutive-failure limits. → [Automations](/docs/workflows/automations)
-- **Studio** — a dedicated workspace for long-running, agent-led work, with outputs collected in one place instead of scattered across a transcript. → [Automations & Studio](/docs/features/automations)
-- **Project spaces** — organize threads into named spaces per project, with a switcher tab bar and `mod+alt+←/→` navigation. → [Preview features](/docs/reference/main-preview)
-
-## Agent control and integrations
-
-- **Agent Gateway** — an app-owned MCP tool surface that lets capable agents create and steer Synara tasks under the app's project and worktree rules. → [Parallel agents](/docs/workflows/parallel-agents)
-- **External MCP integrations** — pair Codex, Claude Code, Claude Desktop, or any MCP app with a guided flow and give it a scoped, revocable Synara tool surface. → [Preview features](/docs/reference/main-preview)
-- **Plan mode** — the agent proposes before executing, and can pause to ask you multi-select questions before writing any code. → [Composer](/docs/features/composer)
-- **Debug mode** — put any supported provider into the same evidence-first observe, reproduce, investigate, fix, and verify loop without changing runtime permissions. → [Debug mode](/docs/workflows/debugging)
-- **Persistent thread goals** — attach an explicit multi-turn objective with elapsed time, pause/resume controls, achievement history, and bounded autonomous continuation. → [Thread goals](/docs/features/thread-goals)
-- **Checkpoints & revert** — roll a thread back to an earlier state, with guardrails that refuse the revert while a turn is still running. → [Composer](/docs/features/composer)
-
-## Review and delivery
-
-- **Pull Requests workspace** — browse, search, review, comment, merge, and pin GitHub PRs across all your projects without leaving the app. → [Pull requests](/docs/workflows/pull-requests)
-- **Stacked pull requests** — see stack position and readiness, navigate the ordered stack, and merge the safe prefix through the selected PR with an explicit confirmation. → [Pull requests](/docs/workflows/pull-requests#work-with-stacked-pull-requests)
-- **Fix button** — groups every unresolved review comment into one numbered prompt, so the agent gets the whole review in a single message. → [Pull requests](/docs/workflows/pull-requests)
-- **Diff review** — live refresh, compare with a branch/tag/commit, change navigation, line blame, and in-app editing. → [Workspace editor & diffs](/docs/features/workspace-editor)
-- **Git actions** — commit, push, create branches, and switch safely with stash recovery and conflict checks, all from the workspace. → [Your first task](/docs/getting-started/first-task)
-- **Code review on demand** — `/review` starts a structured review of the current changes. → [Slash commands](/docs/reference/slash-commands)
-
-## Context and input
-
-- **Inline file comments** — comment on specific lines from a file preview and send them with your next prompt. → [Composer](/docs/features/composer)
-- **AppSnap** — capture a visible Mac app window with both Option keys or choose a window from the composer + panel. → [Composer](/docs/features/composer)
-- **Attachments that behave** — files, images, folder mentions with a real directory picker, and pasted-text cards that survive edits. → [Composer](/docs/features/composer)
-- **Replies as context** — send selected assistant text to the current chat, a side chat, or a new task with its own prompt and environment. → [Composer](/docs/features/composer)
-- **Media in the transcript** — generated images render inline with expand and download, and PDFs open in an in-app viewer. → [Composer](/docs/features/composer)
-
-## Workspace
-
-- **Integrated terminals** — real terminals in the task's working directory: one pane per chat in the main workspace or right dock. → [Terminal panels](/docs/features/terminal-panels)
-- **Browser preview & dev servers** — shared browser control, embedded popups, saved-login settings and browser session import beside the conversation. → [Browser verification](/docs/workflows/browser-verification)
-- **Editor workspace** — syntax-highlighted editing, autosave, conflict recovery, a numbered fallback, and external-editor launchers. → [Workspace editor & diffs](/docs/features/workspace-editor)
-- **Workspace file and source search** — open files by name with `mod+p` or search matching source lines with `mod+shift+f`, then inspect the result in the task's file pane. → [Organize & navigate](/docs/features/organize#search-files-and-source)
-- **iOS Simulator** — on macOS, share a live simulator with the agent, inject input, inspect accessibility, and capture screenshots or recordings beside the task. → [iOS Simulator](/docs/features/ios-simulator)
-- **Split views** — keep two tasks visible side by side (`mod+\`), even across projects. → [Organize & navigate](/docs/features/organize)
-- **Thread recap** — auto-generated, cached summaries of long conversations, ready before a handoff or when you return days later. → [Organize & navigate](/docs/features/organize)
-- **Pins & notes** — pin projects, threads, and messages; keep autosaving notes attached to each task. → [Organize & navigate](/docs/features/organize)
-- **Keyboard-first navigation** — jump to any thread with `mod+1…9`, cycle recent views with `ctrl+tab`, and search everything with `mod+k`. → [Keyboard shortcuts](/docs/reference/keyboard-shortcuts)
-- **Thread export** — `/export` downloads any thread as a ZIP with a readable markdown transcript. → [Slash commands](/docs/reference/slash-commands)
-
-Browser account storage and cookie import have distinct controls and shared-session behavior. See [Browser logins & sessions](/docs/features/browser-sessions) before importing accounts.
-
-## Personalization and app
-
-- **Slash commands** — `/plan`, `/debug`, `/goal`, `/fork`, `/subagents`, `/export`, `/automation` and friends: thread control without leaving the keyboard. → [Slash commands](/docs/reference/slash-commands)
-- **Custom keybindings** — remap anything from a settings panel or an ordered JSON keymap with context-aware rules. → [Keyboard shortcuts](/docs/reference/keyboard-shortcuts)
-- **Theme editor & density controls** — tune the UI colors and information density directly in settings, terminals included. → [Customization](/docs/features/customization)
-- **Profile & activity stats** — a local profile of your patterns: provider and model mix, active hours, and a token heatmap. → [Customization](/docs/features/customization)
-- **Releases, in the app** — a "What's new" dialog after each update, full release history in settings, and installs that verify themselves. → [Customization](/docs/features/customization)
-- **Local-first by design** — chats, projects, and history stay on your machine; traffic goes only to the provider you picked. → [Synara documentation](/docs)
-
-## New in 1.0.1-beta.2
-
-[Multi-folder projects](/docs/features/multi-folder-projects) let Codex, Claude and Antigravity work across related folders in Local or Worktree mode. A worktree isolates the primary folder; edits in the other folders apply directly. [Organize & navigate](/docs/features/organize) covers message-content search and the new palette actions. [Terminal panels](/docs/features/terminal-panels) explains independent right-dock sessions.
-
-## New in 1.0.2-beta.1
-
-Follow [provider-native subagents](/docs/features/subagents) in their child conversations, reopen [long conversation history](/docs/features/conversation-history), and [resume queued messages](/docs/features/composer#pause-and-resume-queued-messages) deliberately after Stop or failure. Agents can maintain [Tasks to-dos](/docs/features/tasks-and-inbox#maintain-to-dos-from-a-chat), while Hub worker approvals can be answered in the coordinator chat.
-
-## Stable 1.0.5 and the next Beta
-
-Read [Inline visuals](/docs/features/inline-visuals) for interactive charts and tools in Stable chats, [Composer](/docs/features/composer#compact-composer-and-work-capsules) for the compact input, and [Activity Priority](/docs/features/organize#work-through-activity-priority) for attention controls. The [iOS simulator guide](/docs/features/ios-simulator) covers screen evidence and Xcode 27 input. [Connectors](/docs/features/connectors) require a supported provider and Stable 1.0.9 or later.
-
-## Stable 1.0.8 and Beta 1.0.9-beta.1
-
-Stable improves [provider handoffs and recovery](/docs/workflows/handoffs), [Hub routing](/docs/features/hubs), [captured live diffs](/docs/features/workspace-editor#captured-live-turn-diffs), [workspace navigation](/docs/features/organize) and subagent visibility. [Native editor intelligence and JavaScript debugging](/docs/features/workspace-editor#native-editor-and-javascript-debugger) are available in Stable 1.0.9 and later.
-
-## Stable 1.0.9
-
-Use [native editor intelligence and JavaScript debugging](/docs/features/workspace-editor#native-editor-and-javascript-debugger) and [Connectors](/docs/features/connectors) in Stable. Read [runtime recovery](/docs/troubleshooting/tasks-and-runtime#compressed-migration-backups-in-109) for compressed migration backups, [OpenCode](/docs/providers/opencode#isolated-sign-in-and-cold-model-discovery-in-109) for isolated sign-in and [Thread goals](/docs/features/thread-goals) for visible goal startup.
+Source evidence: Synara v2.7.0 `docs/swarms.md`, `docs/providers.md`, `packages/shared/src/betaFeatures.ts` and `packages/shared/src/releaseHistory.ts`.

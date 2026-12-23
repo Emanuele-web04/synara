@@ -37,9 +37,6 @@ agy
 
 Antigravity first checks the operating system’s secure keyring. If no valid session exists, it opens Google Sign-In in a browser. In an SSH or remote session, it can print an authorization URL and accept the resulting code in the terminal.
 
-Antigravity 1.5.17 and newer can also sign in with `agy login` without opening the interactive CLI.
-Synara uses it when you sign in to an Antigravity account from **Settings**.
-
 To remove stored credentials from an interactive Antigravity session, use:
 
 ```text
@@ -109,7 +106,7 @@ Synara runs Antigravity through `agy acp`, the Agent Client Protocol server buil
 - [Multi-folder projects](/docs/features/multi-folder-projects): the primary folder stays the working directory, and each additional folder is passed through `agy acp --add-dir`
 - Synara’s terminal, browser, diff, checkpoint, and Git delivery surfaces
 
-Choose **Approval required** to review Antigravity's native permission requests in Synara.
+Choose **Ask for approval** in the composer or **Approval required** in automation settings to review native permission requests in the chat.
 **Full access** can grant a request once. Computer Use actions use Synara’s own approval cards.
 
 On Windows, an Antigravity session launched from a WSL folder requires every additional project folder to be in that same WSL distribution. Native Windows and other-distribution folders are refused for that session.
@@ -126,7 +123,7 @@ Antigravity keeps its own settings and conversation data. Changes to its permiss
 
 Synara uses native Plan when Antigravity offers it. File reads, searches, supported Synara reads and limited inspection commands such as `pwd` can request one-time permission. A pre-authorized coordinator can perform supported Synara reads directly. Edits and arbitrary shell commands stay blocked. Review the request to leave Plan before implementation begins.
 
-Source evidence: Synara v2.4.0 `docs/providers.md`.
+Source evidence: Synara v2.7.0, `docs/providers.md`, `apps/server/src/provider/Layers/AntigravityAdapter.ts` and `apps/web/src/components/settings/accounts/AccountsSettingsPanel.browser.tsx`.
 
 ## Updating
 
@@ -143,6 +140,10 @@ If an update is stuck, check Antigravity’s own updater status and lock files b
 3. Remove or correct an obsolete custom binary path in Synara.
 4. Restart Synara after installation or shell-profile changes.
 
+### Sign in again when models are unavailable
+
+If the installed CLI is signed out, open **Settings → Accounts** and choose **Sign in** on the Antigravity row or in the account editor. With Antigravity 1.5.17 or newer, Synara uses `agy login`. Complete Google sign-in and check the model picker again. If the account is disabled, enable it first. If Synara cannot find `agy`, fix the executable path first.
+
 ### Authentication repeatedly opens or fails
 
 Launch `agy` directly. Check whether the operating-system keyring is unlocked and available to your user session. In SSH environments, complete the printed authorization flow rather than expecting a local browser to open remotely.
@@ -157,7 +158,7 @@ Synara needs Antigravity CLI 1.5.0 or newer. Run `agy update`, confirm the new v
 
 ### Connector or Synara tools are missing
 
-Connectors attach when a session starts. Start a new chat after connecting a service; existing sessions keep the tools they started with.
+Start a new chat after connecting a service. Existing sessions retain their original [connectors](/docs/features/connectors). Antigravity limits how many tools fit in a session. If a Synara tool is missing, ask the agent to find it by name. Synara applies the same approval checks when the agent calls it indirectly.
 
 ### Antigravity reports an updater lock
 

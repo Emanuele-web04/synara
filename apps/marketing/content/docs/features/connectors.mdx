@@ -1,46 +1,65 @@
 ---
 title: Connectors
-description: Connect remote and local MCP tools from Settings or chat, with approval and provider-specific limits.
+description: Add a service or local MCP server, check which agents can use it and recover a disconnected tool.
 ---
 
-Connectors are available in **Synara Stable**. Open **Settings → Connectors**, select a catalog entry, enter a public HTTPS MCP URL, or choose **Add local server** for a loopback HTTP URL or a stdio command. Complete any required sign-in in your browser. This lets an agent use another service's tools. [External MCP](/docs/workflows/external-mcp) works in the other direction, allowing outside agents to call Synara.
+A connector lets an agent call tools from another service. For example, connect a design tool to let an agent inspect a layout, then ask it to compare the layout with your project. To let an outside agent call Synara, use [External MCP](/docs/workflows/external-mcp).
 
-You can also ask in a chat: “add the Paper MCP at http://127.0.0.1:29979/mcp” or “add stdio MCP: ~/.paper/bin/paper mcp”. Synara shows a card before connecting or running anything. Choose **Review connection** to see the exact command, arguments, working directory and environment keys, then **Approve connector**; values stay hidden. Removing a connector also requires confirmation.
+## Connect a service
 
-Cards show the app's icon when recognized, its name and connection status. A **Custom** badge identifies connectors outside the built-in catalog. Open **Connection details** to inspect their configuration.
+Open **Settings → Connectors** on the computer that will run the tools. Choose the option that matches the server.
 
-“Import my Claude Code MCP servers” discovers user and current-project entries, plus Codex, workspace `.mcp.json` and Claude Desktop configurations. Accept only the cards you want. Imported commands are never executed during discovery. Custom HTTP-header authentication is not imported.
+| Server             | How to connect                                                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hosted service     | Pick a catalog entry or enter a public HTTPS MCP URL. Complete sign-in in your browser if prompted.                                                        |
+| Local HTTP server  | Choose **Add local server** and start the local app and paste the full HTTP address it provides, including the loopback host (`127.0.0.1`), port and path. |
+| Local stdio server | Choose **Add local server** and supply the command, arguments, working directory and any required environment values. Only use commands you trust.         |
+
+You can also ask in chat, for example “Import my Claude Code MCP servers”. Synara can discover Claude user and project entries, Codex configuration, workspace `.mcp.json` and Claude Desktop entries. Discovery does not run commands or import custom authentication headers.
+
+Choose **Review connection** on a proposal. Check the URL or the command, arguments, working directory and environment keys before choosing **Approve connector**. Values stay hidden. Approve only the entries you want. Removing a connector through chat also requires confirmation.
 
 ## Start a connected session
 
-In 2.5.0 and later, agents using the same local stdio connector share one server process. Each connection has its own logical session. The underlying tool can still share state across sessions. Changing the command, arguments, working directory or environment replaces the existing process.
+Start a new chat after connecting a service. Existing sessions keep the tools they received at startup. Mention the service in the composer and ask for a read-only check, such as listing the projects you can access. The provider still applies its own tool approval rules.
 
-After connecting, start a new provider session to receive the connector's tools. Existing sessions keep the set they started with. Mention a connected service in the composer to point the agent toward it; the provider still decides how to use its available tools. Third-party tool calls retain the provider's normal approval flow.
+| Provider                                                                          | How tools reach the session                                                       |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Claude Code, Codex, OpenCode                                                      | Synara passes remote HTTP, local HTTP and stdio connectors through its gateway.   |
+| Cursor, Grok, Factory Droid, Oh My Pi, [Antigravity](/docs/providers/antigravity) | Synara uses HTTP when the ACP agent supports it and otherwise uses a stdio proxy. |
+| [Devin](/docs/providers/devin)                                                    | Synara passes granted connectors to new and reopened sessions through ACP.        |
+| Pi                                                                                | Synara connectors are unavailable.                                                |
 
-| Provider                                   | Availability                                                |
-| ------------------------------------------ | ----------------------------------------------------------- |
-| Claude, Codex, OpenCode                    | Remote HTTP, local HTTP and stdio connectors are supported. |
-| Cursor, Grok, Droid, Oh My Pi, Antigravity | Uses ACP HTTP support or Synara's stdio proxy.              |
-| Pi, Devin                                  | Connectors are unavailable.                                 |
+Codex keeps user-configured servers. Synara omits a conflicting connector, or all connectors for that session if it cannot check the effective configuration. OpenCode skips a connector that fails to start.
 
-Codex keeps user-configured servers: a connector with a conflicting server name is omitted. If its effective configuration cannot be checked, connectors are omitted for that session. OpenCode skips a connector that fails to start. A catalog entry does not guarantee that the service accepts your account or client registration.
+### When several agents share a local tool
+
+Since 2.5.0, agents using the same stdio connector share one local server process. Each connection has its own session, but the tool can share state across sessions. For example, two agents may see the same open document. Coordinate edits accordingly. Changing the command, arguments, working directory or environment replaces the process.
 
 ## Sign-in and recovery
 
-Sign-in requires Synara to listen only on loopback, because the callback returns to this machine. Custom endpoints use public HTTPS, or HTTP on `localhost`, `127.0.0.0/8` or `::1`, and cannot embed URL credentials. Services that require a pre-registered OAuth application may reject automatic registration.
+- **Not running** means the local app is unavailable. Start it, wait for the background check to reconnect it and open a new chat.
+- **Needs sign-in** means the service rejected a credential refresh. Reconnect in Settings. Disconnecting removes local tokens, invalidates pending sign-ins and attempts revocation when supported. Calls from existing sessions then fail.
+- **Registration failed** can mean the service requires a pre-registered OAuth app. Slack requires your own client ID and secret. Copy the redirect URL from Synara into that app. The desktop port changes on restart, so check the URL before reconnecting.
 
-If a local app is closed, its connector remains saved as **Not running**. Unavailable connectors are omitted from new sessions. Start the app and allow the background status check to reconnect it, then start a new chat.
+Use public HTTPS for hosted servers and loopback HTTP for local servers. URLs cannot contain credentials. Sign-in requires a loopback callback. If the callback points to a network address, finish setup on the computer running Synara with a loopback callback.
 
-Slack requires your own OAuth application's client ID and secret. Copy the redirect URL shown in the dialog into that application. The desktop port changes after restart, so update the registered redirect URL before reconnecting.
+## Approve a proposal from a paired device
 
-When a service rejects refreshed credentials, the connector shows **needs sign-in**. Reconnect it from Settings. Disconnect removes locally saved tokens, invalidates pending sign-ins and attempts revocation when the service advertises it; already-running sessions then receive errors from that connector.
+Compatible authenticated paired clients can approve remote connector proposals when the sign-in redirect uses loopback. Complete sign-in on the computer if the redirect would expose a saved URL path or query.
+
+## Manage remote connectors on a paired phone
+
+In a compatible iPhone or iPad app, open **Connectors** to add a catalog entry or URL, reconnect a service or disconnect it. A service without sign-in can connect immediately. Only the computer owner can add, approve or remove local stdio connectors. Connector tokens stay on the computer.
+
+## Account scope and retry behavior
+
+One connector sign-in covers supported provider accounts in the same Synara data home on one computer. Other computers require their own sign-in. A rejected access token triggers one refresh and retry. If another request already renewed the token, Synara can use the current valid token.
 
 ## Data and channel boundaries
 
-Connector credentials and local environment values stay in the server's local secret store. They are not returned in chat management-tool results. OAuth credentials stay in the gateway; configured environment values reach only the local MCP subprocess. Tool requests and their arguments are sent to the selected service. Review the service and the requested action before approving it.
+OAuth credentials stay in Synara's local secret store. Only the local MCP process receives its configured environment values. Tool requests and their arguments go to the selected service, so review what the agent is sending.
 
-Each app keeps its own connector credentials and data home; credentials are never copied between apps.
+Connectors are available in **Stable 1.0.9 and later**. Synara does not share credentials across Stable and Beta. The Beta app has retired. Beta credentials are not copied into Stable. Sign in separately in Synara Remote.
 
-Source evidence: `docs/mcp-connectors.md`, `packages/contracts/src/mcpConnectors.ts`, `apps/server/src/mcpConnectors/runtime.ts`, `apps/server/src/agentGateway/connectorTools.ts`, `apps/server/src/agentGateway/mcpInjection.ts` and `apps/web/src/components/settings/McpConnectorsSettingsPanel.tsx`.
-
-Source evidence for 1.0.9: Synara release `ebd0d22b39ce3a0f7c6051dddc6090e9b85dc7c3`; `docs/releases/1.0.9-source-audit.md`, `docs/providers.md`, `docs/core-concepts.md`, `docs/editor/intelligence.md`, `docs/mcp-connectors.md`, `apps/server/src/persistence/MigrationBackup.ts` and `docs/release.md`.
+Source evidence: Synara v2.7.0, `docs/mcp-connectors.md`, `apps/server/src/mcpConnectors/runtime.ts`, `apps/server/src/agentGateway/mcpInjection.ts`, `apps/server/src/provider/Layers/DevinAdapter.ts` and `apps/server/src/wsMcpConnectorRpc.ts`.

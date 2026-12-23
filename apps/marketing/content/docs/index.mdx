@@ -1,111 +1,78 @@
 ---
 title: Synara documentation
-description: Learn how to install Synara, connect coding-agent runtimes, run durable tasks, verify results, and recover safely.
+description: Connect a coding agent, run your first task, coordinate parallel work and review changes in Synara Stable.
 ---
-
-Synara is a free, open-source, local-first desktop workspace and control plane for coding agents. It brings provider sessions, tasks, terminals, browser work, diffs, Git worktrees, handoffs, automations, and pull-request delivery into one application.
-
-On macOS, [start a free Quick chat or try the Notch island with Synara Alto](/docs/features/composer#quick-chat-and-mini-chat-on-mac).
-
-[Meet Synara Infinity in 2.6.0](/docs/features/organize#synara-infinity) and [refresh Claude models](/docs/providers/claude-code#refresh-models) across accounts.
-
-<Cards>
-  <Card
-    title="Quickstart"
-    description="Go from installation to your first reviewed diff in about five minutes."
-    href="/docs/getting-started/quickstart"
-  />
-  <Card
-    title="Provider guides"
-    description="Install, authenticate, verify, and troubleshoot every supported coding-agent runtime."
-    href="/docs/providers"
-  />
-  <Card
-    title="Workflow guides"
-    description="Run parallel agents, worktrees, handoffs, browser verification, automations, and orchestration safely."
-    href="/docs/workflows"
-  />
-  <Card
-    title="Troubleshooting"
-    description="Recover from desktop, provider, task, Git, browser, automation, and integration failures."
-    href="/docs/troubleshooting"
-  />
-</Cards>
-
-## New in 0.9.2
-
-Synara 0.9.2 introduced a separate Synara Beta app. Synara Beta has since been retired; see [Desktop and updates](/docs/troubleshooting/desktop-and-updates#synara-beta-no-longer-updates).
-
-## New in 0.9.0
-
-[Computer Use beta](/docs/features/computer-use) lets Synara work with Mac apps and browsers. It is macOS-only for now; Linux is coming soon. [Project import](/docs/features/project-import) brings local Codex and Claude Code conversations into your workspace. Provider guides cover [Claude cache review and Artifacts](/docs/providers/claude-code) and [Codex question cards and banked resets](/docs/providers/codex).
-
-## Editing and browser work in 0.8.4
-
-Read [Workspace editor & diffs](/docs/features/workspace-editor) for autosave, conflict recovery, revision comparison, and partial diffs. [Composer & attachments](/docs/features/composer) covers selection-to-new-chat and AppSnap window capture; [Browser verification](/docs/workflows/browser-verification) covers shared browser verification. [Browser logins & sessions](/docs/features/browser-sessions) explains account storage, cookie import, and optional Safari setup.
 
 ## What is Synara?
 
-Synara is the workspace around coding-agent runtimes such as Claude Code, Codex, OpenCode, Cursor, Antigravity, Grok Build, Devin CLI, Pi, Oh My Pi, and Factory Droid. The provider still owns its account, models, tools, permissions, and service. Synara owns the durable task, working environment, transcript, review surfaces, and delivery workflow around that provider session.
+Synara is a free, open-source workspace for coding agents. Open a project, choose a provider and follow a change from the first prompt through the diff, tests and pull request. These guides cover **Synara 2.7.0 Stable**. See the [changelog](/changelog) for changes by version.
 
-## What does Synara control?
-
-- **Projects and tasks:** keep several repositories and durable conversations available without mixing their context.
-- **Provider runtimes:** select supported coding agents, models, and provider-specific options from one interface.
-- **Development surfaces:** use terminals, browser tabs, files, diffs, and Git tools beside the conversation.
-- **Git environments:** work in the local checkout or isolate concurrent tasks in linked worktrees.
-- **Review and delivery:** inspect changes, verify behavior, commit, push, and create pull requests.
-- **Orchestration:** use provider handoffs, automations, Studio, Agent Gateway, and restricted External MCP access where appropriate.
-
-## Does Synara include model access?
-
-No. Synara uses the provider runtimes, accounts, subscriptions, and API credentials already configured on your machine. Model availability and usage limits remain provider-owned.
-
-Start with [Installation](/docs/getting-started/installation) and the [Provider guides](/docs/providers).
-
-## Does Synara upload code to its own cloud?
-
-Synara stores its workspace data locally and does not require a Synara cloud account. The provider selected for a task still receives the prompts, file snippets, diffs, terminal output, or tool results needed for that provider session. Synara is the control surface; it is not a proxy for normal provider traffic.
-
-See [Privacy](/privacy) for the public data boundary.
+<Cards>
+  <Card
+    title="Start a project"
+    description="Install Synara, connect an account and verify one small change."
+    href="/docs/getting-started/quickstart"
+  />
+  <Card
+    title="Run a swarm"
+    description="Plan independent tasks, approve the teams and review each worker’s result."
+    href="/docs/features/swarms"
+  />
+  <Card
+    title="Follow several chats"
+    description="Find Priority chats, arrange Infinity panes and answer approvals."
+    href="/docs/features/organize#synara-infinity"
+  />
+  <Card
+    title="Explore all features"
+    description="Find commands, setup steps, platform support and access requirements."
+    href="/docs/features/overview"
+  />
+</Cards>
 
 ## How should I run my first task?
 
-Use one clean Git repository, one provider you have already verified, and one bounded objective. Follow the transcript, inspect the complete diff, run the relevant checks independently, and commit only the changes you understand.
+1. [Install Synara](/docs/getting-started/installation) and connect a runtime using the [provider guides](/docs/providers). You can [import an existing conversation](/docs/features/project-import) or start fresh.
+2. Open a Git repository and check its current changes. Choose **Ask for approval** where supported. Try a small request such as “Find the test for an empty search result and explain what it checks.”
+3. Ask for one change. Review the [diff](/docs/features/workspace-editor), run the relevant test in the [terminal](/docs/features/terminal-panels) and verify the result before you commit. For a web change, check the [browser session](/docs/features/browser-sessions) before asking an agent to use it.
 
-Use the [Quickstart](/docs/getting-started/quickstart) for the shortest path or [Your first task](/docs/getting-started/first-task) for the complete walkthrough.
+See the [first task walkthrough](/docs/getting-started/first-task) for the full sequence.
 
 ## How do I run several agents safely?
 
-Give each body of work one owner and use separate worktrees for concurrent writers. Keep objectives independently reviewable, preserve Git state before integration, and assign one integration owner.
+Choose the smallest setup that fits your work.
 
-Continue with [Parallel agents](/docs/workflows/parallel-agents) and [Worktrees](/docs/workflows/worktrees).
+| If you want to…                                     | Start here                                                                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Get a second opinion on one change                  | Ask for [provider subagents](/docs/features/subagents) when supported.                                                       |
+| Try two implementations without overlapping edits   | Give each chat its own [Git worktree](/docs/workflows/worktrees).                                                            |
+| Run a batch of independent tasks                    | Use [Swarms (Beta)](/docs/features/swarms). Check account usage, worker limits and branch creation before approval.          |
+| Keep a coordinator and shared files across projects | Create a [Hub](/docs/features/hubs).                                                                                         |
+| See which existing chats need you                   | Open [Infinity (Beta)](/docs/features/organize#synara-infinity). Moving a pane keeps its original conversation and checkout. |
+
+In a Git repository with a remote, a swarm can push a branch for each worker. In a folder without Git, workers share files. Split the work accordingly. See [parallel workflows](/docs/workflows/parallel-agents) for review and handoff options.
+
+## What does Synara control?
+
+Synara manages the workspace, conversations, files, terminals and review tools. The provider runs the model and enforces its own permissions. Check the selected project, branch and access mode before allowing a change. Use [workflows](/docs/workflows) to plan a handoff, schedule recurring work or open a pull request.
+
+## Does Synara include model access?
+
+No. Connect an account or credentials for a [supported provider](/docs/providers). The provider determines which models you can use and how usage is billed. Synara Alto unlocks features such as [Mates](/docs/features/mates) and creating [designs](/docs/features/synara-design). You can browse artifacts, images and PDFs in the Design library without Alto.
+
+## Does Synara upload code to its own cloud?
+
+Local projects stay on your computer by default. A provider can receive prompts, file excerpts, diffs and tool output needed for a task. Git pushes, remote access and connected services can also move data off the computer. Review the [privacy policy](/privacy) and the account in use before sharing sensitive material.
+
+## Make the workspace yours
+
+- Change [interface language](/docs/features/customization#interface-language) in Settings → General. Follow your system or choose one of 17 languages.
+- On macOS, press **Shift–Command–Space** for [Quick chat](/docs/features/composer#quick-chat-and-mini-chat-on-mac). You can keep a mini chat open while working in another app.
+- Use [Storage](/docs/features/storage) to inspect linked chats and worktrees before freeing disk space.
+- Keep the [keyboard shortcuts](/docs/reference/keyboard-shortcuts) and [slash commands](/docs/reference/slash-commands) handy.
 
 ## Where do I go when something fails?
 
-Start with the symptom-specific [Troubleshooting hub](/docs/troubleshooting). Preserve work before restarting or cleaning up, identify the failing layer, change one variable at a time, and collect the smallest useful diagnostic bundle.
+Start with [troubleshooting](/docs/troubleshooting). For a stuck turn, check the active chat for an unanswered request before sending the same message again. For a failed update, follow [desktop recovery](/docs/troubleshooting/desktop-and-updates). If you are switching from the retired [Synara Beta app](/docs/features/synara-beta), keep its data directory separate.
 
-<Callout type="info" title="Stable release versus current main">
-  Most pages describe stable behavior. Features available only on the active application `main`
-  branch are identified as preview behavior where that distinction matters.
-</Callout>
-
-## Explore 1.0.0 Stable
-
-Start with [Inbox and Kanban](/docs/features/tasks-and-inbox), [provider accounts](/docs/features/provider-accounts), and [terminal panels](/docs/features/terminal-panels).
-
-## 1.0.1 Beta workflows
-
-Synara 1.0.1-beta.2 adds [multi-folder projects](/docs/features/multi-folder-projects), message-content search in [Organize & navigate](/docs/features/organize), and independent [right-dock terminals](/docs/features/terminal-panels).
-
-## 1.0.2 Beta workflows
-
-Read the [subagent guide](/docs/features/subagents), [history and reload guide](/docs/features/conversation-history), and [queue pause controls](/docs/features/composer#pause-and-resume-queued-messages). Tasks is available in Stable 1.0.1; Hubs are available in Stable 1.0.2.
-
-## Stable 1.0.5 and the next Beta
-
-Read [Inline visuals](/docs/features/inline-visuals) for interactive charts and tools in Stable chats, [Composer](/docs/features/composer#compact-composer-and-work-capsules) for the compact input, and [Activity Priority](/docs/features/organize#work-through-activity-priority) for attention controls. The [iOS simulator guide](/docs/features/ios-simulator) covers screen evidence and Xcode 27 input. [Connectors](/docs/features/connectors) require a supported provider and Stable 1.0.9 or later.
-
-## Stable 1.0.9
-
-Use [native editor intelligence and JavaScript debugging](/docs/features/workspace-editor#native-editor-and-javascript-debugger) and [Connectors](/docs/features/connectors) in Stable. Read [runtime recovery](/docs/troubleshooting/tasks-and-runtime#compressed-migration-backups-in-109) for compressed migration backups, [OpenCode](/docs/providers/opencode#isolated-sign-in-and-cold-model-discovery-in-109) for isolated sign-in and [Thread goals](/docs/features/thread-goals) for visible goal startup.
+Source evidence: Synara v2.7.0 `docs/core-concepts.md`, `docs/providers.md`, `docs/swarms.md` and `docs/release.md`.

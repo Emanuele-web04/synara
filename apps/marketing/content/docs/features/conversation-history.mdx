@@ -1,40 +1,70 @@
 ---
 title: Conversation history and reload
-description: Restore conversation state from the server and understand rollback recovery and imported history.
+description: Read tool output, recover queued messages after reconnecting and check what a message edit can restore.
 ---
 
-Since **1.0.3 Stable**, native chats restore their full projected conversation from the server. The recent-history pager, **Go to first message** loader and private IndexedDB detail cache introduced in 1.0.2 have been removed. This change does not truncate stored conversations or exports.
+Open a saved chat to load its conversation from the server. Synara can release inactive transcripts from memory as you switch chats, including large tool results. Returning to a chat loads its saved history again. This memory cleanup leaves the stored messages and exports intact.
 
 ## Reload and reconnect
 
-Recovery snapshots include the last projected rollback or revert. Messages removed while a client was disconnected do not reappear when it reconnects. Ordinary refreshes still preserve newer streamed text. A displayed transcript alone is not proof that a provider turn is live; inspect its current state before retrying a send.
+After a connection drops, wait for the chat to reconnect before resending. The server restores the latest saved conversation, including any rollback or revert that happened while you were away. Newer streamed text survives ordinary refreshes. The transcript alone cannot tell you whether the provider is still working.
 
-Each desktop app keeps its own identity, browser profile and data home; history is never copied between them.
+### Check a queued message
+
+1. Check the latest turn and the queue. If the message already started a turn, follow that turn. Sending the same request again could duplicate work.
+2. If the message is still queued, check for a paused queue, a pending approval or a question. Synara waits for an active send and the start of its turn before taking the next queued message.
+3. Answer any pending request. If you paused the queue, use the [queue controls](/docs/features/composer#pause-and-resume-queued-messages) to resume it. For a turn interrupted by a shutdown, follow [automatic chat recovery](/docs/troubleshooting/tasks-and-runtime#unexpected-shutdown-recovery).
+
+Since 2.5.0, Synara records the start of queued work together with the receipt used for recovery. In 2.7.0 a second send can no longer remove a waiting message before the first turn starts. Check that you opened the same computer and desktop app. Each app keeps a separate profile and data home.
 
 ## Imported provider history
 
-[Imported conversations](/docs/features/project-import) keep their separate **Load earlier messages** control. It reads older provider history without sending a turn or changing native context. Temporary capacity errors retry with backoff; a loading error offers retry while keeping messages already shown.
+In an [imported conversation](/docs/features/project-import), select **Load earlier messages** to read more provider history without sending a turn. Already visible messages stay in place if loading fails. Temporary capacity errors retry automatically. Use the retry control if the error persists.
+
+Codex imports can follow multiple pages of history and recognize conversation IDs even when the letters in a rollout filename use different capitalization. An imported chat can still depend on the original provider files for earlier messages.
+
+## Reading multilingual transcripts
+
+Synara sets the reading direction separately for each Markdown block based on its dominant script. A Persian paragraph can begin with an English product name and still read right to left, while an English paragraph in the same reply reads left to right. Code and formulas are isolated left to right, and tables keep their original column order while each cell follows its own text.
 
 ## Work labels
 
-Active turns show **Working for** with a live duration. Finished work folds into **Worked for** above the final answer; expand it to read the tools and narration. Disabling finished-turn folding keeps that work visible. Labels follow your chat font size, without model badges or completion icons.
+**Working for** shows elapsed time and the current tool call. **Waiting for approval** and **Waiting for your answer** indicate that work needs your input. When the turn ends, expand **Worked for** above the answer to review tools and narration. Turn off **Fold finished turns** if you prefer to keep that work visible.
 
-See [organize and navigate](/docs/features/organize), [queue pause controls](/docs/features/composer#pause-and-resume-queued-messages), and [task recovery](/docs/troubleshooting/tasks-and-runtime).
+### Follow live tool activity
 
-Source evidence: Synara v1.0.3 `apps/server/src/orchestration/Layers/ProjectionSnapshotQuery.ts`, `apps/web/src/storeNormalization.ts`, `apps/web/src/projectImport/ImportedHistoryButton.tsx` and `apps/web/src/components/chat/TurnHeaderLine.tsx`.
+Expand the summary to inspect earlier steps, commands and reasoning while the turn runs. Open a command to inspect saved output and its exit code when the provider supplies them. A file edit can include an inline diff. Partial diffs omit line counts. To review a whole turn, use the [edited files card](/docs/features/workspace-editor#review-edited-files).
 
-## Long conversations in 1.0.4
+On macOS with Alto, you can also inspect grouped tool calls, command output and diffs from the [Notch island](/docs/features/composer#notch-island). For a long result, return to the main conversation. The island preview keeps the beginning and end of output over 8,000 characters.
 
-Chat opening and switching do less layout work. Row heights use content-aware estimates and reuse measured heights only where the message and presentation are still compatible. The server still supplies the full projected conversation; this does not reintroduce the removed history pager or private detail cache.
+<a id="long-conversations-in-104" />
 
-The transcript follows growing content while you remain at the bottom. Scrolling up releases follow, including while tools run. Background task and Monitor completions arriving during active work stay within that response instead of splitting it into a second turn.
+<a id="task-heavy-conversations-in-105" />
 
-For work interrupted by an unexpected app/server shutdown, see [automatic chat recovery](/docs/troubleshooting/tasks-and-runtime#unexpected-shutdown-recovery).
+## Read a long conversation
 
-Source evidence: Synara v1.0.4 (`a62d7c733d19f5538ffc0d126d57437b3b578ff1`) `apps/web/src/components/chat/timelineRowHeight.logic.ts`, `useTimelineRowHeightHints.ts`, `MessagesTimeline.tsx`, `apps/web/src/workLog.ts` and `apps/web/src/routes/__root.tsx`.
+Stay at the bottom to follow new text, growing tool output and images as they load. Scroll up to read an earlier reply without following new activity. Return to the bottom to follow again. Use `mod+f` to [find a message in this chat](/docs/features/organize#find-text-in-the-current-conversation).
 
-## Task-heavy conversations in 1.0.5
+Releasing an inactive transcript from memory and compacting the context sent to a model are separate operations. For Codex and Claude Code, see [background compaction](/docs/features/composer#background-compaction) before enabling it. An unused summary can still consume tokens.
 
-Opening a conversation with many task updates resolves task state without repeated quadratic scans. Stale measurements from rows that have left the transcript are ignored. These fixes address specific query and layout cases, not every server or provider stall.
+## Recovery snapshot before message edit
 
-Source evidence: feature head `4b2441d`; `apps/server/src/orchestration/Layers/ProjectionSnapshotQuery.ts` and `apps/web/src/components/chat/useTimelineRowHeightHints.ts`.
+Editing a message that restores an earlier Git workspace retains a recovery snapshot before rolling back the provider conversation. If capture fails, Synara refuses the edit before that rollback. The snapshot remains after successful replay or a later failure, including after restart; it does not add a transcript activity row.
+
+Before attempting recovery, stop writers and preserve the current workspace. The server log entry `edit replay workspace recovery snapshot retained` identifies the exact checkpoint ref. You can list these refs without changing files:
+
+```bash
+git for-each-ref --format='%(refname)' refs/synara/checkpoints
+```
+
+Recovery refs contain `/revert-rescue/`. Identify the correct thread and snapshot from the log before inspecting it with `git show <exact-ref>`. Do not restore an arbitrary ref over current work. This covers files captured by the Git checkpoint; ignored files and paths outside that workspace are not guaranteed. See [runtime recovery](/docs/troubleshooting/tasks-and-runtime).
+
+Source evidence: Synara v1.0.7 (`b8cf9382d36ac1120b3fe16241cfd96189a9a71e`); `apps/server/src/orchestration/Layers/ProviderCommandReactor.ts` and `apps/server/src/checkpointing/Utils.ts`.
+
+## Turn diffs and incoming Git history
+
+Synara excludes qualifying merged, pulled, rebased, checked-out or reset history from turn diffs and file Undo while retaining authored edits and conflict resolutions. When history is ambiguous, Synara keeps the full diff and may refuse file Undo for overlapping changes. Older checkpoints without recorded HEAD retain the full diff. Review the workspace before undoing changes.
+
+Source evidence: Synara 1.5.4 (`975a5e354a39348dc9e6253d4e967a5ae9e2c441`), `docs/core-concepts.md` and `apps/server/src/checkpointing/Layers/CheckpointStore.ts`.
+
+Source evidence for 2.7.0 comes from `apps/web/src/lib/queuedComposerDrain.ts`, `apps/web/src/components/chat/MessagesTimeline.tsx` and `apps/web/src/notchIsland/NotchIslandChatBridge.tsx`.

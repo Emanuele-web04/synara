@@ -3,9 +3,13 @@ title: Terminal panels
 description: Use the main terminal and independent right-dock tabs, run project actions, and recover sessions.
 ---
 
-Synara 1.0.1-beta.2 keeps one main-view terminal per chat and supports multiple independent right-dock terminal tabs. Every **+ → Terminal** creates its own shell. Switching tabs preserves sessions; closing or exiting one leaves the others running. Dock tabs and session identities survive reload. Use `mod+j` to toggle the panel, or `mod+shift+j` for the full-width workspace. In that workspace, `ctrl+1` and `ctrl+2` switch between terminal and chat. Opening the terminal again focuses the existing session.
+Use `mod+j` to toggle the terminal panel or `mod+shift+j` to open the full-width terminal workspace. In that workspace, `ctrl+1` and `ctrl+2` switch between terminal and chat. Reopening the main terminal focuses the chat’s existing session.
+
+Choose **+ → Terminal** in the right dock for a separate shell. For example, keep your dev server in one tab and run tests in another. Tabs keep their sessions when you switch or reload. Hiding a terminal leaves its shell running.
 
 ## Run a project action
+
+Open the project’s run menu in the sidebar to discover its scripts. Synara looks them up on demand. Check that the selected project is the one you intend to run, especially when working with multiple checkouts.
 
 Project actions open a fresh session in the right dock using the chat's actual working directory and runtime environment, keeping the center chat and composer visible, including in split chats. They replace only the selected idle dock terminal. If it is busy, stop its work before running another action there; other dock sessions remain running. The server checks activity even after a reload, and refuses an action when it cannot establish that the session is idle. Opening a workspace path uses the same idle check before sending shell navigation input.
 
@@ -21,6 +25,6 @@ See [Keyboard shortcuts](/docs/reference/keyboard-shortcuts) for the current key
 
 Source evidence: Synara `48603e869`, `docs/core-concepts.md`, `apps/web/src/terminalStateStore.ts`, `apps/web/src/components/ThreadTerminalDrawer.tsx`, `apps/web/src/components/chat/DockTerminalPane.tsx`, `apps/server/src/terminal/Layers/Manager.ts`, and `apps/server/src/keybindings.ts`.
 
-## Terminal reuse in 1.0.8
+## Reuse an idle terminal
 
 Idle terminal reuse handles large process tables. Input remains protected while shell commands start. **mod+w** closes a focused dock terminal; failed close keeps the pane usable.

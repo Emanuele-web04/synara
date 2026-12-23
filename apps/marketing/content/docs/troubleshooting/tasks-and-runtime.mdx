@@ -18,6 +18,20 @@ A task can be blocked on user action, actively working, interrupted, idle, or in
 
 Pending approvals and user-input requests take precedence over a generic running state. A task blocked on a gate is not making progress until that gate is handled.
 
+## A follow-up is still queued
+
+A message queued while another send is starting can wait until that turn begins. After reconnecting, check the queue, transcript and tool activity before sending it again. If a command may already have run, inspect the files or remote service first. A disconnected window alone cannot tell you whether the provider accepted the message.
+
+## A swarm is waiting
+
+Open the [swarm](/docs/features/swarms) card. Check the proposed plan for **Approve**, then look for workers marked **Review**. A failed trial pauses the remaining tasks until you decide how to proceed. An account at its usage cutoff holds new work while existing workers finish. Tasks can also wait for a worker slot shared with other swarms on this computer.
+
+**Stop** cancels queued tasks and interrupts running workers. Review changes in the retained worktrees before starting another swarm. The final summary can wait for the parent chat’s usage limit to reset.
+
+## A long chat is preparing a summary
+
+**Settings → Chats → Conversation → Background compaction** is off by default. It can consume tokens even if you never use the summary. With Claude Code auto-compaction enabled, the background summary runs on a copy between turns. Sending before it finishes continues the original session. Codex 0.169.0 and later use native compaction and respect the account or profile setting.
+
 ## Task appears stuck
 
 Do not begin by repeatedly sending follow-ups.

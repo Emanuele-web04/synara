@@ -1,0 +1,71 @@
+---
+title: Swarms (Beta)
+description: Plan parallel tasks across providers, control account usage, review each worker’s changes and recover interrupted work.
+---
+
+Use a swarm when you can divide a project into independent tasks. For example, each worker could write tests for a different API route. Keep changes to a shared test helper in one chat so two workers do not rewrite it at once.
+
+Swarms are available in **Synara 2.7.0 Stable** with a **Beta** label. Each worker runs in its own Synara chat and uses a provider account you connected. For child agents managed directly by a provider, see [Provider-native subagents](/docs/features/subagents).
+
+## Propose a plan
+
+1. Open a project chat on the computer where the work should run. Enter an objective after `/swarm`.
+2. Read the proposed teams, models and limits on the card. Select the card (**Show every agent**) to inspect the individual tasks. Ask for changes in chat to replace the pending plan.
+3. Choose **Approve** to start the workers or **Dismiss** to discard the plan. Only you can approve a proposal.
+
+```text
+/swarm Cover the six API routes with tests. Give each route its own test file.
+Use Codex for the tests and Claude Code to check each result.
+Run two workers at a time. Leave the shared fixtures unchanged.
+```
+
+You can specify which provider does each job. Tasks default to the chat’s model. Give each worker enough context to act independently, including file paths and a way to check the result. Attachments in the original chat do not follow the workers.
+
+A chat can run one swarm at a time. Hubs and Mates use their own queues. A worker cannot start, schedule or message other chats. If the command is missing, check that the host supports swarms and that the chat belongs to a project.
+
+## Check where changes will go
+
+**With Git**, each worker starts in a separate worktree based on the chat’s checkout. If the repository has a remote, Synara pushes each worker branch when it names it. A six-task plan can create six remote branches. Verifiers do not create remote branches.
+
+**Without Git**, workers share the project folder. Split the work by file and avoid concurrent edits to the same output.
+
+Workers use the parent chat’s access mode when supported. Some models fall back to asking for approval. If the selected provider cannot run in that mode, ask for a different target before approving.
+
+## Choose limits before approving
+
+| Plan setting             | Default                                         | Maximum                             |
+| ------------------------ | ----------------------------------------------- | ----------------------------------- |
+| Independent tasks        | Proposed by the agent                           | 100                                 |
+| Workers running at once  | 4                                               | 8 across all swarms on the computer |
+| Tasks to try first       | 3 for plans with more than 5 tasks, otherwise 0 | 10                                  |
+| Account usage threshold  | 80%                                             | 100%                                |
+| Optional verifier models | Proposed by the agent                           | 4                                   |
+
+For the six-route example, the first three tests must succeed before the other three start. With two workers at a time, the third waits for a slot. If a trial fails, the swarm pauses. Read the explanation in the original chat, then tell the agent whether to continue or stop. It needs a message from you to continue.
+
+### What the usage threshold covers
+
+Synara checks the fullest usage window an account reports. At the threshold, new workers and verifiers for that account wait. Other accounts can continue. Work already running can finish, and readings are periodic, so usage can exceed the threshold. Held work can resume after the window resets.
+
+The card identifies providers that do not report usage. The threshold cannot protect those accounts. If an account previously reported usage and becomes unreadable, Synara waits before starting more work on it.
+
+## Review progress and results
+
+Open the swarm card to see all workers. Agents waiting for you appear first. Choose **Review** to answer a question or handle an approval. Select a working agent to inspect its latest steps, or choose **Open chat** to read the conversation.
+
+When the plan includes **Check every result**, Synara selects the first available verifier from a different provider than the worker. In Git, the verifier checks a copy of the worker’s checkout. It receives the task and changes without the worker’s report. A task waiting for verification frees its worker slot.
+
+- A rejected result counts as failed. Ask for a repair if needed.
+- **Not verified** means the worker finished but the verifier gave no verdict. Inspect the changes before relying on them.
+
+When all tasks settle, the original chat resumes with a summary. If that chat is waiting for its usage window to reset, the summary waits too. Review the branches and ask explicitly for any merges or pull requests.
+
+## Stop or recover a swarm
+
+**Stop** cancels queued work, interrupts running workers and cancels scheduled resumes. A stopping worker occupies its slot until idle. Finished work and worktrees remain. Background commands and subagents end when a worker finishes or stops, so start any long-lived development server separately.
+
+Archiving the original chat stops the swarm. Deleting the chat also removes the plan and results.
+
+Plans and results stay on the computer. After a restart, Synara continues active work or finishes stopping it. An interrupted turn gets one minute to recover. A worker that never starts fails after ten minutes. Before starting replacement tasks, check the panel for recovered work.
+
+Source evidence for Synara 2.7.0 includes `docs/swarms.md`, `packages/contracts/src/swarm.ts`, `apps/server/src/agentGateway/swarmTools.ts`, `apps/server/src/swarm/swarmRuntime.ts` and `apps/web/src/components/chat/SwarmDockPane.tsx`.
