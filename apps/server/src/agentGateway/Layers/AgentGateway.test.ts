@@ -5832,6 +5832,52 @@ describe("AgentGateway", () => {
     });
   }
 
+  for (const { title, envMode, expected } of [
+    { title: "can answer", envMode: "local", expected: "Reply with synara_send_message" },
+    {
+      title: "cannot answer from a worktree",
+      envMode: "worktree",
+      expected: "This thread cannot message it back",
+    },
+  ] as const) {
+    it.effect(`names the sending thread to a thread that ${title}`, () => {
+      const { gatewayLayer, makeHarness } = makeHarnessLayer([
+        makeThreadShell("thread-parent", { title: "Fix the API" }),
+        makeThreadShell("thread-child", { envMode }),
+      ]);
+      return Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        const response = yield* harness.callTool({
+          token: "token-parent",
+          name: "synara_send_message",
+          args: { threadId: "thread-child", message: "The endpoint moved." },
+        });
+        assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+        const turn = harness.dispatched[0]!;
+        if (turn.type !== "thread.turn.start") throw new Error("Expected dispatched turn");
+        assert.match(turn.message.text, /^The endpoint moved\.\n\n/);
+        assert.include(turn.message.text, '"Fix the API" (thread thread-parent)');
+        assert.include(turn.message.text, expected);
+      }).pipe(Effect.provide(gatewayLayer));
+    });
+  }
+
+  it.effect("leaves a message a thread sends itself as written", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_send_message",
+        args: { threadId: "thread-parent", message: "Check the build." },
+      });
+      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+      const turn = harness.dispatched[0]!;
+      if (turn.type !== "thread.turn.start") throw new Error("Expected dispatched turn");
+      assert.equal(turn.message.text, "Check the build.");
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("rejects sends from worktree-isolated callers to local-checkout threads", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer([
       makeThreadShell("thread-parent", {

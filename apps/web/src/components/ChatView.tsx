@@ -162,10 +162,7 @@ import {
 import { stripDiffSearchParams } from "../diffRouteSearch";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { useFeatureFlags } from "../featureFlags";
-import {
-  resolveThreadMentionForThreadId,
-  useComposerCommandMenuItems,
-} from "../hooks/useComposerCommandMenuItems";
+import { useComposerCommandMenuItems } from "../hooks/useComposerCommandMenuItems";
 import { MCP_CONNECTORS_ON } from "../betaFeatures";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import { mcpConnectorsQueryOptions } from "../lib/mcpConnectorsReactQuery";
@@ -194,6 +191,7 @@ import { isHomeChatContainerProject } from "../lib/chatProjects";
 import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
 import { isGroupContainerProject } from "../lib/groupProjects";
 import { appendComposerPromptText } from "../lib/chatReferences";
+import { appendThreadMentionToComposer } from "../lib/composerThreadMention";
 import { createPastedTextDraft } from "../lib/composerPastedText";
 import {
   buildComposerFileAttachmentsFromFiles,
@@ -4404,14 +4402,7 @@ export default function ChatView({
     disabled: isSidechatExpired,
     currentThreadId: threadId,
     onDropThread: (droppedThreadId) => {
-      const state = useStore.getState();
-      const mention = resolveThreadMentionForThreadId({
-        threads: createComposerThreadMentionSourcesSelector()(state),
-        projects: state.projects,
-        currentThreadId: threadId,
-        threadId: droppedThreadId,
-      });
-      if (!mention) {
+      if (!appendThreadMentionToComposer(threadId, droppedThreadId)) {
         toastManager.add({
           type: "error",
           title: t("chat:couldNotReferenceThisChat"),
@@ -4420,11 +4411,6 @@ export default function ChatView({
         return;
       }
       discardPromptHistoryNavigationForComposerMutation();
-      appendComposerPromptText(threadId, formatComposerMentionToken(mention.name));
-      updateSelectedComposerMentions((existing) => [
-        ...existing.filter((existingMention) => existingMention.name !== mention.name),
-        mention,
-      ]);
     },
   });
 

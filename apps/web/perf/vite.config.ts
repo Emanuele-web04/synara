@@ -9,9 +9,11 @@ const { build: _appBuild, ...harnessBase } = appConfig;
 
 export default mergeConfig(harnessBase, {
   resolve: {
-    alias: {
-      "react-dom/client": "react-dom/profiling",
-    },
+    // Profiling React logs every component render, which distorts frame timings.
+    alias:
+      process.env.SYNARA_PERF_REACT_PROFILING === "0"
+        ? {}
+        : { "react-dom/client": "react-dom/profiling" },
   },
   build: {
     emptyOutDir: true,
@@ -20,6 +22,7 @@ export default mergeConfig(harnessBase, {
       input: {
         index: path.resolve(import.meta.dirname, "index.html"),
         pipeline: path.resolve(import.meta.dirname, "pipeline.html"),
+        infinity: path.resolve(import.meta.dirname, "infinity.html"),
         concurrent: path.resolve(import.meta.dirname, "concurrent.html"),
         scroll: path.resolve(import.meta.dirname, "scroll.html"),
       },

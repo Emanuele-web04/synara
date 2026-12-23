@@ -32,7 +32,7 @@ import {
   type ServerProviderStatus,
   type TurnDispatchMode,
 } from "@synara/contracts";
-import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
+import { threadDriveBlock } from "@synara/shared/runtimeMode";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
@@ -99,6 +99,7 @@ import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository"
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository";
 import { ManagedAttachmentRepository } from "../../persistence/Services/ManagedAttachments";
 import { resolveHubWorkSource, renderHubWorkPrompt } from "../hubWorkSource";
+import { withSenderAttribution } from "../senderAttribution.ts";
 import { cloneDelegatedAttachments } from "../delegatedAttachments";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "../../managedAttachmentPrincipal";
 
@@ -360,14 +361,15 @@ export const makeAgentGateway = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         if (control) return;
       }
-      if (runtimeModeEscalatesPrivilege(caller.runtimeMode, target.runtimeMode)) {
+      const block = threadDriveBlock(caller, target);
+      if (block === "runtime-mode") {
         return yield* Effect.fail(
           new ToolInputError(
             `Thread "${target.id}" runs in "${target.runtimeMode}" mode but your thread runs in "${caller.runtimeMode}"; you cannot drive higher-privileged threads. Ask the user to do this or to elevate your thread.`,
           ),
         );
       }
-      if (caller.envMode === "worktree" && (target.envMode ?? "local") === "local") {
+      if (block === "local-checkout") {
         return yield* Effect.fail(
           new ToolInputError(
             `Thread "${target.id}" runs on the shared local checkout but your thread is isolated in a worktree; you cannot drive local-checkout threads. Ask the user to do this from a local thread.`,
@@ -847,6 +849,18 @@ export const makeAgentGateway = Effect.gen(function* () {
           context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId)),
           yield* requireThreadShell(threadId),
         );
+        const text = sourceMessages.length
+          ? renderHubWorkPrompt({ brief: message, sourceMessages })
+          : "id" in caller && caller.id !== target.id
+            ? withSenderAttribution({
+                message,
+                sender: caller,
+                canReply: yield* assertCallerMayDriveThread(target, caller).pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                ),
+              })
+            : message;
         const followupCommandId = CommandId.makeUnsafe(`agent:${suffix}:send`);
         const admission =
           sourceMessages.length && hubGateway
@@ -863,9 +877,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           message: {
             messageId,
             role: "user",
-            text: sourceMessages.length
-              ? renderHubWorkPrompt({ brief: message, sourceMessages })
-              : message,
+            text,
             attachments,
           },
           dispatchMode,

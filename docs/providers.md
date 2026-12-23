@@ -1321,6 +1321,13 @@ provider steers natively and keep the worker's slot, so adding context never tak
 even when every slot is busy. A message a thread sends itself always waits for its next turn.
 The result's `dispatched` reports the mode used.
 
+A message from another thread on the same computer ends with a line naming that thread (title
+and ID), saying that an agent and not the user sent it, that it grants no extra permissions, and
+whether the receiving thread can reply. A reply is refused when the sender runs with more access,
+or in the local checkout while the receiver is in a worktree. Provider commands such as
+`/compact`, Hub work, messages a thread sends itself and messages from another computer are
+delivered without that line. Nothing caps how many messages two threads exchange.
+
 Delivery survives restart and duplicate events. An archived or deleted creator
 is not reopened; the result remains in the child and delivery is recorded as
 unavailable. Delivery is checked approximately once per second.

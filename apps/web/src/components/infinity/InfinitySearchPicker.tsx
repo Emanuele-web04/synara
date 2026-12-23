@@ -1,5 +1,5 @@
 import type { ThreadId } from "@synara/contracts";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -13,36 +13,43 @@ import { THREAD_STATUS_LABEL_KEYS } from "../Sidebar.logic";
 import { StatusDot } from "../ui/status-chip";
 import { useInfinityStatusPills } from "./useInfinityThreads";
 
-interface PaneEntry {
+export interface InfinityPaneEntry {
   readonly desktopId: string;
   readonly desktopName: string;
   readonly paneId: string;
   readonly threadId: ThreadId;
 }
 
-const NO_ENTRIES: readonly PaneEntry[] = [];
+const NO_ENTRIES: readonly InfinityPaneEntry[] = [];
 
 export function InfinitySearchPicker({
   open,
+  title: pickerTitle,
+  connectFrom,
+  finalFocus,
   onClose,
   onChoose,
 }: {
   open: boolean;
+  title: string;
+  /** Lists each saved chat but this one, once, instead of every pane; null while closed. */
+  connectFrom?: ThreadId | null;
+  finalFocus?: ComponentProps<typeof EditorActionPicker>["finalFocus"];
   onClose: () => void;
-  onChoose: (desktopId: string, paneId: string) => void;
+  onChoose: (pane: InfinityPaneEntry) => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const desktops = useInfinityStore((state) => state.desktops);
   const activeDesktopId = useInfinityStore((state) => state.activeDesktopId);
   // Only while open: closed, the picker reads nothing.
-  const entries = useMemo<readonly PaneEntry[]>(() => {
+  const entries = useMemo<readonly InfinityPaneEntry[]>(() => {
     if (!open) return NO_ENTRIES;
     const active = desktops.find((desktop) => desktop.id === activeDesktopId);
     const ordered = active
       ? [active, ...desktops.filter((desktop) => desktop.id !== activeDesktopId)]
       : desktops;
-    return ordered.flatMap((desktop) =>
+    const panes = ordered.flatMap((desktop) =>
       infinityPanesInReadingOrder(desktop.panes).map((pane) => ({
         desktopId: desktop.id,
         desktopName: desktop.name,
@@ -50,7 +57,10 @@ export function InfinitySearchPicker({
         threadId: pane.threadId,
       })),
     );
-  }, [activeDesktopId, desktops, open]);
+    if (connectFrom === undefined) return panes;
+    const seen = new Set<ThreadId | null>([connectFrom]);
+    return panes.filter(({ threadId }) => !seen.has(threadId) && seen.add(threadId));
+  }, [activeDesktopId, connectFrom, desktops, open]);
   const threadIds = useMemo(() => entries.map((entry) => entry.threadId), [entries]);
   const shellTitles = useStore(
     useShallow((state) =>
@@ -67,6 +77,7 @@ export function InfinitySearchPicker({
   const needle = query.trim().toLowerCase();
   const rows: EditorActionRow[] = [];
   entries.forEach((entry, index) => {
+    if (connectFrom !== undefined && shellTitles[index] === null) return;
     const title =
       shellTitles[index] ??
       (drafts[index] ? t("workspace:sections_newChat") : t("workspace:infinityPaneUnavailable"));
@@ -89,17 +100,18 @@ export function InfinitySearchPicker({
           {t(THREAD_STATUS_LABEL_KEYS[pill.label])}
         </span>
       ) : null,
-      run: () => onChoose(entry.desktopId, entry.paneId),
+      run: () => onChoose(entry),
     });
   });
 
   return (
     <EditorActionPicker
       open={open}
-      title={t("workspace:infinitySearchPanes")}
+      title={pickerTitle}
       query={query}
       rows={rows}
       busy={false}
+      finalFocus={finalFocus}
       onQueryChange={setQuery}
       onClose={() => {
         setQuery("");

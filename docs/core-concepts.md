@@ -101,7 +101,13 @@ decoration pauses while its chat is hidden.
   chat too, unless what is under the pointer scrolls sideways. Each scroll gesture keeps the
   target it started on until the wheel goes quiet. Space + drag or the middle button pans from
   anywhere. Clicking a pane selects it without moving the view or the caret, and the selected
-  pane wears an accent border. An expanded image covers the window containing the chat.
+  pane wears an accent border. Shift+click (on a live chat, its header) or Shift+drag from the
+  empty canvas selects several panes, and dragging one by its header moves them all, keeping
+  their arrangement, as one undo step. A live pane's "…" holds **Connect to…**: pick another chat
+  on the canvas and a message mentioning it is drafted in the pane's composer, asking its agent
+  to work with that chat's through `synara_send_message`; nothing is sent until you send it. The
+  draft says when the other chat cannot reply (it has less access, or is in a worktree while
+  this one is local), and connecting is refused when this chat cannot message the other. An expanded image covers the window containing the chat.
   On the canvas (no text field focused) the arrows, N/⇧N and 1–9 select
   and centre a pane, C centres the selected one, F toggles full screen and Enter puts the caret
   in its composer; Esc leaves the composer for the canvas. Full screen maximizes the pane over
@@ -114,7 +120,7 @@ decoration pauses while its chat is hidden.
   holds a scrollable row of desktops, like macOS Spaces (switch, add, and a desktop's menu to rename, tidy up or
   delete it; deleting removes the layout only), each with a dot for work in flight or work that
   needs you. A small dock floats at the bottom centre of the canvas, like the macOS Dock: New chat
-  (⌘N while the canvas is open, a pane right of the selected one), Centered mode and the
+  (⌘N while the canvas is open, a pane right of the selected one, or under it on a stacked desktop), Centered mode and the
   inspector; a compact field named after the selected pane's chat ("Reply in …"), which sends
   through that chat's own composer and brings the pane into view if it is off screen (on an
   empty desktop it starts a new chat with that first message; Esc goes back to the canvas); and
@@ -124,8 +130,9 @@ decoration pauses while its chat is hidden.
   corner shows the desktop while the view moves, when zoomed out, or under the pointer (above
   the dock when the canvas is too narrow for both); click or drag it to move. ⌘⌥←/→ (Ctrl+Alt
   elsewhere, the Space shortcuts)
-  switch desktops. A desktop's **Tidy up** (Compact, By status, By recent activity) lays its
-  panes out row by row. On the
+  switch desktops. A desktop's **Tidy up** (Compact, Stacked, By status, By recent activity) lays its
+  panes out row by row; Stacked lays them in one column, and new panes then join under the
+  others until the desktop is tidied up another way. On the
   canvas ⌘Z and ⇧⌘Z undo and redo layout changes this session (moving, closing and adding
   panes, tidying up, renaming and deleting desktops); closing a pane or deleting a desktop also
   shows an Undo toast. / opens a picker of every pane on every desktop, ? opens the shortcuts

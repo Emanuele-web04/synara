@@ -1,6 +1,7 @@
 // Deltas land in ~100ms clumps (__root.tsx Throttler); commits are quantized since a setState per frame is the dominant streaming CPU cost.
 
 import { type RefObject, startTransition, useEffect, useRef, useState } from "react";
+import { isCanvasMoving } from "../lib/canvasMotion";
 import { useMediaQuery } from "./useMediaQuery";
 
 // Kept above the ~100ms network flush so a small backlog cushion remains and the reveal does not run dry.
@@ -32,6 +33,7 @@ export function stepSmoothReveal(
   nowMs: number,
   targetLength: number,
   emittedCount: number,
+  revealAll = false,
 ): SmoothRevealStep {
   const previousFrameAt = state.lastFrameAt;
   const dt = previousFrameAt ? Math.min((nowMs - previousFrameAt) / 1000, MAX_FRAME_SECONDS) : 0;
@@ -48,7 +50,9 @@ export function stepSmoothReveal(
 
   const targetVelocity = Math.min(MAX_CHARS_PER_SECOND, backlog / DRAIN_WINDOW_SECONDS);
   state.velocity += (targetVelocity - state.velocity) * VELOCITY_LERP;
-  state.shown = Math.min(targetLength, state.shown + state.velocity * dt);
+  state.shown = revealAll
+    ? targetLength
+    : Math.min(targetLength, state.shown + state.velocity * dt);
   // At high refresh rates the damped tail can approach the target without reaching it, leaving rAF running; settle below 1/1000 char.
   if (targetLength - state.shown < 0.001) {
     state.shown = targetLength;
@@ -115,7 +119,14 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
   useEffect(() => {
     tickRef.current = (now: number) => {
       const target = targetRef.current;
-      const step = stepSmoothReveal(stateRef.current, now, target.length, emittedRef.current);
+      const step = stepSmoothReveal(
+        stateRef.current,
+        now,
+        target.length,
+        emittedRef.current,
+        // One commit: each step of a reveal parses Markdown, which would stall a moving canvas.
+        isCanvasMoving(),
+      );
       if (step.emitCount !== null) {
         emittedRef.current = step.emitCount;
         const nextText = step.emitCount >= target.length ? target : target.slice(0, step.emitCount);

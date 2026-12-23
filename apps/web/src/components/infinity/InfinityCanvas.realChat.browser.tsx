@@ -9,6 +9,7 @@ import {
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useComposerFocusRequestStore } from "~/composerFocusRequestStore";
@@ -427,6 +428,23 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
     }
   });
 
+  it("still renames a chat on a double-click of the title its header drags by", async () => {
+    const ids = [threadId("rename-0"), threadId("rename-1")];
+    seedRichThreads(ids, 4);
+    seedMultiDesktopLayout(ids, [], 2);
+    const screen = await mountInfinity();
+    try {
+      const pane = activeInfinityDesktop(useInfinityStore.getState()).panes[1]!;
+      const title = () =>
+        document.querySelector<HTMLElement>(`[data-infinity-pane="${pane.id}"] header h2`);
+      await expect.poll(title, { timeout: 10_000 }).not.toBeNull();
+      await userEvent.dblClick(title()!);
+      await expect.poll(() => document.querySelector('[role="dialog"] input')).not.toBeNull();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("keeps zoomed row geometry gap-free and overlap-free on non-bottom row growth and updates scrollbar edge after pan", async () => {
     const ids = [threadId("zoom-0"), threadId("zoom-1")];
     seedRichThreads(ids, 30);
@@ -614,15 +632,27 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
         ]);
         await nextFrames(2);
       }
-      await nextFrames(10);
-
       const pane0El = document.querySelector(`[data-infinity-pane="${pane0.id}"]`)!;
+      const scroller0 = pane0El.querySelector<HTMLElement>('[data-chat-scroll-container="true"]')!;
+      // A frame callback runs before ResizeObserver applies follow for that frame's row growth.
+      let height = scroller0.scrollHeight;
+      let grew = false;
+      for (let frame = 0; frame < 10; frame++) {
+        await nextFrames(1);
+        const nextHeight = scroller0.scrollHeight;
+        grew = nextHeight > height;
+        if (!grew) {
+          expect(nextHeight - scroller0.clientHeight - scroller0.scrollTop).toBeLessThanOrEqual(4);
+        }
+        height = nextHeight;
+      }
+      if (grew) await nextFrames(1);
+
       const pane1El = document.querySelector(`[data-infinity-pane="${pane1.id}"]`)!;
       const geom0 = measureTimelineGeometry(pane0El)!;
       expect(geom0.distanceFromBottom).toBeLessThanOrEqual(4);
       expect(geom0.maxOverlapVisualPx).toBeLessThanOrEqual(1);
 
-      const scroller0 = pane0El.querySelector<HTMLElement>('[data-chat-scroll-container="true"]')!;
       const scroller1 = pane1El.querySelector<HTMLElement>('[data-chat-scroll-container="true"]')!;
       scroller0.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
       scroller0.scrollTop = Math.max(0, scroller0.scrollHeight - scroller0.clientHeight - 500);
