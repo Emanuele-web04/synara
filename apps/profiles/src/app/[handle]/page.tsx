@@ -291,8 +291,8 @@ function TopModels({
       title="Models"
       detail={rest.length > 0 ? `Top ${LISTED_MODELS} of ${groups.length}` : undefined}
     >
-      <table className="w-full table-fixed border-collapse text-[13px]">
-        <thead className="text-[11px] text-muted-foreground">
+      <table className="w-full table-fixed border-collapse text-ui">
+        <thead className="text-ui-xs text-muted-foreground">
           <tr>
             <th scope="col" className="w-6 pb-1.5 text-left font-normal">
               <span className="sr-only">Rank</span>
@@ -317,7 +317,7 @@ function TopModels({
               key={`${group.provider}/${group.model}`}
               className="border-t border-[var(--hairline)]"
             >
-              <td className="py-2 text-[11px] tabular-nums text-muted-foreground">{index + 1}</td>
+              <td className="py-2 text-ui-xs tabular-nums text-muted-foreground">{index + 1}</td>
               <th scope="row" className="py-2 text-left font-normal">
                 <span className="flex min-w-0 items-center gap-2.5">
                   <ProviderGlyph provider={group.provider} className="size-4" />

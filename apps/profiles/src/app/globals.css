@@ -5,6 +5,8 @@
 @custom-variant dark (&:is(.dark, .dark *));
 
 @theme inline {
+  --text-ui: var(--app-font-size-ui, 0.8125rem);
+  --text-ui-xs: var(--app-font-size-ui-xs, 0.6875rem);
   --animate-skeleton: skeleton 2s -1s infinite linear;
   --font-sans: var(--font-ui-family);
   --font-display: var(--font-display-family);
