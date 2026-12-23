@@ -1252,17 +1252,23 @@ export function BrowserPanel({
         });
       }
       const rect = element.getBoundingClientRect();
+      const desktopZoom = readDesktopZoomFactor();
       const presentation = resolveBrowserRuntimePresentation({
         native: usesNativeRuntime,
         floating: isFloatingMode,
         rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-        desktopZoom: readDesktopZoomFactor(),
+        desktopZoom,
       });
+      const cornerRadius = siteId
+        ? Math.round(Number.parseFloat(getComputedStyle(element).borderTopLeftRadius) * desktopZoom)
+        : 0;
       const bounds =
-        obscuredByOverlay || rect.width <= 0 || rect.height <= 0 ? null : presentation.bounds;
+        obscuredByOverlay || rect.width <= 0 || rect.height <= 0
+          ? null
+          : { ...presentation.bounds, ...(cornerRadius ? { cornerRadius } : {}) };
       const { surface, pageZoomFactor } = presentation;
       const nextKey = bounds
-        ? `${surface}:${Math.round(bounds.x)}:${Math.round(bounds.y)}:${Math.round(bounds.width)}:${Math.round(bounds.height)}:zoom-${pageZoomFactor}:preview-${isFloatingMode}`
+        ? `${surface}:${Math.round(bounds.x)}:${Math.round(bounds.y)}:${Math.round(bounds.width)}:${Math.round(bounds.height)}:radius-${cornerRadius}:zoom-${pageZoomFactor}:preview-${isFloatingMode}`
         : `${surface}:hidden:zoom-${pageZoomFactor}:preview-${isFloatingMode}`;
       lastMeasuredBoundsKeyRef.current = nextKey;
       if (lastSentBoundsRef.current === nextKey) {
@@ -1403,6 +1409,7 @@ export function BrowserPanel({
     isFloatingMode,
     showBrowserAddressSuggestions,
     showLocalServersHome,
+    siteId,
     threadId,
     usesNativeRuntime,
   ]);
@@ -2106,7 +2113,13 @@ export function BrowserPanel({
               onCreateTab={onCreateTab}
             />
           ) : null}
-          <div className="relative min-h-0 flex-1 bg-transparent">
+          <div
+            className={cn(
+              "relative min-h-0 flex-1 bg-transparent",
+              siteId &&
+                "m-2 overflow-hidden rounded-[var(--app-rail-inset-radius,var(--radius-xl))]",
+            )}
+          >
             {!isLiveRuntime ? (
               <BrowserRuntimePreview
                 title={activeTab?.title || t("computer:panel_browserIsSleeping")}
@@ -2123,6 +2136,7 @@ export function BrowserPanel({
                 data-floating-browser-viewport={isFloatingMode ? "true" : undefined}
                 className={cn(
                   "absolute overflow-hidden",
+                  siteId && "rounded-[inherit]",
                   isFloatingMode ? "bg-transparent" : "bg-[#0d0d0d]",
                   isFloatingMode && "rounded-[10px] [clip-path:inset(0_round_10px)]",
                   "inset-0",

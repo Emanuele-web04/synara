@@ -323,6 +323,14 @@ function normalizeBounds(bounds: BrowserPanelBounds | null): BrowserPanelBounds 
     y: Math.max(0, Math.floor(bounds.y)),
     width,
     height,
+    ...(bounds.cornerRadius && Number.isFinite(bounds.cornerRadius)
+      ? {
+          cornerRadius: Math.max(
+            0,
+            Math.min(Math.floor(Math.min(width, height) / 2), Math.round(bounds.cornerRadius)),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -361,7 +369,7 @@ function browserBoundsSignature(bounds: BrowserPanelBounds | null): string {
     return "hidden";
   }
 
-  return `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
+  return `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}:${bounds.cornerRadius ?? 0}`;
 }
 
 function browserPresentationSignature(
@@ -2829,7 +2837,7 @@ export class DesktopBrowserManager {
       this.enforceBackgroundAutomationRuntimeBudget();
       return;
     }
-    runtime.view.setBorderRadius(0);
+    runtime.view.setBorderRadius(bounds.cornerRadius ?? 0);
     if (this.attachedRuntimeKey === runtime.key) {
       this.setRuntimeViewHidden(runtime, false);
       this.bringRuntimeViewToFront(runtime);

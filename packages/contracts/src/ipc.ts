@@ -687,6 +687,8 @@ export interface BrowserPanelBounds {
   y: number;
   width: number;
   height: number;
+  /** The native view sits above the DOM, so it must clip its own corners in desktop points. */
+  cornerRadius?: number;
 }
 
 export interface BrowserSetPanelBoundsInput {

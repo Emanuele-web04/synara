@@ -212,6 +212,10 @@ describe("native browser menu occlusion", () => {
       const address = page.getByPlaceholder("Search or enter a URL");
       await expect.element(controls).toBeVisible();
       await expect.element(address).not.toBeInTheDocument();
+      // A native view floats above CSS clipping. It needs the same inset and radius.
+      await vi.waitFor(() => expect(lastBounds()?.cornerRadius).toBeGreaterThan(0));
+      expect(lastBounds()?.width).toBeLessThan(640);
+      expect(lastBounds()?.height).toBeLessThan(500);
       await controls.click();
       await expect.element(address).toHaveValue(href);
       await expect.element(page.getByRole("button", { name: "Close tab" })).toBeVisible();
