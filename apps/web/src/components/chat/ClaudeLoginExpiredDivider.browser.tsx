@@ -2,7 +2,7 @@ import "../../index.css";
 
 import type { ServerProviderStatus, TerminalEvent, TerminalOpenInput } from "@synara/contracts";
 import { page } from "vitest/browser";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
@@ -60,8 +60,12 @@ const claudeStatus: ServerProviderStatus = {
   checkedAt: "2026-12-22T12:00:00.000Z",
 };
 
+// The dialog is lazy, so a cold load would otherwise count against the first test's polling.
+beforeAll(() => import("../settings/accounts/ProviderSignInDialog"));
+
 beforeEach(() => {
-  harness.refresh.mockReset().mockResolvedValue([claudeStatus]);
+  // A closed dialog refreshes once more after its test ends; a new mock keeps that call out of this one.
+  harness.refresh = vi.fn(async () => [claudeStatus]);
   harness.api.terminal.open.mockReset().mockImplementation(async (input: TerminalOpenInput) => ({
     ...input,
     status: "running",
@@ -83,7 +87,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  harness.listeners.clear();
 });
 
 async function runLogin() {
