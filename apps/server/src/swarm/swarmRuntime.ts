@@ -249,13 +249,19 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
       createdAt: new Date().toISOString(),
     });
 
+  /** Whether background work is still there, so the caller keeps the slot until the stop is confirmed. */
   const endBackgroundWork = (task: SwarmTaskRecord, threadId: ThreadId) =>
     Effect.gen(function* () {
       const shell = yield* threadShell(threadId);
-      if (shell && hasBackgroundWork(shell)) yield* stopSession(task, shell);
+      if (!shell || !hasBackgroundWork(shell)) return false;
+      yield* stopSession(task, shell);
+      return true;
     }).pipe(
       Effect.catch((error) =>
-        Effect.logWarning("swarm background work could not be stopped", { threadId, error }),
+        Effect.logWarning("swarm background work could not be stopped and will be retried", {
+          threadId,
+          error,
+        }).pipe(Effect.as(true)),
       ),
     );
 
@@ -523,7 +529,7 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
         );
         return [];
       }
-      yield* endBackgroundWork(task, task.verifierThreadId);
+      if (yield* endBackgroundWork(task, task.verifierThreadId)) return [];
       const latest = (yield* repository.getTask(task.id)) ?? task;
       const verdict =
         seen.kind === "done" && latest.verifierReport
@@ -557,7 +563,7 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
         );
         return;
       }
-      yield* endBackgroundWork(task, task.workerThreadId);
+      if (yield* endBackgroundWork(task, task.workerThreadId)) return;
       const report = ((yield* repository.getTask(task.id)) ?? task).workerReport;
       const summary = report?.summary ?? seen.summary;
       if (seen.kind === "failed" || report?.outcome === "failed") {

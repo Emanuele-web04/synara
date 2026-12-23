@@ -500,10 +500,21 @@ it.effect(
         assert.lengthOf(sessionStops(harness.commands), 0);
 
         yield* harness.report(0, "worker", "passed");
+        harness.state.rejectDispatch = new OrchestrationCommandInvariantError({
+          commandType: "thread.session.stop",
+          detail: "not now",
+        });
+        yield* harness.pass;
+        harness.state.rejectDispatch = null;
+        yield* harness.pass;
+        yield* harness.pass;
+        assert.deepEqual(sessionStops(harness.commands), [worker(0), worker(0)]);
+        assert.isTrue((yield* harness.task(0)).slotHeld);
+
+        yield* harness.putShell(worker(0), { pendingBackgroundTaskCount: 0 });
         yield* harness.pass;
         assert.deepEqual(yield* harness.taskStates, ["completed"]);
         assert.isFalse((yield* harness.task(0)).slotHeld);
-        assert.deepEqual(sessionStops(harness.commands), [worker(0)]);
       }),
     ),
 );
