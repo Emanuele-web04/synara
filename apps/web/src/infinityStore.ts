@@ -1,6 +1,7 @@
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { shallow } from "zustand/vanilla/shallow";
 
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
@@ -20,6 +21,7 @@ import {
   addInfinityChildPane,
   addInfinityDesktop,
   addInfinityThreadPane,
+  appendInfinityPanes,
   arrangeInfinityPanes,
   clampInfinityCellWidth,
   createInfinityDesktop,
@@ -121,6 +123,18 @@ interface InfinityStore extends InfinityLayoutState {
    * when its parent is on no desktop or the child already is on one.
    */
   addChildPane: (threadId: ThreadId, parentThreadId: ThreadId) => string | null;
+  /**
+   * The turn each chat in the sidebar's Priority was on when it was last offered a pane, so a
+   * pane closed (or a desktop deleted) during that turn stays away until the chat runs again.
+   */
+  priorityTurns: InfinityPriorityTurns;
+  /**
+   * Gives every chat in Priority that is on no desktop a pane on the active one, without taking
+   * focus. Not an undo step: the user did not make it.
+   */
+  addPriorityPanes: (
+    threads: readonly { readonly id: ThreadId; readonly turnId: string | null }[],
+  ) => void;
   movePane: (desktopId: string, paneId: string, cell: InfinityCell) => void;
   /** Moves panes together by one offset (the nearest that fits them all), as one step. */
   movePanes: (desktopId: string, paneIds: ReadonlySet<string>, offset: InfinityCell) => void;
@@ -170,7 +184,22 @@ function initialLayout(): InfinityLayoutState {
   return { desktops: [desktop], activeDesktopId: desktop.id };
 }
 
+type InfinityPriorityTurns = Readonly<Record<string, string | null>>;
+
+const NO_PRIORITY_TURNS: InfinityPriorityTurns = {};
+
+function sanitizePriorityTurns(value: unknown): InfinityPriorityTurns {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return NO_PRIORITY_TURNS;
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string | null] =>
+        entry[1] === null || typeof entry[1] === "string",
+    ),
+  );
+}
+
 type PersistedInfinityLayout = InfinityLayoutState & {
+  readonly priorityTurns?: InfinityPriorityTurns;
   readonly centered?: boolean;
   readonly paneWidth?: number;
 };
@@ -343,6 +372,27 @@ export const useInfinityStore = create<InfinityStore>()(
           });
           return result.pane.id;
         },
+        priorityTurns: NO_PRIORITY_TURNS,
+        addPriorityPanes: (threads) => {
+          const state = get();
+          const priorityTurns = Object.fromEntries(
+            threads.map((thread) => [thread.id, thread.turnId]),
+          );
+          const placed = new Set(
+            state.desktops.flatMap((desktop) => desktop.panes.map((pane) => pane.threadId)),
+          );
+          const added = threads
+            .filter(({ id, turnId }) => !placed.has(id) && state.priorityTurns[id] !== turnId)
+            .map(({ id }) => ({ id: randomUUID(), threadId: id }));
+          if (added.length === 0) {
+            if (!shallow(state.priorityTurns, priorityTurns)) set({ priorityTurns });
+            return;
+          }
+          const desktop = activeInfinityDesktop(state);
+          const next = appendInfinityPanes(state, desktop.id, added);
+          set({ desktops: next.desktops, priorityTurns });
+          if (desktop.panes.length === 0) get().requestReveal(desktop.id, added[0]!.id);
+        },
         movePane: (desktopId, paneId, cell) => {
           const state = get();
           const before = findInfinityDesktop(state, desktopId)?.panes.find(
@@ -420,6 +470,9 @@ export const useInfinityStore = create<InfinityStore>()(
       partialize: (state): PersistedInfinityLayout => ({
         desktops: state.desktops,
         activeDesktopId: state.activeDesktopId,
+        ...(state.priorityTurns === NO_PRIORITY_TURNS
+          ? {}
+          : { priorityTurns: state.priorityTurns }),
         // Written only when on: a layout without it reads as off.
         ...(state.centered ? { centered: true } : {}),
         // Written only when changed: a layout without it has the default width.
@@ -438,7 +491,10 @@ export const useInfinityStore = create<InfinityStore>()(
             ? clampInfinityCellWidth(storedWidth)
             : currentState.paneWidth;
         setInfinityCellWidth(paneWidth);
-        return { ...currentState, ...layout, centered, paneWidth };
+        const priorityTurns = sanitizePriorityTurns(
+          (persistedState as { priorityTurns?: unknown }).priorityTurns,
+        );
+        return { ...currentState, ...layout, centered, paneWidth, priorityTurns };
       },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);

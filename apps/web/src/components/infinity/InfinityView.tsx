@@ -8,6 +8,7 @@ import { THREAD_STATUS_LABEL_KEYS } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { StatusDot } from "../ui/status-chip";
 import { InfinityCanvas } from "./InfinityCanvas";
+import { InfinityPriorityPlacement } from "./InfinityPriorityPlacement";
 import { useInfinityStatusPills } from "./useInfinityThreads";
 
 /** "3 Working · 1 Pending approval · 2 Completed" for the active desktop's threads. */
@@ -43,6 +44,7 @@ export default function InfinityView() {
   const { t } = useTranslation();
   return (
     <RouteInsetSurface>
+      <InfinityPriorityPlacement />
       {/* The canvas lays the route surface out itself, beside its inspector. */}
       <InfinityCanvas
         header={({ center }) => (

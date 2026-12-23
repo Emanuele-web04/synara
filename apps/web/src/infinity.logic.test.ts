@@ -18,6 +18,7 @@ import {
   addInfinityDesktop,
   addInfinityThreadPane,
   adjacentInfinityDesktopId,
+  appendInfinityPanes,
   centreInfinityCamera,
   clampInfinityCellWidth,
   clampInfinityZoom,
@@ -863,6 +864,46 @@ describe("a stacked desktop", () => {
     expect(sanitizeInfinityLayout(stored)!.desktops[0]!.stacked).toBe(true);
     const odd = { ...stored, desktops: [{ ...stored.desktops[0]!, stacked: "yes" }] };
     expect(sanitizeInfinityLayout(odd)!.desktops[0]).not.toHaveProperty("stacked");
+  });
+});
+
+describe("chats added without the user placing them", () => {
+  const added = (...ids: string[]) => ids.map((id) => ({ id, threadId: thread(`thread-${id}`) }));
+  const cells = (state: InfinityLayoutState) =>
+    state.desktops[0]!.panes.map((entry) => [entry.id, entry.col, entry.row]);
+
+  it("follow the last pane and wrap, leaving panes, focus and camera alone", () => {
+    const panes = [pane("a", 2, 1), pane("b", 3, 1)];
+    const state = layoutWith(panes, "b");
+    const next = appendInfinityPanes(state, "d1", added("n", "m", "o"));
+    expect(cells(next)).toEqual([
+      ["a", 2, 1],
+      ["b", 3, 1],
+      ["n", 4, 1],
+      ["m", 2, 2],
+      ["o", 3, 2],
+    ]);
+    expect(next.desktops[0]).toMatchObject({ focusedPaneId: "b", camera: null });
+  });
+
+  it("fill an empty desktop from its first cell and focus the first of them", () => {
+    const next = appendInfinityPanes(layoutWith([]), "d1", added("n", "m", "o", "p"));
+    expect(cells(next)).toEqual([
+      ["n", 0, 0],
+      ["m", 1, 0],
+      ["o", 2, 0],
+      ["p", 0, 1],
+    ]);
+    expect(next.desktops[0]!.focusedPaneId).toBe("n");
+  });
+
+  it("join under the column of a stacked desktop", () => {
+    const state = layoutWith([pane("a", 0, 0), pane("b", 0, 1)], "a");
+    const stacked = { ...state, desktops: [{ ...state.desktops[0]!, stacked: true }] };
+    expect(cells(appendInfinityPanes(stacked, "d1", added("n", "m"))).slice(2)).toEqual([
+      ["n", 0, 2],
+      ["m", 0, 3],
+    ]);
   });
 });
 

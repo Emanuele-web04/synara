@@ -1055,6 +1055,35 @@ export function addInfinityChildPane(
 }
 
 /**
+ * Puts threads on a desktop after its last pane in reading order, wrapping at Tidy up's width
+ * (on a stacked desktop, under its last pane). Focus and the camera stay as they are.
+ */
+export function appendInfinityPanes(
+  state: InfinityLayoutState,
+  desktopId: string,
+  added: readonly Pick<InfinityPane, "id" | "threadId">[],
+): InfinityLayoutState {
+  if (added.length === 0) return state;
+  return updateDesktop(state, desktopId, (desktop) => {
+    const panes = [...desktop.panes];
+    const bounds = cellBounds(panes) ?? { minCol: 0, maxRow: 0 };
+    const columns = tidyColumns(panes, desktop.stacked);
+    const last = infinityPanesInReadingOrder(panes).at(-1);
+    let col = last ? last.col + 1 : bounds.minCol;
+    let row = bounds.maxRow;
+    for (const pane of added) {
+      if (col >= bounds.minCol + columns) {
+        col = bounds.minCol;
+        row += 1;
+      }
+      panes.push({ id: pane.id, threadId: pane.threadId, col, row });
+      col += 1;
+    }
+    return { ...desktop, panes, focusedPaneId: desktop.focusedPaneId ?? panes[0]!.id };
+  });
+}
+
+/**
  * Puts a pane back (undoing a close, redoing an add): at its cell, or the nearest free one if
  * that is taken. Nothing when its thread is already on the desktop or the desktop is gone.
  */
@@ -1131,9 +1160,7 @@ export function tidyInfinityCells(
 ): Record<string, InfinityCell> {
   const bounds = cellBounds(panes);
   if (!bounds) return {};
-  const perRow = new Map<number, number>();
-  for (const pane of panes) perRow.set(pane.row, (perRow.get(pane.row) ?? 0) + 1);
-  const columns = stacked ? 1 : Math.max(TIDY_MIN_COLUMNS, ...perRow.values());
+  const columns = tidyColumns(panes, stacked);
   const known = new Set(order);
   const ids = [
     ...order.filter((id) => panes.some((pane) => pane.id === id)),
@@ -1152,6 +1179,13 @@ export function tidyInfinityCells(
 }
 
 const TIDY_MIN_COLUMNS = 3;
+
+function tidyColumns(panes: readonly InfinityPane[], stacked = false): number {
+  if (stacked) return 1;
+  const perRow = new Map<number, number>();
+  for (const pane of panes) perRow.set(pane.row, (perRow.get(pane.row) ?? 0) + 1);
+  return Math.max(TIDY_MIN_COLUMNS, ...perRow.values());
+}
 
 /** The orders Tidy up lays a desktop's panes out in. */
 export type InfinityTidyMode = "compact" | "stacked" | "status" | "recent";
