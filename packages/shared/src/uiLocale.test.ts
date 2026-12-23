@@ -33,6 +33,18 @@ describe("interface locale resolution", () => {
     expect(resolveUiLocale("pt-BR", ["en-US"])).toBe("pt-BR");
   });
 
+  it.each(["es-BO", "es-CR", "es-UY", "es-US"])(
+    "prefers Latin American Spanish for %s",
+    (language) => {
+      expect(resolveUiLocale("system", [language, "en-US"])).toBe("es-419");
+    },
+  );
+
+  it("falls back to Spanish for other regions without crossing scripts", () => {
+    expect(resolveUiLocale("system", ["es-GQ", "en-US"])).toBe("es");
+    expect(resolveUiLocale("system", ["es-Cyrl", "en-US"])).toBe("en");
+  });
+
   it("accepts only persisted preference identifiers rather than arbitrary locale aliases", () => {
     for (const preference of ["system", ...UI_LOCALES] as const)
       expect(normalizeLanguagePreference(preference)).toBe(preference);

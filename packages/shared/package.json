@@ -588,6 +588,10 @@
       "types": "./src/wsRequestClass.ts",
       "import": "./src/wsRequestClass.ts"
     },
+    "./translationSource": {
+      "types": "./src/translationSource.ts",
+      "import": "./src/translationSource.ts"
+    },
     "./uiLocale": {
       "types": "./src/uiLocale.ts",
       "import": "./src/uiLocale.ts"

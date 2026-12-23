@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,21 +6,13 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { UI_LOCALES, UI_LOCALE_REGISTRY, type UiLocale } from "@synara/contracts/uiLocale";
 
+import { sourceHash, sourceMessages, type SourceMessage } from "@synara/shared/translationSource";
 import { loadCatalogs, validateCatalogs, PROTECTED_TOKENS, type Catalogs } from "./i18n";
+
+export { sourceHash, sourceMessages, type SourceMessage };
 
 type Messages = Record<string, string>;
 export type TranslatedLocale = Exclude<UiLocale, "en">;
-
-export interface SourceMessage {
-  /** `namespace:key`, including the plural suffix the target language needs. */
-  readonly id: string;
-  readonly text: string;
-  /** The English message this one is written from. */
-  readonly from: string;
-  readonly plural?: string;
-  /** Set when the message repeats another one, so it is copied instead of translated. */
-  readonly copyOf?: string;
-}
 
 const NATIVE_NAMESPACE = "desktop";
 const BATCH_SIZE = 100;
@@ -30,49 +21,6 @@ const BATCH_ATTEMPTS = 3;
 export const TRANSLATED_LOCALES = UI_LOCALES.filter(
   (locale): locale is TranslatedLocale => locale !== "en",
 );
-
-export function sourceHash(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 8);
-}
-
-/** Expands English `_one`/`_other` pairs into the plural forms the target language uses. */
-export function sourceMessages(english: Catalogs[string], locale: string): SourceMessage[] {
-  const rules = new Intl.PluralRules(locale);
-  const { pluralCategories } = rules.resolvedOptions();
-  // Romance languages only use "many" from one million up, where it reads like "other".
-  const manyIsOther = rules.select(1_000_000) === "many" && rules.select(5) !== "many";
-  const oneNeedsNumber = rules.select(21) === "one";
-  return Object.entries(english).flatMap(([namespace, messages]) =>
-    Object.entries(messages).flatMap(([key, text]): SourceMessage[] => {
-      const base = key.replace(/_(?:one|other)$/, "");
-      const one = messages[`${base}_one`];
-      const other = messages[`${base}_other`];
-      if (base === key || one === undefined || other === undefined)
-        return [{ id: `${namespace}:${key}`, from: `${namespace}:${key}`, text }];
-      if (key.endsWith("_one")) return [];
-      return pluralCategories.map((plural) => {
-        const id = `${namespace}:${base}_${plural}`;
-        if (plural === "many" && manyIsOther)
-          return {
-            id,
-            from: `${namespace}:${key}`,
-            text: other,
-            plural,
-            copyOf: `${namespace}:${key}`,
-          };
-        const usesOne =
-          plural === "one" &&
-          !(oneNeedsNumber && other.includes("{{count}}") && !one.includes("{{count}}"));
-        return {
-          id,
-          from: `${namespace}:${base}_${usesOne ? "one" : "other"}`,
-          text: usesOne ? one : other,
-          plural,
-        };
-      });
-    }),
-  );
-}
 
 export function isValidTranslation(source: string, value: unknown): value is string {
   if (typeof value !== "string") return false;

@@ -6,6 +6,7 @@ import {
 } from "@synara/shared/uiLocale";
 
 import { APP_SETTINGS_STORAGE_KEY } from "../appSettingsStorage";
+import { readWorkspaceFrame } from "../lib/hosts/workspaceFrame";
 
 export type UiCatalog = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
@@ -36,7 +37,10 @@ export function readLanguagePreference(
 
 // Packaged Electron can pin navigator.languages to en-US, so the desktop reports the OS list itself.
 function systemLanguages(): readonly string[] {
-  const native = window.desktopBridge?.getSystemLanguages?.() ?? [];
+  const native =
+    readWorkspaceFrame()?.controller.presentation?.readSystemLanguages?.() ??
+    window.desktopBridge?.getSystemLanguages?.() ??
+    [];
   return native.length > 0 ? native : navigator.languages;
 }
 

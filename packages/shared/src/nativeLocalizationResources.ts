@@ -1,5 +1,7 @@
 import type { UiLocale } from "@synara/contracts/uiLocale";
 
+import { currentTranslations } from "./translationSource";
+import translatedFrom from "./locales/translated-source.json";
 import de from "./locales/de/desktop.json";
 import en from "./locales/en/desktop.json";
 import es from "./locales/es/desktop.json";
@@ -18,7 +20,7 @@ import uk from "./locales/uk/desktop.json";
 import zhCN from "./locales/zh-CN/desktop.json";
 import zhTW from "./locales/zh-TW/desktop.json";
 
-export const nativeLocalizationResources = {
+const catalogs = {
   en: { desktop: en },
   it: { desktop: it },
   pl: { desktop: pl },
@@ -37,3 +39,14 @@ export const nativeLocalizationResources = {
   th: { desktop: th },
   sv: { desktop: sv },
 } satisfies Record<UiLocale, { desktop: Record<string, string> }>;
+
+export const nativeLocalizationResources = Object.fromEntries(
+  Object.entries(catalogs).map(([locale, catalog]) => [
+    locale,
+    locale === "en"
+      ? catalog
+      : {
+          desktop: currentTranslations(catalogs.en, locale, catalog, translatedFrom).desktop ?? {},
+        },
+  ]),
+) as Record<UiLocale, { desktop: Record<string, string> }>;

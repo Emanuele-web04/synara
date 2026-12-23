@@ -48,6 +48,11 @@ export function resolveUiLocale(
           (entry.aliases.includes(locale.baseName) || entry.aliases.includes(locale.language)),
       );
       if (alias) return alias.id;
+      const language = registeredLocales.find(
+        (entry) =>
+          entry.locale.baseName === locale.language && entry.locale.maximize().script === script,
+      );
+      if (language) return language.id;
     } catch {
       // One malformed platform candidate must not suppress the next preferred language.
     }

@@ -290,6 +290,7 @@ function WorkspacePanel({
             : {}),
           presentation: {
             readWindowTranslucency: readDesktopWindowTranslucency,
+            readSystemLanguages: () => window.desktopBridge?.getSystemLanguages?.(),
             readZoomFactor: readDesktopZoomFactor,
             subscribeZoomFactor: subscribeDesktopZoomFactor,
             readCustomTitleBarState: () => window.desktopBridge?.customTitleBar?.getState(),
