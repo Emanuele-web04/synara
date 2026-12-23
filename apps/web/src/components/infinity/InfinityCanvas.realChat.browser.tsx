@@ -632,15 +632,27 @@ describe("InfinityCanvas with live chats and motion enabled", () => {
         ]);
         await nextFrames(2);
       }
-      await nextFrames(10);
-
       const pane0El = document.querySelector(`[data-infinity-pane="${pane0.id}"]`)!;
+      const scroller0 = pane0El.querySelector<HTMLElement>('[data-chat-scroll-container="true"]')!;
+      // A frame callback runs before ResizeObserver applies follow for that frame's row growth.
+      let height = scroller0.scrollHeight;
+      let grew = false;
+      for (let frame = 0; frame < 10; frame++) {
+        await nextFrames(1);
+        const nextHeight = scroller0.scrollHeight;
+        grew = nextHeight > height;
+        if (!grew) {
+          expect(nextHeight - scroller0.clientHeight - scroller0.scrollTop).toBeLessThanOrEqual(4);
+        }
+        height = nextHeight;
+      }
+      if (grew) await nextFrames(1);
+
       const pane1El = document.querySelector(`[data-infinity-pane="${pane1.id}"]`)!;
       const geom0 = measureTimelineGeometry(pane0El)!;
       expect(geom0.distanceFromBottom).toBeLessThanOrEqual(4);
       expect(geom0.maxOverlapVisualPx).toBeLessThanOrEqual(1);
 
-      const scroller0 = pane0El.querySelector<HTMLElement>('[data-chat-scroll-container="true"]')!;
       const scroller1 = pane1El.querySelector<HTMLElement>('[data-chat-scroll-container="true"]')!;
       scroller0.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
       scroller0.scrollTop = Math.max(0, scroller0.scrollHeight - scroller0.clientHeight - 500);
