@@ -16,6 +16,7 @@ import type { GatewayCreationContext } from "../agentGateway/creationCoordinator
 import { mcpToolResultError, mcpToolResultJson } from "../agentGateway/protocol";
 import type { AgentGatewayOperationRecord } from "../agentGateway/Services/AgentGatewayOperationRepository";
 import {
+  OrchestrationCommandIdentityCollisionError,
   OrchestrationCommandInvariantError,
   type OrchestrationDispatchError,
 } from "../orchestration/Errors";
@@ -64,6 +65,7 @@ const makeHarness = Effect.fn(function* (input: {
   const commands: OrchestrationCommand[] = [];
   const usageByProvider = new Map<string, readonly ServerProviderUsageSnapshot[]>();
   const state = {
+    receipts: new Map<string, "accepted" | "rejected">(),
     refuseCreation: false,
     onCreate: null as Effect.Effect<void> | null,
     rejectDispatch: null as OrchestrationDispatchError | null,
@@ -130,6 +132,22 @@ const makeHarness = Effect.fn(function* (input: {
           ),
         getProjectShellById: () => Effect.succeed(Option.some({ workspaceRoot: "/repo" })),
       } as unknown as SwarmRuntimeDependencies["snapshotQuery"],
+      commandReceipts: {
+        getByCommandId: ({ commandId }) =>
+          Effect.sync(() =>
+            Option.map(Option.fromUndefinedOr(state.receipts.get(commandId)), (status) => ({
+              commandId,
+              status,
+              aggregateKind: "thread" as const,
+              aggregateId: ThreadId.makeUnsafe(worker(0)),
+              acceptedAt: "2026-12-01T10:00:00.000Z",
+              resultSequence: 1,
+              error: null,
+              fingerprintVersion: null,
+              commandFingerprint: null,
+            })),
+          ),
+      },
       orchestrationEngine: {
         dispatch: (command) =>
           Effect.suspend(() => {
@@ -519,6 +537,53 @@ it.effect(
         assert.isFalse((yield* harness.task(0)).slotHeld);
       }),
     ),
+);
+
+it.effect("replays rejected stop IDs after restart without repeating an accepted halt", () =>
+  isolated(
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ tasks: swarmTaskFixtures(SWARM_ID, 1) });
+      yield* harness.approve;
+      yield* harness.pass;
+      yield* harness.finish(worker(0));
+      yield* harness.putShell(worker(0), { pendingBackgroundTaskCount: 1 });
+      harness.state.rejectDispatch = new OrchestrationCommandInvariantError({
+        commandType: "thread.session.stop",
+        detail: "not now",
+      });
+      yield* harness.runtime.stop(SWARM_ID);
+      const stops = () => harness.commands.filter((c) => c.type === "thread.session.stop");
+      const original = stops()[0]!.commandId;
+      harness.state.receipts.set(original, "rejected");
+      harness.state.rejectDispatch = new OrchestrationCommandIdentityCollisionError({
+        commandId: original,
+        detail: "different timestamp",
+      });
+      const restarted = yield* harness.makeRuntime();
+      yield* harness.passWith(restarted);
+      harness.state.rejectDispatch = null;
+      yield* harness.passWith(restarted);
+      const retry = stops()[2]!.commandId;
+      assert.notEqual(retry, original);
+      harness.state.receipts.set(retry, "accepted");
+      harness.state.rejectDispatch = new OrchestrationCommandIdentityCollisionError({
+        commandId: original,
+        detail: "different timestamp",
+      });
+      const recovered = yield* harness.makeRuntime();
+      yield* harness.passWith(recovered);
+      yield* harness.passWith(recovered);
+      yield* harness.passWith(recovered);
+      assert.deepEqual(
+        stops().map((c) => c.commandId),
+        [original, original, retry, original, retry],
+      );
+      assert.isTrue((yield* harness.task(0)).slotHeld);
+      yield* harness.putShell(worker(0), { pendingBackgroundTaskCount: 0 });
+      yield* harness.passWith(recovered);
+      assert.isFalse((yield* harness.task(0)).slotHeld);
+    }),
+  ),
 );
 
 it.effect("stopping ends background work and keeps the slot until it is gone", () =>

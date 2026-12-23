@@ -28,6 +28,7 @@ import { summarizeWaitThreadText } from "../agentGateway/threadSummary";
 import { errorText } from "../agentGateway/toolInput";
 import { GatewayToolError } from "../agentGateway/toolRuntime";
 import type { GitCoreShape } from "../git/Services/GitCore";
+import type { OrchestrationCommandReceiptRepositoryShape } from "../persistence/Services/OrchestrationCommandReceipts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery";
 import {
@@ -64,6 +65,9 @@ export interface SwarmRuntimeDependencies {
     "getThreadShellById" | "getThreadDetailById" | "getProjectShellById"
   >;
   readonly orchestrationEngine: Pick<OrchestrationEngineShape, "dispatch">;
+  readonly commandReceipts:
+    | Pick<OrchestrationCommandReceiptRepositoryShape, "getByCommandId">
+    | undefined;
   readonly operations: Pick<AgentGatewayOperationRepositoryShape, "getByScope">;
   readonly isOutputSettled: (threadId: ThreadId) => Effect.Effect<boolean, unknown>;
   readonly git: Pick<GitCoreShape, "readBranchContext">;
@@ -80,7 +84,7 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
   const runtimeStartedAtMs = yield* Clock.currentTimeMillis;
   const launching = new Set<string>();
   const wakeRetryAt = new Map<SwarmId, number>();
-  const haltRequests = new Map<string, CommandId | "sent">();
+  const haltRequests = new Map<string, number | "sent">();
   const usageReads = new Map<
     ProviderKind,
     { readonly atMs: number; readonly snapshots: readonly ServerProviderUsageSnapshot[] }
@@ -229,22 +233,28 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
   ) =>
     Effect.gen(function* () {
       const key = command.commandId;
-      const request = haltRequests.get(key);
-      if (request === "sent") return;
-      yield* orchestrationEngine.dispatch({ ...command, commandId: request ?? key }).pipe(
-        Effect.tapError((error) =>
-          Effect.sync(() => {
-            // A rejected command receipt permanently blocks reuse of its id.
-            if (
-              error._tag === "OrchestrationCommandInvariantError" ||
-              error._tag === "OrchestrationCommandPreviouslyRejectedError"
-            ) {
-              haltRequests.set(key, CommandId.makeUnsafe(crypto.randomUUID()));
-            }
-          }),
-        ),
-        Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+      const attempt = haltRequests.get(key) ?? 0;
+      if (attempt === "sent") return;
+      // Replay the same retry IDs after restart so accepted stops are never sent twice.
+      const commandId = attempt === 0 ? key : CommandId.makeUnsafe(`${key}:retry:${attempt}`);
+      const accepted = yield* orchestrationEngine.dispatch({ ...command, commandId }).pipe(
+        Effect.as(true),
+        Effect.catchTags({
+          OrchestrationCommandInvariantError: () => Effect.succeed(false),
+          OrchestrationCommandPreviouslyRejectedError: () => Effect.succeed(false),
+          OrchestrationCommandIdentityCollisionError: (error) =>
+            Effect.gen(function* () {
+              if (!dependencies.commandReceipts) return yield* Effect.fail(error);
+              const receipt = yield* dependencies.commandReceipts.getByCommandId({ commandId });
+              if (Option.isNone(receipt)) return yield* Effect.fail(error);
+              return receipt.value.status === "accepted";
+            }),
+        }),
       );
+      if (!accepted) {
+        haltRequests.set(key, attempt + 1);
+        return;
+      }
       haltRequests.set(key, "sent");
     });
 

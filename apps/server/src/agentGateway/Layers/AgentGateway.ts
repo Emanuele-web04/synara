@@ -549,6 +549,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     swarmRepository && isServerSwarmsEnabled()
       ? yield* makeSwarmRuntime({
           repository: swarmRepository,
+          commandReceipts,
           snapshotQuery,
           orchestrationEngine,
           operations: operationRepository,
