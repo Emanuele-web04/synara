@@ -1205,6 +1205,17 @@ input {
   --chat-scrollbar-thumb: rgb(255 255 255 / var(--chat-scrollbar-alpha));
 }
 
+/* These change on every frame of a fade and inherit: without the reset, each frame restyles every row in the transcript. */
+[data-chat-scroll-container="true"] > * {
+  --chat-scrollbar-thumb: initial;
+  --chat-scrollbar-track: initial;
+}
+
+:where(.scroll-edge-fade) > * {
+  --_scroll-edge-fade-b-start: initial;
+  --scroll-edge-fade-edges: initial;
+}
+
 [data-chat-scroll-container="true"][data-chat-scrollbar-active="true"],
 [data-chat-scroll-container="true"][data-chat-scrollbar-edge="true"] {
   --chat-scrollbar-alpha: 0.14;
@@ -2304,7 +2315,7 @@ label:has(> select#reasoning-effort) select {
   position: relative;
   display: inline-block;
   margin: 0.55rem 0;
-  width: fit-content;
+  width: var(--chat-image-reserved-width, fit-content);
   max-width: min(255px, 100%);
   vertical-align: top;
   isolation: isolate;
