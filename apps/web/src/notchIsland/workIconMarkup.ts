@@ -1,7 +1,7 @@
 // FILE: workIconMarkup.ts
 // Purpose: Turn the glyph the chat draws beside a line of work into SVG the notch island can render.
 // Layer: Web runtime helper
-// Exports: resolveIconMarkup, workIconMarkup, subscribeWorkIcons, workIconsVersion
+// Exports: resolveIconMarkup, workIconMarkup, subscribeWorkIcons, workIconLookup
 
 import { createElement, type ComponentType } from "react";
 
@@ -50,7 +50,7 @@ type IconComponent = ComponentType<{
 
 const icons = new Map<unknown, NotchIslandChatIcon | null>();
 const listeners = new Set<() => void>();
-let version = 0;
+let lookup: typeof workIconMarkup = workIconMarkup;
 let nextKey = 0;
 
 export function subscribeWorkIcons(listener: () => void): () => void {
@@ -58,9 +58,9 @@ export function subscribeWorkIcons(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Changes when a glyph that had to be loaded becomes available. */
-export function workIconsVersion(): number {
-  return version;
+/** workIconMarkup under a new identity each time a glyph that had to be loaded becomes available. */
+export function workIconLookup(): typeof workIconMarkup {
+  return lookup;
 }
 
 /**
@@ -93,7 +93,7 @@ export function workIconMarkup(Icon: unknown): NotchIslandChatIcon | null {
       .then((svg) => {
         if (!svg?.trimStart().startsWith("<svg")) return;
         icons.set(Icon, { key, svg: inked(svg.trim()) });
-        version += 1;
+        lookup = (icon) => workIconMarkup(icon);
         for (const listener of listeners) listener();
       })
       // The line simply keeps no glyph.

@@ -797,6 +797,10 @@ describe("InfinityCanvas", () => {
       expect(getComputedStyle(focusedRect).backgroundColor).not.toBe(
         getComputedStyle(otherRect).backgroundColor,
       );
+      // Wider panes make the same row longer, so the map that fits it gets flatter.
+      useInfinityStore.getState().setPaneWidth(INFINITY_CELL_WIDTH + 200);
+      await expect.poll(() => map.getBoundingClientRect().height).toBeLessThan(rect.height - 1);
+      useInfinityStore.getState().setPaneWidth(INFINITY_CELL_WIDTH);
       // Fewer panes: no minimap.
       useInfinityStore.getState().removePane(activeDesktop().id, activeDesktop().panes[4]!.id);
       await expect.poll(() => page.getByRole("group", { name: "Desktop map" }).query()).toBeNull();
