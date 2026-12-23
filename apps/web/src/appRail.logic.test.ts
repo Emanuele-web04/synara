@@ -33,6 +33,7 @@ describe("rail item order", () => {
       "tasks",
       "pullRequests",
       "studio",
+      "linear",
     ]);
   });
 
@@ -48,6 +49,7 @@ describe("rail item order", () => {
       "pullRequests",
       "automations",
       "studio",
+      "linear",
     ]);
     expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
       "home",
@@ -55,6 +57,21 @@ describe("rail item order", () => {
       "spaces",
       "inbox",
     ]);
+  });
+
+  it("orders and hides the pinned page and restores its active full-width rail item", () => {
+    const input = {
+      order: normalizeRailItemOrder(["linear", "home"]),
+      hidden: new Set(normalizeHiddenRailItems(["linear"])),
+      studioAvailable: false,
+      inboxAvailable: false,
+      matesAvailable: false,
+      pinnedSitesAvailable: true,
+    };
+    expect(buildRailItemOrder({ ...input, activeItem: "home" })).not.toContain("linear");
+    expect(buildRailItemOrder({ ...input, activeItem: "linear" })[0]).toBe("linear");
+    expect(railItemForPathname("/sites/linear")).toBe("linear");
+    expect(railItemShowsPanel("linear")).toBe(false);
   });
 
   it("never keeps Home hidden", () => {
@@ -80,6 +97,7 @@ describe("rail item order", () => {
         activeItem: "home",
         studioAvailable: true,
         inboxAvailable: true,
+        pinnedSitesAvailable: true,
         matesAvailable: false,
       }),
     ).toEqual(order.filter((id) => id !== "mates"));

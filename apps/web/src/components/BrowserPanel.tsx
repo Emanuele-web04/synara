@@ -33,6 +33,7 @@ import {
 import { localServerPrimaryLabel } from "@synara/shared/localServers";
 import {
   BROWSER_BLANK_URL,
+  type PinnedSiteId,
   isBlankBrowserTabUrl,
   resolveCopyableBrowserTabUrl,
 } from "@synara/shared/browserSession";
@@ -41,6 +42,7 @@ import {
   isBrowserCopyLinkChord,
 } from "@synara/shared/browserShortcuts";
 
+import { pinnedSiteScope } from "~/pinnedSites";
 import { isElectron } from "~/env";
 import { CentralIcon } from "~/lib/central-icons";
 import { readNativeApi } from "~/nativeApi";
@@ -101,13 +103,15 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 import { settleAttempt } from "~/lib/settle";
 
-interface BrowserPanelProps {
+type BrowserPanelProps = (
+  | { threadId: ThreadId; siteId?: never }
+  | { siteId: PinnedSiteId; threadId?: never }
+) & {
   mode: DiffPanelMode;
-  threadId: ThreadId;
   onClosePanel: () => void;
   runtimeMode?: DockPaneRuntimeMode;
   onRequestLive?: () => void;
-}
+};
 
 const BROWSER_BOUNDS_SYNC_BURST_FRAMES = 30;
 const BROWSER_BOUNDS_SYNC_STABLE_FRAME_TARGET = 2;
@@ -635,11 +639,13 @@ function BrowserLocalServersHome({
 
 export function BrowserPanel({
   mode,
-  threadId,
+  threadId: chatId,
+  siteId,
   onClosePanel,
   runtimeMode: runtimeModeProp,
   onRequestLive,
 }: BrowserPanelProps) {
+  const threadId = siteId ? pinnedSiteScope(siteId) : chatId;
   const { t } = useTranslation();
 
   // Defaults belong in the body, never in the destructuring pattern: React Compiler cannot lower an
@@ -719,7 +725,7 @@ export function BrowserPanel({
     threadBrowserState?.tabs[0] ??
     null;
   const activeTabId = activeTab?.id ?? null;
-  const usesNativeRuntime = activeTab?.runtimeSurface === "native";
+  const usesNativeRuntime = siteId !== undefined || activeTab?.runtimeSurface === "native";
   // Tabs that opened a popup, as a stable key. The layout effect matches it against the
   // renderer-owned webview's tab, which lives in a ref and cannot be read during render.
   const popupOpenerTabIdsKey = resolvePopupOpenerTabIdsKey(threadBrowserState?.tabs);
@@ -751,14 +757,19 @@ export function BrowserPanel({
     !addressSuggestionsSuppressed &&
     browserAddressSuggestions.length > 0 &&
     runtimeReady;
-  const annotationMethods = api?.browser.annotations;
+  const annotationMethods = siteId ? undefined : api?.browser.annotations;
   const annotationController = useBrowserAnnotations({
     methods: annotationMethods,
     threadId,
     activeTabId,
     browserStateVersion: threadBrowserState?.version ?? 0,
     enabled:
-      isElectron && isLiveRuntime && workspaceReady && activeTab !== null && !showLocalServersHome,
+      !siteId &&
+      isElectron &&
+      isLiveRuntime &&
+      workspaceReady &&
+      activeTab !== null &&
+      !showLocalServersHome,
     annotations: browserAnnotations,
     addAnnotation: addBrowserAnnotation,
     onError: setLocalError,
@@ -1850,19 +1861,21 @@ export function BrowserPanel({
             )}
           </IconButton>
         </ButtonGroup>
-        <ButtonGroup label={t("computer:pageTools")}>
-          <BrowserAnnotationButton
-            controller={annotationController}
-            disabled={
-              !isLiveRuntime ||
-              !isElectron ||
-              !workspaceReady ||
-              !activeTab ||
-              showLocalServersHome ||
-              !annotationMethods
-            }
-          />
-        </ButtonGroup>
+        {!siteId && (
+          <ButtonGroup label={t("computer:pageTools")}>
+            <BrowserAnnotationButton
+              controller={annotationController}
+              disabled={
+                !isLiveRuntime ||
+                !isElectron ||
+                !workspaceReady ||
+                !activeTab ||
+                showLocalServersHome ||
+                !annotationMethods
+              }
+            />
+          </ButtonGroup>
+        )}
         <form
           className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
           onSubmit={(event) => {
@@ -2011,14 +2024,16 @@ export function BrowserPanel({
                 <BrowserActionMenuIcon icon={PlusIcon} />
                 <span>{t("computer:panel_newTab")}</span>
               </MenuItem>
-              <MenuItem
-                className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
-                disabled={!activeTab}
-                onClick={onCaptureScreenshot}
-              >
-                <BrowserActionMenuIcon icon={Camera01Icon} />
-                <span>{t("computer:panel_captureScreenshot")}</span>
-              </MenuItem>
+              {!siteId && (
+                <MenuItem
+                  className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
+                  disabled={!activeTab}
+                  onClick={onCaptureScreenshot}
+                >
+                  <BrowserActionMenuIcon icon={Camera01Icon} />
+                  <span>{t("computer:panel_captureScreenshot")}</span>
+                </MenuItem>
+              )}
               <MenuItem
                 className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
                 disabled={!activeTab}

@@ -42,6 +42,8 @@ import {
   BROWSER_AUTOMATION_VIEWPORT_HEIGHT,
   BROWSER_AUTOMATION_VIEWPORT_WIDTH,
   classifyBrowserWindowOpen,
+  PINNED_SITE_SCOPE_PREFIX,
+  pinnedSiteForScope,
   isBlankBrowserTabUrl,
   normalizeBrowserPageZoomFactor,
   normalizeBrowserUrlInput as normalizeUrlInput,
@@ -234,6 +236,7 @@ export interface BrowserAutomationDownloadEvent {
 }
 
 export interface DesktopBrowserManagerOptions {
+  pinnedSitesEnabled?: boolean;
   onRuntimeReady?: (runtime: BrowserAutomationVisibleRuntime) => () => void;
   onHumanControl?: (threadId: ThreadId) => void;
   beforeInputEvent?: (event: Electron.Event, input: Electron.Input) => boolean;
@@ -1715,6 +1718,8 @@ export class DesktopBrowserManager {
   }
 
   setPanelBounds(input: BrowserSetPanelBoundsInput): void {
+    // Bounds arrive on a one-way channel, so ignore unavailable scopes without throwing.
+    if (this.isUnavailableScope(input.threadId)) return;
     this.perfCounters.setPanelBoundsCalls += 1;
     if (input.occluded) this.occludedThreadIds.add(input.threadId);
     else this.occludedThreadIds.delete(input.threadId);
@@ -2100,10 +2105,8 @@ export class DesktopBrowserManager {
     nextTabs = state.tabs;
 
     if (nextTabs.length === 0) {
-      // Closing the last tab keeps the browser open on a fresh blank tab (the same state
-      // as a brand-new browser session) so the user can type a new URL in the search box,
-      // instead of tearing the whole panel down.
-      const replacementTab = createBrowserTab();
+      // Reset to this workspace’s starting page instead of tearing the panel down.
+      const replacementTab = createBrowserTab(pinnedSiteForScope(input.threadId)?.url);
       state.tabs = [replacementTab];
       state.activeTabId = replacementTab.id;
       state.lastError = null;
@@ -3503,7 +3506,15 @@ export class DesktopBrowserManager {
     };
   }
 
+  private isUnavailableScope(scope: ThreadId): boolean {
+    return (
+      scope.startsWith(PINNED_SITE_SCOPE_PREFIX) &&
+      (!this.options.pinnedSitesEnabled || !pinnedSiteForScope(scope))
+    );
+  }
+
   private getOrCreateState(threadId: ThreadId): ThreadBrowserState {
+    if (this.isUnavailableScope(threadId)) throw new Error("Pinned page unavailable.");
     const existing = this.states.get(threadId);
     if (existing) {
       return existing;
@@ -3705,7 +3716,11 @@ export class DesktopBrowserManager {
     this.sessionPolicy.ensureConfigured();
     const state = this.getOrCreateState(threadId);
     if (state.tabs.length === 0) {
-      const initialTab = createBrowserTab(normalizeUrlInput(initialUrl));
+      // Only seed a new workspace. Reopening a page from the rail or dock must
+      // preserve the active tab, its navigation history and any in-progress login.
+      const initialTab = createBrowserTab(
+        normalizeUrlInput(initialUrl ?? pinnedSiteForScope(threadId)?.url),
+      );
       state.tabs = [initialTab];
       state.activeTabId = initialTab.id;
     }

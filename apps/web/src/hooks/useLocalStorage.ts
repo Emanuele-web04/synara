@@ -99,7 +99,7 @@ function getSubscriberLocalStorageItem<T, E>(key: string, schema: Schema.Codec<T
  * lives at module scope on purpose: React Compiler cannot lower a `??` inside a `try` block, so an
  * inlined copy would make the whole hook — which most of the app calls — skip compilation.
  */
-function readLocalStorageItemOrFallback<T, E>(
+export function readLocalStorageItemOrFallback<T, E>(
   key: string,
   fallback: T,
   schema: Schema.Codec<T, E>,

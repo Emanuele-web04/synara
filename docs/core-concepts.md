@@ -110,7 +110,9 @@ decoration pauses while its chat is hidden.
 - **Composer** — objectives, attachments, provider selection, model selection, and task controls
 - **Terminal** — a real shell opened in the task's working directory
 - **Browser** — a shared live page surface for previews, semantic automation, and page-declared
-  WebMCP tools
+  WebMCP tools. On pre-release desktop builds, **Settings → Appearance → Pinned pages (Beta)**
+  adds Linear to the rail and chat dock. Both share one set of tabs, separate from chat tabs,
+  and use the browser’s existing sign-in session. A plain Linear link opens the full page.
 - **Diff and Git views** — the changes produced in the environment and the path toward committing or
   opening a PR
 

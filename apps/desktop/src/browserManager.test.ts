@@ -162,6 +162,31 @@ describe("DesktopBrowserManager repeated workflow characterization", () => {
     rendererWebContentsById.clear();
   });
 
+  it("resumes pinned tabs independently of chat without resetting the active URL", () => {
+    const manager = new DesktopBrowserManager({ pinnedSitesEnabled: true });
+    const threadId = ThreadId.makeUnsafe("pinned-site:linear");
+    const page = manager.open({ threadId });
+    expect(page.tabs[0]).toMatchObject({ url: "https://linear.app/", runtimeSurface: "native" });
+    const url = "https://linear.app/example/issue/ENG-42";
+    const dock = manager.newTab({ threadId, url });
+    manager.hide({ threadId });
+    expect(manager.open({ threadId: THREAD_ID }).tabs[0]?.url).toBe("about:blank");
+    const restored = manager.open({ threadId });
+    expect(restored.activeTabId).toBe(dock.activeTabId);
+    expect(restored.tabs.map((tab) => tab.url)).toEqual(["https://linear.app/", url]);
+    const link = "https://linear.app/example/issue/ENG-43#comment";
+    expect(manager.open({ threadId, initialUrl: link }).tabs[1]?.url).toBe(link);
+    manager.dispose();
+  });
+
+  it("refuses pinned browser workspaces when the desktop gate is closed", () => {
+    const manager = new DesktopBrowserManager({ pinnedSitesEnabled: false });
+    const threadId = ThreadId.makeUnsafe("pinned-site:linear");
+    expect(() => manager.open({ threadId })).toThrow("Pinned page unavailable");
+    expect(() => manager.newTab({ threadId })).toThrow("Pinned page unavailable");
+    manager.dispose();
+  });
+
   it("invalidates a destroyed renderer and reattaches the same tab to a new guest", async () => {
     const manager = new DesktopBrowserManager();
     const opened = manager.open({ threadId: THREAD_ID });

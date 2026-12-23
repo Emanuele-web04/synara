@@ -5,6 +5,26 @@
 // Layer: Shared runtime utility
 // Depends on: nothing
 
+// A pinned site owns a browser workspace independent of any chat. The scope travels
+// in the browser IPC's threadId slot, but never identifies a chat or composer draft.
+export const PINNED_SITES = {
+  linear: { name: "Linear", url: "https://linear.app/", glyph: "linear" },
+} as const;
+export type PinnedSiteId = keyof typeof PINNED_SITES;
+export const PINNED_SITE_SCOPE_PREFIX = "pinned-site:";
+
+export function isPinnedSiteId(id: string): id is PinnedSiteId {
+  return Object.hasOwn(PINNED_SITES, id);
+}
+
+export const PINNED_SITE_IDS = Object.keys(PINNED_SITES).filter(isPinnedSiteId);
+
+export function pinnedSiteForScope(scope: string) {
+  if (!scope.startsWith(PINNED_SITE_SCOPE_PREFIX)) return undefined;
+  const id = scope.slice(PINNED_SITE_SCOPE_PREFIX.length);
+  return isPinnedSiteId(id) ? PINNED_SITES[id] : undefined;
+}
+
 // `window.open` target names that never imply a managed popup window.
 const RESERVED_FRAME_NAMES = new Set(["", "_blank", "_self", "_parent", "_top"]);
 export const BROWSER_BLANK_URL = "about:blank";

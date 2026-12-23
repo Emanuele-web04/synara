@@ -1,3 +1,5 @@
+import { isPinnedSiteId } from "@synara/shared/browserSession";
+import { pinnedSitesAvailable } from "~/pinnedSites";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import { isWorkspaceRelativePathSafe } from "@synara/shared/path";
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId, TurnId } from "@synara/contracts";
@@ -65,6 +67,7 @@ import { requestExplorerReveal } from "../../explorerRevealRequestStore";
 import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
 import {
   resolveActivePane,
+  withoutPinnedSites,
   type RightDockPane,
   type RightDockPaneKind,
 } from "../../rightDockStore.logic";
@@ -213,9 +216,12 @@ export function SingleChatSurface(props: {
   const navigate = useNavigate();
   const createSplitView = useSplitViewStore((store) => store.createFromThread);
   const createSplitViewFromDrop = useSplitViewStore((store) => store.createFromDrop);
-  const dockState = useRightDockStore(
+  const { settings: appSettings } = useAppSettings();
+  const showPinnedSites = appSettings.pinnedSites && pinnedSitesAvailable();
+  const savedDock = useRightDockStore(
     useMemo(() => selectRightDockState(props.threadId), [props.threadId]),
   );
+  const dockState = showPinnedSites ? savedDock : withoutPinnedSites(savedDock);
   const openPane = useRightDockStore((store) => store.openPane);
   const toggleSingletonPane = useRightDockStore((store) => store.toggleSingletonPane);
   const closePane = useRightDockStore((store) => store.closePane);
@@ -259,13 +265,13 @@ export function SingleChatSurface(props: {
       hasGitRepository,
       hasReview: dockDiffTotals.fileCount > 0,
       hasDeviceSupport,
+      pinnedSitesAvailable: showPinnedSites,
     },
     t,
   );
   const availableDockPaneKinds = dockLauncherItems.map(({ kind }) => kind);
   const projects = useStore((store) => store.projects);
   const threadsHydrated = useStore((store) => store.threadsHydrated);
-  const { settings: appSettings } = useAppSettings();
   const { handleNewThread } = useHandleNewThread();
   const queryClient = useQueryClient();
   const lastAppliedRoutePanelSearchKeyRef = useRef<string | null>(null);
@@ -344,7 +350,10 @@ export function SingleChatSurface(props: {
   const floatingBrowserVisible = shouldRenderFloatingBrowserPanel({
     hostThreadId: props.threadId,
     floatingThreadId: floatingBrowserRequested ? props.threadId : null,
-    dockBrowserVisible: dockState.open && activePane?.kind === "browser",
+    dockBrowserVisible:
+      dockState.open &&
+      activePane !== null &&
+      (activePane.kind === "browser" || isPinnedSiteId(activePane.kind)),
   });
   const {
     activePaneRuntimeMode,
@@ -1006,21 +1015,20 @@ export function SingleChatSurface(props: {
     pane: RightDockPane,
     context: { runtimeMode: DockPaneRuntimeMode; isActive: boolean; isVisible: boolean },
   ): ReactNode => {
+    if (pane.kind === "browser" || isPinnedSiteId(pane.kind)) {
+      return (
+        <Suspense fallback={<PanelStateMessage>{t("computer:loadingBrowser")}</PanelStateMessage>}>
+          <LazyBrowserPanel
+            mode="sidebar"
+            {...(pane.kind === "browser" ? { threadId: props.threadId } : { siteId: pane.kind })}
+            onClosePanel={() => closePane(props.threadId, pane.id)}
+            runtimeMode={context.runtimeMode}
+            onRequestLive={requestActiveDockPaneLive}
+          />
+        </Suspense>
+      );
+    }
     switch (pane.kind) {
-      case "browser":
-        return (
-          <Suspense
-            fallback={<PanelStateMessage>{t("computer:loadingBrowser")}</PanelStateMessage>}
-          >
-            <LazyBrowserPanel
-              mode="sidebar"
-              threadId={props.threadId}
-              onClosePanel={() => closePane(props.threadId, pane.id)}
-              runtimeMode={context.runtimeMode}
-              onRequestLive={requestActiveDockPaneLive}
-            />
-          </Suspense>
-        );
       case "device":
         return (
           <Suspense fallback={<PanelStateMessage>{t("chat:loadingSimulator")}</PanelStateMessage>}>

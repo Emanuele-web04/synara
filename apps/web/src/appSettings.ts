@@ -47,7 +47,7 @@ import {
   DEFAULT_APP_SNAP_SHORTCUT,
 } from "@synara/shared/appSnapShortcut";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
-import { useLocalStorage } from "./hooks/useLocalStorage";
+import { readLocalStorageItemOrFallback, useLocalStorage } from "./hooks/useLocalStorage";
 import { getNavigatorPlatform, isMacPlatform } from "./lib/utils";
 import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
 import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
@@ -514,6 +514,7 @@ export const AppSettingsSchema = Schema.Struct({
   railShortcuts: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).pipe(
     withDefaults(() => []),
   ),
+  pinnedSites: Schema.Boolean.pipe(withDefaults(() => false)),
   // The rail's Customize state: the order of the rail's top items and the ones the user hid. Home never hides, and an
   // active hidden item stays visible (see appRail.logic).
   railItemOrder: RailOrderableItemIdList.pipe(withDefaults(() => [...RAIL_ORDERABLE_ITEM_IDS])),
@@ -2962,7 +2963,14 @@ export function useAppSettings() {
       return;
     }
 
-    setSettings((previous) => {
+    setSettings((snapshot) => {
+      // Another subscriber can save a preference between render and this mount
+      // effect. Normalize the shared value so a late mount cannot undo that click.
+      const previous = readLocalStorageItemOrFallback(
+        APP_SETTINGS_STORAGE_KEY,
+        snapshot,
+        AppSettingsSchema,
+      );
       const currentMigrationCompleted = hasCompletedServerSettingsMigration();
       if (!currentMigrationCompleted) {
         pendingServerSettingsMigrationPatchRef.current =

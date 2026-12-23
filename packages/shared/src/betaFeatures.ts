@@ -85,7 +85,9 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+export const PINNED_SITES_BETA_FEATURE = "pinned-sites";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [PINNED_SITES_BETA_FEATURE];
 
 /**
  * Whether a listed pre-release feature is on for this host. Only the Stable

@@ -1,5 +1,8 @@
 import { type SVGProps, useId } from "react";
 import type { IconType } from "react-icons";
+import { PINNED_SITES, PINNED_SITE_IDS, type PinnedSiteId } from "@synara/shared/browserSession";
+import { KNOWN_BRAND_ARTWORK } from "~/lib/brandIcons";
+import { GlobeIcon } from "~/lib/icons";
 import {
   SiAndroidstudio,
   SiClion,
@@ -40,6 +43,17 @@ function adaptSimpleIcon(Component: IconType): Icon {
     const iconProps = props as Omit<SVGProps<SVGElement>, "color">;
     return <Component {...iconProps} {...(typeof color === "string" ? { color } : {})} />;
   };
+}
+
+const siteIcons = new Map(
+  PINNED_SITE_IDS.map((id) => {
+    const artwork = KNOWN_BRAND_ARTWORK[PINNED_SITES[id].glyph];
+    return [id, artwork ? adaptSimpleIcon(artwork.icon) : GlobeIcon] as const;
+  }),
+);
+
+export function pinnedSiteIcon(id: PinnedSiteId): Icon {
+  return siteIcons.get(id) ?? GlobeIcon;
 }
 
 export const GitHubIcon: Icon = (props) => (

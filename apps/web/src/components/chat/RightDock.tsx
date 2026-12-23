@@ -1,3 +1,4 @@
+import { isPinnedSiteId } from "@synara/shared/browserSession";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
 // FILE: RightDock.tsx
@@ -494,7 +495,9 @@ export function RightDock(props: RightDockProps) {
                   inert={isVisible ? undefined : true}
                   data-dock-pane-id={pane.id}
                   data-native-browser-surface={
-                    pane.kind === "browser" && isActive && runtimeMode === "live"
+                    (pane.kind === "browser" || isPinnedSiteId(pane.kind)) &&
+                    isActive &&
+                    runtimeMode === "live"
                       ? "true"
                       : undefined
                   }

@@ -32,6 +32,8 @@ import * as Schema from "effect/Schema";
 import { CATALOG_OPEN_EVENT } from "~/lib/projectCatalog/navigation";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { checkoutKey, type CheckoutRef } from "~/lib/projectCatalog/model";
+import { isPinnedSiteId, PINNED_SITES } from "@synara/shared/browserSession";
+import { pinnedSitesAvailable } from "~/pinnedSites";
 import { APP_RAIL_LABEL_KEYS } from "./AppRail";
 import { PR_STATE_LABEL_KEYS } from "./pullRequest/pullRequestStatePresentation";
 import { THREAD_STATUS_LABEL_KEYS } from "./Sidebar.logic";
@@ -8189,6 +8191,7 @@ export default function Sidebar() {
     !isOnAutomations &&
     !isOnInbox &&
     !isOnMates &&
+    !workspaceSurfacePath.startsWith("/sites/") &&
     !isOnCanvas;
   const sidebarHelpMenuProps = {
     onOpenShortcuts: () => void navigate({ to: "/settings", search: { section: "shortcuts" } }),
@@ -8226,7 +8229,8 @@ export default function Sidebar() {
       tasksSurfaceEnabled,
     ),
   );
-  const railItemLabel = (id: RailOrderableItemId): string => t(APP_RAIL_LABEL_KEYS[id]);
+  const railItemLabel = (id: RailOrderableItemId): string =>
+    isPinnedSiteId(id) ? PINNED_SITES[id].name : t(APP_RAIL_LABEL_KEYS[id]);
   const railItemFor = (id: RailOrderableItemId): AppRailItem => {
     const base = { id, glyphs: railItemGlyphs(id), label: railItemLabel(id) };
     if (id === "home" || id === "spaces") {
@@ -8270,6 +8274,17 @@ export default function Sidebar() {
         },
       };
     }
+    if (isPinnedSiteId(id)) {
+      return {
+        ...base,
+        badge: null,
+        active: railActiveItem === id,
+        onSelect: () => {
+          selectRailRouteItem(id);
+          void navigate({ to: "/sites/$siteId", params: { siteId: id } });
+        },
+      };
+    }
     const item = sidebarNavDescriptors[id];
     return {
       ...base,
@@ -8287,6 +8302,7 @@ export default function Sidebar() {
     studioAvailable: openRailStudio !== null,
     inboxAvailable,
     matesAvailable: MATES_ON,
+    pinnedSitesAvailable: appSettings.pinnedSites && pinnedSitesAvailable(),
   };
   const railVisibleItemIds = buildRailItemOrder({
     order: railItemOrder,

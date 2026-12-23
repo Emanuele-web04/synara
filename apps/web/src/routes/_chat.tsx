@@ -67,6 +67,8 @@ import { railItemShowsPanel } from "../appRail.logic";
 import { useRailShellStore } from "../railShellStore";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { pinnedSiteScope, pinnedSitesAvailable, registerPinnedSiteLinks } from "~/pinnedSites";
+import { ensureNativeApi } from "~/nativeApi";
 import { onServerMaintenanceUpdated } from "../wsNativeApi";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
@@ -275,6 +277,23 @@ function ChatRouteGlobalShortcuts() {
   const providerStatuses = useProviderStatusesForLocalConfig();
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
   const { settings } = useAppSettings();
+  useEffect(() => {
+    if (!settings.pinnedSites || !pinnedSitesAvailable()) return;
+    return registerPinnedSiteLinks((siteId, href) => {
+      const api = ensureNativeApi();
+      // Transfer the URL directly to the browser, never to persisted router history.
+      void api.browser
+        .open({ threadId: pinnedSiteScope(siteId), initialUrl: href })
+        .then(() => navigate({ to: "/sites/$siteId", params: { siteId } }))
+        .catch((error: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: t("computer:panel_browserUnavailable"),
+            description: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    });
+  }, [navigate, settings.pinnedSites]);
   const activeThreadTerminalState = activeContextThreadId
     ? selectThreadTerminalState(terminalStateByThreadId, activeContextThreadId)
     : null;

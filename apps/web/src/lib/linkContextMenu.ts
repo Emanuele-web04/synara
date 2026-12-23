@@ -114,7 +114,7 @@ export async function showLinkContextMenu(input: {
     return;
   }
   if (clicked === "open-external") {
-    openExternalLink(url);
+    openExternalLink(url, true);
     return;
   }
   if (clicked === "copy-link") {

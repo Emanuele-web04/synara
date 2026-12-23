@@ -3,6 +3,13 @@
 // Layer: Chat right-dock UI primitives
 // Exports: per-kind meta map, launcher items, and pane label/icon resolvers.
 
+import {
+  isPinnedSiteId,
+  PINNED_SITE_IDS,
+  PINNED_SITES,
+  type PinnedSiteId,
+} from "@synara/shared/browserSession";
+import { pinnedSiteIcon } from "~/components/Icons";
 import type { ReactNode } from "react";
 import { t } from "~/i18n";
 
@@ -37,7 +44,10 @@ export interface RightDockLauncherItem extends RightDockPaneMeta {
   kind: RightDockPaneKind;
 }
 
-export const RIGHT_DOCK_PANE_META: Record<RightDockPaneKind, RightDockPaneMeta> = {
+export const RIGHT_DOCK_PANE_META: Record<
+  Exclude<RightDockPaneKind, PinnedSiteId>,
+  RightDockPaneMeta
+> = {
   browser: { label: "Browser", Icon: GlobeIcon },
   // The contracts stay platform-neutral ("device") so Android emulators can plug
   // in later, but the only backend today is the iOS Simulator, so that is what
@@ -56,7 +66,7 @@ export const RIGHT_DOCK_PANE_META: Record<RightDockPaneKind, RightDockPaneMeta> 
   backgroundTasks: { label: "Background tasks", Icon: BackgroundTrayIcon },
 };
 
-const RIGHT_DOCK_PANE_LABEL_KEYS: Record<RightDockPaneKind, string> = {
+const RIGHT_DOCK_PANE_LABEL_KEYS: Record<Exclude<RightDockPaneKind, PinnedSiteId>, string> = {
   browser: "computer:browser",
   device: "computer:iOSSimulator",
   diff: "workspace:toolCallDetails_diffSection",
@@ -86,6 +96,7 @@ export function getRightDockPaneMeta(
   kind: RightDockPaneKind,
   translate: typeof t = t,
 ): RightDockPaneMeta {
+  if (isPinnedSiteId(kind)) return { label: PINNED_SITES[kind].name, Icon: pinnedSiteIcon(kind) };
   const meta = RIGHT_DOCK_PANE_META[kind] ?? FALLBACK_RIGHT_DOCK_PANE_META;
   return { ...meta, label: translate(RIGHT_DOCK_PANE_LABEL_KEYS[kind] ?? "common:panel") };
 }
@@ -98,6 +109,7 @@ const RIGHT_DOCK_LAUNCHER_ORDER: readonly RightDockPaneKind[] = [
   "diff",
   "terminal",
   "browser",
+  ...PINNED_SITE_IDS,
   "explorer",
   "sidechat",
   "device",
@@ -122,10 +134,12 @@ export function resolveRightDockLauncherItems(
      * from this machine to make it work.
      */
     hasDeviceSupport?: boolean;
+    pinnedSitesAvailable?: boolean;
   },
   translate: typeof t = t,
 ): readonly RightDockLauncherItem[] {
   return RIGHT_DOCK_LAUNCHER_ORDER.flatMap((kind) => {
+    if (isPinnedSiteId(kind) && !input.pinnedSitesAvailable) return [];
     if (kind === "diff" && !input.hasReview) {
       return [];
     }

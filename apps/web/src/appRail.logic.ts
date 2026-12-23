@@ -5,6 +5,7 @@
 // Exports: rail item ids/types, rail item order and visibility, railItemForPathname,
 //          reconcileActiveRailItem, buildRailSpacesSections
 
+import { isPinnedSiteId, PINNED_SITE_IDS, type PinnedSiteId } from "@synara/shared/browserSession";
 import type { ProjectId, SpaceId } from "@synara/contracts";
 
 import {
@@ -29,6 +30,7 @@ export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
  */
 export type RailRouteItemId =
   | Exclude<SidebarNavItemId, "newThread">
+  | PinnedSiteId
   | "studio"
   | "mates"
   | "settings";
@@ -51,6 +53,7 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "studio",
   // Mates (Beta), next to Hubs.
   "mates",
+  ...PINNED_SITE_IDS,
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
 export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [];
@@ -85,10 +88,12 @@ export interface RailAvailability {
   readonly inboxAvailable: boolean;
   /** Whether this host offers Mates (Beta). */
   readonly matesAvailable: boolean;
+  readonly pinnedSitesAvailable?: boolean;
 }
 
 /** Whether an item exists on this host at all: the rail and its Customize list agree. */
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
+  if (isPinnedSiteId(id)) return availability.pinnedSitesAvailable === true;
   if (id === "studio") return availability.studioAvailable;
   if (id === "mates") return availability.matesAvailable;
   // Canvas ships in Stable and Beta; without Synara Pro it stays listed, marked "Pro".
@@ -199,7 +204,12 @@ export function resolveActiveRailShortcutKey(input: {
  */
 export function railItemShowsPanel(id: RailItemId): boolean {
   return (
-    id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests" && id !== "inbox"
+    !isPinnedSiteId(id) &&
+    id !== "canvas" &&
+    id !== "kanban" &&
+    id !== "tasks" &&
+    id !== "pullRequests" &&
+    id !== "inbox"
   );
 }
 
@@ -209,6 +219,8 @@ function matchesRoute(pathname: string, route: string): boolean {
 
 /** The route rail item that owns a pathname, or null for thread and chat-index routes. */
 export function railItemForPathname(pathname: string): RailRouteItemId | null {
+  const site = PINNED_SITE_IDS.find((id) => matchesRoute(pathname, `/sites/${id}`));
+  if (site) return site;
   if (matchesRoute(pathname, "/canvas")) return "canvas";
   if (matchesRoute(pathname, "/inbox")) return "inbox";
   if (matchesRoute(pathname, "/kanban")) return "kanban";

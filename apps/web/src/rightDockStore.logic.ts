@@ -3,6 +3,7 @@
 // Layer: UI state helpers
 // Exports: dock pane types, default-state factory, and immutable open/close/activate helpers.
 
+import { isPinnedSiteId, PINNED_SITE_IDS } from "@synara/shared/browserSession";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { resolveTabAfterClose } from "./lib/tabStrip";
@@ -13,6 +14,7 @@ import { isPlainObject, sanitizeStringKeyedRecord } from "./persistedRecord";
 // from this list so they can never drift apart.
 const RIGHT_DOCK_PANE_KINDS = [
   "browser",
+  ...PINNED_SITE_IDS,
   "device",
   "diff",
   "explorer",
@@ -347,6 +349,16 @@ export function closePaneInState(
 ): RightDockThreadState {
   const next = removePaneFromState(state, paneId);
   return next !== state && next.panes.length === 0 ? createDefaultRightDockState() : next;
+}
+
+/** Mask saved sites when unavailable. Preserve the open state so the user can
+ * still toggle an empty dock and launch a different tool. */
+export function withoutPinnedSites(state: RightDockThreadState): RightDockThreadState {
+  return state.panes.reduce(
+    (current, pane) =>
+      isPinnedSiteId(pane.kind) ? removePaneFromState(current, pane.id) : current,
+    state,
+  );
 }
 
 /** Drops a dragged tab onto another tab's slot; the active pane and the dock stay as they are. */
