@@ -2,6 +2,7 @@ import type { McpConnector } from "@synara/contracts";
 import type { ReactNode } from "react";
 
 import { McpConnectorGlyph } from "./McpConnectorGlyph";
+import { t } from "~/i18n";
 
 export const MCP_CONNECTOR_CARD_CLASS_NAME =
   "min-w-0 rounded-xl border border-border bg-[var(--color-background-elevated-primary)] p-4 text-ui";
@@ -23,12 +24,12 @@ export function McpConnectorCardHeader(props: {
           </span>
           {connector.presetId === null ? (
             <span className="shrink-0 rounded-md border border-border px-1.5 text-ui-xs text-muted-foreground">
-              Custom
+              {t("settings:custom")}
             </span>
           ) : null}
         </div>
         <p className="mt-1 text-ui-sm text-muted-foreground">
-          {props.subtitle ?? (local ? "On this computer" : "Remote server")}
+          {props.subtitle ?? (local ? t("settings:onThisComputer") : t("settings:remoteServer"))}
         </p>
       </div>
       {props.children}
@@ -43,35 +44,39 @@ export function McpConnectorDetails({ connector }: { connector: McpConnector }) 
         {connector.transport === "stdio" ? (
           <>
             <div className="space-y-1">
-              <dt className="text-ui-xs text-muted-foreground">Command</dt>
+              <dt className="text-ui-xs text-muted-foreground">{t("settings:command2")}</dt>
               <dd>
                 <code>{connector.command}</code>
               </dd>
             </div>
             <div className="space-y-1">
-              <dt className="text-ui-xs text-muted-foreground">Arguments (exact array)</dt>
+              <dt className="text-ui-xs text-muted-foreground">
+                {t("settings:argumentsExactArray")}
+              </dt>
               <dd>
                 <code>{JSON.stringify(connector.args)}</code>
               </dd>
             </div>
             <div className="space-y-1">
-              <dt className="text-ui-xs text-muted-foreground">Working directory</dt>
-              <dd>{connector.cwd ?? "Home directory"}</dd>
+              <dt className="text-ui-xs text-muted-foreground">{t("settings:workingDirectory")}</dt>
+              <dd>{connector.cwd ?? t("settings:homeDirectory")}</dd>
             </div>
             <div className="space-y-1">
-              <dt className="text-ui-xs text-muted-foreground">Environment keys (values hidden)</dt>
-              <dd>{connector.envKeys.join(", ") || "None"}</dd>
+              <dt className="text-ui-xs text-muted-foreground">
+                {t("settings:environmentKeysValuesHidden")}
+              </dt>
+              <dd>{connector.envKeys.join(", ") || t("settings:none")}</dd>
             </div>
           </>
         ) : (
           <div className="space-y-1">
-            <dt className="text-ui-xs text-muted-foreground">Server URL</dt>
+            <dt className="text-ui-xs text-muted-foreground">{t("settings:serverUrl")}</dt>
             <dd>{connector.url}</dd>
           </div>
         )}
       </dl>
       <p className="text-ui-xs text-muted-foreground">
-        Used by Claude, Codex, OpenCode, Cursor, Grok, Droid and Oh My Pi
+        {t("settings:usedByClaudeCodexOpencodeCursorGrokDroid")}
       </p>
     </div>
   );

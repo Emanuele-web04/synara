@@ -100,7 +100,7 @@ import {
 import { cn, randomUUID } from "../../lib/utils";
 import { showUndoToast } from "../../lib/threadUndoToast";
 import { readNativeApi } from "../../nativeApi";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { useRemoteThreadHandoffMenu } from "./RemoteThreadHandoffDialog";
 
 type SortableProjectHandleProps = Pick<
@@ -694,7 +694,9 @@ export function WorkspaceProjectItem({
             trailing={
               status ? (
                 <span
-                  aria-label={`Project status: ${status.label}`}
+                  aria-label={t("workspace:projectStatusStatuslabel", {
+                    statusLabel: status.label,
+                  })}
                   title={status.label}
                   className={cn(
                     "ml-auto flex min-w-[1.625rem] shrink-0 items-center justify-end self-center",
@@ -710,7 +712,10 @@ export function WorkspaceProjectItem({
         <SidebarSectionToolbar placement="overlay" revealOnHover>
           <SidebarIconButton
             icon={EllipsisIcon}
-            label={`Project actions for ${project.name} on ${hostName}`}
+            label={t("workspace:projectActionsForProjectnameOnHostname", {
+              projectName: project.name,
+              hostName,
+            })}
             disabled={!online || !session.navigation?.sidebar}
             onClick={(event) => {
               event.preventDefault();
@@ -721,7 +726,10 @@ export function WorkspaceProjectItem({
           />
           <SidebarIconButton
             icon={NewThreadIcon}
-            label={`New chat in ${project.name} on ${hostName}`}
+            label={t("workspace:newChatInProjectnameOnHostname", {
+              projectName: project.name,
+              hostName,
+            })}
             disabled={!online}
             onClick={startChat}
           />
@@ -760,7 +768,7 @@ export function WorkspaceProjectItem({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => setExtraPages(paging.effectiveExtraPages + 1)}
                     >
-                      <span>Show more</span>
+                      <span>{t("workspace:timeline_showMore")}</span>
                     </SidebarMenuSubButton>
                   ) : null}
                   {paging.canShowLess ? (
@@ -774,7 +782,7 @@ export function WorkspaceProjectItem({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => setExtraPages(Math.max(0, paging.effectiveExtraPages - 1))}
                     >
-                      <span>Show less</span>
+                      <span>{t("workspace:timeline_showLess")}</span>
                     </SidebarMenuSubButton>
                   ) : null}
                 </div>
@@ -817,8 +825,8 @@ export function WorkspaceProjectItem({
       </WorkspaceRowMenu>
       <RenameDialog
         open={renameSession !== null}
-        title="Rename project"
-        description="Choose a recognizable name for this checkout."
+        title={t("workspace:renameProject")}
+        description={t("workspace:chooseARecognizableNameForThisCheckout")}
         initialValue={project.name}
         allowEmpty
         onOpenChange={(open) => {

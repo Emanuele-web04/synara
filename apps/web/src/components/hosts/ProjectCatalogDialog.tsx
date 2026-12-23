@@ -35,6 +35,7 @@ import {
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { settleAfter } from "~/lib/settle";
+import { getFormatLocale, t } from "~/i18n";
 
 function loadInitialCatalog(): {
   key: string | null;
@@ -158,7 +159,10 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
     <div className="flex items-center gap-3 py-2" key={checkoutKey(checkout)}>
       <input
         type="checkbox"
-        aria-label={`Select ${checkout.name} on ${checkout.hostName}`}
+        aria-label={t("workspace:selectCheckoutnameOnHostname", {
+          checkoutName: checkout.name,
+          hostName: checkout.hostName,
+        })}
         checked={selected.includes(checkoutKey(checkout))}
         disabled={!editable}
         onChange={(event) =>
@@ -181,10 +185,12 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
         </p>
         <p className="text-ui-xs text-muted-foreground">
           {checkout.missing
-            ? "No longer in the latest host snapshot"
+            ? t("workspace:noLongerInTheLatestHostSnapshot")
             : checkout.environmentId === context?.execution.environmentId
-              ? "Selected host"
-              : `Saved ${new Date(checkout.observedAt).toLocaleString()} · availability checked when opening`}
+              ? t("workspace:selectedHost")
+              : t("workspace:savedAvailabilityCheckedWhenOpening", {
+                  date: new Date(checkout.observedAt).toLocaleString(getFormatLocale()),
+                })}
         </p>
       </div>
       <Button
@@ -193,7 +199,9 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
         disabled={!editable || checkout.missing}
         onClick={() => void open(checkout)}
       >
-        {checkout.environmentId === context?.execution.environmentId ? "Open" : "Switch and open"}
+        {checkout.environmentId === context?.execution.environmentId
+          ? t("workspace:open4")
+          : t("workspace:switchAndOpen")}
       </Button>
     </div>
   );
@@ -206,15 +214,15 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
     >
       <DialogPopup className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Linked projects</DialogTitle>
+          <DialogTitle>{t("workspace:linkedProjects")}</DialogTitle>
           <DialogDescription>
-            Choose the checkout to open. Linking keeps files and chats on their original computer.
+            {t("workspace:chooseTheCheckoutToOpenLinkingKeepsFiles")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-5">
           {state !== "open" ? (
             <p role="status" className="text-ui text-muted-foreground">
-              Offline catalog · saved metadata only. Reconnect to make changes or open a checkout.
+              {t("workspace:offlineCatalogSavedMetadataOnlyReconnectToMake")}
             </p>
           ) : null}
           {error ? (
@@ -226,7 +234,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
             <section key={group.id} className="rounded-xl border border-border p-3">
               <div className="flex items-center gap-2">
                 <Input
-                  aria-label="Group name"
+                  aria-label={t("workspace:groupName")}
                   value={group.name}
                   disabled={!editable}
                   onChange={(event) =>
@@ -239,7 +247,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                   }
                 />
                 <select
-                  aria-label={`Color for ${group.name}`}
+                  aria-label={t("workspace:colorForGroupname", { groupName: group.name })}
                   className="rounded-md border border-border bg-background px-2 py-1 text-ui"
                   disabled={!editable}
                   value={group.appearance?.kind === "icon" ? (group.appearance.color ?? "") : ""}
@@ -263,7 +271,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                     })
                   }
                 >
-                  <option value="">Default</option>
+                  <option value="">{t("workspace:default")}</option>
                   {PROJECT_COLORS.map((color) => (
                     <option key={color}>{color}</option>
                   ))}
@@ -274,7 +282,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                   disabled={!editable}
                   onClick={() => save(splitGroup(catalog, group.id))}
                 >
-                  Split group
+                  {t("workspace:splitGroup")}
                 </Button>
               </div>
               <div
@@ -309,8 +317,8 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                         >
                           {group.preferredCheckout &&
                           checkoutKey(group.preferredCheckout) === checkoutKey(ref)
-                            ? "Preferred checkout"
-                            : "Set preferred"}
+                            ? t("workspace:preferredCheckout")
+                            : t("workspace:setPreferred")}
                         </Button>
                         <Button
                           size="sm"
@@ -318,7 +326,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                           disabled={!editable}
                           onClick={() => save(unlinkCheckout(catalog, group.id, ref))}
                         >
-                          Unlink
+                          {t("workspace:unlink")}
                         </Button>
                       </div>
                     </div>
@@ -328,7 +336,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
             </section>
           ))}
           <section>
-            <p className="text-ui font-medium">Checkouts</p>
+            <p className="text-ui font-medium">{t("workspace:checkouts")}</p>
             {catalog.checkouts
               .filter(
                 (item) =>
@@ -339,14 +347,14 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
               .map(row)}
             {!catalog.checkouts.length ? (
               <p className="py-3 text-ui text-muted-foreground">
-                Open this catalog on each connected host to save its project list.
+                {t("workspace:openThisCatalogOnEachConnectedHostTo")}
               </p>
             ) : null}
           </section>
           <div className="flex gap-2">
             <Input
-              aria-label="New group name"
-              placeholder="Group name"
+              aria-label={t("workspace:newGroupName")}
+              placeholder={t("workspace:groupName")}
               value={name}
               onChange={(event) => setName(event.target.value)}
               disabled={!editable}
@@ -367,19 +375,19 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                 setName("");
               }}
             >
-              Link selected
+              {t("workspace:linkSelected")}
             </Button>
           </div>
           <section className="space-y-2">
             <Button variant="outline" disabled={!editable} onClick={() => void scan()}>
               {busy
-                ? "Working…"
-                : `Find GitHub matches on ${context?.execution.label ?? "this host"}`}
+                ? t("workspace:working")
+                : t("workspace:findGitHubMatchesOn", {
+                    host: context?.execution.label ?? t("workspace:thisHost"),
+                  })}
             </Button>
             <p className="text-ui-xs text-muted-foreground">
-              Suggestions require confirmation. Multiple repositories, other Git servers and
-              projects without a remote can be linked manually. Preferred is a label, never an
-              automatic fallback.
+              {t("workspace:suggestionsRequireConfirmationMultipleRepositoriesOtherGitServers")}
             </p>
             {catalogSuggestions(catalog).map(([a, b]) => (
               <div
@@ -394,7 +402,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                   disabled={!editable}
                   onClick={() => save(linkCheckouts(catalog, [a, b], a.name, crypto.randomUUID()))}
                 >
-                  Confirm link
+                  {t("workspace:confirmLink")}
                 </Button>
                 <Button
                   size="sm"
@@ -402,7 +410,7 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
                   disabled={!editable}
                   onClick={() => save(excludeSuggestion(catalog, a, b))}
                 >
-                  Dismiss
+                  {t("workspace:dismiss")}
                 </Button>
               </div>
             ))}

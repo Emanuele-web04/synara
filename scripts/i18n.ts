@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { UI_LOCALES } from "@synara/contracts";
 import ts from "typescript";
+
+// Translations never fail a check: a missing or outdated one falls back to English.
+const SOURCE_LOCALES = ["en"];
 
 export type Catalogs = Record<string, Record<string, Record<string, string>>>;
 
@@ -72,6 +74,7 @@ export const UI_LITERAL_ALLOWLIST: Readonly<Record<string, string>> = {
   opencode: "CLI executable",
   pi: "CLI executable",
   omp: "CLI executable",
+  ssh: "CLI executable",
   "gh auth login": "Executable authentication command example",
   "devin auth login": "Executable authentication command example",
   "owner/repository": "GitHub repository identifier example",
@@ -269,7 +272,8 @@ export function validateCatalogs(
           });
         }
         for (const token of new Set(protectedTokens(source))) {
-          if (!value.includes(token))
+          // German writes every noun with a capital, including this one.
+          if (!(token === "worktree" ? value.toLowerCase() : value).includes(token))
             errors.push({
               code: "protected-token",
               file,
@@ -319,6 +323,14 @@ function stringValue(node: ts.Node): string | undefined {
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
     ? node.text
     : undefined;
+}
+
+function staticMessageKeys(node: ts.Node): string[] {
+  if (ts.isJsxExpression(node)) return node.expression ? staticMessageKeys(node.expression) : [];
+  if (ts.isConditionalExpression(node))
+    return [...staticMessageKeys(node.whenTrue), ...staticMessageKeys(node.whenFalse)];
+  const value = stringValue(node);
+  return value !== undefined && SEMANTIC_KEY.test(value) ? [value] : [];
 }
 
 function isUiString(node: ts.Node): boolean {
@@ -658,13 +670,12 @@ export function inspectUiSource(
       const message = attributes.find(
         (attribute) => attribute.name.getText() === "message",
       )?.initializer;
-      const messageKey = message && stringValue(message);
-      if (message && messageKey && SEMANTIC_KEY.test(messageKey)) reference(message, messageKey);
+      const messageKeys = message ? staticMessageKeys(message) : [];
+      if (message) for (const key of messageKeys) reference(message, key);
       const components = attributes.find(
         (attribute) => attribute.name.getText() === "components",
       )?.initializer;
       if (
-        messageKey &&
         components &&
         ts.isJsxExpression(components) &&
         components.expression &&
@@ -676,9 +687,8 @@ export function inspectUiSource(
             ? [property.name.text]
             : [],
         );
-        result.slots[messageKey] = [
-          ...new Set([...(result.slots[messageKey] ?? []), ...names]),
-        ].toSorted();
+        for (const key of messageKeys)
+          result.slots[key] = [...new Set([...(result.slots[key] ?? []), ...names])].toSorted();
       }
     }
     if (ts.isCallExpression(node) && TRANSLATORS.has(translatorName(node.expression) ?? "")) {
@@ -807,7 +817,7 @@ export function loadCatalogs(
 }
 
 export function auditLocalization(root: string) {
-  const loaded = loadCatalogs(path.join(root, "packages/shared/src/locales"), UI_LOCALES);
+  const loaded = loadCatalogs(path.join(root, "packages/shared/src/locales"), SOURCE_LOCALES);
   const catalogs = loaded.catalogs;
   const errors = [...loaded.errors];
   const slots: Record<string, string[]> = {};
@@ -833,32 +843,11 @@ export function auditLocalization(root: string) {
       files += 1;
     }
   }
-  errors.push(...validateCatalogs(catalogs, UI_LOCALES, slots));
-  const unchanged: LocalizationDiagnostic[] = [];
-  for (const locale of UI_LOCALES.filter((value) => value !== "en")) {
-    for (const [namespace, messages] of Object.entries(catalogs[locale] ?? {})) {
-      for (const [key, value] of Object.entries(messages)) {
-        if (
-          value === catalogs.en?.[namespace]?.[key] &&
-          !isAllowedLiteral(value) &&
-          /[A-Za-z]{2}/.test(value.replace(/\{\{[^{}]+\}\}/g, ""))
-        ) {
-          unchanged.push({
-            code: "unchanged-translation",
-            file: `${locale}/${namespace}.json`,
-            key,
-            message: `Translation matches English: ${JSON.stringify(value)}`,
-          });
-        }
-      }
-    }
-  }
+  errors.push(...validateCatalogs(catalogs, SOURCE_LOCALES, slots));
   return {
     errors: sortedDiagnostics(errors),
     literals: sortedDiagnostics(literals),
-    unchanged: sortedDiagnostics(unchanged),
     summary: {
-      locales: [...UI_LOCALES],
       namespaces: Object.keys(catalogs.en ?? {}).length,
       messages: Object.values(catalogs.en ?? {}).reduce(
         (count, namespace) => count + Object.keys(namespace).length,
@@ -868,7 +857,6 @@ export function auditLocalization(root: string) {
       dynamicCalls,
       files,
       uiLiterals: literals.length,
-      unchangedTranslations: unchanged.length,
     },
   };
 }
@@ -888,11 +876,7 @@ function main(args: string[]): number {
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
   );
   const diagnostics =
-    command === "check"
-      ? report.errors
-      : command === "extract"
-        ? report.literals
-        : [...report.errors, ...report.literals, ...report.unchanged];
+    command === "extract" ? report.literals : [...report.errors, ...report.literals];
   if (args.includes("--json"))
     process.stdout.write(`${JSON.stringify({ summary: report.summary, diagnostics }, null, 2)}\n`);
   else {
@@ -901,11 +885,10 @@ function main(args: string[]): number {
       process.stdout.write(
         `${item.file}${item.line ? `:${item.line}` : ""}${item.key ? ` [${item.key}]` : ""}: ${item.code}: ${item.message}\n`,
       );
-    process.stdout.write(
-      `${diagnostics.length} ${command === "check" ? "errors" : "findings"}. No files changed.\n`,
-    );
+    process.stdout.write(`${diagnostics.length} findings. No files changed.\n`);
   }
-  return report.errors.length > 0 || (args.includes("--check") && diagnostics.length > 0) ? 1 : 0;
+  if (command === "extract" && !args.includes("--check")) return report.errors.length > 0 ? 1 : 0;
+  return report.errors.length + report.literals.length > 0 ? 1 : 0;
 }
 
 if (import.meta.main) process.exitCode = main(process.argv.slice(2));

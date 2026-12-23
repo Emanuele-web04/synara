@@ -13,6 +13,12 @@ export interface GeneratedSettingsSearchRow {
 
 export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow[] = [
   {
+    target: "setting-language",
+    section: "general",
+    title: "settings:general_interfaceLanguage",
+    description: "settings:general_interfaceLanguageDescription",
+  },
+  {
     target: "setting-new-threads",
     section: "general",
     title: "settings:general_newThreads",

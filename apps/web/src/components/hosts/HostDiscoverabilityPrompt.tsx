@@ -14,6 +14,7 @@ import { useAccount } from "~/hooks/useAccount";
 import { useHosts } from "~/hooks/useHosts";
 import { accountErrorMessage } from "~/lib/accountLogic";
 import { shouldPromptForDiscoverability } from "~/lib/hosts/enrollment";
+import { t } from "~/i18n";
 
 export function HostDiscoverabilityPrompt() {
   const account = useAccount();
@@ -57,18 +58,22 @@ export function HostDiscoverabilityPrompt() {
     <Dialog open={open}>
       <DialogPopup showCloseButton={false} className="sm:max-w-[420px]">
         <DialogHeader>
-          <DialogTitle>Share this machine with {organizationName}?</DialogTitle>
+          <DialogTitle>
+            {t("workspace:shareThisMachineWith", { organization: organizationName })}
+          </DialogTitle>
           <DialogDescription>
-            Everyone in {organizationName} would be able to see {host.name} and open sessions on it
-            — which means running agents and code here. You can change this any time in Settings.
+            {t("workspace:shareThisMachineDescription", {
+              organization: organizationName,
+              host: host.name,
+            })}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={() => void answer(false)}>
-            Keep private
+            {t("workspace:keepPrivate")}
           </Button>
           <Button disabled={pending} onClick={() => void answer(true)}>
-            {pending ? "Saving..." : "Share"}
+            {pending ? t("workspace:saving") : t("workspace:share")}
           </Button>
         </DialogFooter>
       </DialogPopup>

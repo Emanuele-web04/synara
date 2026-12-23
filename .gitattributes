@@ -1,2 +1,5 @@
 bun.lock text eol=lf
 .githooks/* text eol=lf
+packages/shared/src/locales/*/*.json linguist-generated
+packages/shared/src/locales/en/*.json -linguist-generated
+packages/shared/src/locales/translated-source.json linguist-generated

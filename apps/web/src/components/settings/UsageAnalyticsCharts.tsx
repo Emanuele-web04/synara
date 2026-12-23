@@ -9,6 +9,7 @@ import {
   type UsageAnalyticsMetric,
   type UsageAnalyticsProvider,
 } from "./usageAnalytics.logic";
+import { getFormatLocale, t } from "~/i18n";
 
 const DEFAULT_VIEW_WIDTH = 800;
 const MIN_VIEW_WIDTH = 240;
@@ -36,11 +37,15 @@ function amountOf(
 }
 
 function dayLabel(date: Date): string {
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return date.toLocaleDateString(getFormatLocale(), { month: "short", day: "numeric" });
 }
 
 function longDayLabel(date: Date): string {
-  return date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return date.toLocaleDateString(getFormatLocale(), {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 function labelIndexes(count: number): number[] {
@@ -116,7 +121,11 @@ export function ChartLegend(props: {
             key={provider}
             type="button"
             aria-pressed={shown}
-            title={shown ? `Hide ${providerLabel(provider)}` : `Show ${providerLabel(provider)}`}
+            title={
+              shown
+                ? t("settings:hideProvider", { provider: providerLabel(provider) })
+                : t("settings:showProvider", { provider: providerLabel(provider) })
+            }
             onClick={() => props.onToggle(provider)}
             className={cn(
               "flex h-6 items-center gap-1.5 rounded-md px-1.5 text-ui-sm transition-colors hover:bg-foreground/[0.05] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
@@ -142,7 +151,7 @@ export function ChartLegend(props: {
             className="size-2 rounded-full opacity-40"
             style={{ background: PROVIDER_SERIES_COLOR[provider] }}
           />
-          {providerLabel(provider)} · no price
+          {t("settings:providerNoPrice", { provider: providerLabel(provider) })}
         </span>
       ))}
     </div>

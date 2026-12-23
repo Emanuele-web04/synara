@@ -76,7 +76,8 @@
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules scripts/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .turbo apps/*/.turbo packages/*/.turbo",
     "i18n:check": "bun scripts/i18n.ts check",
     "i18n:extract": "bun scripts/i18n.ts extract",
-    "i18n:coverage": "bun scripts/i18n.ts coverage"
+    "i18n:coverage": "bun scripts/i18n.ts coverage",
+    "i18n:translate": "bun scripts/i18n-translate.ts"
   },
   "devDependencies": {
     "@effect/tsgo": "0.41.0",

@@ -40,6 +40,7 @@ import type {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import type { RemoteResourceReference } from "./remoteResources";
+import { UiLanguagePreference } from "./uiLocale";
 import type { DesktopProductAnalyticsBridge } from "./productAnalytics";
 import type {
   EditorDebugStartInput,
@@ -566,6 +567,8 @@ export type DesktopUpdateStatus =
 
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
+export const DesktopLanguagePreference = UiLanguagePreference;
+export type DesktopLanguagePreference = typeof DesktopLanguagePreference.Type;
 
 export const DESKTOP_WINDOW_BLUR_RADIUS_MAX = 64;
 export const DESKTOP_WINDOW_BLUR_RADIUS_MIN = 1;
@@ -1223,6 +1226,10 @@ export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
+  /** Mirrors the renderer language onto native menus and startup dialogs; absent on older builds. */
+  setLanguagePreference?: (preference: DesktopLanguagePreference) => Promise<void>;
+  /** Current OS preference order; synchronous so bootstrap copy and native menus agree. */
+  getSystemLanguages?: () => readonly string[];
   /** Present only when the main process enables Remote's baked-in diagnostics; the historical name is kept for the IPC surface. */
   betaDiagnostics?: {
     rendererReady: () => void;

@@ -50,6 +50,7 @@ export function useSettingsRestoreDefaults({
     );
 
   const changedSettingLabels = [
+    ...(settings.language !== defaults.language ? ["settings:general_interfaceLanguage"] : []),
     ...(theme !== "system" ? ["onboarding:changed_theme"] : []),
     ...(!isDefaultThemePack("dark") ? ["settings:darkThemePack"] : []),
     ...(!isDefaultThemePack("light") ? ["settings:lightThemePack"] : []),

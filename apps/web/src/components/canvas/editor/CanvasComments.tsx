@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { Cancel01Icon, MoreHorizontalIcon, ResolveIcon, RestoreIcon, SendIcon } from "~/lib/icons";
 import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
@@ -604,7 +604,7 @@ function CommentThreadCard({
                 <>
                   <MenuItem onClick={() => void send(true)}>
                     {t("workspace:canvasCommentAskAgent")}
-                    <MenuShortcut>{mac ? "⌘↵" : "Ctrl ↵"}</MenuShortcut>
+                    <MenuShortcut>{mac ? "⌘↵" : t("workspace:ctrl")}</MenuShortcut>
                   </MenuItem>
                   <MenuSeparator />
                 </>

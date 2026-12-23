@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 import * as Record from "effect/Record";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { LOCAL_STORAGE_CHANGE_EVENT, type LocalStorageChangeDetail } from "../localStorageChange";
+
 const isomorphicLocalStorage: Storage =
   typeof window !== "undefined"
     ? window.localStorage
@@ -49,12 +51,6 @@ export const setLocalStorageItem = <T, E>(key: string, value: T, schema: Schema.
 export const removeLocalStorageItem = (key: string) => {
   isomorphicLocalStorage.removeItem(key);
 };
-
-const LOCAL_STORAGE_CHANGE_EVENT = "synara:local_storage_change";
-
-interface LocalStorageChangeDetail {
-  key: string;
-}
 
 function dispatchLocalStorageChange(key: string) {
   if (typeof window === "undefined") return;

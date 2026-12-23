@@ -148,11 +148,11 @@ export function ConnectionsThisComputer({
   return (
     <>
       <SettingsSectionShell
-        title={`Devices that can control this ${computerNoun}`}
+        title={t("settings:devicesThatCanControlThisComputernoun", { computerNoun })}
         action={
           <div className="flex items-center gap-1.5">
             <IconButton
-              label="Refresh"
+              label={t("settings:refresh")}
               variant="ghost"
               onClick={() => {
                 void refresh();
@@ -162,7 +162,7 @@ export function ConnectionsThisComputer({
               <RotateCcwIcon className="size-3.5" />
             </IconButton>
             <Button size="xs" shape="capsule" onClick={() => setDialog("add")}>
-              Connect a device
+              {t("settings:connectADevice")}
             </Button>
           </div>
         }
@@ -171,24 +171,26 @@ export function ConnectionsThisComputer({
           {onViewProPlans ? (
             <SettingsListRow
               title={t("settings:synaraAltoPro")}
-              description={`Alto includes remote access to this ${computerNoun}. Local use stays free.`}
+              description={t("settings:altoIncludesRemoteAccessToThisComputernounLocal", {
+                computerNoun,
+              })}
               actions={
                 <Button size="xs" shape="capsule" variant="subtle" onClick={onViewProPlans}>
-                  View Alto plans
+                  {t("settings:viewAltoPlans")}
                 </Button>
               }
             />
           ) : null}
           <SettingsListRow
-            title="Allow connections"
+            title={t("settings:allowConnections")}
             description={
-              allowChecked ? undefined : "Devices below can't connect until you turn this on."
+              allowChecked ? undefined : t("settings:devicesBelowCantConnectUntilYouTurnThis")
             }
             actions={
               <Switch
                 checked={allowChecked}
                 disabled={busy || state === null}
-                aria-label="Allow connections"
+                aria-label={t("settings:allowConnections")}
                 onCheckedChange={(next) => void setAllow(next)}
               />
             }
@@ -197,8 +199,10 @@ export function ConnectionsThisComputer({
             <SettingsListRow
               title={
                 pending.length === 1
-                  ? `${pending[0]!.pendingDevice.label} is waiting for approval`
-                  : `${pending.length} devices are waiting for approval`
+                  ? t("settings:pendingdevicelabelIsWaitingForApproval", {
+                      pendingDeviceLabel: pending[0]!.pendingDevice.label,
+                    })
+                  : t("settings:countDevicesAreWaitingForApproval", { count: pending.length })
               }
               actions={
                 <Button
@@ -207,7 +211,7 @@ export function ConnectionsThisComputer({
                   variant="subtle"
                   onClick={() => setDialog("review")}
                 >
-                  Review
+                  {t("settings:review")}
                 </Button>
               }
             />
@@ -222,14 +226,18 @@ export function ConnectionsThisComputer({
           ))}
           {state !== null && devices.length === 0 ? (
             <SettingsListRow
-              title={<span className="font-normal text-muted-foreground">No devices yet</span>}
-              description={`Add your iPhone or iPad to control this ${computerNoun} from anywhere.`}
+              title={
+                <span className="font-normal text-muted-foreground">
+                  {t("settings:noDevicesYet")}
+                </span>
+              }
+              description={t("settings:addYourIphoneOrIpadToControlThis", { computerNoun })}
             />
           ) : null}
           {state?.rootNeedsRepair ? (
             <SettingsListRow
-              title="Remote access needs repair"
-              description="Devices can't verify this computer until it is repaired."
+              title={t("settings:remoteAccessNeedsRepair")}
+              description={t("settings:devicesCantVerifyThisComputerUntilItIs")}
               actions={
                 <Button
                   size="xs"
@@ -238,7 +246,7 @@ export function ConnectionsThisComputer({
                   disabled={busy}
                   onClick={() => void repair()}
                 >
-                  Repair
+                  {t("settings:repair")}
                 </Button>
               }
             />
@@ -262,7 +270,7 @@ export function ConnectionsThisComputer({
           }}
         >
           <DisclosureChevron open={advancedOpen} />
-          Advanced
+          {t("settings:advanced")}
         </button>
         <DisclosureRegion open={advancedOpen}>
           {advancedSeen ? <AccountAdvanced /> : null}
@@ -373,10 +381,10 @@ function AccountAdvanced() {
   return (
     <div className="pt-1">
       {remote.enrollment?.host ? (
-        <SettingsSection title="This machine on your account">
+        <SettingsSection title={t("settings:thisMachineOnYourAccount")}>
           <SettingsListRow
             title={remote.enrollment.host.name}
-            description="Signing out unlinks it automatically. Synara keeps working locally."
+            description={t("settings:signingOutUnlinksItAutomaticallySynaraKeepsWorking")}
             actions={
               <Button
                 size="xs"
@@ -385,19 +393,19 @@ function AccountAdvanced() {
                 disabled={remote.unlinkLocalHost.isPending}
                 onClick={() => void unlink()}
               >
-                {remote.unlinkLocalHost.isPending ? "Unlinking…" : "Unlink"}
+                {remote.unlinkLocalHost.isPending ? t("settings:unlinking") : t("settings:unlink")}
               </Button>
             }
           />
           {localHost && remote.canManageHost(localHost) ? (
             <SettingsListRow
-              title="Share with your workspace"
-              description="Members of your workspace can see and use this machine."
+              title={t("settings:shareWithYourWorkspace")}
+              description={t("settings:membersOfYourWorkspaceCanSeeAndUse")}
               actions={
                 <Switch
                   checked={localHost.discoverable}
                   disabled={remote.setDiscoverable.isPending}
-                  aria-label="Share this machine with your workspace"
+                  aria-label={t("settings:shareThisMachineWithYourWorkspace")}
                   onCheckedChange={(discoverable) =>
                     void remote.setDiscoverable
                       .mutateAsync({ hostId: localHost.id, discoverable })
@@ -415,7 +423,7 @@ function AccountAdvanced() {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title="Account devices">
+      <SettingsSection title={t("settings:accountDevices")}>
         <QueryRows
           query={devices.devicesQuery}
           loading="Loading devices…"
@@ -435,7 +443,7 @@ function AccountAdvanced() {
         </QueryRows>
       </SettingsSection>
 
-      <SettingsSection title="Active sessions">
+      <SettingsSection title={t("settings:activeSessions")}>
         <QueryRows
           query={sessions.sessionsQuery}
           loading="Loading sessions…"

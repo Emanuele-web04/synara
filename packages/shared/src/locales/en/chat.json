@@ -1189,5 +1189,16 @@
   "replyingTo": "Replying to {{name}}",
   "cancelReply": "Cancel reply",
   "miniChatDockInNotch": "Dock in notch",
-  "miniChatOpenInApp": "Open in {{app}}"
+  "miniChatOpenInApp": "Open in {{app}}",
+  "externalEditorUnavailableRemotely": "External editor unavailable remotely",
+  "secretRequestRequestlabel": "Secret request: {{requestLabel}}",
+  "openPage": "Open page",
+  "enterTheSecret": "Enter the secret",
+  "hideSecret": "Hide secret",
+  "showSecret": "Show secret",
+  "readIssue": "Read issue",
+  "theHostDiscardsTheTokenAfterTheRequest": "The host discards the token after the request.",
+  "decline": "Decline",
+  "noLongerWaitingTheAgentStoppedOrThe": "No longer waiting. The agent stopped or the request timed out.",
+  "sent": "Sent"
 }

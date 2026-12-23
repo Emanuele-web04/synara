@@ -174,7 +174,7 @@ function ProfileContent({
           {publicUrl ? (
             <Button variant="outline" size="sm" onClick={() => openExternalLink(publicUrl)}>
               <ExternalLinkIcon />
-              Open profile
+              {t("settings:openProfile")}
             </Button>
           ) : null}
           <Button
@@ -195,7 +195,7 @@ function ProfileContent({
 
       {userId && !canEdit ? (
         <p className="text-ui-sm text-muted-foreground">
-          Profile editing is unavailable on this computer. Your account photo and name are shown.
+          {t("settings:profileEditingIsUnavailableOnThisComputerYour")}
         </p>
       ) : null}
 
@@ -393,7 +393,9 @@ function AccountStatsBody({
     if (usageQuery.isError) {
       return (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <p className="text-ui-sm text-muted-foreground">Couldn’t load your account stats.</p>
+          <p className="text-ui-sm text-muted-foreground">
+            {t("settings:couldntLoadYourAccountStats")}
+          </p>
           <Button variant="outline" size="sm" onClick={() => void usageQuery.refetch()}>
             {t("chat:profile_tryAgain")}
           </Button>
