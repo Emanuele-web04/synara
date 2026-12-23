@@ -509,6 +509,8 @@ it.effect(
         yield* harness.pass;
         yield* harness.pass;
         assert.deepEqual(sessionStops(harness.commands), [worker(0), worker(0)]);
+        const stops = harness.commands.filter((command) => command.type === "thread.session.stop");
+        assert.notEqual(stops[0]!.commandId, stops[1]!.commandId);
         assert.isTrue((yield* harness.task(0)).slotHeld);
 
         yield* harness.putShell(worker(0), { pendingBackgroundTaskCount: 0 });

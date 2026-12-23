@@ -80,7 +80,7 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
   const runtimeStartedAtMs = yield* Clock.currentTimeMillis;
   const launching = new Set<string>();
   const wakeRetryAt = new Map<SwarmId, number>();
-  const haltRequests = new Set<string>();
+  const haltRequests = new Map<string, CommandId | "sent">();
   const usageReads = new Map<
     ProviderKind,
     { readonly atMs: number; readonly snapshots: readonly ServerProviderUsageSnapshot[] }
@@ -227,16 +227,26 @@ export const makeSwarmRuntime = Effect.fn(function* (dependencies: SwarmRuntimeD
       { type: "thread.turn.interrupt" | "thread.usage-limit.cancel" | "thread.session.stop" }
     >,
   ) =>
-    haltRequests.has(command.commandId)
-      ? Effect.void
-      : orchestrationEngine.dispatch(command).pipe(
-          Effect.asVoid,
-          Effect.catchTags({
-            OrchestrationCommandIdentityCollisionError: () => Effect.void,
-            OrchestrationCommandPreviouslyRejectedError: () => Effect.void,
+    Effect.gen(function* () {
+      const key = command.commandId;
+      const request = haltRequests.get(key);
+      if (request === "sent") return;
+      yield* orchestrationEngine.dispatch({ ...command, commandId: request ?? key }).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            // A rejected command receipt permanently blocks reuse of its id.
+            if (
+              error._tag === "OrchestrationCommandInvariantError" ||
+              error._tag === "OrchestrationCommandPreviouslyRejectedError"
+            ) {
+              haltRequests.set(key, CommandId.makeUnsafe(crypto.randomUUID()));
+            }
           }),
-          Effect.tap(() => Effect.sync(() => haltRequests.add(command.commandId))),
-        );
+        ),
+        Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+      );
+      haltRequests.set(key, "sent");
+    });
 
   /** Interrupting a turn leaves background commands and subagents running; only ending the session stops them. */
   const stopSession = (task: SwarmTaskRecord, shell: OrchestrationThreadShell) =>
