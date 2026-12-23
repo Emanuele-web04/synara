@@ -1,7 +1,11 @@
 import { MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE, type McpConnector } from "@synara/contracts";
-import { normalizeMcpConnectorUrl } from "@synara/shared/mcpConnectors";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import {
+  findMcpConnectorPreset,
+  type McpConnectorPreset,
+  normalizeMcpConnectorUrl,
+} from "@synara/shared/mcpConnectors";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
 
 import { AppIconTile, ConnectorDots } from "~/components/AppIconTile";
 import { ConnectorIcon } from "~/components/ConnectorIcon";
@@ -17,7 +21,8 @@ import {
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { readableBrandColor } from "~/lib/brandIcons";
-import { mcpConnectorsQueryOptions } from "~/lib/mcpConnectorsReactQuery";
+import { toastManager } from "~/components/ui/toast";
+import { MCP_CONNECTORS_QUERY_KEY, mcpConnectorsQueryOptions } from "~/lib/mcpConnectorsReactQuery";
 import { ArrowUpRightIcon } from "~/lib/icons";
 import { ensureNativeApi } from "~/nativeApi";
 
@@ -36,6 +41,79 @@ export interface McpConnectorTarget {
   readonly requiresOwnApp?: boolean;
   readonly reuseSavedClient?: boolean;
   readonly appSetupUrl?: string | null;
+}
+
+export function presetTarget(preset: McpConnectorPreset): McpConnectorTarget {
+  return {
+    presetId: preset.id,
+    name: preset.name,
+    url: preset.url,
+    docsUrl: preset.docsUrl,
+    ...(preset.requiresOwnApp ? { requiresOwnApp: true } : {}),
+    appSetupUrl: preset.appSetupUrl ?? null,
+  };
+}
+
+export function connectorPreset(connector: McpConnector): McpConnectorPreset | undefined {
+  return connector.presetId ? findMcpConnectorPreset(connector.presetId) : undefined;
+}
+
+export function connectorTarget(
+  connector: Exclude<McpConnector, { transport: "stdio" }>,
+): McpConnectorTarget {
+  const preset = connectorPreset(connector);
+  return preset
+    ? {
+        ...presetTarget(preset),
+        requiresOwnApp: connector.usesOwnOAuthApp === true,
+        reuseSavedClient: true,
+      }
+    : {
+        presetId: null,
+        name: connector.name,
+        url: connector.url,
+        docsUrl: null,
+        requiresOwnApp: connector.usesOwnOAuthApp === true,
+        reuseSavedClient: true,
+      };
+}
+
+export function useMcpConnectorDialog() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [target, setTarget] = useState<McpConnectorTarget | null>(null);
+  const onConnected = useCallback(
+    (connector: McpConnector) => {
+      setTarget(null);
+      void queryClient.invalidateQueries({ queryKey: MCP_CONNECTORS_QUERY_KEY });
+      toastManager.add({
+        type: "success",
+        title:
+          connector.status === "unreachable"
+            ? t("settings:connectorSaved", { name: connector.name })
+            : t("settings:connectorConnected", { name: connector.name }),
+        description:
+          connector.status === "unreachable"
+            ? t("settings:connectorStartServer")
+            : t("settings:connectorToolsNewChats"),
+      });
+    },
+    [queryClient, t],
+  );
+
+  return {
+    setTarget,
+    onConnected,
+    dialog: (
+      <McpConnectorConnectDialog
+        target={target}
+        onOpenChange={(open) => {
+          if (!open) setTarget(null);
+        }}
+        onConnected={onConnected}
+      />
+    ),
+  };
 }
 
 function isClientRequiredError(error: unknown): boolean {

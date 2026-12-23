@@ -42,6 +42,7 @@ import {
   APP_SNAP_SHORTCUT_MODIFIERS,
   DEFAULT_APP_SNAP_SHORTCUT,
 } from "@synara/shared/appSnapShortcut";
+import { PINNED_SITE_IDS } from "@synara/shared/browserSession";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { readLocalStorageItemOrFallback, useLocalStorage } from "./hooks/useLocalStorage";
 import { getNavigatorPlatform, isMacPlatform } from "./lib/utils";
@@ -471,6 +472,7 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => []),
   ),
   pinnedSites: Schema.Boolean.pipe(withDefaults(() => false)),
+  pinnedSiteIds: persistedKnownIdList(PINNED_SITE_IDS).pipe(withDefaults(() => [])),
   railItemOrder: RailOrderableItemIdList.pipe(withDefaults(() => [...RAIL_ORDERABLE_ITEM_IDS])),
   hiddenRailItems: RailOrderableItemIdList.pipe(withDefaults(() => [...DEFAULT_HIDDEN_RAIL_ITEMS])),
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),

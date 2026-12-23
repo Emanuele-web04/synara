@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { registerPinnedSiteLinks } from "../pinnedSites";
+import { openPinnedSiteLink, registerPinnedSiteLinks } from "../pinnedSites";
 import { InlineLinkChip } from "./InlineLinkChip";
 import { useBrowserStateStore } from "../browserStateStore";
 import { BrowserPanel } from "./BrowserPanel";
@@ -200,7 +200,7 @@ describe("native browser menu occlusion", () => {
         </div>
       </QueryClientProvider>,
     );
-    const unregister = registerPinnedSiteLinks(open);
+    const unregister = registerPinnedSiteLinks(["linear"], open);
     try {
       await vi.waitFor(() => expect(api.browser.open).toHaveBeenCalledWith({ threadId: scope }));
       expect(api.browser.setPanelBounds).toHaveBeenCalledWith(
@@ -225,6 +225,7 @@ describe("native browser menu occlusion", () => {
       useBrowserStateStore.getState().upsertThreadState({ ...state, threadId: scope, version: 2 });
       await expect.element(address).toHaveValue(state.tabs[0]!.url);
       await expect.element(controls).not.toBeInTheDocument();
+      expect(openPinnedSiteLink("https://www.notion.so/example")).toBe(false);
       await page.getByRole("link", { name: "Issue" }).click();
       await page.getByRole("button", { name: /linear.app\/example/ }).click();
       expect(open.mock.calls).toEqual([

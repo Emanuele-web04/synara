@@ -71,14 +71,15 @@ describe("rail item order", () => {
       inboxAvailable: false,
       matesAvailable: false,
       infinityAvailable: false,
-      pinnedSitesAvailable: true,
+      pinnedSiteIds: PINNED_SITE_IDS,
     };
     expect(buildRailItemOrder({ ...input, activeItem: "home" })).not.toContain("linear");
     expect(buildRailItemOrder({ ...input, activeItem: "linear" })[0]).toBe("linear");
     expect(railItemForPathname("/sites/linear")).toBe("linear");
     expect(railItemShowsPanel("linear")).toBe(false);
-    expect(railItemForPathname("/sites/paper")).toBe("paper");
-    expect(buildRailItemOrder({ ...input, activeItem: "home" })).toContain("paper");
+    expect(isRailItemAvailable("notion", { ...input, pinnedSiteIds: ["linear"] })).toBe(false);
+    expect(railItemForPathname("/sites/notion")).toBe("notion");
+    expect(buildRailItemOrder({ ...input, activeItem: "home" })).toContain("notion");
   });
 
   it("slots Infinity next to Home in saved orders, then keeps the place the user gave it", () => {
@@ -120,7 +121,7 @@ describe("rail item order", () => {
         activeItem: "home",
         studioAvailable: true,
         inboxAvailable: true,
-        pinnedSitesAvailable: true,
+        pinnedSiteIds: PINNED_SITE_IDS,
         matesAvailable: false,
         infinityAvailable: true,
       }),

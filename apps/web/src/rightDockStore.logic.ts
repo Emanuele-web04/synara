@@ -1,4 +1,4 @@
-import { isPinnedSiteId, PINNED_SITE_IDS } from "@synara/shared/browserSession";
+import { isPinnedSiteId, PINNED_SITE_IDS, type PinnedSiteId } from "@synara/shared/browserSession";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { resolveTabAfterClose } from "./lib/tabStrip";
@@ -331,10 +331,15 @@ export function closePaneInState(
 
 /** Mask saved sites when unavailable. Preserve the open state so the user can
  * still toggle an empty dock and launch a different tool. */
-export function withoutPinnedSites(state: RightDockThreadState): RightDockThreadState {
+export function withoutUnavailableSites(
+  state: RightDockThreadState,
+  enabled: readonly PinnedSiteId[],
+): RightDockThreadState {
   return state.panes.reduce(
     (current, pane) =>
-      isPinnedSiteId(pane.kind) ? removePaneFromState(current, pane.id) : current,
+      isPinnedSiteId(pane.kind) && !enabled.includes(pane.kind)
+        ? removePaneFromState(current, pane.id)
+        : current,
     state,
   );
 }

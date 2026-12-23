@@ -171,8 +171,8 @@ describe("DesktopBrowserManager repeated workflow characterization", () => {
     const dock = manager.newTab({ threadId, url });
     manager.hide({ threadId });
     expect(manager.open({ threadId: THREAD_ID }).tabs[0]?.url).toBe("about:blank");
-    const paper = manager.open({ threadId: ThreadId.makeUnsafe("pinned-site:paper") });
-    expect(paper.tabs.map((tab) => tab.url)).toEqual(["https://app.paper.design/"]);
+    const notion = manager.open({ threadId: ThreadId.makeUnsafe("pinned-site:notion") });
+    expect(notion.tabs.map((tab) => tab.url)).toEqual(["https://app.notion.com/"]);
     const restored = manager.open({ threadId });
     expect(restored.activeTabId).toBe(dock.activeTabId);
     expect(restored.tabs.map((tab) => tab.url)).toEqual(["https://linear.app/", url]);

@@ -74,13 +74,13 @@ export interface RailAvailability {
   readonly studioAvailable: boolean;
   readonly inboxAvailable: boolean;
   readonly matesAvailable: boolean;
-  readonly pinnedSitesAvailable?: boolean;
+  readonly pinnedSiteIds?: readonly PinnedSiteId[];
   /** Whether this host offers Synara Infinity (all builds, see INFINITY_ON). */
   readonly infinityAvailable: boolean;
 }
 
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
-  if (isPinnedSiteId(id)) return availability.pinnedSitesAvailable === true;
+  if (isPinnedSiteId(id)) return availability.pinnedSiteIds?.includes(id) === true;
   if (id === "studio") return availability.studioAvailable;
   if (id === "mates") return availability.matesAvailable;
   if (id === "inbox") return availability.inboxAvailable;

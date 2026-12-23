@@ -12,10 +12,12 @@ it("preserves issue links but never claims unrelated origins or credentials", ()
   const href = "https://linear.app/acme/issue/ENG-12?view=all#comment";
   expect(pinnedSiteLink(href)).toEqual({ id: "linear", href });
   expect(pinnedSiteLink(href.replace("https:", "http:"))).toEqual({ id: "linear", href });
-  const file = "https://app.paper.design/file/example?page=1#canvas";
-  expect(pinnedSiteLink(file)).toEqual({ id: "paper", href: file });
-  expect(pinnedSiteLink("https://login.paper.design/")).toBeUndefined();
-  expect(pinnedSiteLink("https://app.paper.design.example.org/")).toBeUndefined();
+  for (const origin of ["https://app.notion.com", "https://www.notion.so", "https://notion.so"]) {
+    const page = origin + "/example/plan?v=1#notes";
+    expect(pinnedSiteLink(page)).toEqual({ id: "notion", href: page });
+  }
+  expect(pinnedSiteLink("https://mcp.notion.com/")).toBeUndefined();
+  expect(pinnedSiteLink("https://www.notion.so.example.org/")).toBeUndefined();
   expect(pinnedSiteLink("https://linear.app.example.org/")).toBeUndefined();
   expect(pinnedSiteLink("https://other.example@linear.app/")).toBeUndefined();
   expect(pinnedSiteLink("https://linear.app:8443/")).toBeUndefined();

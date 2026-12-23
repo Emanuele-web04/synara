@@ -114,12 +114,12 @@ export function resolveRightDockLauncherItems(
     hasGitRepository: boolean;
     hasReview: boolean;
     hasDeviceSupport?: boolean;
-    pinnedSitesAvailable?: boolean;
+    pinnedSiteIds?: readonly PinnedSiteId[];
   },
   translate: typeof t = t,
 ): readonly RightDockLauncherItem[] {
   return RIGHT_DOCK_LAUNCHER_ORDER.flatMap((kind) => {
-    if (isPinnedSiteId(kind) && !input.pinnedSitesAvailable) return [];
+    if (isPinnedSiteId(kind) && !input.pinnedSiteIds?.includes(kind)) return [];
     if (kind === "diff" && !input.hasReview) {
       return [];
     }

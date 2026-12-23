@@ -16,7 +16,7 @@ import {
   setSidechatPaneThreadInState,
   toggleTerminalPaneInState,
   updatePaneInState,
-  withoutPinnedSites,
+  withoutUnavailableSites,
 } from "./rightDockStore.logic";
 
 describe("isRightDockPaneKind", () => {
@@ -31,8 +31,8 @@ describe("isRightDockPaneKind", () => {
 it("drops saved pinned panes when disabled, preserving any regular browser", () => {
   const browser = openPaneInState(createDefaultRightDockState(), { paneId: "b", kind: "browser" });
   const both = openPaneInState(browser, { paneId: "l", kind: "linear" });
-  expect(withoutPinnedSites(sanitizeRightDockThreadState(both))).toEqual(browser);
-  expect(withoutPinnedSites(closePaneInState(both, "b"))).toEqual({
+  expect(withoutUnavailableSites(sanitizeRightDockThreadState(both), ["notion"])).toEqual(browser);
+  expect(withoutUnavailableSites(closePaneInState(both, "b"), [])).toEqual({
     ...createDefaultRightDockState(),
     open: true,
   });

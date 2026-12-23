@@ -70,7 +70,7 @@ import { railItemShowsPanel } from "../appRail.logic";
 import { useRailShellStore } from "../railShellStore";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
-import { pinnedSiteScope, pinnedSitesAvailable, registerPinnedSiteLinks } from "~/pinnedSites";
+import { activePinnedSiteIds, pinnedSiteScope, registerPinnedSiteLinks } from "~/pinnedSites";
 import { ensureNativeApi } from "~/nativeApi";
 import { onServerMaintenanceUpdated } from "../wsNativeApi";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -280,9 +280,10 @@ function ChatRouteGlobalShortcuts() {
   const providerStatuses = useProviderStatusesForLocalConfig();
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
   const { settings } = useAppSettings();
+  const pinnedSiteIds = activePinnedSiteIds(settings);
   useEffect(() => {
-    if (!settings.pinnedSites || !pinnedSitesAvailable()) return;
-    return registerPinnedSiteLinks((siteId, href) => {
+    if (!pinnedSiteIds.length) return;
+    return registerPinnedSiteLinks(pinnedSiteIds, (siteId, href) => {
       const api = ensureNativeApi();
       // Transfer the URL directly to the browser, never to persisted router history.
       void api.browser
@@ -296,7 +297,7 @@ function ChatRouteGlobalShortcuts() {
           }),
         );
     });
-  }, [navigate, settings.pinnedSites]);
+  }, [navigate, pinnedSiteIds]);
   const activeThreadTerminalState = activeContextThreadId
     ? selectThreadTerminalState(terminalStateByThreadId, activeContextThreadId)
     : null;

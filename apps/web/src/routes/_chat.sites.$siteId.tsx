@@ -5,7 +5,7 @@ import { useAppSettings } from "~/appSettings";
 import { RouteInsetSurface } from "~/components/RouteInsetSurface";
 import { RouteSurface, RouteSurfaceHeader } from "~/components/RouteSurface";
 import { LazyBrowserPanel } from "~/components/chat/ChatThreadSurfacePrimitives";
-import { pinnedSitesAvailable } from "~/pinnedSites";
+import { activePinnedSiteIds } from "~/pinnedSites";
 
 export const Route = createFileRoute("/_chat/sites/$siteId")({
   component: PinnedSitePage,
@@ -16,7 +16,7 @@ function PinnedSitePage() {
   const { settings } = useAppSettings();
   const navigate = useNavigate();
   const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
-  if (!settings.pinnedSites || !pinnedSitesAvailable() || !isPinnedSiteId(siteId)) {
+  if (!isPinnedSiteId(siteId) || !activePinnedSiteIds(settings).includes(siteId)) {
     return <Navigate to="/" replace />;
   }
   return (

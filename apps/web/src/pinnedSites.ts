@@ -5,6 +5,7 @@ import {
   pinnedSiteForUrl,
   type PinnedSiteId,
 } from "@synara/shared/browserSession";
+import type { AppSettings } from "./appSettings";
 import { isBetaFeatureOn } from "./betaFeatures";
 import { readExecutionContext } from "./lib/hosts/executionContext";
 
@@ -15,6 +16,12 @@ export function pinnedSitesAvailable(): boolean {
     Boolean(window.desktopBridge?.browser) &&
     !readExecutionContext()?.remote
   );
+}
+
+const NO_SITES: readonly PinnedSiteId[] = [];
+
+export function activePinnedSiteIds(settings: Pick<AppSettings, "pinnedSites" | "pinnedSiteIds">) {
+  return settings.pinnedSites && pinnedSitesAvailable() ? settings.pinnedSiteIds : NO_SITES;
 }
 
 export function pinnedSiteScope(id: PinnedSiteId): ThreadId {
@@ -36,19 +43,24 @@ export function pinnedSiteLink(href: string) {
 
 // The shell owns navigation. Plain anchors, link chips and terminal links share the
 // same decision. Explicit external opens (including OAuth) bypass it.
-type SiteOpener = (id: PinnedSiteId, href: string) => void;
-let opener: SiteOpener | undefined;
+let opener: ((id: PinnedSiteId, href: string) => boolean) | undefined;
 
 export function openPinnedSiteLink(href: string): boolean {
   if (!opener) return false;
   const link = pinnedSiteLink(href);
-  if (!link) return false;
-  opener(link.id, link.href);
-  return true;
+  return link ? opener(link.id, link.href) : false;
 }
 
-export function registerPinnedSiteLinks(open: SiteOpener) {
-  opener = open;
+export function registerPinnedSiteLinks(
+  ids: readonly PinnedSiteId[],
+  open: (id: PinnedSiteId, href: string) => void,
+) {
+  const openSelected = (id: PinnedSiteId, href: string) => {
+    if (!ids.includes(id)) return false;
+    open(id, href);
+    return true;
+  };
+  opener = openSelected;
   const handleClick = (event: MouseEvent) => {
     if (
       event.defaultPrevented ||
@@ -66,6 +78,6 @@ export function registerPinnedSiteLinks(open: SiteOpener) {
   document.addEventListener("click", handleClick);
   return () => {
     document.removeEventListener("click", handleClick);
-    if (opener === open) opener = undefined;
+    if (opener === openSelected) opener = undefined;
   };
 }

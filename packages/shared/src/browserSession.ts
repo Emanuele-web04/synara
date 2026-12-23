@@ -1,7 +1,30 @@
+import type { McpConnectorPresetId } from "./mcpConnectors";
+
 export const PINNED_SITES = {
-  linear: { name: "Linear", url: "https://linear.app/", glyph: "linear" },
-  paper: { name: "Paper", url: "https://app.paper.design/", glyph: "paper" },
-} as const;
+  linear: {
+    name: "Linear",
+    url: "https://linear.app/",
+    glyph: "linear",
+    connectorPresetId: "linear",
+    linkOrigins: [],
+  },
+  notion: {
+    name: "Notion",
+    url: "https://app.notion.com/",
+    glyph: "notion",
+    connectorPresetId: "notion",
+    linkOrigins: ["https://www.notion.so", "https://notion.so"],
+  },
+} as const satisfies Record<
+  string,
+  {
+    name: string;
+    url: string;
+    glyph: string;
+    connectorPresetId: McpConnectorPresetId | null;
+    linkOrigins: readonly string[];
+  }
+>;
 export type PinnedSiteId = keyof typeof PINNED_SITES;
 export const PINNED_SITE_SCOPE_PREFIX = "pinned-site:";
 
@@ -12,11 +35,13 @@ export function isPinnedSiteId(id: string): id is PinnedSiteId {
 export const PINNED_SITE_IDS = Object.keys(PINNED_SITES).filter(isPinnedSiteId);
 
 const pinnedSiteByOrigin = new Map(
-  PINNED_SITE_IDS.map((id) => [new URL(PINNED_SITES[id].url).origin, id] as const),
+  PINNED_SITE_IDS.flatMap((id) => {
+    const site = PINNED_SITES[id];
+    return [new URL(site.url).origin, ...site.linkOrigins].map((origin) => [origin, id] as const);
+  }),
 );
 
-// The same exact origin owns deep links and controls when the address bar
-// can be hidden. Sign-in pages on another host keep normal browser controls.
+// Exact origins only. Sign-in redirects must regain the address bar.
 export function pinnedSiteForUrl(url: URL | null): PinnedSiteId | undefined {
   if (
     !url ||

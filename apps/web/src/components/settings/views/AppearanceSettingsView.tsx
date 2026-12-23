@@ -43,6 +43,7 @@ import { Input } from "~/components/ui/input";
 import { SelectItem } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { Slider } from "~/components/ui/slider";
+import { PinnedSiteSettings } from "../PinnedSiteSettings";
 import { pinnedSitesAvailable } from "~/pinnedSites";
 import { isElectron } from "~/env";
 import { useCustomTitleBarPreference } from "~/hooks/useCustomTitleBarPreference";
@@ -267,15 +268,23 @@ export function AppearanceSettingsView(binding: AppSettingsBinding) {
       {isElectron ? (
         <SettingsSection title="computer:nav_app">
           {pinnedSitesAvailable() ? (
-            <BooleanSettingRow
-              {...binding}
-              id="setting-pinned-sites"
-              settingKey="pinnedSites"
-              title="settings:pinnedSites"
-              description="settings:pinnedSitesDescription"
-              resetLabel="settings:pinnedSites"
-              ariaLabel="settings:pinnedSites"
-            />
+            <>
+              <BooleanSettingRow
+                {...binding}
+                id="setting-pinned-sites"
+                settingKey="pinnedSites"
+                title="settings:pinnedSites"
+                description="settings:pinnedSitesDescription"
+                resetLabel="settings:pinnedSites"
+                ariaLabel="settings:pinnedSites"
+              />
+              {settings.pinnedSites ? (
+                <PinnedSiteSettings
+                  ids={settings.pinnedSiteIds}
+                  onChange={(pinnedSiteIds) => updateSettings({ pinnedSiteIds })}
+                />
+              ) : null}
+            </>
           ) : null}
           <SettingsRow
             id="setting-app-icon"

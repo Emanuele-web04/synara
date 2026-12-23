@@ -190,16 +190,26 @@ decoration pauses while its chat is hidden.
 - **Terminal** — a real shell opened in the task's working directory
 - **Browser** — a shared live page surface for previews, semantic automation, and page-declared
   WebMCP tools. On pre-release desktop builds, **Settings → Appearance → Pinned pages (Beta)**
-  adds Linear and Paper to the rail and chat dock. Each app keeps its own tabs across
-  both layouts and uses the browser’s persistent sign-in session. A plain app link opens
-  the full page. The globe in the header shows tabs and navigation. These controls appear
-  automatically on blank tabs and outside the app’s origin, including sign-in redirects.
+  lets you add Linear and Notion individually to the rail and chat dock. Each app keeps
+  its own tabs across both layouts and uses the browser’s persistent sign-in session.
+  A plain link to a pinned app opens the full page. The globe in the header shows tabs
+  and navigation. These controls appear automatically on blank tabs and outside the app’s
+  origin, including sign-in redirects.
 
-  To add an app, register its stable ID, name, start URL and glyph in
-  [PINNED_SITES](../packages/shared/src/browserSession.ts). Use the app’s web UI or a
-  running local web UI on a dedicated loopback origin and fixed port. Keep secrets out of
-  the URL. A local server must already be running. A native window or MCP endpoint alone
-  cannot supply the interactive UI.
+  Pinning an app opens setup for its official MCP connector unless it is already connected.
+  The website sign-in and the connector grant are separate. After approval, supported agents
+  can use its tools in new chats. Dismiss setup to keep just the page, then choose
+  **Connect agents** to finish later. Unpinning a page leaves the connector alone.
+  Revoke access in **Settings → Connectors**.
+
+  To add an app, register its stable ID, name, start URL, glyph, exact link origins and MCP
+  preset ID (or `null` for a page alone) in [PINNED_SITES](../packages/shared/src/browserSession.ts).
+  Use the app’s web UI or a running local web UI on a dedicated loopback origin and fixed
+  port. Keep secrets out of the URL. A local server must already be running. A native window
+  or MCP endpoint alone cannot supply the interactive UI.
+
+  A pop-out would need its own native view host in the second window. Synara would
+  need to transfer the tab, focus and bounds between hosts and restore ownership on close.
 
 - **Diff and Git views** — the changes produced in the environment and the path toward committing or
   opening a PR

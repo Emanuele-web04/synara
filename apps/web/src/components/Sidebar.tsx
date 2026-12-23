@@ -33,7 +33,7 @@ import { CATALOG_OPEN_EVENT } from "~/lib/projectCatalog/navigation";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { checkoutKey, type CheckoutRef } from "~/lib/projectCatalog/model";
 import { isPinnedSiteId, PINNED_SITES } from "@synara/shared/browserSession";
-import { pinnedSitesAvailable } from "~/pinnedSites";
+import { activePinnedSiteIds } from "~/pinnedSites";
 import { APP_RAIL_LABEL_KEYS } from "./AppRail";
 import { PR_STATE_LABEL_KEYS } from "./pullRequest/pullRequestStatePresentation";
 import { THREAD_STATUS_LABEL_KEYS } from "./Sidebar.logic";
@@ -7969,7 +7969,7 @@ export default function Sidebar() {
     studioAvailable: openRailStudio !== null,
     inboxAvailable,
     matesAvailable: MATES_ON,
-    pinnedSitesAvailable: appSettings.pinnedSites && pinnedSitesAvailable(),
+    pinnedSiteIds: activePinnedSiteIds(appSettings),
     infinityAvailable: INFINITY_ON,
   };
   const railVisibleItemIds = buildRailItemOrder({

@@ -1,5 +1,5 @@
 import { isPinnedSiteId } from "@synara/shared/browserSession";
-import { pinnedSitesAvailable } from "~/pinnedSites";
+import { activePinnedSiteIds } from "~/pinnedSites";
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId, TurnId } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useCallback, useMemo } from "react";
@@ -35,7 +35,7 @@ import {
   type RightDockVisibility,
 } from "../../rightDockStore";
 import {
-  withoutPinnedSites,
+  withoutUnavailableSites,
   type OpenPaneInput,
   resolveActivePane,
   type RightDockPane,
@@ -160,9 +160,12 @@ export function useThreadRightDock({
 }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
-  const showPinnedSites = settings.pinnedSites && pinnedSitesAvailable();
+  const pinnedSiteIds = activePinnedSiteIds(settings);
   const savedDock = useRightDockStore(useMemo(() => selectRightDockState(threadId), [threadId]));
-  const storedDockState = showPinnedSites ? savedDock : withoutPinnedSites(savedDock);
+  const storedDockState = useMemo(
+    () => withoutUnavailableSites(savedDock, pinnedSiteIds),
+    [savedDock, pinnedSiteIds],
+  );
   const visibleOpen = visibility ? visibility.open : null;
   const dockState = useMemo(
     () =>
@@ -212,7 +215,7 @@ export function useThreadRightDock({
       hasGitRepository,
       hasReview: dockDiffTotals.fileCount > 0,
       hasDeviceSupport,
-      pinnedSitesAvailable: showPinnedSites,
+      pinnedSiteIds,
     },
     t,
   );
