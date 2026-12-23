@@ -32,6 +32,19 @@ export interface ProviderAccountStatusSummary {
   readonly detail: string | null;
 }
 
+export function canStartAccountSignIn(
+  status: ServerProviderStatus | undefined,
+  enabled: boolean,
+): boolean {
+  if (!enabled || status?.enabled === false || status?.installed === false) return false;
+  // Antigravity's models probe reports a signed-out CLI as unavailable until login succeeds.
+  return (
+    status?.available !== false ||
+    ((status.driver ?? status.provider) === "antigravity" &&
+      status.authStatus === "unauthenticated")
+  );
+}
+
 export function providerAccountNeedsSignIn(input: {
   readonly status: Pick<ServerProviderStatus, "available" | "authStatus"> | undefined;
   readonly enabled: boolean;
