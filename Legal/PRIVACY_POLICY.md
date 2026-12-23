@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Updated November 2, 2026.
+Updated December 22, 2026.
 
 ## Your computer and this device
 
@@ -9,6 +9,8 @@ Your computer runs the agents and stores workspace history and files. Connected 
 ## Accounts, providers and pairing
 
 When you use an account, the configured account service processes identity and profile information, workspace membership, approved devices and connection records. Hosted sign-in uses WorkOS; the hosted API and managed tunnels use Cloudflare. Your computer connects to your chosen AI providers using your existing provider accounts; those providers receive the prompts, attachments and context required for the work you request under their own terms. Device approval and account ownership are independent of subscription access.
+
+If you make your profile public, it can appear in search engines. If you make it private again, the page becomes unavailable at once, but search engines may keep showing it until they update their results.
 
 ## Billing
 
