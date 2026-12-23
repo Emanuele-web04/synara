@@ -46,6 +46,7 @@ export const RIGHT_DOCK_PANE_META: Record<RightDockPaneKind, RightDockPaneMeta> 
   artifact: { label: "Artifact", Icon: GlobeIcon },
   canvas: { label: "Synara Design", Icon: CanvasIcon },
   backgroundTasks: { label: "Background tasks", Icon: BackgroundTrayIcon },
+  swarm: { label: "Swarm", Icon: BotIcon },
 };
 
 const RIGHT_DOCK_PANE_LABEL_KEYS: Record<RightDockPaneKind, string> = {
@@ -62,6 +63,7 @@ const RIGHT_DOCK_PANE_LABEL_KEYS: Record<RightDockPaneKind, string> = {
   artifact: "workspace:artifactTitle",
   canvas: "workspace:canvasTitle",
   backgroundTasks: "chat:backgroundTasks",
+  swarm: "chat:swarm_title",
 };
 
 const FALLBACK_RIGHT_DOCK_PANE_META: RightDockPaneMeta = {

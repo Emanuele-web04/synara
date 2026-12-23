@@ -1115,6 +1115,11 @@ export function createWsNativeApi(): NativeApi {
       },
       onEvent: projectAgentEventListeners.subscribe,
     },
+    swarms: {
+      get: (input) => executionRequest(WS_METHODS.swarmGet, input),
+      resolve: (input) => executionRequest(WS_METHODS.swarmResolve, input),
+      stop: (input) => executionRequest(WS_METHODS.swarmStop, input),
+    },
     mates: {
       list: () => executionRequest(WS_METHODS.matesList, {}),
       ensureMain: (input) => executionRequest(WS_METHODS.matesEnsureMain, input),

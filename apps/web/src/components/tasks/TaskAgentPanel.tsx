@@ -1,13 +1,13 @@
 import { PROVIDER_DISPLAY_NAMES, type ThreadId, type TodoUpdateInput } from "@synara/contracts";
-import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
+import { modelSelectionDisplayName } from "@synara/shared/model";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { ComposerPendingApprovalPanel } from "~/components/chat/ComposerPendingApprovalPanel";
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { cn } from "~/lib/utils";
-import type { PendingApproval } from "../../session-logic";
 import { TaskActionButton, TaskActionRow, TaskPillButton, TaskWell } from "./TaskCardPrimitives";
 import {
+  APPROVAL_ASK_KEYS,
   describeAgentLocation,
   taskStatusPresentation,
   formatAgentActivity,
@@ -17,14 +17,6 @@ import {
 import { useOpenChat } from "./useOpenChat";
 import { useTaskAgentActions, useTaskAgentThread } from "./useTaskAgent";
 import { useTranslation } from "~/i18n";
-
-const APPROVAL_ASK_KEYS: Record<PendingApproval["requestKind"], string> = {
-  command: "common:task_approval_command",
-  "file-read": "common:task_approval_fileRead",
-  "file-change": "common:task_approval_fileChange",
-  permissions: "common:task_approval_permissions",
-  tool: "common:task_approval_tool",
-};
 
 export function TaskAgentPanel({
   row,
@@ -56,9 +48,7 @@ export function TaskAgentPanel({
   const agentName = PROVIDER_DISPLAY_NAMES[provider];
   const location = describeAgentLocation(summary, projectNameById);
   const fullPath = summary.workingDirectory ?? projectCwdById.get(summary.projectId) ?? null;
-  const model =
-    formatModelDisplayName(storedModelDisplaySlug(summary.modelSelection.model, provider)) ??
-    summary.modelSelection.model;
+  const model = modelSelectionDisplayName(summary.modelSelection);
   const approval = status.kind === "needs" ? pendingApprovals[0] : undefined;
   const asksQuestion =
     status.kind === "needs" &&

@@ -2833,6 +2833,32 @@ describe("deriveMessagesTimelineRows", () => {
     expect(collapsedSignature(messageRow(rows, "a2")!)).toEqual(["narration:a1", "work:w1"]);
   });
 
+  it("keeps a swarm card on its answer when finished work collapses", () => {
+    const createdAt = "2026-01-01T00:00:02Z";
+    const rows = deriveMessagesTimelineRows({
+      ...baseInput,
+      collapseFinishedTurns: true,
+      timelineEntries: [
+        userEntry("u1", "2026-01-01T00:00:00Z"),
+        workEntry("w1", "2026-01-01T00:00:01Z", "Read the routes"),
+        {
+          id: "entry-swarm",
+          kind: "work",
+          createdAt,
+          entry: { id: "swarm", createdAt, label: "Swarm plan", tone: "info", swarmId: "swarm-1" },
+        },
+        assistantEntry("a1", "2026-01-01T00:00:04Z", {
+          turnId: "t1",
+          text: "Approve the plan to start.",
+          completedAt: "2026-01-01T00:00:05Z",
+        }),
+      ],
+    });
+    const answer = messageRow(rows, "a1")!;
+    expect(answer.swarmIds).toEqual(["swarm-1"]);
+    expect(collapsedSignature(answer)).toEqual(["work:w1"]);
+  });
+
   it.each([true, false])(
     "puts MCP proposals in the answer recap with collapseFinishedTurns=%s",
     (collapseFinishedTurns) => {

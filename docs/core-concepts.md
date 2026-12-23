@@ -881,6 +881,10 @@ one up.
 
 Parallelism is useful only when ownership is clear.
 
+For many independent tasks in one project, type `/swarm` and an objective in a project chat. The
+agent proposes a plan, and workers start only after you approve it. Read the
+[Swarms guide](./swarms.md) for limits, the usage stop and verification.
+
 Good parallel tasks:
 
 - Touch independent files or subsystems

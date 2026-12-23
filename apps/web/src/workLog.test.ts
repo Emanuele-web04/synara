@@ -2384,6 +2384,24 @@ describe("deriveWorkLogEntries", () => {
     );
   });
 
+  it("keeps the swarm card visible when later turns have messages", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "swarm",
+          kind: "synara.swarm.proposed",
+          tone: "info",
+          summary: "Swarm plan: Migrate routes",
+          payload: { swarmId: "swarm-1" },
+        }),
+        makeActivity({ id: "newer", turnId: "turn-2", kind: "tool.started", summary: "Working" }),
+      ],
+      TurnId.makeUnsafe("turn-2"),
+      { visibleTurnIds: new Set([TurnId.makeUnsafe("turn-2")]) },
+    );
+    expect(entries.find((entry) => entry.id === "swarm")?.swarmId).toBe("swarm-1");
+  });
+
   it("renders a secret request as a card and applies its resolution", () => {
     const requested = makeActivity({
       id: "secret-open",

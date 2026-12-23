@@ -971,6 +971,44 @@ describe("ProfileStatsArchive", () => {
     );
   });
 
+  it("removes a purged chat's swarms but leaves one that still has workers to stop", async () => {
+    await runArchiveTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const archive = yield* ProfileStatsArchive;
+        yield* seedTwoThreadsWithActivity;
+        yield* acknowledgeProviderCommandJournal(sql);
+        for (const [id, threadId, status, slotHeld] of [
+          ["done", "thread-purge", "completed", 0],
+          ["running", "thread-purge", "running", 0],
+          ["stopping", "thread-purge", "stopped", 1],
+          ["other", "thread-keep", "completed", 0],
+        ] as const) {
+          yield* sql`
+            INSERT INTO swarms (swarm_id, thread_id, status, revision, record_json, created_at)
+            VALUES (${id}, ${threadId}, ${status}, 0, '{}', '2026-12-01T10:00:00.000Z')
+          `;
+          yield* sql`
+            INSERT INTO swarm_tasks
+              (task_id, swarm_id, task_index, state, slot_held, revision, record_json)
+            VALUES (${`${id}:0`}, ${id}, 0, 'completed', ${slotHeld}, 0, '{}')
+          `;
+        }
+        expect(yield* archive.purgeThreadWithStatsSnapshot({ threadId: "thread-purge" })).toBe(
+          true,
+        );
+        const rows = yield* sql<{ readonly id: string }>`
+          SELECT swarm_id AS id FROM swarms ORDER BY swarm_id
+        `;
+        const tasks = yield* sql<{ readonly id: string }>`
+          SELECT swarm_id AS id FROM swarm_tasks ORDER BY swarm_id
+        `;
+        expect(rows.map((row) => row.id)).toEqual(["other", "running", "stopping"]);
+        expect(tasks).toEqual(rows);
+      }),
+    );
+  });
+
   it("retains only live gateway recovery evidence for a purged caller", async () => {
     await runArchiveTest(
       Effect.gen(function* () {

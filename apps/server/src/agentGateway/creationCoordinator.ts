@@ -50,6 +50,7 @@ import {
   canonicalJson,
   gatewayIsoNow,
   makeAgentCreationIds,
+  isHumanStartedTurn,
   stableGatewayDigest,
 } from "./creationUtils.ts";
 import { activeThreadGoal } from "../provider/goalMode.ts";
@@ -173,6 +174,9 @@ interface CreationCoordinatorDependencies {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, ToolInputError>;
+  readonly assertCallerMayDelegate?: (
+    callerThreadId: string,
+  ) => Effect.Effect<void, GatewayToolError>;
   readonly authorizeManagedGoalCreation?: (input: {
     readonly callerThreadId: ThreadId;
     readonly requestedCount: number;
@@ -213,6 +217,20 @@ export type GatewayCreationContext =
         messageId: MessageId,
       ) => Effect.Effect<readonly ChatAttachment[], Error>;
       readonly recordWorker: (threadId: ThreadId) => Effect.Effect<void, Error>;
+    }
+  | {
+      readonly kind: "swarm-work";
+      readonly inheritedRuntimeMode: RuntimeMode;
+      readonly callerThreadId: string;
+      readonly workItemId: string;
+      readonly sourceTurnId: null;
+      /** Seeds the worktree from another worker's checkout. It gets no branch, because Synara publishes managed branches. */
+      readonly sourceCheckout?: string | undefined;
+      readonly assertAuthority: () => Effect.Effect<void, GatewayToolError>;
+      readonly recordWorker: (
+        threadId: ThreadId,
+        baseRef: string | null,
+      ) => Effect.Effect<void, Error>;
     }
   | {
       readonly kind: "external-client";
@@ -285,6 +303,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
     serverConfig,
     loadProviderAvailabilities,
     requireThreadShell,
+    assertCallerMayDelegate,
     authorizeManagedGoalCreation,
     recordManagedWorkerThreads,
     assertCreateTargetProject,
@@ -421,8 +440,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       const callerTurnId =
         context.kind === "provider-session"
           ? context.callerTurnId!
-          : context.kind === "hub-work"
-            ? `hub-work:${context.workItemId}`
+          : context.kind === "hub-work" || context.kind === "swarm-work"
+            ? `${context.kind}:${context.workItemId}`
             : null;
       const caller =
         context.kind === "provider-session" && context.remoteCaller
@@ -430,6 +449,9 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
           : context.kind !== "external-client"
             ? yield* requireThreadShell(context.callerThreadId)
             : null;
+      if (assertCallerMayDelegate && context.kind === "provider-session" && !context.remoteCaller) {
+        yield* assertCallerMayDelegate(context.callerThreadId);
+      }
       const operationId = `gateway:create:${stableGatewayDigest({
         principalKind: context.kind,
         principalId:
@@ -558,12 +580,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
         caller != null && "modelSelection" in caller && Boolean(activeThreadGoal(caller)?.trim());
       if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly && !goalDriven)) {
         const local = caller && "modelSelection" in caller ? caller : null;
-        const humanStarted =
-          local !== null &&
-          local.latestHumanMessageAt != null &&
-          local.latestHumanMessageAt === local.latestUserMessageAt &&
-          local.latestTurn !== null &&
-          local.latestHumanMessageAt <= local.latestTurn.requestedAt;
+        const humanStarted = local !== null && isHumanStartedTurn(local);
         const chainLength =
           local === null || humanStarted || callerTurnId === null
             ? 0
@@ -669,7 +686,9 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             );
           }
           const inheritedRuntimeMode =
-            context.kind === "hub-work" ? context.inheritedRuntimeMode : undefined;
+            context.kind === "hub-work" || context.kind === "swarm-work"
+              ? context.inheritedRuntimeMode
+              : undefined;
           const compatibleInheritedRuntimeMode =
             inheritedRuntimeMode !== undefined &&
             autoRuntimeModeSelectionIssue({
@@ -739,9 +758,10 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             const requestedRef = spec.baseRef ?? spec.baseBranch ?? "HEAD";
             // Named refs are shared across linked worktrees but HEAD is checkout-local, so resolve from the caller's checkout.
             const sourceCwd =
-              caller?.projectId === projectId
+              (context.kind === "swarm-work" ? context.sourceCheckout : undefined) ??
+              (caller?.projectId === projectId
                 ? (caller.worktreePath ?? project.workspaceRoot)
-                : project.workspaceRoot;
+                : project.workspaceRoot);
             const pullRequest = parsePullRequestSelector(requestedRef);
             const refCacheKey = `${sourceCwd}\0${requestedRef}`;
             const cachedRef = resolvedWorktreeRefCache.get(refCacheKey);
@@ -847,7 +867,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             copyChangesFrom,
             // Deterministic so an exact-plan retry resolves to the same branch and recovery can reclaim it by name.
             newBranch:
-              environment === "worktree"
+              environment === "worktree" &&
+              !(context.kind === "swarm-work" && context.sourceCheckout)
                 ? `${WORKTREE_BRANCH_PREFIX}/${stableGatewayDigest({ operationId, index, resource: "worktree-branch" }, 8)}`
                 : null,
             plannedWorktreePath,
@@ -1453,6 +1474,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   ),
                 });
               if (context.kind === "hub-work") yield* context.recordWorker(result.threadIds[0]!);
+              if (context.kind === "swarm-work")
+                yield* context.recordWorker(result.threadIds[0]!, prepared[0]!.worktreeRef);
             }),
           );
           return { kind: "created" as const, result };
@@ -1485,7 +1508,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       (effect) =>
         withCreationPlanLock(
           context.kind !== "external-client"
-            ? `${context.callerThreadId}\u0000${context.kind === "hub-work" ? context.workItemId : (context.callerTurnId ?? "inactive")}`
+            ? `${context.callerThreadId}\u0000${context.kind === "hub-work" || context.kind === "swarm-work" ? context.workItemId : (context.callerTurnId ?? "inactive")}`
             : `${context.integrationId}\u0000${input.requestId}`,
           effect,
         ),

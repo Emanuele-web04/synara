@@ -230,6 +230,13 @@ import type {
   MatesUpdateSettingsInput,
 } from "./mates";
 import type {
+  Swarm,
+  SwarmGetInput,
+  SwarmGetResult,
+  SwarmResolveInput,
+  SwarmStopInput,
+} from "./swarm";
+import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
   ChatRecapsListResult,
@@ -1878,6 +1885,11 @@ export interface NativeApi {
       callback: (event: MateStreamEvent) => void,
       onAccessError?: (error: unknown) => void,
     ) => () => void;
+  };
+  swarms: {
+    get: (input: SwarmGetInput) => Promise<SwarmGetResult>;
+    resolve: (input: SwarmResolveInput) => Promise<Swarm>;
+    stop: (input: SwarmStopInput) => Promise<Swarm>;
   };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;

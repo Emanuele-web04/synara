@@ -56,6 +56,7 @@ export const WS_WORKTREE_SETUP_SCRIPT_CAPABILITY = "git.worktree-setup-script";
 export const WS_HUB_WORKSPACE_CAPABILITY = "projectAgent.hubs-v1";
 // A host built before SynMate answers an unknown method with a connection-wide RPC defect, so only send `mates.*` to hosts advertising this.
 export const WS_MATES_CAPABILITY = "mates.synmate";
+export const WS_SWARMS_CAPABILITY = "swarms.v1";
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
 // A host without storage usage answers the unknown method with a connection-wide RPC defect, so the client checks this first.
@@ -91,6 +92,7 @@ export const WS_SERVER_CAPABILITIES = [
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_HUB_WORKSPACE_CAPABILITY,
   WS_MATES_CAPABILITY,
+  WS_SWARMS_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
   WS_CANVAS_LIBRARY_ITEMS_CAPABILITY,

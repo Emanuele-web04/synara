@@ -882,6 +882,15 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         WHERE caller_thread_id = ${threadId}
           AND status IN ('reserved', 'completed', 'failed')
       `;
+      // A swarm that still has workers keeps its rows so the scheduler can stop them; it removes them itself.
+      const settledSwarms = sql`
+        SELECT swarm_id FROM swarms
+        WHERE thread_id = ${threadId} AND status != 'running' AND NOT EXISTS (
+          SELECT 1 FROM swarm_tasks held WHERE held.swarm_id = swarms.swarm_id AND held.slot_held = 1
+        )
+      `;
+      yield* sql`DELETE FROM swarm_tasks WHERE swarm_id IN (${settledSwarms})`;
+      yield* sql`DELETE FROM swarms WHERE swarm_id IN (${settledSwarms})`;
       const liveGatewayOperations = yield* sql<{
         readonly operationId: string;
         readonly planJson: string;

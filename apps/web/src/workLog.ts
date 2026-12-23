@@ -17,6 +17,7 @@ import {
   CANVAS_TURN_ACTIVITY_KIND,
   InlineVisualActivityPayload,
   SECRET_REQUESTED_ACTIVITY_KIND,
+  SWARM_PROPOSED_ACTIVITY_KIND,
   SECRET_RESOLVED_ACTIVITY_KIND,
   type SecretRequestStatus,
   isToolLifecycleItemType,
@@ -179,6 +180,7 @@ export interface WorkLogEntry {
   subagentRun?: WorkLogSubagentRun;
   automation?: WorkLogAutomation;
   connectorProposalId?: string;
+  swarmId?: string;
   secretRequest?: WorkLogSecretRequest;
   synaraThreadCreation?: WorkLogSynaraThreadCreation;
   canvasTurn?: WorkLogCanvasTurn;
@@ -1484,7 +1486,11 @@ function shouldKeepActivityForWorkLog(
   }
 
   // Automation milestones are thread-scoped with no turn id; keep them so the card survives turn-stamped messages.
-  if (activity.kind === "automation.created" || activity.kind === "mcp.connector.proposed") {
+  if (
+    activity.kind === "automation.created" ||
+    activity.kind === "mcp.connector.proposed" ||
+    activity.kind === SWARM_PROPOSED_ACTIVITY_KIND
+  ) {
     return true;
   }
 
@@ -2341,6 +2347,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (activity.kind === "mcp.connector.proposed") {
     const proposalId = asTrimmedString(payload?.proposalId);
     if (proposalId) entry.connectorProposalId = proposalId;
+  }
+  if (activity.kind === SWARM_PROPOSED_ACTIVITY_KIND) {
+    const swarmId = asTrimmedString(payload?.swarmId);
+    if (swarmId) entry.swarmId = swarmId;
   }
   if (activity.kind === SECRET_REQUESTED_ACTIVITY_KIND) {
     const requestId = asTrimmedString(payload?.requestId);

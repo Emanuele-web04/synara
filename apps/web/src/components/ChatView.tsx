@@ -163,7 +163,7 @@ import { stripDiffSearchParams } from "../diffRouteSearch";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { useFeatureFlags } from "../featureFlags";
 import { useComposerCommandMenuItems } from "../hooks/useComposerCommandMenuItems";
-import { MCP_CONNECTORS_ON } from "../betaFeatures";
+import { MCP_CONNECTORS_ON, SWARMS_ON } from "../betaFeatures";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import { mcpConnectorsQueryOptions } from "../lib/mcpConnectorsReactQuery";
 import { providerSupportsMcpConnectors } from "@synara/shared/mcpConnectors";
@@ -2704,6 +2704,8 @@ export default function ChatView({
     activeThread !== undefined &&
     threadExportBlockedReason(activeThread) === null;
   const canOfferDesignCommand = designCanvasAccess !== "pending" && !hideHeader;
+  const canOfferSwarmCommand =
+    SWARMS_ON && !hideHeader && !isContainerLandingProject && activeProject?.kind === "project";
   const connectorsMentionable =
     MCP_CONNECTORS_ON && providerSupportsMcpConnectors(selectedProvider);
   const connectorsQuery = useQuery({
@@ -2748,6 +2750,7 @@ export default function ChatView({
     canOfferSideCommand,
     canOfferExportCommand,
     canOfferDesignCommand,
+    canOfferSwarmCommand,
     providerArtifacts,
     dynamicAgents,
     threadMentionSources: {
@@ -5300,6 +5303,7 @@ export default function ChatView({
     sidechatTargetProviders: sidechatTargetProviders,
     canOfferExportCommand,
     canOfferDesignCommand,
+    canOfferSwarmCommand,
     designCanvasLocked: designCanvasAccess === "locked",
     openDesignLibrary: () => void navigate({ to: "/canvas", search: { type: "designs" } }),
     supportsTextNativeReviewCommand,
