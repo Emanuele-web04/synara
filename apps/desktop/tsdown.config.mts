@@ -67,6 +67,23 @@ export default defineConfig([
     // Electron exposes this builtin only at runtime; keeping it external avoids
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
+    plugins: [
+      {
+        name: "synara-native-translation-sources",
+        // The shared manifest also contains thousands of renderer-only hashes.
+        transform: {
+          filter: { id: /[/\\]locales[/\\]translated-source\.json$/ },
+          handler(code) {
+            const hashes = JSON.parse(code) as Record<string, string>;
+            return JSON.stringify(
+              Object.fromEntries(
+                Object.entries(hashes).filter(([id]) => id.startsWith("desktop:")),
+              ),
+            );
+          },
+        },
+      },
+    ],
     treeshake: {
       moduleSideEffects: [
         { test: /[/\\]packages[/\\]contracts[/\\]src[/\\]index\.ts$/u, sideEffects: false },
