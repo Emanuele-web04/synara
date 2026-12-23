@@ -64,7 +64,7 @@ function isProjectDrag(event: DragEvent): boolean {
 }
 
 /** Tones are per-theme because a 400-weight dot dies on the light sidebar and glares on the dark one; colours mirror the thread status dots. */
-export const SPACE_ACTIVITY_DOT_CLASS_NAME: Record<SpaceActivityTone, string> = {
+const SPACE_ACTIVITY_DOT_CLASS_NAME: Record<SpaceActivityTone, string> = {
   attention: "bg-amber-500 dark:bg-amber-300/90",
   running: "bg-sky-500 dark:bg-sky-300/80",
   completed: "bg-emerald-500 dark:bg-emerald-300/90",

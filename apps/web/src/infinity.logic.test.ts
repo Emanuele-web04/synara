@@ -31,7 +31,7 @@ import {
   infinityPitchX,
   infinityCellVisibleShare,
   infinityChildConnectors,
-  infinityDesktopActivityTone,
+  infinityDesktopStatusPill,
   infinityEdgeIndicators,
   infinityMetrics,
   infinityLeasedThreadIds,
@@ -885,12 +885,16 @@ describe("attention", () => {
 });
 
 describe("desktop chip dots", () => {
-  it("flags work that needs you over work in flight, and nothing for finished work", () => {
-    expect(infinityDesktopActivityTone([null, pill("Completed")])).toBeNull();
-    expect(infinityDesktopActivityTone([pill("Working"), null])).toBe("running");
-    expect(infinityDesktopActivityTone([pill("Working"), pill("Pending Approval")])).toBe(
-      "attention",
-    );
-    expect(infinityDesktopActivityTone([pill("Awaiting Input")])).toBe("attention");
+  it.each([
+    [[null], null],
+    [[null, "Completed"], "Completed"],
+    [["Completed", "Working"], "Working"],
+    [["Working", "Awaiting Input"], "Awaiting Input"],
+    [["Awaiting Input", "Pending Approval"], "Pending Approval"],
+    [["Working", "Plan Ready"], "Plan Ready"],
+    [["In Background", "Reminder"], "Reminder"],
+  ] as const)("shows the most pressing status of %j: %s", (labels, expected) => {
+    const pills = labels.map((label) => (label ? pill(label) : null));
+    expect(infinityDesktopStatusPill(pills)?.label ?? null).toBe(expected);
   });
 });

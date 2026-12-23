@@ -224,6 +224,15 @@ export function useInfinityStatusPill(threadId: ThreadId): ThreadStatusPill | nu
   );
 }
 
+/** The status's text colour alone: a pane re-renders when it changes, not on every summary. */
+export function useInfinityStatusColorClass(threadId: ThreadId): string | null {
+  const dismissed = useDismissedThreadStatusKeys()[threadId];
+  return useStore(
+    (state) =>
+      statusPillFor(state.sidebarThreadSummaryById[threadId], dismissed)?.colorClass ?? null,
+  );
+}
+
 /** A thread's pill now, outside React (key handlers, menus). */
 export function readInfinityStatusPill(threadId: ThreadId): ThreadStatusPill | null {
   return statusPillFor(

@@ -2826,33 +2826,70 @@ describe("InfinityCanvas panes and dock (polish)", () => {
     }
   });
 
-  it("dots a desktop chip for work in flight and for work that needs you, which wins", async () => {
+  it("dots a desktop chip in its most pressing status's colour: done, working, a question, an approval", async () => {
     seedDesktop(2);
-    seedSummaries({ [THREADS[0]!]: { hasLiveTailWork: true } });
+    const done = {
+      latestTurn: { turnId: "turn-1", completedAt: "2026-01-01T00:00:00.000Z" },
+    };
+    seedSummaries({ [THREADS[0]!]: done });
     const screen = await mount();
     try {
       await panesShown(2);
       const chip = page.getByRole("button", { name: /^Desktop 1, 2 panes$/ });
-      await expect
-        .poll(() =>
-          chip
-            .element()
-            .querySelector("[data-infinity-desktop-activity]")
-            ?.getAttribute("data-infinity-desktop-activity"),
-        )
-        .toBe("running");
+      const dot = () => chip.element().querySelector<HTMLElement>("[data-infinity-desktop-status]");
+      const shows = async (status: string, colorClass: string) => {
+        await expect.poll(() => dot()?.dataset.infinityDesktopStatus).toBe(status);
+        expect(dot()!.classList.contains(colorClass)).toBe(true);
+      };
+      await shows("Completed", "bg-emerald-500");
+      seedSummaries({ [THREADS[0]!]: done, [THREADS[1]!]: { hasLiveTailWork: true } });
+      await shows("Working", "bg-sky-500");
       seedSummaries({
-        [THREADS[0]!]: { hasLiveTailWork: true },
+        [THREADS[0]!]: { hasPendingUserInput: true },
+        [THREADS[1]!]: { hasLiveTailWork: true },
+      });
+      await shows("Awaiting Input", "bg-indigo-500");
+      seedSummaries({
+        [THREADS[0]!]: { hasPendingUserInput: true },
         [THREADS[1]!]: { hasPendingApprovals: true },
       });
+      await shows("Pending Approval", "bg-amber-500");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("borders a pane in its status's colour, stronger when selected, and leaves its text alone", async () => {
+    seedDesktop(3);
+    const screen = await mount();
+    try {
+      await panesShown(3);
+      const plainText = getComputedStyle(
+        paneElement(1).querySelector("[data-infinity-static-pane], header")!,
+      ).color;
+      const accent = getComputedStyle(paneElement(0)).borderTopColor;
+      seedSummaries({
+        [THREADS[0]!]: { hasLiveTailWork: true },
+        [THREADS[1]!]: { hasPendingUserInput: true },
+      });
       await expect
-        .poll(() =>
-          chip
-            .element()
-            .querySelector("[data-infinity-desktop-activity]")
-            ?.getAttribute("data-infinity-desktop-activity"),
-        )
-        .toBe("attention");
+        .poll(() => paneElement(1).hasAttribute("data-infinity-status-border"))
+        .toBe(true);
+      expect(paneElement(0).classList.contains("text-sky-600")).toBe(true);
+      expect(paneElement(1).classList.contains("text-indigo-600")).toBe(true);
+      expect(paneElement(2).hasAttribute("data-infinity-status-border")).toBe(false);
+      // Selected: the status's full colour, in place of the accent.
+      await expect
+        .poll(() => getComputedStyle(paneElement(0)).borderTopColor)
+        .toBe(getComputedStyle(paneElement(0)).color);
+      expect(getComputedStyle(paneElement(0)).borderTopColor).not.toBe(accent);
+      const other = getComputedStyle(paneElement(1));
+      expect(other.borderTopColor).not.toBe(other.color);
+      expect(other.borderTopColor).not.toBe(getComputedStyle(paneElement(2)).borderTopColor);
+      expect(
+        getComputedStyle(paneElement(1).querySelector("[data-infinity-static-pane], header")!)
+          .color,
+      ).toBe(plainText);
     } finally {
       await screen.unmount();
     }

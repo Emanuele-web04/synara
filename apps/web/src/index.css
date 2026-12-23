@@ -3315,6 +3315,19 @@ diffs-container {
   box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
     color-mix(in srgb, var(--info) 30%, transparent);
 }
+/* A chat with a status wears its colour (currentColor) instead, stronger when selected. */
+.infinity-pane-surface[data-infinity-status-border]:not([data-infinity-full-screen]) {
+  border-color: color-mix(in srgb, currentColor 50%, transparent);
+  box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, currentColor 25%, transparent);
+}
+.infinity-pane-surface[data-infinity-status-border][data-split-pane-focused="true"]:not(
+    [data-infinity-full-screen]
+  ) {
+  border-color: currentColor;
+  box-shadow: 0 0 0 calc(2px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, currentColor 60%, transparent);
+}
 @media (prefers-reduced-motion: reduce) {
   .infinity-pane-surface {
     transition: none;

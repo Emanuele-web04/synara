@@ -1,6 +1,7 @@
 import type { ThreadId } from "@synara/contracts";
 
-import type { ThreadStatusPill } from "./components/Sidebar.logic";
+import { resolveProjectStatusIndicator, type ThreadStatusPill } from "./components/Sidebar.logic";
+import { resolveActivityPriorityTier } from "./components/SidebarActivityView.logic";
 import type { RightDockThreadState } from "./rightDockStore.logic";
 
 /**
@@ -1217,28 +1218,19 @@ export interface InfinityStatusCount {
 }
 
 /**
- * A desktop chip's dot: "attention" when a thread on it needs you (it wins), "running" when
- * one works, none otherwise (finished work is the top strip's to report). The sidebar's
- * space tabs read pills the same way.
+ * The status a desktop chip's dot shows, in the thread's own colour as on the minimap: a
+ * thread that needs you wins over one that works, which wins over finished work.
  */
-export function infinityDesktopActivityTone(
+export function infinityDesktopStatusPill(
   pills: readonly (ThreadStatusPill | null)[],
-): "attention" | "running" | null {
-  let running = false;
-  for (const pill of pills) {
-    if (!pill || pill.label === "Completed") continue;
-    if (
-      pill.label === "Working" ||
-      pill.label === "Connecting" ||
-      pill.label === "In Background" ||
-      pill.label === "Preparing worktree"
-    ) {
-      running = true;
-      continue;
-    }
-    return "attention";
-  }
-  return running ? "running" : null;
+): ThreadStatusPill | null {
+  const needsYou = pills.filter(
+    (pill) =>
+      pill !== null &&
+      pill.label !== "Completed" &&
+      resolveActivityPriorityTier(pill) !== "working",
+  );
+  return resolveProjectStatusIndicator(needsYou.length > 0 ? needsYou : pills);
 }
 
 /** Counts the desktop's thread statuses the top strip shows; other statuses are left out. */
