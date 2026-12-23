@@ -13,7 +13,8 @@ import {
   isProviderDeliveryBlockDetail,
   PROVIDER_DELIVERY_BLOCK_SUMMARY,
 } from "@synara/shared/providerDeliveryBlock";
-import { Duration, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
+import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
+import { Cause, Duration, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import {
   ProviderAdapterProcessError,
@@ -32,6 +33,17 @@ import {
   waitFor,
   useProviderCommandReactorHarness,
 } from "../testing/providerCommandReactorHarness.ts";
+
+function claudePermissionFailure() {
+  const detail =
+    "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration";
+  return new ProviderAdapterRequestError({
+    provider: "claudeAgent",
+    method: "turn/setPermissionMode",
+    detail,
+    cause: new Error(detail),
+  });
+}
 
 describe("ProviderCommandReactor", () => {
   let scope: Scope.Closeable | null = null;
@@ -3025,25 +3037,81 @@ describe("ProviderCommandReactor", () => {
       });
   });
 
+  it("allows a new send after Claude refuses bypass before prompt admission", async () => {
+    const harness = await createHarness({
+      threadModelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-5" },
+    });
+    harness.sendTurn.mockReturnValueOnce(Effect.fail(claudePermissionFailure()));
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("refused"),
+        threadId: ThreadId.makeUnsafe("thread-1"),
+        message: {
+          messageId: asMessageId("refused"),
+          role: "user",
+          text: "Not sent",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "full-access",
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    await harness.drain();
+    const thread = await readHarnessThread(harness);
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+    expect(thread?.session?.lastError).toContain("bypassPermissions");
+    expect(isProviderDeliveryBlockDetail(thread?.session?.lastError)).toBe(false);
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "next",
+      text: "Explicit retry",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+    expect(harness.sendTurn).toHaveBeenCalledTimes(2);
+    expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("Explicit retry");
+  });
+
   it.each([
     { scenario: "expired interrupt", sessionStatus: "error", recovered: true },
     { scenario: "expired interrupt", sessionStatus: "interrupted", recovered: true },
+    { scenario: "Claude bypass disabled", sessionStatus: "error", recovered: true },
+    { scenario: "Claude bypass disabled", sessionStatus: "ready", recovered: true },
+    { scenario: "Claude bypass disabled", sessionStatus: "running", recovered: false },
+    { scenario: "Claude compound failure", sessionStatus: "error", recovered: false },
     { scenario: "expired turn start", sessionStatus: "error", recovered: true },
     { scenario: "interrupt with another error", sessionStatus: "error", recovered: false },
   ] as const)(
-    "reconciles only expired claim blockers at startup: $scenario ($sessionStatus session)",
+    "reconciles eligible delivery blockers without replay at startup: $scenario ($sessionStatus session)",
     async ({ scenario, sessionStatus, recovered }) => {
-      const harness = await createHarness({ startReactor: false });
+      const claude =
+        scenario === "Claude bypass disabled" || scenario === "Claude compound failure";
+      const harness = await createHarness({
+        startReactor: false,
+        ...(claude
+          ? {
+              threadModelSelection: {
+                provider: "claudeAgent" as const,
+                model: "claude-sonnet-4-5",
+              },
+            }
+          : {}),
+      });
       const threadId = ThreadId.makeUnsafe("thread-1");
       const createdAt = "2026-11-10T08:00:00.000Z";
       const failedAt = "2026-11-10T08:00:31.000Z";
-      const lastError =
+      let lastError =
         scenario === "interrupt with another error"
           ? "Provider process tree did not prove exit."
           : PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL;
+      if (claude) {
+        lastError = Cause.pretty(Cause.fail(claudePermissionFailure()));
+        if (scenario === "Claude compound failure") lastError += "\nError: cleanup failed";
+      }
       const requested = await Effect.runPromise(
         harness.engine.dispatch(
-          scenario === "expired turn start"
+          claude || scenario === "expired turn start"
             ? {
                 type: "thread.turn.start",
                 commandId: CommandId.makeUnsafe("expired-start"),
@@ -3104,7 +3172,11 @@ describe("ProviderCommandReactor", () => {
           createdAt: skippedAt,
         }),
       );
-      const sessionError = formatProviderDeliveryBlockDetail(lastError);
+      const sessionError = formatProviderDeliveryBlockDetail(
+        scenario === "Claude bypass disabled" && sessionStatus === "error"
+          ? sanitizeUserFacingErrorMessage(lastError, "")
+          : lastError,
+      );
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.session.set",
@@ -3113,7 +3185,7 @@ describe("ProviderCommandReactor", () => {
           session: {
             threadId,
             status: sessionStatus,
-            providerName: "codex",
+            providerName: claude ? "claudeAgent" : "codex",
             runtimeMode: "approval-required",
             activeTurnId: null,
             lastError: sessionError,

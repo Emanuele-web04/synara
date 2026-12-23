@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -76,6 +76,35 @@ describe("durable Computer activation", () => {
     }
   });
 });
+
+it.each([false, true])(
+  "turns back on once the disk recovers from a failed write (enabling: %s)",
+  async (enabling) => {
+    const dir = await mkdtemp(join(tmpdir(), "synara-control-recovery-"));
+    const file = join(dir, "control.json");
+    const manager = new ComputerManager({
+      backend: new FakeComputerBackend(),
+      controlStatePath: file,
+    });
+    try {
+      if (enabling) await manager.setControlEnabled("thread", false);
+      await mkdir(`${file}.tmp`);
+      await expect(manager.setControlEnabled("thread", enabling)).rejects.toThrow();
+      await expect(manager.setControlEnabled("thread", true)).rejects.toThrow();
+      expect(manager.canActivateControl("thread", 1)).toBe(false);
+
+      await rm(`${file}.tmp`, { recursive: true });
+      expect(await manager.setControlEnabled("thread", true)).toEqual({
+        enabled: true,
+        generation: 1,
+      });
+      expect(new ComputerControlState(file).allows("thread", 1)).toBe(true);
+    } finally {
+      await manager.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 it("a malformed saved consent file disables Computer without breaking ordinary startup", async () => {
   const dir = await mkdtemp(join(tmpdir(), "synara-control-corrupt-"));

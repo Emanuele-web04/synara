@@ -4,7 +4,10 @@ import { mergeConfig } from "vite";
 
 import appConfig from "../vite.config";
 
-const perfConfig = mergeConfig(appConfig, {
+// The app's chunk groups are rooted at its own entry, which no harness page loads.
+const { build: _appBuild, ...harnessBase } = appConfig;
+
+export default mergeConfig(harnessBase, {
   resolve: {
     // Profiling React logs every component render, which distorts frame timings.
     alias:
@@ -21,12 +24,8 @@ const perfConfig = mergeConfig(appConfig, {
         pipeline: path.resolve(import.meta.dirname, "pipeline.html"),
         infinity: path.resolve(import.meta.dirname, "infinity.html"),
         concurrent: path.resolve(import.meta.dirname, "concurrent.html"),
+        scroll: path.resolve(import.meta.dirname, "scroll.html"),
       },
     },
   },
 });
-
-// The app's boot chunk groups are rooted at src/bootstrap.ts, which no perf page loads.
-delete perfConfig.build.rolldownOptions.output;
-
-export default perfConfig;

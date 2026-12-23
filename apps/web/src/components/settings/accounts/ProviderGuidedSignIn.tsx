@@ -6,7 +6,8 @@ import { type ProviderSignInAccount, useProviderAccountSignIn } from "./provider
 
 export function ProviderGuidedSignIn(props: {
   readonly account: ProviderSignInAccount;
-  readonly onClosed: () => void;
+  readonly savedLoginExpired?: boolean;
+  readonly onClosed: (signedIn: boolean) => void;
 }) {
   const { updateSettingsAndWait } = useAppSettings();
   const onClosedRef = useRef(props.onClosed);
@@ -15,7 +16,8 @@ export function ProviderGuidedSignIn(props: {
   });
   const { startSignIn, signInDialog } = useProviderAccountSignIn(updateSettingsAndWait, {
     closeWhenAuthenticated: true,
-    onClosed: () => onClosedRef.current(),
+    savedLoginExpired: props.savedLoginExpired === true,
+    onClosed: (signedIn) => onClosedRef.current(signedIn),
   });
 
   const startedRef = useRef(false);
@@ -23,7 +25,7 @@ export function ProviderGuidedSignIn(props: {
     if (startedRef.current) return;
     startedRef.current = true;
     void startSignIn(props.account).then((opened) => {
-      if (!opened) onClosedRef.current();
+      if (!opened) onClosedRef.current(false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

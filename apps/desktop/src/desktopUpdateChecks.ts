@@ -2,8 +2,11 @@ import type { UpdateCheckResult, UpdateInfo } from "electron-updater";
 
 interface CheckUpdater {
   checkForUpdates(): Promise<UpdateCheckResult | null>;
-  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "error", listener: (error: Error, message?: string) => void): unknown;
 }
+
+/** AppUpdater.checkForUpdates' message for its own failure, which can arrive after run() reported a timeout. */
+const CHECK_FAILURE_PREFIX = "Cannot check for updates";
 
 export function makeDesktopUpdateChecks(
   updater: CheckUpdater,
@@ -16,9 +19,9 @@ export function makeDesktopUpdateChecks(
   let active: Promise<void> | null = null;
   let cancel: (() => void) | undefined;
 
-  updater.on("error", (error) => {
+  updater.on("error", (error, message) => {
     // electron-updater also emits errors from earlier downloads on this untagged channel.
-    if (!cancel) handlers.error(error);
+    if (!cancel && !message?.startsWith(CHECK_FAILURE_PREFIX)) handlers.error(error);
   });
 
   async function check(timeoutMs: number, failed: (message: string) => void) {

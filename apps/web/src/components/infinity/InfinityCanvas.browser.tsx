@@ -812,6 +812,10 @@ describe("InfinityCanvas", () => {
       expect(getComputedStyle(focusedRect).backgroundColor).not.toBe(
         getComputedStyle(otherRect).backgroundColor,
       );
+      // Wider panes make the same row longer, so the map that fits it gets flatter.
+      useInfinityStore.getState().setPaneWidth(INFINITY_CELL_WIDTH + 200);
+      await expect.poll(() => map.getBoundingClientRect().height).toBeLessThan(rect.height - 1);
+      useInfinityStore.getState().setPaneWidth(INFINITY_CELL_WIDTH);
       // Fewer panes: no minimap.
       useInfinityStore.getState().removePane(activeDesktop().id, activeDesktop().panes[4]!.id);
       await expect.poll(() => page.getByRole("group", { name: "Desktop map" }).query()).toBeNull();
@@ -1196,6 +1200,7 @@ describe("InfinityCanvas", () => {
       await expect.poll(() => inspector().open).toBe(true);
       key(document.body, { key: "ArrowRight", code: "ArrowRight" });
       await expect.poll(() => inspector().tabs).toEqual(["Background tasks"]);
+      await expect.element(page.getByTestId(`chat-${THREADS[1]}`)).toBeInTheDocument();
       const chat = (await page.getByTestId(`chat-${THREADS[1]}`).element()) as HTMLElement;
       // Only the selected pane's header shows its side panel open.
       expect(chat.dataset.sidePanelOpen).toBe("true");
@@ -1498,6 +1503,7 @@ describe("InfinityCanvas", () => {
       await expect.poll(() => focusedPane()?.threadId).toBe(THREADS[1]);
       // Enter held: its repeats never reach the composer it opened.
       key(document.body, { key: "Enter", code: "Enter" });
+      await expect.element(page.getByTestId(`composer-${THREADS[1]}`)).toBeInTheDocument();
       const composer = (await page
         .getByTestId(`composer-${THREADS[1]}`)
         .element()) as HTMLTextAreaElement;

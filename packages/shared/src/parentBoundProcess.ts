@@ -184,7 +184,10 @@ export function spawnParentBoundProcess(
         } finally {
           clearTimeout(timer);
         }
-      })();
+      })().catch((error: unknown) => {
+        stoppingPromise = undefined;
+        throw error;
+      });
       return stoppingPromise;
     },
   };

@@ -50,16 +50,16 @@ export function PullRequestChecksRing({
   const gap = buckets.length > 1 ? SEGMENT_GAP : 0;
 
   let offset = 0;
-  const segments = buckets.map((bucket) => {
+  const segments: Array<{ bucket: RingBucket; length: number; start: number }> = [];
+  for (const bucket of buckets) {
     const share = ((counts.get(bucket) ?? 0) / total) * CIRCUMFERENCE;
-    const segment = {
+    segments.push({
       bucket,
       length: Math.max(share - gap, 0.5),
       start: offset + gap / 2,
-    };
+    });
     offset += share;
-    return segment;
-  });
+  }
 
   return (
     <svg

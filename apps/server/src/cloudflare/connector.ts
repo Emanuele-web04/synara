@@ -25,6 +25,7 @@ export function startCloudflareConnector(options: {
   const lifetime = new AbortController();
   const signal = AbortSignal.any([options.signal, lifetime.signal]);
   const wait = (ms: number) => delay(ms, undefined, { signal }).catch(() => {});
+  let retryTeardown: (() => Promise<void>) | undefined;
   const done = (async () => {
     let failures = 0;
     while (!signal.aborted) {
@@ -96,7 +97,10 @@ export function startCloudflareConnector(options: {
       } finally {
         options.ready(false);
         if (exited && !signal.aborted) reportReliabilityIssue("remote.connector_exited");
-        await owned.stop();
+        await owned.stop().catch((error: unknown) => {
+          retryTeardown = owned.stop;
+          throw error;
+        });
       }
       if (Date.now() - started > 30_000) failures = 0;
       await wait(
@@ -109,7 +113,7 @@ export function startCloudflareConnector(options: {
     done,
     stop: async () => {
       lifetime.abort();
-      await done;
+      await (retryTeardown ? retryTeardown() : done);
     },
   };
 }

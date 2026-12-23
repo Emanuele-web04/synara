@@ -3,6 +3,7 @@ import { type ComponentProps, type MouseEvent, useLayoutEffect, useRef, useState
 import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
 
 import { downloadUrlAsBlob } from "~/lib/browserDownload";
+import type { ImageSize } from "~/lib/imageSizeMemory";
 import { DownloadIcon, Loader2Icon, TriangleAlertIcon } from "~/lib/icons";
 import { buildLocalImageUrl, localImageFileName } from "~/lib/localImageUrls";
 import { cn } from "~/lib/utils";
@@ -34,6 +35,8 @@ export interface LocalImagePreviewState {
       hints the browser to download instead of navigating. */
   downloadName: string;
   status: LocalImagePreviewStatus;
+  /** Set before the image loads when this session has already loaded it. */
+  knownSize: ImageSize | null;
   imgProps: LocalImagePreviewImgProps;
 }
 
@@ -72,6 +75,7 @@ export function useLocalImagePreview(input: {
     src: imageSrc,
     error: imageError,
     intrinsicProps,
+    knownSize,
     onLoad: onImageLoad,
     onError: onImageError,
   } = useExecutionImageSource(previewUrl, true, JSON.stringify([src, cwd, input.resourceUrl]));
@@ -133,6 +137,7 @@ export function useLocalImagePreview(input: {
     fileName,
     downloadName: fileName || "",
     status: imageError ? "error" : load.status,
+    knownSize,
     imgProps,
   };
 }

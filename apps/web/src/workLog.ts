@@ -206,6 +206,7 @@ export interface WorkLogEntry {
     errorCode?: string;
     provider?: string;
     usageLimit?: boolean;
+    loginExpired?: boolean;
   };
   userInputExchange?: ReadonlyArray<WorkLogUserInputExchangeItem>;
   inlineVisual?: InlineVisualActivityPayload;
@@ -1286,15 +1287,18 @@ function deriveTurnFailureEntries(
     const provider = asTrimmedString(payload?.provider) ?? previous?.turnFailure?.provider;
     const overloaded =
       errorCode === "server_overloaded" || /selected model is at capacity/i.test(cause);
+    const loginExpired = errorCode === "login_expired";
     const message = overloaded
       ? translate("chat:theTaskWasInterruptedBecauseTheModelIsAt")
-      : translate("chat:theTaskWasInterruptedByAProviderErrorWork", {
-          value0:
-            asTrimmedString(payload?.errorMessage) ??
-            asTrimmedString(payload?.message) ??
-            previous?.turnFailure?.cause ??
-            translate("chat:theProviderReportedAnError"),
-        });
+      : loginExpired
+        ? translate("chat:runClaudeAuthLoginThenRetry")
+        : translate("chat:theTaskWasInterruptedByAProviderErrorWork", {
+            value0:
+              asTrimmedString(payload?.errorMessage) ??
+              asTrimmedString(payload?.message) ??
+              previous?.turnFailure?.cause ??
+              translate("chat:theProviderReportedAnError"),
+          });
     failures.set(id, {
       id,
       createdAt: previous?.createdAt ?? activity.createdAt,
@@ -1303,7 +1307,7 @@ function deriveTurnFailureEntries(
         : withProviderSequence(activity)),
       ...(activity.turnId ? { turnId: activity.turnId } : {}),
       tone: "error",
-      label: translate("chat:taskInterrupted"),
+      label: translate(loginExpired ? "chat:claudeLoginExpired" : "chat:taskInterrupted"),
       activityKind: activity.kind,
       turnFailure: {
         cause,
@@ -1311,6 +1315,7 @@ function deriveTurnFailureEntries(
         ...(errorCode ? { errorCode } : {}),
         ...(provider ? { provider } : {}),
         ...(errorCode && USAGE_LIMIT_ERROR_CODES.has(errorCode) ? { usageLimit: true } : {}),
+        ...(loginExpired ? { loginExpired: true } : {}),
       },
     });
   }

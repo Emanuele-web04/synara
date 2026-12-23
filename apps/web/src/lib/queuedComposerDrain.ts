@@ -19,6 +19,7 @@ import { getThreadFromState } from "../threadDerivation";
 import type { SessionPhase, Thread } from "../types";
 import { addWsTransportStateListener, readLatestWsTransportState } from "../wsTransportEvents";
 import { useThreadDispatchStore } from "./chatDispatchStore";
+import { hasActiveComposerSend, subscribeComposerSends } from "./composerSendOwnership";
 import { dispatchQueuedComposerTurnHeadless } from "./queuedComposerDispatch";
 import { deriveQueuedComposerPause } from "./queuedComposerPause";
 import { newMessageId } from "./utils";
@@ -85,7 +86,14 @@ const autoDispatchLocks = new Set<ThreadId>();
 const steerGatesByThreadId = new Map<ThreadId, QueuedSteerGate>();
 const awaitingTurnStartsByThreadId = new Map<
   ThreadId,
-  { snapshot: LocalDispatchSnapshot; fromChatView: boolean }
+  {
+    snapshot: LocalDispatchSnapshot;
+    fromChatView: boolean;
+    sendBaseline?: {
+      turn: Pick<LocalDispatchSnapshot, "latestTurnStartedAt" | "latestTurnCompletedAt">;
+      settledAt: string | null;
+    };
+  }
 >();
 
 interface QueuedComposerRetryState {
@@ -257,6 +265,7 @@ export function startQueuedComposerDrainWatcher(options?: {
         }
       }
     });
+    const unsubscribeSends = subscribeComposerSends(requestQueuedComposerDrainPass);
     const unsubscribeTransport = addWsTransportStateListener(() => {
       requestQueuedComposerDrainPass();
     });
@@ -264,6 +273,7 @@ export function startQueuedComposerDrainWatcher(options?: {
       unsubscribeDrafts();
       unsubscribeStore();
       unsubscribeChatDispatch();
+      unsubscribeSends();
       unsubscribeTransport();
     };
     requestQueuedComposerDrainPass();
@@ -461,7 +471,7 @@ function readQueuedComposerAutoDispatchGates(threadId: ThreadId): QueuedComposer
   return {
     hasQueueableLiveTurn: hasLiveTurn && thread?.session?.activeTurnId != null,
     phase,
-    isSendBusy: autoDispatchLocks.has(threadId),
+    isSendBusy: autoDispatchLocks.has(threadId) || hasActiveComposerSend(threadId),
     isConnecting: phase === "connecting",
     isAwaitingTurnStart: awaitingTurnStartsByThreadId.has(threadId),
     steerGate: getQueuedComposerSteerGate(threadId),
@@ -503,8 +513,31 @@ function advanceAwaitingTurnStarts(): number | null {
         };
       }
     }
-    const localDispatch = waiting.snapshot;
     const thread = getThreadFromState(useStore.getState(), threadId);
+    if (waiting.fromChatView && hasActiveComposerSend(threadId)) {
+      waiting.sendBaseline ??= {
+        turn: {
+          latestTurnStartedAt: waiting.snapshot.latestTurnStartedAt,
+          latestTurnCompletedAt: waiting.snapshot.latestTurnCompletedAt,
+        },
+        settledAt: null,
+      };
+      // Only the pre-steer turn can finish without acknowledging the new send.
+      if (thread?.latestTurn && thread.latestTurn.turnId === waiting.snapshot.latestTurnTurnId) {
+        waiting.sendBaseline.turn = {
+          latestTurnStartedAt: thread.latestTurn.startedAt,
+          latestTurnCompletedAt: thread.latestTurn.completedAt,
+        };
+      }
+      continue;
+    }
+    const { sendBaseline } = waiting;
+    if (sendBaseline) sendBaseline.settledAt ??= new Date(now).toISOString();
+    const localDispatch: LocalDispatchSnapshot = {
+      ...waiting.snapshot,
+      ...sendBaseline?.turn,
+      startedAt: sendBaseline?.settledAt ?? waiting.snapshot.startedAt,
+    };
     const pendingApprovals = derivePendingApprovals(
       thread?.activities ?? [],
       thread?.pendingInteractions,
@@ -522,6 +555,10 @@ function advanceAwaitingTurnStarts(): number | null {
       },
     );
     if (
+      (sendBaseline &&
+        thread?.latestTurn &&
+        thread.latestTurn.turnId !== waiting.snapshot.latestTurnTurnId &&
+        thread.latestTurn.completedAt != null) ||
       hasLiveTurnTakenOver({
         localDispatch,
         phase: derivePhase(thread?.session ?? null),

@@ -40,13 +40,11 @@ export const InfinityMinimap = memo(function InfinityMinimap({
   desktop: InfinityDesktop;
   camera: InfinityCameraApi;
   metrics: InfinityMetrics;
-  /** The panes' width (the geometry reads it itself): the map is redrawn when it changes. */
   paneWidth: number;
 }) {
   const { t } = useTranslation();
   const frame = useMemo(
-    () => infinityMinimapFrame(desktop.panes, MINIMAP_MAX_WIDTH, MINIMAP_MAX_HEIGHT),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    () => infinityMinimapFrame(desktop.panes, MINIMAP_MAX_WIDTH, MINIMAP_MAX_HEIGHT, paneWidth),
     [desktop.panes, paneWidth],
   );
   const pills = useInfinityStatusPills(desktop.panes.map((pane) => pane.threadId));

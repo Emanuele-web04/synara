@@ -64,11 +64,13 @@ export class ComputerControlState {
     return this.serialize(threadId, () => {
       const current = this.get(threadId);
       if (!disabled && !current.disabled) return Promise.resolve();
-      this.threads.set(threadId, {
-        disabled,
-        generation: current.generation + (disabled ? 1 : 0),
+      const next = { disabled, generation: current.generation + (disabled ? 1 : 0) };
+      this.threads.set(threadId, next);
+      return this.persist().catch((error) => {
+        // An enable that never reached disk must be written again by the next one, not skipped as already on.
+        if (!disabled && this.threads.get(threadId) === next) this.threads.set(threadId, current);
+        throw error;
       });
-      return this.persist();
     });
   }
 

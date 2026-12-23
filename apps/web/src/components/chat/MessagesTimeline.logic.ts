@@ -2227,6 +2227,12 @@ function markInterruptedTurnsWithoutHeader(
     if (!timing || (!timing.interrupted && !timing.failed) || headedTurnIds.has(turnId)) continue;
     const row = rows[index]!;
     if (row.kind !== "work" && row.kind !== "message" && row.kind !== "inline-visual") continue;
+    if (
+      row.kind === "work" &&
+      row.groupedEntries.some((entry) => entry.turnId === turnId && entry.turnFailure?.loginExpired)
+    ) {
+      continue;
+    }
     row.turnEndMarker = {
       elapsed:
         timing.startedAt && timing.completedAt

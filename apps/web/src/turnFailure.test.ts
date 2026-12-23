@@ -40,6 +40,49 @@ const completed = makeActivity({
 });
 
 describe("durable turn failure feedback", () => {
+  it("asks for a new Claude login instead of reporting an interrupted task", () => {
+    const loginExpired = "Claude login expired. Run `claude auth login`, then retry.";
+    const [entry] = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "login-expired-completion",
+          turnId,
+          kind: "turn.completed",
+          tone: "error",
+          summary: "Turn failed",
+          payload: {
+            state: "failed",
+            errorCode: "login_expired",
+            errorMessage: loginExpired,
+          },
+        }),
+      ],
+      turnId,
+    );
+    expect(entry).toMatchObject({
+      label: "Claude login expired",
+      turnFailure: {
+        cause: loginExpired,
+        message: "Run `claude auth login`, then retry.",
+        loginExpired: true,
+      },
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntries([], [], [entry!]),
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnTimingByTurnId: new Map([
+        [turnId, { startedAt: null, completedAt: null, interrupted: false, failed: true }],
+      ]),
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    expect(rows).toMatchObject([{ kind: "work", groupedEntries: [{ turnId }] }]);
+    expect(rows[0]).not.toHaveProperty("turnEndMarker");
+  });
+
   it("keeps one standalone failure after the session recovers to ready", () => {
     const initial = makeThread({
       activities: [failure, completed],

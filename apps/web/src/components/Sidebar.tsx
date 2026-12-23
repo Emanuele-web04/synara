@@ -1956,7 +1956,7 @@ export default function Sidebar() {
   const unreadChatRecaps = useChatRecapsUnreadCount();
   useReadOpenChatRecap(activeSidebarThreadId);
   const inboxBadge = useMemo(() => {
-    if (!inboxAvailable) return null;
+    if (!INBOX_ON) return null;
     const count = countNeedsYouActions(
       visibleNonGroupSidebarThreads,
       activeSidebarThreadId,
@@ -1981,7 +1981,6 @@ export default function Sidebar() {
   }, [
     activeSidebarThreadId,
     dismissedThreadStatusKeyByThreadId,
-    inboxAvailable,
     unreadChatRecaps,
     visibleNonGroupSidebarThreads,
     t,

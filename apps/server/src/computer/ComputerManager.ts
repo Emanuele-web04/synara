@@ -597,7 +597,10 @@ export class ComputerManager {
     const request = Symbol();
     this.controlRequests.set(threadId, request);
     if (enabled) {
-      await withControlEnableTimeout(this.pendingControlWrites.get(threadId));
+      // An earlier write that failed says nothing about this one, which persists the state again.
+      await withControlEnableTimeout(
+        this.pendingControlWrites.get(threadId)?.catch(() => undefined),
+      );
       await withControlEnableTimeout(this.pendingStops.get(threadId));
       if (this.controlRequests.get(threadId) === request) {
         this.disabledThreads.add(threadId);

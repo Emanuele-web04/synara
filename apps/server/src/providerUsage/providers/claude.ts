@@ -12,6 +12,7 @@ import type {
 } from "@synara/contracts";
 
 import { createLogger } from "../../logger";
+import { isClaudeStartupLoginExpiredText } from "../../provider/claudeAuthRefreshRetry.ts";
 import { buildClaudeProcessEnv } from "../../provider/claudeProcessEnv";
 import { withClaudeProbeSession } from "../../provider/claudeProbeSession.ts";
 import { parseManagedWorktreeWorkspaceRoot } from "../../workspace/managedWorktree";
@@ -492,7 +493,19 @@ const claudeEdgeBlockDetail = (retryMins: number) =>
 
 export function __resetClaudeUsageRateLimitState(): void {
   claudeRateLimit.reset();
+  expiredLoginByAccount.clear();
 }
+
+// Account to the credentials whose renewal failed: asking again only repeats the failure until they change.
+const expiredLoginByAccount = new Map<string, string>();
+
+const usageAccountKey = (ctx: ProviderUsageContext) =>
+  `${ctx.instanceId ?? "claudeAgent"}:${ctx.homeDir}`;
+
+const storedLoginKey = (credentials: ReadonlyArray<ClaudeCreds>) =>
+  credentials
+    .map((creds) => credentialFingerprint(`${creds.accessToken}:${creds.refreshToken ?? ""}`))
+    .join("|");
 
 const SESSION_USAGE_TIMEOUT_MS = 20_000;
 
@@ -545,8 +558,13 @@ export function __setClaudeSessionUsageReaderForTests(
 
 async function fetchClaudeSessionUsageSnapshot(
   ctx: ProviderUsageContext,
+  credentials: ReadonlyArray<ClaudeCreds>,
 ): Promise<ServerProviderUsageSnapshot | null> {
   const account = ctx.instanceId ?? "claudeAgent";
+  const accountKey = usageAccountKey(ctx);
+  const loginKey = storedLoginKey(credentials);
+  if (credentials.length > 0 && expiredLoginByAccount.get(accountKey) === loginKey) return null;
+  expiredLoginByAccount.delete(accountKey);
   const startedAtMs = Date.now();
   try {
     const usage = await readClaudeSessionUsage(ctx);
@@ -562,11 +580,13 @@ async function fetchClaudeSessionUsageSnapshot(
       ...(usage.subscriptionType ? { planName: titleCase(usage.subscriptionType) } : {}),
     });
   } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (isClaudeStartupLoginExpiredText(message)) expiredLoginByAccount.set(accountKey, loginKey);
     log.warn("claude session usage", {
       account,
       outcome: "failed",
       durationMs: Date.now() - startedAtMs,
-      message: cause instanceof Error ? cause.message : String(cause),
+      message,
     });
     return null;
   }
@@ -592,7 +612,7 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
     }
     const candidates = await resolveClaudeCredCandidates(ctx);
     if (candidates.length === 0) {
-      const sessionSnapshot = await fetchClaudeSessionUsageSnapshot(ctx);
+      const sessionSnapshot = await fetchClaudeSessionUsageSnapshot(ctx, candidates);
       if (sessionSnapshot) return sessionSnapshot;
       return {
         ...needsAuthSnapshot("claudeAgent", ctx.nowMs, SOURCE),
@@ -696,7 +716,7 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
     }
 
     if (storedTokenUnusable) {
-      const sessionSnapshot = await fetchClaudeSessionUsageSnapshot(ctx);
+      const sessionSnapshot = await fetchClaudeSessionUsageSnapshot(ctx, candidates);
       if (sessionSnapshot) return sessionSnapshot;
     }
 

@@ -1,11 +1,17 @@
+import { EventEmitter } from "node:events";
 import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnParentBoundProcess } from "@synara/shared/parentBoundProcess";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { reportReliabilityIssue } from "../reliability";
 import { startCloudflareConnector } from "./connector";
 
 vi.mock("../reliability", () => ({ reportReliabilityIssue: vi.fn() }));
+vi.mock("@synara/shared/parentBoundProcess", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@synara/shared/parentBoundProcess")>();
+  return { spawnParentBoundProcess: vi.fn(original.spawnParentBoundProcess) };
+});
 
 let home: string;
 beforeEach(async () => {
@@ -37,6 +43,24 @@ it("reports a connector that exits on its own", async () => {
   } finally {
     await connector.stop();
   }
+});
+
+it("retries an unconfirmed process teardown on the next stop", async () => {
+  const stopProcess = vi
+    .fn(async (): Promise<void> => {})
+    .mockRejectedValueOnce(new Error("child exit not confirmed"));
+  vi.mocked(spawnParentBoundProcess).mockClear();
+  vi.mocked(spawnParentBoundProcess).mockImplementationOnce(() => ({
+    child: new EventEmitter() as ReturnType<typeof spawnParentBoundProcess>["child"],
+    stop: stopProcess,
+  }));
+  const connector = start("unused");
+  await vi.waitFor(() => expect(spawnParentBoundProcess).toHaveBeenCalledOnce());
+
+  await expect(connector.stop()).rejects.toThrow("child exit not confirmed");
+  await connector.stop();
+  expect(stopProcess).toHaveBeenCalledTimes(2);
+  expect(spawnParentBoundProcess).toHaveBeenCalledOnce();
 });
 
 it.skipIf(process.platform === "win32")("does not report a connector this host stops", async () => {

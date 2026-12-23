@@ -53,7 +53,8 @@ interface ProviderSignInDialogProps {
   instanceId: string;
   accountLabel: string;
   closeWhenAuthenticated?: boolean;
-  onClose: () => void;
+  savedLoginExpired?: boolean;
+  onClose: (signedIn: boolean) => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -94,7 +95,7 @@ function ProviderSignInAttempt(
   },
 ) {
   const { t } = useTranslation();
-  const { provider, instanceId, accountLabel, closeWhenAuthenticated } = props;
+  const { provider, instanceId, accountLabel, closeWhenAuthenticated, savedLoginExpired } = props;
 
   const [session] = useState(() => ({
     threadId: ThreadId.makeUnsafe(`provider-auth-${crypto.randomUUID()}`),
@@ -117,6 +118,7 @@ function ProviderSignInAttempt(
   const [output, setOutput] = useState<ProviderSignInOutput>(NO_OUTPUT);
   const [opensLink, setOpensLink] = useState(false);
   const linkOpened = useRef(false);
+  const exitCode = useRef<number | null>(null);
   const [authCheck, setAuthCheck] = useState<AuthCheck>("unchecked");
   const [account, setAccount] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -152,6 +154,7 @@ function ProviderSignInAttempt(
     return api.terminal.onEvent((event) => {
       if (event.threadId !== session.threadId || event.terminalId !== session.terminalId) return;
       if (event.type === "output") read(event.data);
+      else if (event.type === "exited") exitCode.current = event.exitCode;
       else if (event.type === "started" || event.type === "restarted") {
         setOpensLink(event.snapshot.clientOpensSignInLink === true);
         read(event.snapshot.history);
@@ -201,7 +204,11 @@ function ProviderSignInAttempt(
   const finishSignIn = async () => {
     await checkInFlight.current;
     if (!alive.current || closingRef.current) return;
-    await checkStatus();
+    if (savedLoginExpired && exitCode.current !== 0) {
+      setAuthCheck(exitCode.current === null ? "unknown" : "unauthenticated");
+    } else {
+      await checkStatus();
+    }
     if (alive.current) setExited(true);
   };
 
@@ -245,12 +252,15 @@ function ProviderSignInAttempt(
   useEffect(() => {
     if (!running) return;
     const clock = window.setInterval(() => setElapsed((seconds) => seconds + 1), 1_000);
-    const poll = window.setInterval(() => void checkStatus(), STATUS_POLL_MS);
+    // An expired login still counts as authenticated while its token is stored, so only the finished command proves a new one.
+    const poll = savedLoginExpired
+      ? undefined
+      : window.setInterval(() => void checkStatus(), STATUS_POLL_MS);
     return () => {
       window.clearInterval(clock);
       window.clearInterval(poll);
     };
-  }, [checkStatus, running]);
+  }, [checkStatus, running, savedLoginExpired]);
 
   const [detailsPhase, setDetailsPhase] = useState<SignInPhase | null>(null);
   if (detailsPhase !== phase) {
@@ -274,7 +284,7 @@ function ProviderSignInAttempt(
           await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
           if (alive.current) {
             if (retry) props.onRetry();
-            else onClose();
+            else onClose(authenticated);
           }
         } catch (error) {
           if (alive.current) {
@@ -331,7 +341,7 @@ function ProviderSignInAttempt(
     setProblem(null);
     setCode("");
     void sendToLogin(`${value}\r`).then((sent) => {
-      if (sent) void checkStatus();
+      if (sent && !savedLoginExpired) void checkStatus();
     });
   };
 

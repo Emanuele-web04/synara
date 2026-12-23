@@ -101,3 +101,27 @@ it("lists the threads that need the reader first and opens one", async () => {
   await screen.getByRole("button", { name: /Touch the probe file/ }).click();
   expect(onOpenThread).toHaveBeenCalledWith("blocked");
 });
+
+it("shows status dots and the thread count in the header, open or collapsed", async () => {
+  useStore.setState({
+    sidebarThreadSummaryById: {
+      running: createdThread("running", "Calculate 17 times 23"),
+      alsoRunning: createdThread("alsoRunning", "Calculate 19 times 29"),
+      blocked: createdThread("blocked", "Touch the probe file", { hasPendingApprovals: true }),
+    },
+  });
+  const screen = await render(
+    <EnvironmentDelegatedThreadsSection creatorThreadId={CREATOR} onOpenThread={vi.fn()} />,
+  );
+  const header = screen.getByRole("button", { name: "Threads Needs you Running 3", exact: true });
+  const row = screen.getByRole("button", { name: /Touch the probe file/ });
+  await expect.element(header).toHaveAttribute("aria-expanded", "true");
+  await expect.element(row).toBeVisible();
+
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  await expect.element(row).not.toBeInTheDocument();
+
+  await header.click();
+  await expect.element(row).toBeVisible();
+});

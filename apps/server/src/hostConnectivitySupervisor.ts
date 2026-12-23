@@ -68,10 +68,11 @@ export async function superviseHostConnectivity(
 
   const stopActive = async () => {
     const stop = activeStop;
+    // A connector being torn down no longer serves its link, even when the teardown fails.
+    activeKey = undefined;
     // Preserve ownership on failure: a replacement must not outlive an unproven teardown.
     await stop?.();
     activeStop = undefined;
-    activeKey = undefined;
   };
 
   const reconcileOnce = async () => {
