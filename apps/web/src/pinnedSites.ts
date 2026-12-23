@@ -1,9 +1,8 @@
 import { ThreadId } from "@synara/contracts";
 import { PINNED_SITES_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import {
-  PINNED_SITE_IDS,
   PINNED_SITE_SCOPE_PREFIX,
-  PINNED_SITES,
+  pinnedSiteForUrl,
   type PinnedSiteId,
 } from "@synara/shared/browserSession";
 import { isBetaFeatureOn } from "./betaFeatures";
@@ -24,9 +23,14 @@ export function pinnedSiteScope(id: PinnedSiteId): ThreadId {
 
 export function pinnedSiteLink(href: string) {
   const url = URL.parse(href);
-  if (!url || url.username || url.password || !["http:", "https:"].includes(url.protocol)) return;
-  url.protocol = "https:";
-  const id = PINNED_SITE_IDS.find((key) => new URL(PINNED_SITES[key].url).origin === url.origin);
+  if (!url) return;
+  // Respect a registered loopback server's actual protocol and port before
+  // upgrading plain HTTP links to a registered HTTPS app.
+  let id = pinnedSiteForUrl(url);
+  if (!id && url.protocol === "http:") {
+    url.protocol = "https:";
+    id = pinnedSiteForUrl(url);
+  }
   if (id) return { id, href: url.href };
 }
 

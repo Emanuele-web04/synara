@@ -1,6 +1,6 @@
 {
   "pinnedSites": "Pinned pages (Beta)",
-  "pinnedSitesDescription": "Open Linear from the sidebar or beside a chat. Linear links open in Synara.",
+  "pinnedSitesDescription": "Open pinned apps from the sidebar or beside a chat. Their links open in Synara.",
   "sshHostsTitle": "SSH hosts",
   "sshHostsDescription": "Run agents on a Mac or Linux machine you reach over SSH. Synara copies its own runtime there, so nothing needs installing.",
   "sshAddHostButton": "Add host",

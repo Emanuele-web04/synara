@@ -1,4 +1,5 @@
 import { ProjectId, SpaceId } from "@synara/contracts";
+import { PINNED_SITE_IDS } from "@synara/shared/browserSession";
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_VOID_SPACE } from "./lib/spaceGrouping";
@@ -33,7 +34,7 @@ describe("rail item order", () => {
       "tasks",
       "pullRequests",
       "studio",
-      "linear",
+      ...PINNED_SITE_IDS,
     ]);
   });
 
@@ -49,7 +50,7 @@ describe("rail item order", () => {
       "pullRequests",
       "automations",
       "studio",
-      "linear",
+      ...PINNED_SITE_IDS,
     ]);
     expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
       "home",
@@ -72,6 +73,8 @@ describe("rail item order", () => {
     expect(buildRailItemOrder({ ...input, activeItem: "linear" })[0]).toBe("linear");
     expect(railItemForPathname("/sites/linear")).toBe("linear");
     expect(railItemShowsPanel("linear")).toBe(false);
+    expect(railItemForPathname("/sites/paper")).toBe("paper");
+    expect(buildRailItemOrder({ ...input, activeItem: "home" })).toContain("paper");
   });
 
   it("never keeps Home hidden", () => {

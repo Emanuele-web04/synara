@@ -34,7 +34,7 @@ import {
 import { localServerPrimaryLabel } from "@synara/shared/localServers";
 import {
   BROWSER_BLANK_URL,
-  PINNED_SITES,
+  pinnedSiteForUrl,
   type PinnedSiteId,
   isBlankBrowserTabUrl,
   resolveCopyableBrowserTabUrl,
@@ -740,8 +740,7 @@ export function BrowserPanel({
   // also need the address field, even when the pinned page hides its toolbar.
   const onPinnedSite =
     siteId !== undefined &&
-    (!activeTab ||
-      URL.parse(activeTabInitialUrl)?.origin === new URL(PINNED_SITES[siteId].url).origin);
+    (!activeTab || pinnedSiteForUrl(URL.parse(activeTabInitialUrl)) === siteId);
   const showControls = !isFloatingMode && (!onPinnedSite || controlsOpen);
   // Read when the webview first loads a tab, without re-running the attach effect per URL.
   const readActiveTabInitialUrl = useEffectEvent(() => activeTabInitialUrl);

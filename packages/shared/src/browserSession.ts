@@ -7,8 +7,11 @@
 
 // A pinned site owns a browser workspace independent of any chat. The scope travels
 // in the browser IPC's threadId slot, but never identifies a chat or composer draft.
+// Register one interactive web or local server UI per origin. Use a stable id
+// distinct from built-in rail and dock items. No app-specific UI is required.
 export const PINNED_SITES = {
   linear: { name: "Linear", url: "https://linear.app/", glyph: "linear" },
+  paper: { name: "Paper", url: "https://app.paper.design/", glyph: "paper" },
 } as const;
 export type PinnedSiteId = keyof typeof PINNED_SITES;
 export const PINNED_SITE_SCOPE_PREFIX = "pinned-site:";
@@ -18,6 +21,23 @@ export function isPinnedSiteId(id: string): id is PinnedSiteId {
 }
 
 export const PINNED_SITE_IDS = Object.keys(PINNED_SITES).filter(isPinnedSiteId);
+
+const pinnedSiteByOrigin = new Map(
+  PINNED_SITE_IDS.map((id) => [new URL(PINNED_SITES[id].url).origin, id] as const),
+);
+
+// The same exact origin owns deep links and controls when the address bar
+// can be hidden. Sign-in pages on another host keep normal browser controls.
+export function pinnedSiteForUrl(url: URL | null): PinnedSiteId | undefined {
+  if (
+    !url ||
+    url.username ||
+    url.password ||
+    (url.protocol !== "https:" && url.protocol !== "http:")
+  )
+    return;
+  return pinnedSiteByOrigin.get(url.origin);
+}
 
 export function pinnedSiteForScope(scope: string) {
   if (!scope.startsWith(PINNED_SITE_SCOPE_PREFIX)) return undefined;
