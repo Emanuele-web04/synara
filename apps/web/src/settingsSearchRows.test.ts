@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   extractSettingsSearchRows,
@@ -9,7 +9,12 @@ import {
   SETTINGS_ROW_SOURCES,
 } from "../scripts/settingsSearchRows";
 import { isSettingsSectionAvailable, SETTINGS_SECTION_IDS } from "./settingsNavigation";
-import { ROW_APPLIES, ROW_EXTRA_KEYWORDS, SETTINGS_SEARCH_ENTRIES } from "./settingsSearchIndex";
+import {
+  rankSettingsSearchEntries,
+  ROW_APPLIES,
+  ROW_EXTRA_KEYWORDS,
+  SETTINGS_SEARCH_ENTRIES,
+} from "./settingsSearchIndex";
 import { GENERATED_SETTINGS_SEARCH_ROWS } from "./settingsSearchRows.generated";
 
 describe("generated settings search rows", () => {
@@ -30,6 +35,19 @@ describe("generated settings search rows", () => {
     const rowTargets = new Set(GENERATED_SETTINGS_SEARCH_ROWS.map((row) => row.target));
     for (const target of [...Object.keys(ROW_EXTRA_KEYWORDS), ...Object.keys(ROW_APPLIES)]) {
       expect(rowTargets, target).toContain(target);
+    }
+  });
+
+  it("finds pinned apps by name only where the native browser is available", () => {
+    const hasPinSetting = (name: string) =>
+      rankSettingsSearchEntries(name, 10).some((row) => row.target === "setting-pinned-sites");
+    expect(hasPinSetting("Linear")).toBe(false);
+    vi.stubGlobal("window", { desktopBridge: { browser: {} } });
+    try {
+      expect(hasPinSetting("Linear")).toBe(true);
+      expect(hasPinSetting("Notion")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
