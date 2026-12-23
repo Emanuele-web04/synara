@@ -2554,7 +2554,7 @@ The local stash entry was kept for recovery.`,
           .execute({
             operation: "GitManager.runFeatureBranchStep.readHeadSubject",
             cwd,
-            args: ["log", "-1", "--pretty=%s"],
+            args: ["log", "-1", "--no-show-signature", "--pretty=%s"],
           })
           .pipe(Effect.map((result) => result.stdout.trim().split(/\r?\n/g)[0]?.trim() ?? ""));
         if (latestCommitSubject.length > 0) {

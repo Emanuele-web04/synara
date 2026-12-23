@@ -929,6 +929,45 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
     30_000,
   );
 
+  it.effect("names the feature branch after a signed commit with log.showSignature", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("synara-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Add search"]);
+
+      // Git reports on any signature, valid or not, so the test needs no key.
+      const commit = yield* gitOut(repoDir, ["cat-file", "commit", "HEAD"]);
+      const signedFile = path.join(repoDir, ".git", "signed-commit");
+      fs.writeFileSync(
+        signedFile,
+        `${commit.replace(
+          "\n\n",
+          "\ngpgsig -----BEGIN SSH SIGNATURE-----\n AAAA\n -----END SSH SIGNATURE-----\n\n",
+        )}\n`,
+      );
+      const signed = yield* gitOut(repoDir, ["hash-object", "-t", "commit", "-w", signedFile]);
+      yield* runGit(repoDir, ["update-ref", "HEAD", signed]);
+      yield* runGit(repoDir, ["config", "log.showSignature", "true"]);
+
+      const core = yield* GitCore;
+      const range = yield* core.readRangeContext(repoDir, "origin/main");
+      expect(range.commitSummary.trim().split("\n")).toEqual([
+        expect.stringMatching(/^[0-9a-f]+ Add search$/),
+      ]);
+
+      const { manager } = yield* makeManager({ ghScenario: { prListSequence: ["[]"] } });
+      const result = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "push",
+        featureBranch: true,
+      });
+      expect(result.branch.name).toBe("feature/add-search");
+    }),
+  );
+
   it.effect(
     "restores the original branch from a matching remote branch when upstream is unset",
     () =>
