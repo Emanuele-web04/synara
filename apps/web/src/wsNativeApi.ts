@@ -1178,6 +1178,7 @@ export function createWsNativeApi(): NativeApi {
       onEvent: (listener) =>
         transport.subscribe(WS_CHANNELS.canvasEvent, (message) => listener(message.data)),
       list: (input) => executionRequest(WS_METHODS.canvasList, input),
+      libraryItems: (input) => executionRequest(WS_METHODS.canvasLibraryItems, input),
       get: (input) => executionRequest(WS_METHODS.canvasGet, input),
       getAsset: (input) => executionRequest(WS_METHODS.canvasGetAsset, input),
       copyAssets: (input) => executionRequest(WS_METHODS.canvasCopyAssets, input),

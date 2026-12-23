@@ -5,6 +5,8 @@ import {
   CanvasDuplicateInput,
   CanvasFolder,
   CanvasListInput,
+  CanvasLibraryItemsInput,
+  CanvasLibraryItemsResult,
   CanvasListResult,
   CanvasPageChangeInput,
   CanvasPageLayoutInput,
@@ -2286,6 +2288,11 @@ export const WsCanvasListRpc = Rpc.make(WS_METHODS.canvasList, {
   success: CanvasListResult,
   error: WsRpcError,
 });
+export const WsCanvasLibraryItemsRpc = Rpc.make(WS_METHODS.canvasLibraryItems, {
+  payload: CanvasLibraryItemsInput,
+  success: CanvasLibraryItemsResult,
+  error: WsRpcError,
+});
 export const WsCanvasGetRpc = Rpc.make(WS_METHODS.canvasGet, {
   payload: CanvasWorkInput,
   success: CanvasWork,
@@ -2870,6 +2877,7 @@ export type WsFeatureRpc =
   | typeof WsSubscribeAutomationEventsRpc
   | typeof WsSubscribeCanvasEventsRpc
   | typeof WsCanvasListRpc
+  | typeof WsCanvasLibraryItemsRpc
   | typeof WsCanvasGetRpc
   | typeof WsCanvasGetAssetRpc
   | typeof WsCanvasCopyAssetsRpc
@@ -3117,6 +3125,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsSubscribeAutomationEventsRpc,
   WsSubscribeCanvasEventsRpc,
   WsCanvasListRpc,
+  WsCanvasLibraryItemsRpc,
   WsCanvasGetRpc,
   WsCanvasGetAssetRpc,
   WsCanvasCopyAssetsRpc,

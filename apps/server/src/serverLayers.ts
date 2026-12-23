@@ -49,6 +49,7 @@ import { SessionCredentialServiceLive } from "./auth/Layers/SessionCredentialSer
 import { ProfileStatsQueryLive } from "./profileStats";
 import { RecapStatsQueryLive } from "./recapStats";
 import { UsageAnalyticsQueryLive } from "./usageAnalyticsStats";
+import { CanvasMediaQueryLive } from "./canvasMediaQuery";
 import { ThreadSearchQueryLive } from "./threadSearch";
 import { ProfileStatsArchiveLive } from "./profileStatsArchive";
 import { ServerEventLoopMonitorLive } from "./eventLoopMonitor";
@@ -142,6 +143,7 @@ export function makeServerRuntimeServicesLayer(
     RecapStatsQueryLive,
     UsageAnalyticsQueryLive,
     ThreadSearchQueryLive,
+    CanvasMediaQueryLive,
     OrchestrationLayerLive,
     RuntimeReceiptBusLive,
     TurnCheckpointCoordinatorLive,

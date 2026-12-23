@@ -159,11 +159,13 @@ export const PdfViewerToolbar = function PdfViewerToolbar(props: PdfViewerToolba
             <RefreshCwIcon aria-hidden="true" className="size-3.5" />
           </ChatHeaderIconButton>
         ) : null}
-        <OpenInPicker
-          openInTarget={props.openInTarget}
-          labelMode="always"
-          defaultEditor="system-default"
-        />
+        {props.openInTarget ? (
+          <OpenInPicker
+            openInTarget={props.openInTarget}
+            labelMode="always"
+            defaultEditor="system-default"
+          />
+        ) : null}
       </div>
     </div>
   );

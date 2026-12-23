@@ -49,6 +49,7 @@ export const WS_USAGE_LIMIT_RECOVERY_CAPABILITY = "orchestration.usage-limit-rec
 export const WS_THREAD_GOAL_VISIBLE_START_CAPABILITY = "orchestration.thread-goal-visible-start";
 export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
+export const WS_CANVAS_LIBRARY_ITEMS_CAPABILITY = "canvas.library-items";
 export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 export const WS_WORKTREE_SETUP_SCRIPT_CAPABILITY = "git.worktree-setup-script";
@@ -92,6 +93,7 @@ export const WS_SERVER_CAPABILITIES = [
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
+  WS_CANVAS_LIBRARY_ITEMS_CAPABILITY,
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
   WS_STORAGE_USAGE_CAPABILITY,
   WS_SHELL_RESUME_CAPABILITY,

@@ -995,6 +995,18 @@ describe("attachmentsEffectRouteLayer", () => {
       expect(fullResponse.headers.get("content-type")).toContain("image/png");
       expect(Buffer.from(await fullResponse.arrayBuffer())).toEqual(original);
 
+      for (const [requestOrigin, allowed] of [
+        ["synara://app", "synara://app"],
+        ["https://example.test", null],
+      ] as const) {
+        const response = await fetch(
+          `${origin}/attachments/${withThumbnail.id}?token=desktop-secret`,
+          { headers: { Origin: requestOrigin } },
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("access-control-allow-origin")).toBe(allowed);
+      }
+
       const fallbackResponse = await get(withoutThumbnail.id, "thumbnail");
       expect(fallbackResponse.status).toBe(200);
       expect(fallbackResponse.headers.get("content-type")).toContain("image/png");

@@ -1,15 +1,14 @@
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
+import { useInViewport } from "~/hooks/useInViewport";
 import { useTranslation } from "~/i18n";
-import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
-import { GlobeIcon } from "~/lib/icons";
 import { useStore } from "~/store";
-import { HtmlFilePreview } from "../HtmlFilePreview";
 import { TurnPreviewCard } from "../chat/TurnPreviewCard";
 import { Button } from "../ui/button";
 import { ArtifactShare, useArtifactPublication } from "./ArtifactShare";
+import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import {
   artifactPageKey,
   artifactVisibleToOwner,
@@ -47,15 +46,7 @@ function OwnedArtifactTurnCard({
     onOpenPane?.();
   };
   const host = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (!host.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(!!entry?.isIntersecting), {
-      rootMargin: "160px",
-    });
-    observer.observe(host.current);
-    return () => observer.disconnect();
-  }, []);
+  const visible = useInViewport(host);
   const page = useArtifactPage(threadId, artifactId, site, visible);
   const { target, preview, local, granted, scope, signedIn, title } = page;
   const { status } = useArtifactPublication(scope, target, visible && !local && signedIn);
@@ -89,24 +80,7 @@ function OwnedArtifactTurnCard({
       }
       preview={
         <div ref={host} className="relative aspect-[358/173] overflow-hidden bg-muted/40">
-          {visible && preview.data && isDesktopPresentation ? (
-            <div
-              inert
-              aria-hidden="true"
-              className="pointer-events-none absolute start-0 top-0 flex h-[300%] w-[300%] origin-top-left scale-[0.333333] flex-col rtl:origin-top-right"
-            >
-              <HtmlFilePreview
-                title={title}
-                html={preview.data}
-                truncated={false}
-                reloadNonce={0}
-              />
-            </div>
-          ) : (
-            <div className="absolute inset-0 grid place-items-center text-muted-foreground">
-              <GlobeIcon className="size-6" />
-            </div>
-          )}
+          <ArtifactThumbnail title={title} html={visible ? preview.data : undefined} />
           <button
             type="button"
             className="absolute inset-0 cursor-pointer bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"

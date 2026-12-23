@@ -1,4 +1,8 @@
-import { WS_CANVAS_LIBRARY_CAPABILITY, type CanvasStreamEvent } from "@synara/contracts";
+import {
+  WS_CANVAS_LIBRARY_CAPABILITY,
+  WS_CANVAS_LIBRARY_ITEMS_CAPABILITY,
+  type CanvasStreamEvent,
+} from "@synara/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { answerCanvasRenderRequest } from "~/lib/canvasExport";
@@ -39,6 +43,8 @@ export function useCanvasLibrary() {
     access === "granted" && capabilities?.includes(WS_CANVAS_LIBRARY_CAPABILITY) === true;
   return {
     supported,
+    itemsSupported: capabilities?.includes(WS_CANVAS_LIBRARY_ITEMS_CAPABILITY) === true,
+    capabilitiesKnown: capabilities !== null,
     negotiating: access === "pending" || (access === "granted" && capabilities === null),
     locked: access === "locked",
     disconnected: transport !== null && transport !== "open",

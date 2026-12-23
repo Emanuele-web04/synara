@@ -1,6 +1,6 @@
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "~/i18n";
 import { CommentIcon, DownloadIcon, RotateCcwIcon } from "~/lib/icons";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
@@ -14,7 +14,12 @@ import { IconButton } from "../ui/icon-button";
 import { useOpenSynaraPlan } from "../settings/BillingSettingsPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { ArtifactShare } from "./ArtifactShare";
-import { artifactPageKey, latestArtifact } from "./artifactPane";
+import {
+  artifactPageKey,
+  artifactVisibleToOwner,
+  latestArtifact,
+  libraryArtifactKey,
+} from "./artifactPane";
 import { useArtifactPage } from "./useArtifactPage";
 
 export default function ArtifactDockPane({
@@ -28,7 +33,14 @@ export default function ArtifactDockPane({
 }) {
   const { data: config } = useQuery(serverConfigQueryOptions());
   const ownerScope = config?.artifacts?.ownerScope;
-  const site = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
+  const latest = useStore((state) => latestArtifact(state, threadId, artifactId, ownerScope));
+  // Library selections may predate the bounded chat activity window.
+  const { data: selected } = useQuery<InlineVisualActivityPayload>({
+    queryKey: libraryArtifactKey(threadId, artifactId, ownerScope),
+    queryFn: skipToken,
+  });
+  const site =
+    latest ?? (selected && artifactVisibleToOwner(selected, ownerScope) ? selected : null);
   const { t } = useTranslation();
   // The dock's pane slot is a flex row, so the header and the page must stack in a column of their own.
   return (

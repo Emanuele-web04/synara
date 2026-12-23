@@ -5301,7 +5301,7 @@ export default function ChatView({
     canOfferExportCommand,
     canOfferDesignCommand,
     designCanvasLocked: designCanvasAccess === "locked",
-    openDesignLibrary: () => void navigate({ to: "/canvas" }),
+    openDesignLibrary: () => void navigate({ to: "/canvas", search: { type: "designs" } }),
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
