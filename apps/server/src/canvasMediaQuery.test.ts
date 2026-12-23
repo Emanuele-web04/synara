@@ -119,9 +119,13 @@ const seed = Effect.gen(function* () {
 });
 
 type ListInput = Parameters<CanvasMediaQuery["Service"]["list"]>[0];
-const list = (input: Partial<ListInput> = {}) =>
+const list = (
+  input: Partial<ListInput> = {},
+  extra: Effect.Effect<void, unknown, SqlClient.SqlClient> = Effect.void,
+) =>
   Effect.gen(function* () {
     yield* seed;
+    yield* extra;
     const query = yield* CanvasMediaQuery;
     return yield* query.list({ limit: 50, ...input });
   }).pipe(
@@ -172,6 +176,18 @@ describe("CanvasMediaQuery", () => {
     const firstArtifact = await list({ kind: "artifact", limit: 1 });
     expect(names(firstArtifact)).toEqual(["Final"]);
     expect(firstArtifact.total).toBe(2);
+  });
+
+  it("matches Unicode media and thread titles before applying the page limit", async () => {
+    const extra = Effect.gen(function* () {
+      yield* seedThread("report", "Отчёт");
+      yield* seedAttachment("ÉTUDE", "report", "file", "application/pdf", 5);
+      yield* seedAttachment("another", "report", "image", "image/png", 6);
+    });
+    expect(names(await list({ search: "étude" }, extra))).toEqual(["ÉTUDE"]);
+    const byThread = await list({ search: "отЧЁт", limit: 1 }, extra);
+    expect(names(byThread)).toEqual(["another"]);
+    expect(byThread.total).toBe(2);
   });
 
   it("searches names literally and chat titles without case", async () => {

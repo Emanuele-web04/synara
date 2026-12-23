@@ -59,7 +59,7 @@ export const makeCanvasMediaQuery = Effect.gen(function* () {
       const owner = artifactOwner();
       const ownerScope = owner ? artifactOwnerScope(owner) : null;
       const needle = search?.trim().toLowerCase() ?? "";
-      const rows = yield* sql<CanvasMediaRow>`
+      const library = sql`
         WITH live_threads AS (
           SELECT threads.thread_id, threads.title
           FROM projection_threads AS threads
@@ -105,6 +105,22 @@ export const makeCanvasMediaQuery = Effect.gen(function* () {
           FROM managed_attachment_blobs
           WHERE state = 'claimed' AND (kind = 'image' OR mime_type = 'application/pdf')
         )
+      `;
+      // SQLite lower() is ASCII-only. Fold just the distinct non-ASCII names here so SQLite can still count and page the results.
+      const names = needle
+        ? yield* sql<{ readonly title: string }>`
+            ${library}
+            SELECT title FROM live_threads WHERE title GLOB '*[^ -~]*'
+            UNION
+            SELECT title FROM media WHERE title GLOB '*[^ -~]*'
+          `.pipe(Effect.mapError(toPersistenceSqlError("CanvasMediaQuery.searchNames")))
+        : [];
+      const matches = JSON.stringify(
+        names.flatMap(({ title }) => (title.toLowerCase().includes(needle) ? [title] : [])),
+      );
+      const rows = yield* sql<CanvasMediaRow>`
+        ${library},
+        matching_names AS (SELECT value FROM json_each(${matches}))
         SELECT
           media.kind,
           media.id,
@@ -121,6 +137,8 @@ export const makeCanvasMediaQuery = Effect.gen(function* () {
             ${needle} = ''
             OR instr(lower(media.title), ${needle}) > 0
             OR instr(lower(live_threads.title), ${needle}) > 0
+            OR media.title IN matching_names
+            OR live_threads.title IN matching_names
           )
         ORDER BY media.updated_at DESC, media.id
         LIMIT ${limit}

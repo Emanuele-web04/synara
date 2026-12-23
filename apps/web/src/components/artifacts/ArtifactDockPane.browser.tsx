@@ -22,7 +22,7 @@ import {
   extractTrailingBrowserAnnotations,
 } from "~/lib/browserAnnotations";
 import { RIGHT_DOCK_PANE_SLOT_CLASS_NAME } from "../chat/RightDock";
-import { createArtifactPaneOpener } from "./artifactPane";
+import { createArtifactPaneOpener, libraryArtifactKey } from "./artifactPane";
 import { MateBubble } from "../mates/thread/MateBubble";
 import { ArtifactTurnCard } from "./ArtifactTurnCard";
 import ArtifactDockPane from "./ArtifactDockPane";
@@ -98,13 +98,14 @@ afterEach(() => {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   vi.restoreAllMocks();
 });
-async function mount(granted = true, signedIn = granted) {
+async function mount(granted = true, signedIn = granted, selected?: InlineVisualActivityPayload) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(["server", "config"], {
     artifacts: { access: granted ? "granted" : "locked", signedIn, ownerScope },
   });
+  if (selected) client.setQueryData(libraryArtifactKey(threadId, artifactId, ownerScope), selected);
   return render(
     <QueryClientProvider client={client}>
       <div className="relative h-[500px] w-[550px]" data-testid="dock-body">
@@ -115,6 +116,14 @@ async function mount(granted = true, signedIn = granted) {
     </QueryClientProvider>,
   );
 }
+
+it("opens a library revision outside the loaded activity window", async () => {
+  useStore.setState({ activityByThreadId: {}, activityIdsByThreadId: {} });
+  await mount(true, true, activity.payload as InlineVisualActivityPayload);
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith({ threadId, artifactId, revision, action: "preview" }),
+  );
+});
 
 function rect(element: Element | null | undefined) {
   if (!element) throw new Error("missing element");

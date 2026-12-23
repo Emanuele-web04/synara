@@ -135,8 +135,10 @@ function serveList() {
   });
 }
 
-async function mountLibrary() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function mountLibrary(
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  if (!client.getQueryData(["server", "config"])) client.setQueryData(["server", "config"], {});
   return render(
     <QueryClientProvider client={client}>
       <CanvasLibraryView />
@@ -600,6 +602,31 @@ describe("canvas library", () => {
       useRightDockStore.setState(useRightDockStore.getInitialState(), true);
       useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
       vi.restoreAllMocks();
+    });
+
+    it("drops managed entries immediately when ownership changes, even during a refetch", async () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const ownerScope = "b".repeat(64);
+      client.setQueryData(["server", "config"], { artifacts: { ownerScope } });
+      const item = media[0]!;
+      if (item.kind !== "artifact") throw new Error("Missing fixture");
+      native.canvas.libraryItems.mockResolvedValueOnce({
+        items: [
+          {
+            ...item,
+            visual: { ...item.visual, format: "artifact", artifactOwnerScope: ownerScope },
+          },
+        ],
+        total: 1,
+        unavailableIds: [],
+      });
+      await mountLibrary(client);
+      await vi.waitFor(() => expect(shownEntries()).toContain(artifactId));
+      native.canvas.libraryItems.mockImplementationOnce(() => new Promise(() => {}));
+      client.setQueryData(["server", "config"], { artifacts: { ownerScope: "c".repeat(64) } });
+      await vi.waitFor(() => expect(shownEntries()).not.toContain(artifactId));
+      expect(native.canvas.libraryItems).toHaveBeenCalledTimes(2);
+      client.clear();
     });
 
     it("opens on every type by date and filters to one, keeping the choice", async () => {

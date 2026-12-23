@@ -20,6 +20,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { createClientPointMenuAnchor } from "~/lib/clientPointMenuAnchor";
+import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import {
   CanvasIcon,
@@ -35,7 +36,11 @@ import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { CanvasAgentIndicator } from "./editor/CanvasAgentActivity";
 import { CanvasFramePreview } from "./editor/CanvasFramePreview";
-import { openArtifactPane } from "../artifacts/artifactPane";
+import {
+  artifactVisibleToOwner,
+  libraryArtifactKey,
+  openArtifactPane,
+} from "../artifacts/artifactPane";
 import { buildExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { ExpandedImageOverlay } from "../chat/ExpandedImageOverlay";
 import { useExpandedImagePreview } from "../chat/useExpandedImagePreview";
@@ -251,6 +256,8 @@ export default function CanvasLibraryView({
   const navigate = useNavigate();
   const client = useQueryClient();
   const connection = useCanvasLibrary();
+  const { data: config } = useQuery(serverConfigQueryOptions());
+  const ownerScope = config?.artifacts?.ownerScope;
   const projects = useStore((state) => state.projects).filter((project) => project.kind !== "chat");
   const [savedType, setSavedType] = useState(
     () => initialType ?? readChoice(TYPE_KEY, LIBRARY_TYPES, "all"),
@@ -321,16 +328,22 @@ export default function CanvasLibraryView({
     limit: PAGE_SIZE,
   };
   const itemsQuery = useQuery({
-    queryKey: [...canvasQueryKey, "items", itemsInput],
+    queryKey: [...canvasQueryKey, "items", ownerScope ?? null, itemsInput],
     queryFn: () => ensureNativeApi().canvas.libraryItems(itemsInput),
-    enabled: connection.itemsSupported && !designs,
-    placeholderData: keepPreviousData,
+    enabled: config !== undefined && connection.itemsSupported && !designs,
+    placeholderData: (data, previous) =>
+      previous?.queryKey[2] === (ownerScope ?? null) ? data : undefined,
+    gcTime: 0,
   });
   const shown = designs ? query : itemsQuery;
   const firstLoad = ready && shown.data === undefined && !shown.isError;
   const folders = query.data?.folders ?? [];
   const items: readonly CanvasLibraryItem[] =
-    (designs ? query.data?.works : itemsQuery.data?.items) ?? [];
+    (designs
+      ? query.data?.works
+      : itemsQuery.data?.items?.filter(
+          (item) => item.kind !== "artifact" || artifactVisibleToOwner(item.visual, ownerScope),
+        )) ?? [];
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
   const trail: CanvasFolder[] = [];
   const inTrail = new Set<CanvasFolder>();
@@ -369,6 +382,8 @@ export default function CanvasLibraryView({
           search: { page: undefined, chat: undefined },
         });
       case "artifact":
+        if (!artifactVisibleToOwner(entry.visual, ownerScope)) return;
+        client.setQueryData(libraryArtifactKey(entry.threadId, entry.id, ownerScope), entry.visual);
         openArtifactPane(entry.threadId, entry.id);
         return openChat(entry);
       case "pdf":
@@ -902,7 +917,12 @@ export default function CanvasLibraryView({
             onSave={saveResource}
           />
         )}
-        {contextMenu && contextAnchor ? entryMenu(contextMenu.entry, contextAnchor) : null}
+        {contextMenu &&
+        contextAnchor &&
+        (contextMenu.entry.kind !== "artifact" ||
+          artifactVisibleToOwner(contextMenu.entry.visual, ownerScope))
+          ? entryMenu(contextMenu.entry, contextAnchor)
+          : null}
         {pdf && <CanvasPdfDialog item={pdf} onClose={() => setPdf(null)} />}
         <ExpandedImageOverlay
           expandedImage={expandedImage}
