@@ -11,7 +11,11 @@ export async function middleware(request: NextRequest) {
   if (request.headers.get(PROBE_HEADER)) return NextResponse.next();
   const { pathname, search } = request.nextUrl;
 
-  if (pathname.startsWith("/@") || pathname.startsWith("/%40")) {
+  if (
+    pathname === "/profiles-sitemap.xml" ||
+    pathname.startsWith("/@") ||
+    pathname.startsWith("/%40")
+  ) {
     return NextResponse.next();
   }
 

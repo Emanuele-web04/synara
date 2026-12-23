@@ -68,6 +68,19 @@ describe("GET /profiles-sitemap.xml", () => {
     return { response: await GET(), fetch };
   }
 
+  it("keeps the profiles sitemap local on a shared domain without capturing marketing paths", async () => {
+    vi.stubEnv("MARKETING_ORIGIN", "https://marketing.example");
+    const { NextRequest } = await import("next/server");
+    const { middleware } = await import("../middleware");
+    const route = (path: string) => middleware(new NextRequest(`https://www.example${path}`));
+    const sitemap = await route("/profiles-sitemap.xml?v=1");
+    expect(sitemap.headers.get("x-middleware-next")).toBe("1");
+    const marketing = await route("/profiles-sitemap.xml/other?v=1");
+    expect(marketing.headers.get("x-middleware-rewrite")).toBe(
+      "https://marketing.example/profiles-sitemap.xml/other?v=1",
+    );
+  });
+
   it("serves the current public handles without caching them", async () => {
     const { response } = await getSitemap("test-secret", () => Response.json({ handles: ["ada"] }));
     expect(response.status).toBe(200);
