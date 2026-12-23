@@ -220,7 +220,11 @@ export function nextRuntimeJournalSafetyPollDelayMs(
 type RuntimeIngestionDomainEvent = Extract<
   OrchestrationEvent,
   {
-    type: "thread.turn-start-requested" | "thread.reverted" | "thread.conversation-rolled-back";
+    type:
+      | "thread.turn-start-requested"
+      | "thread.reverted"
+      | "thread.conversation-rolled-back"
+      | "thread.deleted";
   }
 >;
 
@@ -786,7 +790,7 @@ const make = Effect.gen(function* () {
   const pendingInteractions = yield* ProjectionPendingInteractionRepository;
   const runtimeEvents = yield* ProviderRuntimeEventRepository;
   const commandReceipts = yield* OrchestrationCommandReceiptRepository;
-  const lastActivityFlushByThreadRef = yield* Ref.make(new Map<string, number>());
+  const lastActivityFlushByThreadRef = yield* Ref.make(new Map<ThreadId, number>());
   const outstandingTurnIdsByThreadRef = yield* Ref.make<
     ReadonlyMap<ThreadId, ReadonlyMap<TurnId, string | undefined>>
   >(new Map());
@@ -3829,14 +3833,56 @@ const make = Effect.gen(function* () {
       }
     });
 
+  const resetThreadTurnState = Effect.fnUntraced(function* (threadId: ThreadId) {
+    yield* clearActivityUpdateFingerprints(threadId);
+    yield* clearAssistantDeliveryModeBindingsForThread(threadId);
+    yield* clearTurnStateForSession(threadId);
+    yield* settleAssistantDeliveryModes(threadId);
+    yield* clearOutstandingTurns(threadId);
+  });
+
+  // The turn's own terminal events arrive after the thread row is gone and are ignored, so nothing else releases this state.
+  const releaseDeletedThreadState = Effect.fnUntraced(function* (threadId: ThreadId) {
+    // A cached live shell would let a late delta recreate the state.
+    deltaThreadShellCache.delete(threadId);
+    yield* resetThreadTurnState(threadId);
+    for (const messageId of [...(segmentStateByThreadId.get(threadId)?.keys() ?? [])]) {
+      yield* clearAssistantMessageState(threadId, messageId);
+    }
+    (yield* Ref.get(lastActivityFlushByThreadRef)).delete(threadId);
+    const turnKeyPrefixes = [`${threadId}:`, `subagent:${threadId}:`];
+    yield* Ref.update(
+      providerDiffPlaceholdersRef,
+      (placeholders) =>
+        new Map(
+          [...placeholders].filter(
+            ([turnKey]) => !turnKeyPrefixes.some((prefix) => turnKey.startsWith(prefix)),
+          ),
+        ),
+    );
+  });
+
   const processDomainEvent = (event: RuntimeIngestionDomainEvent) =>
     Effect.gen(function* () {
+      if (event.type === "thread.deleted") {
+        const { threadId } = event.payload;
+        const childPrefix = `subagent:${threadId}:`;
+        const deliveryModes = yield* Ref.get(assistantDeliveryModeBindingsRef);
+        const childThreadIds = new Set(
+          [
+            ...segmentStateByThreadId.keys(),
+            ...(yield* Ref.get(outstandingTurnIdsByThreadRef)).keys(),
+            ...(yield* Ref.get(lastActivityFlushByThreadRef)).keys(),
+            ...deliveryModes.pendingModesByThreadId.keys(),
+            ...deliveryModes.unmatchedTurnIdsByThreadId.keys(),
+            ...deliveryModes.settledUnmatchedRequestDebtByThreadId.keys(),
+          ].filter((candidate) => candidate.startsWith(childPrefix)),
+        );
+        yield* Effect.forEach([threadId, ...childThreadIds], releaseDeletedThreadState);
+        return;
+      }
       if (event.type === "thread.reverted" || event.type === "thread.conversation-rolled-back") {
-        yield* clearActivityUpdateFingerprints(event.payload.threadId);
-        yield* clearAssistantDeliveryModeBindingsForThread(event.payload.threadId);
-        yield* clearTurnStateForSession(event.payload.threadId);
-        yield* settleAssistantDeliveryModes(event.payload.threadId);
-        yield* clearOutstandingTurns(event.payload.threadId);
+        yield* resetThreadTurnState(event.payload.threadId);
         return;
       }
       const nextAssistantDeliveryMode =
@@ -4336,7 +4382,8 @@ const make = Effect.gen(function* () {
           if (
             event.type !== "thread.turn-start-requested" &&
             event.type !== "thread.reverted" &&
-            event.type !== "thread.conversation-rolled-back"
+            event.type !== "thread.conversation-rolled-back" &&
+            event.type !== "thread.deleted"
           ) {
             return Effect.void;
           }

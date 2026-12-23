@@ -713,6 +713,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       clearBrowserPreviewCacheForThread(input.threadId);
       return ipcRenderer.invoke(IPC.browser.close, input);
     },
+    forgetThread: (input) => {
+      clearBrowserPreviewCacheForThread(input.threadId);
+      return ipcRenderer.invoke(IPC.browser.forgetThread, input);
+    },
     hide: (input) => {
       clearBrowserPreviewCacheForThread(input.threadId);
       return ipcRenderer.invoke(IPC.browser.hide, input);

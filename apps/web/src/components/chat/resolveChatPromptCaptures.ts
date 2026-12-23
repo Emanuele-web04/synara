@@ -13,6 +13,7 @@ import {
   maybeResolveDevicePromptAttachment,
   type DevicePromptAttachmentResolution,
 } from "../../lib/devicePromptContext";
+import { revokeObjectPreviewUrl } from "../../composerDraftAttachments";
 import { type Thread } from "../../types";
 import { toastManager } from "../ui/toast";
 interface Input {
@@ -32,6 +33,7 @@ export async function resolveChatPromptCaptures({
   composerFilesForSend,
   composerAssistantSelectionsForSend,
 }: Input) {
+  const capturedPreviewUrls: string[] = [];
   const browserPromptAttachment: BrowserPromptAttachmentResolution =
     await maybeResolveBrowserPromptAttachment({
       api,
@@ -51,7 +53,9 @@ export async function resolveChatPromptCaptures({
       (browserPromptAttachment.image ? 1 : 0);
     if (nextAttachmentCount <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       composerImagesForSend = [...composerImagesForSend, browserPromptAttachment.image];
+      capturedPreviewUrls.push(browserPromptAttachment.image.previewUrl);
     } else {
+      revokeObjectPreviewUrl(browserPromptAttachment.image.previewUrl);
       toastManager.add({
         type: "warning",
         title: `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} references per message.`,
@@ -94,7 +98,9 @@ export async function resolveChatPromptCaptures({
       1;
     if (nextAttachmentCount <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       composerImagesForSend = [...composerImagesForSend, devicePromptAttachment.image];
+      capturedPreviewUrls.push(devicePromptAttachment.image.previewUrl);
     } else {
+      revokeObjectPreviewUrl(devicePromptAttachment.image.previewUrl);
       toastManager.add({
         type: "warning",
         title: `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} references per message.`,
@@ -117,5 +123,5 @@ export async function resolveChatPromptCaptures({
       description,
     });
   }
-  return { composerImagesForSend };
+  return { composerImagesForSend, capturedPreviewUrls };
 }

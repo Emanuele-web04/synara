@@ -28,6 +28,7 @@ import { makeClaudeBackgroundCompaction } from "../claudeBackgroundCompaction.ts
 import { compactClaudeCopy } from "../claudeCompactCopy.ts";
 import { makeClaudeCompactionCopyStore } from "../claudeCompactionCopyStore.ts";
 import { claudeImportCopy } from "../claudeImportCopy.ts";
+import { cancellableClaudeMessageStream } from "../claudeMessageStream.ts";
 import { spawnOwnedClaudeCodeProcess, type ClaudeOwnedProcess } from "../claudeOwnedProcess.ts";
 import {
   claudeAccountSessionStore,
@@ -586,56 +587,6 @@ interface ClaudeQueryRuntime extends AsyncIterable<SDKMessage> {
   readonly supportedAgents: () => Promise<AgentInfo[]>;
   readonly reconnectMcpServer?: (serverName: string) => Promise<void>;
   readonly close: () => void;
-}
-
-function cancellableClaudeMessageStream(
-  queryRuntime: AsyncIterable<SDKMessage>,
-  options: { readonly prestart: boolean },
-): AsyncIterable<SDKMessage> {
-  // An SDK query's return() queues behind the pending next(), which never settles while Claude is idle, so cancellation must win that race.
-  // SDK discovery waits for a handshake that starts on the first iterator read, so prestart issues it now.
-  const iterator = queryRuntime[Symbol.asyncIterator]();
-  let firstResult = options.prestart ? iterator.next() : undefined;
-  void firstResult?.catch(() => undefined);
-  const doneResult: IteratorResult<SDKMessage> = { done: true, value: undefined };
-  let resolveClosed!: (result: IteratorResult<SDKMessage>) => void;
-  const closedResult = new Promise<IteratorResult<SDKMessage>>((resolve) => {
-    resolveClosed = resolve;
-  });
-  let closed = false;
-
-  const raceWithClose = (
-    result: Promise<IteratorResult<SDKMessage>>,
-  ): Promise<IteratorResult<SDKMessage>> => {
-    void result.catch(() => undefined);
-    return Promise.race([result, closedResult]);
-  };
-
-  const messageIterator: AsyncIterableIterator<SDKMessage> = {
-    next: () => {
-      if (closed) {
-        return Promise.resolve(doneResult);
-      }
-      const result = firstResult ?? iterator.next();
-      firstResult = undefined;
-      return raceWithClose(result);
-    },
-    return: async () => {
-      if (!closed) {
-        closed = true;
-        resolveClosed(doneResult);
-        const returnResult = iterator.return?.();
-        if (returnResult) {
-          void returnResult.catch(() => undefined);
-        }
-      }
-      return doneResult;
-    },
-    [Symbol.asyncIterator]() {
-      return this;
-    },
-  };
-  return messageIterator;
 }
 
 interface ClaudeProcessOwner {

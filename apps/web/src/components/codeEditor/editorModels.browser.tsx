@@ -9,6 +9,7 @@ vi.mock("~/nativeApi", () => ({ ensureNativeApi: () => api }));
 vi.mock("~/lib/gitReactQuery", () => ({
   refreshGitAfterFileWrite: vi.fn().mockResolvedValue(undefined),
 }));
+import * as monaco from "monaco-editor/editor/editor.api";
 import "./editorRuntime";
 import { getWorkspaceEditorSession } from "~/lib/workspaceEditorSession";
 import {
@@ -17,6 +18,7 @@ import {
   editorUri,
   ensureEditorModels,
   entryForUri,
+  TYPESCRIPT_MARKER_OWNER,
   workspaceDocuments,
 } from "./editorModels";
 
@@ -88,6 +90,33 @@ it("keeps a released dirty model and disposes it once it becomes clean", async (
   await vi.advanceTimersByTimeAsync(60_000);
   expect(entry.model.isDisposed()).toBe(true);
   expect(entryForUri(uri)).toBeUndefined();
+});
+
+it("keeps TypeScript markers while a surface holds the model and clears them on disposal", async () => {
+  vi.useFakeTimers();
+  const queryClient = client();
+  const entry = open(queryClient, "markers.ts", "original");
+  const first = handles.at(-1)!;
+  open(queryClient, "markers.ts", "original");
+  const second = handles.at(-1)!;
+  const { uri } = entry.model;
+  monaco.editor.setModelMarkers(entry.model, TYPESCRIPT_MARKER_OWNER, [
+    {
+      message: "Unused",
+      severity: monaco.MarkerSeverity.Hint,
+      startLineNumber: 1,
+      startColumn: 1,
+      endLineNumber: 1,
+      endColumn: 2,
+    },
+  ]);
+  first.release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(monaco.editor.getModelMarkers({ resource: uri })).toHaveLength(1);
+  second.release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(entry.model.isDisposed()).toBe(true);
+  expect(monaco.editor.getModelMarkers({ resource: uri })).toEqual([]);
 });
 
 it("shares the text model and undo history across editor surfaces, using only the native writer", async () => {
@@ -300,3 +329,32 @@ it("reports failed navigation reads without discarding partial results or retryi
     "// available.ts",
   );
 });
+
+it.each(["closes mid-read", "fails to read"])(
+  "drops the peeked file's session when the document %s",
+  async (scenario) => {
+    const queryClient = client();
+    const entry = open(queryClient, "main.ts", "// main.ts");
+    let resolveRead!: (value: ProjectReadFileResult) => void;
+    let rejectRead!: (error: Error) => void;
+    api.projects.readFile.mockImplementationOnce(
+      () =>
+        new Promise<ProjectReadFileResult>((resolve, reject) => {
+          resolveRead = resolve;
+          rejectRead = reject;
+        }),
+    );
+    const load = ensureEditorModels(entry, ["peeked.ts"]);
+    await vi.waitFor(() => expect(api.projects.readFile).toHaveBeenCalledOnce());
+    const session = getWorkspaceEditorSession(queryClient, "/project", "peeked.ts");
+    if (scenario === "closes mid-read") {
+      handles.at(-1)!.release();
+      resolveRead(data("peeked.ts", "// peeked.ts"));
+    } else rejectRead(new Error("read failed"));
+    await load;
+    await Promise.resolve();
+    const next = getWorkspaceEditorSession(queryClient, "/project", "peeked.ts");
+    expect(next).not.toBe(session);
+    expect(next.getSnapshot().key).toBeNull();
+  },
+);

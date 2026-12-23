@@ -1559,6 +1559,30 @@ export class DesktopBrowserManager {
   }
 
   close(input: BrowserThreadInput): ThreadBrowserState {
+    this.tearDownThread(input);
+
+    const state = this.getOrCreateState(input.threadId);
+    state.open = false;
+    state.activeTabId = null;
+    state.tabs = [];
+    state.lastError = null;
+    this.markThreadStateChanged(input.threadId);
+    this.lastEmittedVersionByThreadId.delete(input.threadId);
+    this.emitState(input.threadId);
+    return this.snapshotThreadState(input.threadId, state);
+  }
+
+  forgetThread(input: BrowserThreadInput): void {
+    this.tearDownThread(input);
+    this.states.delete(input.threadId);
+    this.threadVersionById.delete(input.threadId);
+    this.snapshotCacheByThreadId.delete(input.threadId);
+    this.lastEmittedVersionByThreadId.delete(input.threadId);
+    this.humanControlEpochByThreadId.delete(input.threadId);
+    this.previewThreadIds.delete(input.threadId);
+  }
+
+  private tearDownThread(input: BrowserThreadInput): void {
     this.occludedThreadIds.delete(input.threadId);
     this.markHumanControl(input.threadId);
     this.clearSuspendTimer(input.threadId);
@@ -1578,22 +1602,17 @@ export class DesktopBrowserManager {
       this.rendererOnlyRuntimeKeys.delete(buildRuntimeKey(input.threadId, tab.id));
       this.automationRuntimeKeys.delete(buildRuntimeKey(input.threadId, tab.id));
     }
-
-    const state = this.getOrCreateState(input.threadId);
-    state.open = false;
-    state.activeTabId = null;
-    state.tabs = [];
-    state.lastError = null;
-    this.markThreadStateChanged(input.threadId);
-    this.lastEmittedVersionByThreadId.delete(input.threadId);
-    this.emitState(input.threadId);
-    return this.snapshotThreadState(input.threadId, state);
   }
 
   hide(input: BrowserThreadInput): void {
     const wasOccluded = this.occludedThreadIds.delete(input.threadId);
     const state = this.states.get(input.threadId);
-    const activeTab = state ? this.getActiveTab(state) : null;
+    if (!state) {
+      this.previewThreadIds.delete(input.threadId);
+      this.clearActiveBoundsForThread(input.threadId);
+      return;
+    }
+    const activeTab = this.getActiveTab(state);
     const keepsAgentRuntimeAlive = Boolean(
       activeTab && this.automationRuntimeKeys.has(buildRuntimeKey(input.threadId, activeTab.id)),
     );
@@ -1610,7 +1629,7 @@ export class DesktopBrowserManager {
       if (runtime) this.setRuntimeViewHidden(runtime, true);
     }
 
-    if (!state?.open) {
+    if (!state.open) {
       return;
     }
 
@@ -1619,7 +1638,10 @@ export class DesktopBrowserManager {
   }
 
   getState(input: BrowserThreadInput): ThreadBrowserState {
-    return this.snapshotThreadState(input.threadId);
+    const state = this.states.get(input.threadId);
+    return state
+      ? this.snapshotThreadState(input.threadId, state)
+      : defaultThreadBrowserState(input.threadId);
   }
 
   setPanelBounds(input: BrowserSetPanelBoundsInput): void {
@@ -1630,7 +1652,7 @@ export class DesktopBrowserManager {
     if (input.preview) this.previewThreadIds.add(input.threadId);
     else this.previewThreadIds.delete(input.threadId);
     if (previewChanged) this.attachedBoundsSignature = null;
-    const state = this.getOrCreateState(input.threadId);
+    const state = this.states.get(input.threadId) ?? defaultThreadBrowserState(input.threadId);
     const nextBounds = normalizeBounds(input.bounds);
     const nextPageZoomFactor = nextBounds
       ? normalizeBrowserPageZoomFactor(input.pageZoomFactor)
@@ -3343,12 +3365,11 @@ export class DesktopBrowserManager {
   }
 
   private markThreadStateChanged(threadId: ThreadId): void {
+    const state = this.states.get(threadId);
+    if (!state) return;
     const nextVersion = (this.threadVersionById.get(threadId) ?? 0) + 1;
     this.threadVersionById.set(threadId, nextVersion);
-    const state = this.states.get(threadId);
-    if (state) {
-      state.version = nextVersion;
-    }
+    state.version = nextVersion;
   }
 
   private markHumanControl(threadId: ThreadId): void {
@@ -3462,10 +3483,7 @@ export class DesktopBrowserManager {
     return true;
   }
 
-  private snapshotThreadState(
-    threadId: ThreadId,
-    state = this.getOrCreateState(threadId),
-  ): ThreadBrowserState {
+  private snapshotThreadState(threadId: ThreadId, state: ThreadBrowserState): ThreadBrowserState {
     const version = state.version;
     const cached = this.snapshotCacheByThreadId.get(threadId);
     if (cached && cached.version === version) {
@@ -3596,8 +3614,9 @@ export class DesktopBrowserManager {
   }
 
   private emitState(threadId: ThreadId): void {
+    const state = this.states.get(threadId);
+    if (!state) return;
     this.perfCounters.stateEmitCalls += 1;
-    const state = this.getOrCreateState(threadId);
     const nextVersion = state.version;
     if (this.lastEmittedVersionByThreadId.get(threadId) === nextVersion) {
       this.perfCounters.stateEmitSkips += 1;

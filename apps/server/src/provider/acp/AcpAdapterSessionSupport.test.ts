@@ -12,6 +12,7 @@ import {
   setAcpDiscoveryCacheEntry,
   isRenderableAcpAssistantDelta,
   isAcpNestedTaskToolCall,
+  makeAcpThreadLock,
   shouldIgnoreAcpInterrupt,
   resolveRequestedAcpSessionModeId,
   resolveAcpTurnInteractionMode,
@@ -20,8 +21,35 @@ import {
   waitForAcpQueuedTurnEventsDrained,
   withAcpPlanModePrompt,
 } from "./AcpAdapterSessionSupport.ts";
+import { probeMapEntries } from "../../testing/mapEntryProbe.ts";
 
 describe("ACP adapter session support", () => {
+  it("serializes work per thread and forgets the thread once its lock is free", async () => {
+    const locks = probeMapEntries((key) => key === "acp-lock-thread");
+    try {
+      const order: string[] = [];
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const withThreadLock = yield* makeAcpThreadLock();
+          const step = (name: string) =>
+            withThreadLock(
+              "acp-lock-thread",
+              Effect.sync(() => order.push(`${name}:start`)).pipe(
+                Effect.andThen(Effect.yieldNow),
+                Effect.andThen(Effect.sync(() => order.push(`${name}:end`))),
+              ),
+            );
+          yield* Effect.all([step("first"), step("second")], { concurrency: "unbounded" });
+        }),
+      );
+      expect(order).toEqual(["first:start", "first:end", "second:start", "second:end"]);
+      expect(locks.written()).toBeGreaterThan(0);
+      expect(locks.retained()).toBe(0);
+    } finally {
+      locks.restore();
+    }
+  });
+
   it("resolves plan, approval, full-access, and fallback ACP modes in policy order", () => {
     const aliases = {
       plan: ["plan", "architect"],

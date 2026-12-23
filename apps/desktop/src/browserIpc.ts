@@ -70,6 +70,11 @@ export function registerBrowserIpcHandlers(
     browserManager.close(input),
   );
 
+  ipcMain.removeHandler(BROWSER_IPC_CHANNELS.forgetThread);
+  ipcMain.handle(BROWSER_IPC_CHANNELS.forgetThread, async (_event, input: BrowserThreadInput) => {
+    browserManager.forgetThread(input);
+  });
+
   ipcMain.removeHandler(BROWSER_IPC_CHANNELS.hide);
   ipcMain.handle(BROWSER_IPC_CHANNELS.hide, async (_event, input: BrowserThreadInput) => {
     browserManager.hide(input);

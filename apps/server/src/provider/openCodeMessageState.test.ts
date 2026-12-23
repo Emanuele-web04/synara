@@ -6,6 +6,7 @@ import {
   openCodeSnapshotKey,
   type OpenCodeMessageState,
   OpenCodePartIndex,
+  retainedOpenCodePart,
 } from "./openCodeMessageState.ts";
 
 function makeState(): OpenCodeMessageState<{ messageID: string; output: string }> {
@@ -73,6 +74,33 @@ describe("OpenCode message memory ownership", () => {
     for (const entries of Object.values(state)) expect(entries.size).toBe(1);
     expect(state.messageRoleById.has("message")).toBe(true);
     expect(state.partById.has("sibling")).toBe(true);
+  });
+});
+
+describe("retainedOpenCodePart", () => {
+  const identity = { id: "part", sessionID: "session", messageID: "message" };
+
+  it("drops tool bodies but keeps the identity later events look up", () => {
+    const part = {
+      ...identity,
+      type: "tool" as const,
+      callID: "call",
+      tool: "bash",
+      state: {
+        status: "completed" as const,
+        input: {},
+        output: "tool output",
+        title: "bash",
+        metadata: {},
+        time: { start: 1, end: 2 },
+      },
+    };
+    expect(retainedOpenCodePart(part)).toEqual({ ...identity, type: "tool" });
+  });
+
+  it("keeps text parts whole so deltas can extend them", () => {
+    const part = { ...identity, type: "text" as const, text: "answer" };
+    expect(retainedOpenCodePart(part)).toBe(part);
   });
 });
 

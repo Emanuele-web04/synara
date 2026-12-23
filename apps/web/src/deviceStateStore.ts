@@ -2,6 +2,7 @@
 
 import type { DeviceOpenPaneRequestedEvent, ThreadDeviceState, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
+import { isThreadDeleted } from "./deletedThreadGate";
 
 interface DeviceStateStore {
   threadStatesByThreadId: Record<string, ThreadDeviceState | undefined>;
@@ -17,9 +18,11 @@ export const useDeviceStateStore = create<DeviceStateStore>()((set, get) => ({
   threadStatesByThreadId: {},
   pendingOpenRequests: {},
   queueOpenRequest: (event) =>
-    set((current) => ({
-      pendingOpenRequests: { ...current.pendingOpenRequests, [event.threadId]: event },
-    })),
+    set((current) =>
+      isThreadDeleted(event.threadId)
+        ? current
+        : { pendingOpenRequests: { ...current.pendingOpenRequests, [event.threadId]: event } },
+    ),
   takeOpenRequests: () => {
     const requests = Object.values(get().pendingOpenRequests).filter(
       (event) => event !== undefined,
@@ -29,6 +32,7 @@ export const useDeviceStateStore = create<DeviceStateStore>()((set, get) => ({
   },
   upsertThreadState: (state) =>
     set((current) => {
+      if (isThreadDeleted(state.threadId)) return current;
       const previousState = current.threadStatesByThreadId[state.threadId];
       // Pushes are independent of RPCs, so a slow getThreadState response can land after a newer push; stale versions must not overwrite.
       if (previousState && previousState.version >= state.version) {

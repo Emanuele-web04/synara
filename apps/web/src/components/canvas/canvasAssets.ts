@@ -2,11 +2,12 @@ import type { CanvasAsset } from "@synara/contracts";
 import { useEffect, useMemo, useState } from "react";
 import {
   acquireAssetUrl,
+  acquireDesignFont,
   designFontFamily,
   designFontMap,
-  isDesignFontRegistered,
-  registerDesignFont,
   releaseAssetUrl,
+  releaseDesignFont,
+  retainDesignFont,
   type DesignRenderContext,
   type LoadedCanvasAsset,
 } from "~/lib/designCanvas";
@@ -95,15 +96,25 @@ export function useCanvasAssetUrls(workId: string, assets: readonly CanvasAsset[
 export function useCanvasFonts(workId: string, assets: readonly CanvasAsset[] | undefined) {
   const fonts = useMemo(() => designFontMap(assets ?? []), [assets]);
   useEffect(() => {
+    let active = true;
+    const releases: (() => void)[] = [];
     for (const asset of assets ?? []) {
       if (asset.mimeType !== "font/woff2") continue;
       const family = fonts.get(designFontFamily(asset).toLowerCase())!;
-      if (!isDesignFontRegistered(asset, family))
+      const release = () => releaseDesignFont(asset, family);
+      if (retainDesignFont(asset, family)) releases.push(release);
+      else
         void loadCanvasAsset(workId, asset).then(
-          (loaded) => registerDesignFont(loaded, family),
+          (loaded) => {
+            if (active && acquireDesignFont(loaded, family)) releases.push(release);
+          },
           () => {},
         );
     }
+    return () => {
+      active = false;
+      releases.forEach((release) => release());
+    };
   }, [assets, fonts, workId]);
   return fonts;
 }

@@ -99,6 +99,21 @@ describe("dispatchQueuedComposerTurnHeadless", () => {
     useStore.setState(initialState);
   });
 
+  it("implements the captured plan when the thread's detail was evicted", async () => {
+    const sourceProposedPlan = { threadId: THREAD_ID, planId: "plan-1" };
+    await expect(
+      dispatchQueuedComposerTurnHeadless({
+        threadId: THREAD_ID,
+        queuedTurn: { ...makeQueuedPlanFollowUp(), sourceProposedPlan } as QueuedComposerTurn,
+        dispatchMode: "queue",
+        assistantDeliveryMode: "streaming",
+      }),
+    ).resolves.toBe(true);
+    expect(nativeApiMocks.dispatchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "thread.turn.start", sourceProposedPlan }),
+    );
+  });
+
   it("checks the original queued command after a lost acknowledgement without sending it twice", async () => {
     const queuedTurn = { ...makeQueuedChatTurn(), id: "queued-uncertain-original" };
     useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, queuedTurn);

@@ -91,6 +91,7 @@ const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const SUBPROCESS_IDLE_POLL_MULTIPLIER = 8;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 32;
+const AUTH_SESSION_MAX_IDLE_MS = 30 * 60_000;
 
 function historyDigest(history: string): string {
   return `${history.length}:${createHash("sha256").update(history).digest("base64url")}`;
@@ -99,6 +100,8 @@ const OUTPUT_BATCH_INTERVAL_MS = 16;
 const OUTPUT_BATCH_SIZE_LIMIT = 131_072;
 const OUTPUT_BUFFER_HIGH_WATERMARK = 1_048_576;
 const OUTPUT_ACK_HIGH_WATERMARK = 100_000;
+// Must stay well under the per-client terminal buffer, or a slow link overflows it before its first ack arrives.
+const OUTPUT_FIRST_ACK_HIGH_WATERMARK = 1_048_576;
 const OUTPUT_ACK_LOW_WATERMARK = 5_000;
 const OUTPUT_ACK_RESUME_TIMEOUT_MS = 10_000;
 const DEFAULT_OPEN_COLS = 120;
@@ -863,6 +866,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         this.sessions.set(sessionKey, session);
         this.evictInactiveSessionsIfNeeded();
         await this.startSession(session, { ...input, cols, rows }, "started");
+        this.refreshAuthExpiry(session);
         return this.snapshot(session);
       }
 
@@ -875,6 +879,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           existing.cols = input.cols ?? existing.cols;
           existing.rows = input.rows ?? existing.rows;
           existing.process.resize(existing.cols, existing.rows);
+          this.refreshAuthExpiry(existing);
         }
         return this.snapshot(existing);
       }
@@ -975,6 +980,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       this.emitActivityEvent(session);
     }
     session.lastInputAt = Date.now();
+    this.refreshAuthExpiry(session);
     this.bumpSubprocessPolling();
     session.process.write(input.data);
   }
@@ -984,6 +990,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     const session = this.sessions.get(toSessionKey(input.threadId, input.terminalId));
     if (!session) return;
 
+    this.refreshAuthExpiry(session);
     session.outputAckObserved = true;
     session.outputUnackedBytes = Math.max(0, session.outputUnackedBytes - input.bytes);
     if (session.outputUnackedBytes <= OUTPUT_ACK_LOW_WATERMARK) {
@@ -1498,9 +1505,12 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         byteLength,
       });
     }
-    if (session.outputAckObserved) {
+    if (session.outputAckObserved || session.streamOutput) {
       session.outputUnackedBytes += byteLength;
-      if (session.outputUnackedBytes >= OUTPUT_ACK_HIGH_WATERMARK) {
+      const highWatermark = session.outputAckObserved
+        ? OUTPUT_ACK_HIGH_WATERMARK
+        : OUTPUT_FIRST_ACK_HIGH_WATERMARK;
+      if (session.outputUnackedBytes >= highWatermark) {
         session.outputAckPauseRequested = true;
       }
     }
@@ -1510,13 +1520,10 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
   private syncOutputReadPause(session: TerminalSessionState): void {
     const shouldPause = session.outputBufferPauseRequested || session.outputAckPauseRequested;
     if (shouldPause !== session.outputPaused) {
-      if (shouldPause) {
-        session.process?.pause();
-        session.outputPaused = true;
-      } else {
-        session.process?.resume();
-        session.outputPaused = false;
-      }
+      // Bun's resume() emits buffered output synchronously and can re-enter this method, so record the state first.
+      session.outputPaused = shouldPause;
+      if (shouldPause) session.process?.pause();
+      else session.process?.resume();
     }
     this.syncOutputAckResumeWatchdog(session);
   }
@@ -1643,14 +1650,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     session.exitCode = Number.isInteger(event.exitCode) ? event.exitCode : null;
     session.exitSignal = Number.isInteger(event.signal) ? event.signal : null;
     session.updatedAt = new Date().toISOString();
-    this.emitEvent({
-      type: "exited",
-      threadId: session.threadId,
-      terminalId: session.terminalId,
-      createdAt: new Date().toISOString(),
-      exitCode: session.exitCode,
-      exitSignal: session.exitSignal,
-    });
+    this.emitExitedEvent(session);
     this.evictInactiveSessionsIfNeeded();
     this.updateSubprocessPollingState();
   }
@@ -1681,7 +1681,23 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     this.updateSubprocessPollingState();
   }
 
+  private refreshAuthExpiry(session: TerminalSessionState): void {
+    if (!session.providerAuthInstanceId || !session.process) return;
+    clearTimeout(session.authExpiryTimer);
+    const timer = setTimeout(() => {
+      void this.runWithThreadLock(session.threadId, async () => {
+        if (session.authExpiryTimer !== timer) return;
+        this.stopProcess(session);
+        this.emitExitedEvent(session);
+      });
+    }, AUTH_SESSION_MAX_IDLE_MS);
+    timer.unref?.();
+    session.authExpiryTimer = timer;
+  }
+
   private cleanupProcessHandles(session: TerminalSessionState): void {
+    clearTimeout(session.authExpiryTimer);
+    session.authExpiryTimer = undefined;
     session.unsubscribeData?.();
     session.unsubscribeData = null;
     session.unsubscribeExit?.();
@@ -1788,7 +1804,10 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
 
   private evictInactiveSessionsIfNeeded(): void {
     const inactiveSessions = [...this.sessions.values()].filter(
-      (session) => session.status !== "running" && !session.providerAuthInstanceId,
+      (session) =>
+        session.status !== "running" &&
+        // Account preparation can be slow; evicting it would orphan the login process it then spawns.
+        !(session.providerAuthInstanceId && session.status === "starting"),
     );
     if (inactiveSessions.length <= this.maxRetainedInactiveSessions) {
       return;
@@ -1807,14 +1826,16 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       this.sessions.delete(key);
       this.clearPersistTimer(session.threadId, session.terminalId);
       this.pendingPersistHistory.delete(key);
-      // Release the cached history once the final write lands; retaining it would leak up to historyByteLimit per evicted key.
-      void this.enqueuePersistWrite(
-        session.threadId,
-        session.terminalId,
-        session.history.toString(),
-      ).finally(() => {
-        this.releasePersistedHistoryCache(session.threadId, session.terminalId);
-      });
+      if (!session.providerAuthInstanceId) {
+        // Release the cached history once the final write lands; retaining it would leak up to historyByteLimit per evicted key.
+        void this.enqueuePersistWrite(
+          session.threadId,
+          session.terminalId,
+          session.history.toString(),
+        ).finally(() => {
+          this.releasePersistedHistoryCache(session.threadId, session.terminalId);
+        });
+      }
       this.clearKillEscalationTimer(session.process);
     }
   }
@@ -2285,6 +2306,17 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       exitSignal: session.exitSignal,
       updatedAt: session.updatedAt,
     };
+  }
+
+  private emitExitedEvent(session: TerminalSessionState): void {
+    this.emitEvent({
+      type: "exited",
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+      createdAt: new Date().toISOString(),
+      exitCode: session.exitCode,
+      exitSignal: session.exitSignal,
+    });
   }
 
   private emitActivityEvent(session: TerminalSessionState): void {

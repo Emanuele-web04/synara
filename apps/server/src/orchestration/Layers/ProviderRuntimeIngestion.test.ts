@@ -1,3 +1,4 @@
+import { probeMapEntries } from "../../testing/mapEntryProbe.ts";
 import * as providerUsageRecovery from "../../providerUsage/index.ts";
 import { ProjectionPendingInteractionRepositoryLive } from "../../persistence/Layers/ProjectionPendingInteractions.ts";
 import { ProjectionPendingInteractionRepository } from "../../persistence/Services/ProjectionPendingInteractions.ts";
@@ -9084,6 +9085,141 @@ describe("ProviderRuntimeIngestion", () => {
       ),
     );
     expect(parent.id).toBe("thread-1");
+  });
+
+  it("ignores the rest of a turn whose thread was deleted while it was streaming", async () => {
+    const harness = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const turnId = asTurnId("turn-deleted-mid-stream");
+    const emitTurnEvent = (event: Record<string, unknown> & { eventId: string; type: string }) =>
+      harness.emit({
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId,
+        turnId,
+        ...event,
+        eventId: asEventId(event.eventId),
+      } as unknown as Parameters<typeof harness.emit>[0]);
+    const emitDelta = (eventId: string, delta: string) =>
+      emitTurnEvent({
+        type: "content.delta",
+        eventId,
+        itemId: asItemId("item-deleted-mid-stream"),
+        payload: { streamKind: "assistant_text", delta },
+      });
+
+    emitTurnEvent({ type: "turn.started", eventId: "evt-deleted-turn-started" });
+    emitDelta("evt-deleted-delta-1", "before");
+    await harness.drain();
+    await waitForThread(harness.engine, (entry) =>
+      entry.messages.some((message) => message.text.includes("before")),
+    );
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.makeUnsafe("cmd-delete-mid-stream"),
+        threadId,
+      }),
+    );
+    emitDelta("evt-deleted-delta-2", "after");
+    emitTurnEvent({
+      type: "turn.completed",
+      eventId: "evt-deleted-turn-completed",
+      payload: { state: "completed" },
+    });
+    await harness.drain();
+
+    const readModel = await Effect.runPromise(harness.engine.getReadModel());
+    const deleted = readModel.threads.find((thread) => thread.id === threadId);
+    expect(deleted?.deletedAt).not.toBeNull();
+    expect(deleted?.messages.some((message) => message.text.includes("after"))).not.toBe(true);
+  });
+
+  it("releases the state of a deleted thread and its finished subagent", async () => {
+    const parentId = asThreadId("thread-1");
+    const childId = asThreadId("subagent:thread-1:child-release");
+    const parentTurnId = asTurnId("turn-release-parent");
+    const childTurnId = asTurnId("turn-release-child");
+    // Matches segment maps and activity flush times; the outstanding-turn maps are replaced on every write.
+    const probe = (threadId: ThreadId) =>
+      probeMapEntries(
+        (key, value) =>
+          key === threadId &&
+          ((value instanceof Map && !value.has(parentTurnId) && !value.has(childTurnId)) ||
+            (typeof value === "number" && value > 1e12)),
+      );
+    const parentState = probe(parentId);
+    const childState = probe(childId);
+    try {
+      const harness = await createHarness();
+      const emit = (type: string, threadId: ThreadId, event: Record<string, unknown> = {}) =>
+        harness.emit({
+          type,
+          provider: "codex",
+          createdAt: new Date().toISOString(),
+          threadId,
+          eventId: asEventId(`evt-release-${type}-${threadId}`),
+          turnId: parentTurnId,
+          ...event,
+        } as unknown as Parameters<typeof harness.emit>[0]);
+      emit("turn.started", parentId);
+      emit("item.updated", parentId, {
+        itemId: asItemId("item-release-spawn"),
+        payload: {
+          itemType: "collab_agent_tool_call",
+          data: {
+            item: { type: "collabAgentToolCall", receiverThreadIds: ["child-release"] },
+          },
+        },
+      });
+      await harness.drain();
+      const child = {
+        providerRefs: {
+          providerThreadId: "child-release",
+          providerParentThreadId: "parent-provider",
+        },
+      };
+      emit("turn.started", parentId, {
+        ...child,
+        eventId: asEventId("evt-release-child-start"),
+        turnId: childTurnId,
+      });
+      for (const [threadId, extra] of [
+        ["parent", {}],
+        ["child", { ...child, turnId: childTurnId }],
+      ] as const) {
+        emit("content.delta", parentId, {
+          ...extra,
+          eventId: asEventId(`evt-release-delta-${threadId}`),
+          itemId: asItemId(`item-release-${threadId}`),
+          payload: { streamKind: "assistant_text", delta: "text" },
+        });
+      }
+      emit("turn.completed", parentId, {
+        ...child,
+        eventId: asEventId("evt-release-child-done"),
+        turnId: childTurnId,
+        payload: { state: "completed" },
+      });
+      await harness.drain();
+      expect(parentState.retained()).toBeGreaterThan(0);
+      expect(childState.retained()).toBeGreaterThan(0);
+
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.makeUnsafe("cmd-release-delete"),
+          threadId: parentId,
+        }),
+      );
+      await harness.drain();
+      expect(parentState.retained()).toBe(0);
+      expect(childState.retained()).toBe(0);
+    } finally {
+      childState.restore();
+      parentState.restore();
+    }
   });
 
   it("starts when an accepted open-turn row can no longer replay its stored command", async () => {

@@ -1811,6 +1811,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       ThreadId,
       { readonly version: number; readonly resumeCursor: unknown }
     >();
+    const forgetRuntimeCursorWrite = (threadId: ThreadId): void => {
+      // Shutdown compares its older session snapshot with these writes, so they must outlive a concurrent stop.
+      if (shutdownStartedAt === undefined) latestRuntimeCursorWriteByThread.delete(threadId);
+    };
 
     const captureResumeCursorFromActiveSession = (
       event: ProviderRuntimeEvent,
@@ -5077,6 +5081,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 yield* withBindingWriteLock(input.threadId, directory.remove(input.threadId));
                 providerInterruptionFences.delete(input.threadId);
               }
+              forgetRuntimeCursorWrite(input.threadId);
               lease.retire();
               retireRuntimeIdleGeneration(input.threadId);
             }),
@@ -5256,6 +5261,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                           : {}),
                       },
                     });
+                    forgetRuntimeCursorWrite(input.threadId);
                   }),
                 );
                 lease.commit();

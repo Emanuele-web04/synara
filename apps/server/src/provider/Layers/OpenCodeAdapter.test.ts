@@ -1,3 +1,4 @@
+import { probeMapEntries } from "../../testing/mapEntryProbe.ts";
 import nativeLateRoleTrace from "../testSupport/opencode-native-late-role-trace.json";
 import { ApprovalRequestId, ThreadId, TurnId, type ProviderRuntimeEvent } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -4402,6 +4403,60 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
+  });
+
+  it("does not keep a finished tool's output in the session", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+    const parts = probeMapEntries((key) => key === "part-large-tool");
+    const fullParts = probeMapEntries(
+      (key, value) => key === "part-large-tool" && Object.hasOwn(Object(value), "state"),
+    );
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const threadId = asThreadId("thread-large-tool");
+          const completed = yield* adapter.streamEvents.pipe(
+            Stream.filter((event) => event.type === "item.completed"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "hello");
+          eventQueue.push(assistantRoleKnown("assistant-message-1"));
+          eventQueue.push({
+            type: "message.part.updated",
+            properties: {
+              sessionID: "opencode-session-1",
+              part: {
+                id: "part-large-tool",
+                messageID: "assistant-message-1",
+                type: "tool",
+                tool: "bash",
+                callID: "call-large-tool",
+                state: {
+                  status: "completed",
+                  input: { command: "cat big.log" },
+                  output: "x".repeat(10_000),
+                  title: "cat",
+                  metadata: {},
+                  time: { start: 1, end: 2 },
+                },
+              },
+            },
+          });
+          yield* Fiber.join(completed);
+          expect(parts.retained()).toBeGreaterThan(0);
+          expect(fullParts.retained()).toBe(0);
+          eventQueue.close();
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+      );
+    } finally {
+      fullParts.restore();
+      parts.restore();
+    }
   });
 
   it("replays assistant text when OpenCode sends delta before part snapshot and assistant role", async () => {
