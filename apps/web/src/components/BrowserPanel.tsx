@@ -7,6 +7,7 @@
 // regions are intentional — list-row and tab semantics, not shadcn Buttons.
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -33,6 +34,7 @@ import {
 import { localServerPrimaryLabel } from "@synara/shared/localServers";
 import {
   BROWSER_BLANK_URL,
+  PINNED_SITES,
   type PinnedSiteId,
   isBlankBrowserTabUrl,
   resolveCopyableBrowserTabUrl,
@@ -84,6 +86,7 @@ import {
   resolveBrowserRuntimePresentation,
   type BrowserAddressSuggestion,
 } from "./BrowserPanel.logic";
+import { SurfacePanelToggle } from "./chat/chatHeaderControls";
 import { BrowserTabStrip } from "./BrowserTabStrip";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import {
@@ -108,6 +111,7 @@ type BrowserPanelProps = (
   | { siteId: PinnedSiteId; threadId?: never }
 ) & {
   mode: DiffPanelMode;
+  controlsSlot?: HTMLDivElement | null;
   onClosePanel: () => void;
   runtimeMode?: DockPaneRuntimeMode;
   onRequestLive?: () => void;
@@ -640,6 +644,7 @@ function BrowserLocalServersHome({
 export function BrowserPanel({
   mode,
   threadId: chatId,
+  controlsSlot,
   siteId,
   onClosePanel,
   runtimeMode: runtimeModeProp,
@@ -716,6 +721,7 @@ export function BrowserPanel({
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [browserRendererGeneration, setBrowserRendererGeneration] = useState(0);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [browserActionsMenuOpen, setBrowserActionsMenuOpen] = useState(false);
   const [isBrowserSurfaceOccluded, setIsBrowserSurfaceOccluded] = useState(false);
   const [previewFrame, setPreviewFrame] = useState<{ tabId: string; src: string } | null>(null);
@@ -730,6 +736,13 @@ export function BrowserPanel({
   // renderer-owned webview's tab, which lives in a ref and cannot be read during render.
   const popupOpenerTabIdsKey = resolvePopupOpenerTabIdsKey(threadBrowserState?.tabs);
   const activeTabInitialUrl = activeTab?.lastCommittedUrl ?? activeTab?.url ?? BROWSER_BLANK_URL;
+  // Keep the origin visible on sign-in redirects and other sites. Blank tabs
+  // also need the address field, even when the pinned page hides its toolbar.
+  const onPinnedSite =
+    siteId !== undefined &&
+    (!activeTab ||
+      URL.parse(activeTabInitialUrl)?.origin === new URL(PINNED_SITES[siteId].url).origin);
+  const showControls = !isFloatingMode && (!onPinnedSite || controlsOpen);
   // Read when the webview first loads a tab, without re-running the attach effect per URL.
   const readActiveTabInitialUrl = useEffectEvent(() => activeTabInitialUrl);
   const loading = activeTab?.isLoading ?? false;
@@ -2061,7 +2074,7 @@ export function BrowserPanel({
   if (!api && isLiveRuntime) {
     return (
       <div className="contents" data-browser-panel="true">
-        <DiffPanelShell mode={mode} header={isFloatingMode ? null : header}>
+        <DiffPanelShell mode={mode} header={showControls ? header : null}>
           <DiffPanelLoadingState label={t("computer:panel_browserUnavailable")} />
         </DiffPanelShell>
       </div>
@@ -2070,9 +2083,20 @@ export function BrowserPanel({
 
   return (
     <div className="contents" data-browser-panel="true">
-      <DiffPanelShell mode={mode} header={isFloatingMode ? null : header}>
+      {onPinnedSite && controlsSlot
+        ? createPortal(
+            <SurfacePanelToggle
+              icon={GlobeIcon}
+              state={{ open: controlsOpen, onOpenChange: setControlsOpen }}
+              ariaLabel={t("computer:browserControls")}
+              tooltip={t("computer:browserControls")}
+            />,
+            controlsSlot,
+          )
+        : null}
+      <DiffPanelShell mode={mode} header={showControls ? header : null}>
         <div className="flex min-h-0 flex-1 flex-col">
-          {!isFloatingMode ? (
+          {showControls ? (
             <BrowserTabStrip
               tabs={threadBrowserState?.tabs ?? []}
               activeTabId={activeTabId}

@@ -111,6 +111,7 @@ interface RightDockProps {
       runtimeMode: DockPaneRuntimeMode;
       isActive: boolean;
       isVisible: boolean;
+      controlsSlot: HTMLDivElement | null;
     },
   ) => ReactNode;
 }
@@ -182,6 +183,7 @@ export function RightDock(props: RightDockProps) {
   const { t } = useTranslation();
 
   const activePane = resolveActivePane(props.state);
+  const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
   const onSelectPane = props.onSelectPane;
   const activePaneRuntimeMode = props.activePaneRuntimeMode ?? "live";
   const browserRuntimeMode = props.browserRuntimeMode ?? "live";
@@ -438,6 +440,9 @@ export function RightDock(props: RightDockProps) {
                 ) : null
               }
             />
+            {activePane && isPinnedSiteId(activePane.kind) ? (
+              <div ref={setControlsSlot} className="flex empty:hidden" />
+            ) : null}
             {!isMobile && (maximized || activePane !== null) ? (
               <IconButton
                 variant="chrome"
@@ -505,7 +510,7 @@ export function RightDock(props: RightDockProps) {
                   {remotePaneUnavailable(pane.kind) ? (
                     <p className="p-6 text-ui text-muted-foreground">{REMOTE_NATIVE_UNAVAILABLE}</p>
                   ) : (
-                    props.renderPane(pane, { runtimeMode, isActive, isVisible })
+                    props.renderPane(pane, { runtimeMode, isActive, isVisible, controlsSlot })
                   )}
                 </div>
               );

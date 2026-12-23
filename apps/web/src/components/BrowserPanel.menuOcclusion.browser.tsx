@@ -178,7 +178,14 @@ describe("native browser menu occlusion", () => {
   it("hosts the pinned page in its own native scope and routes both link styles", async () => {
     const scope = ThreadId.makeUnsafe("pinned-site:linear");
     const href = "https://linear.app/example/issue/ENG-42?view=all#comment";
-    api.browser.open.mockResolvedValue({ ...state, threadId: scope });
+    const pinned = {
+      ...state,
+      threadId: scope,
+      tabs: [{ ...state.tabs[0]!, url: href, lastCommittedUrl: href }],
+    };
+    api.browser.open.mockResolvedValue(pinned);
+    const controlsSlot = document.createElement("div");
+    document.body.appendChild(controlsSlot);
     const open = vi.fn();
     const client = new QueryClient();
     const mounted = await render(
@@ -186,7 +193,12 @@ describe("native browser menu occlusion", () => {
         <a href={href}>Issue</a>
         <InlineLinkChip url={href} interactive />
         <div style={{ width: 640, height: 500 }}>
-          <BrowserPanel mode="sidebar" siteId="linear" onClosePanel={() => {}} />
+          <BrowserPanel
+            mode="sidebar"
+            siteId="linear"
+            controlsSlot={controlsSlot}
+            onClosePanel={() => {}}
+          />
         </div>
       </QueryClientProvider>,
     );
@@ -196,6 +208,21 @@ describe("native browser menu occlusion", () => {
       expect(api.browser.setPanelBounds).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: scope, surface: "native" }),
       );
+      const controls = page.getByRole("button", { name: "Browser controls" });
+      const address = page.getByPlaceholder("Search or enter a URL");
+      await expect.element(controls).toBeVisible();
+      await expect.element(address).not.toBeInTheDocument();
+      await controls.click();
+      await expect.element(address).toHaveValue(href);
+      await expect.element(page.getByRole("button", { name: "Close tab" })).toBeVisible();
+      await controls.click();
+      await expect.element(address).not.toBeInTheDocument();
+      expect(api.browser.open).toHaveBeenCalledOnce();
+      expect(api.browser.hide).not.toHaveBeenCalled();
+      // Leaving the pinned origin must restore the address even with controls collapsed.
+      useBrowserStateStore.getState().upsertThreadState({ ...state, threadId: scope, version: 2 });
+      await expect.element(address).toHaveValue(state.tabs[0]!.url);
+      await expect.element(controls).not.toBeInTheDocument();
       await page.getByRole("link", { name: "Issue" }).click();
       await page.getByRole("button", { name: /linear.app\/example/ }).click();
       expect(open.mock.calls).toEqual([
@@ -205,6 +232,7 @@ describe("native browser menu occlusion", () => {
     } finally {
       unregister();
       await mounted.unmount();
+      controlsSlot.remove();
       client.clear();
     }
   });

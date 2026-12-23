@@ -1013,14 +1013,21 @@ export function SingleChatSurface(props: {
 
   const renderDockPane = (
     pane: RightDockPane,
-    context: { runtimeMode: DockPaneRuntimeMode; isActive: boolean; isVisible: boolean },
+    context: {
+      runtimeMode: DockPaneRuntimeMode;
+      isActive: boolean;
+      isVisible: boolean;
+      controlsSlot: HTMLDivElement | null;
+    },
   ): ReactNode => {
     if (pane.kind === "browser" || isPinnedSiteId(pane.kind)) {
       return (
         <Suspense fallback={<PanelStateMessage>{t("computer:loadingBrowser")}</PanelStateMessage>}>
           <LazyBrowserPanel
             mode="sidebar"
-            {...(pane.kind === "browser" ? { threadId: props.threadId } : { siteId: pane.kind })}
+            {...(pane.kind === "browser"
+              ? { threadId: props.threadId }
+              : { siteId: pane.kind, controlsSlot: context.controlsSlot })}
             onClosePanel={() => closePane(props.threadId, pane.id)}
             runtimeMode={context.runtimeMode}
             onRequestLive={requestActiveDockPaneLive}

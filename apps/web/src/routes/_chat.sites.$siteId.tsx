@@ -1,6 +1,6 @@
 import { isPinnedSiteId, PINNED_SITES } from "@synara/shared/browserSession";
 import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { useAppSettings } from "~/appSettings";
 import { RouteInsetSurface } from "~/components/RouteInsetSurface";
 import { RouteSurface, RouteSurfaceHeader } from "~/components/RouteSurface";
@@ -15,6 +15,7 @@ function PinnedSitePage() {
   const { siteId } = Route.useParams();
   const { settings } = useAppSettings();
   const navigate = useNavigate();
+  const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
   if (!settings.pinnedSites || !pinnedSitesAvailable() || !isPinnedSiteId(siteId)) {
     return <Navigate to="/" replace />;
   }
@@ -23,6 +24,7 @@ function PinnedSitePage() {
       <RouteSurface>
         <RouteSurfaceHeader>
           <h1 className="truncate text-ui font-medium">{PINNED_SITES[siteId].name}</h1>
+          <div ref={setControlsSlot} className="ms-auto flex [-webkit-app-region:no-drag]" />
         </RouteSurfaceHeader>
         <div className="min-h-0 flex-1" data-native-browser-surface="true">
           <Suspense>
@@ -30,6 +32,7 @@ function PinnedSitePage() {
               key={siteId}
               mode="sidebar"
               siteId={siteId}
+              controlsSlot={controlsSlot}
               onClosePanel={() => void navigate({ to: "/" })}
             />
           </Suspense>
