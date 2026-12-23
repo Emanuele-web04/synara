@@ -1817,6 +1817,7 @@ describe("InfinityCanvas layout history and tools", () => {
     const screen = await mount();
     try {
       await panesShown(3);
+      await expect.element(page.getByTestId(`chat-${THREADS[1]}`)).toBeInTheDocument();
       const closed = activeDesktop().panes[1]!;
       const closeButton = Array.from(paneElement(1).querySelectorAll("button")).find(
         (button) => button.textContent === "Close chat",
