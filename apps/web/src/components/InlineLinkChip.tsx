@@ -38,7 +38,7 @@ export function InlineLinkChip({
       openGitHubItem(url);
       return;
     }
-    openExternalLink(url);
+    openExternalLink(url, event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
   };
 
   const onContextMenu = (event: MouseEvent) => {

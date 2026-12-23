@@ -3,7 +3,11 @@ import "../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
+import { useState } from "react";
+import type { PinnedSiteId } from "@synara/shared/browserSession";
+import { MCP_CONNECTORS_QUERY_KEY } from "~/lib/mcpConnectorsReactQuery";
+import { PinnedSiteSettings } from "./PinnedSiteSettings";
 import type { McpConnectorProposal } from "@synara/contracts";
 import { McpConnectorsSettingsPanel } from "./McpConnectorsSettingsPanel";
 
@@ -19,6 +23,57 @@ vi.mock("~/nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../nativeApi")>()),
   ensureNativeApi: () => ({ server: api, shell: { openExternal: api.openExternal } }),
 }));
+
+it.each(["Linear", "Notion"])(
+  "pinning %s starts consent once and reuses its saved connector",
+  async (name) => {
+    const presetId = name.toLowerCase();
+    const url = name === "Linear" ? "https://mcp.linear.app/mcp" : "https://mcp.notion.com/mcp";
+    const saved = { name, presetId, url, status: "connected", updatedAt: new Date().toISOString() };
+    const authorizationUrl = "https://example.com/authorize";
+    api.listMcpConnectors.mockResolvedValue([]);
+    api.connectMcpConnector.mockResolvedValue({ authorizationUrl, connector: null });
+    const client = new QueryClient();
+    function Pins() {
+      const [ids, setIds] = useState<readonly PinnedSiteId[]>([]);
+      return <PinnedSiteSettings ids={ids} onChange={setIds} />;
+    }
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <Pins />
+      </QueryClientProvider>,
+    );
+    try {
+      const pin = screen.getByRole("switch", { name: `Pin ${name}` });
+      await expect.element(pin).toBeEnabled();
+      await pin.click();
+      const approve = page.getByRole("button", { name: `Continue to ${name}` });
+      await expect.element(approve).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(approve).not.toBeInTheDocument();
+      await expect.element(pin).toBeChecked();
+      expect(api.connectMcpConnector).not.toHaveBeenCalled();
+      await screen.getByRole("button", { name: "Connect agents" }).click();
+      await approve.click();
+      await expect.poll(() => api.openExternal.mock.calls).toEqual([[authorizationUrl]]);
+      api.listMcpConnectors.mockResolvedValue([{ ...saved, updatedAt: new Date().toISOString() }]);
+      await client.invalidateQueries({ queryKey: MCP_CONNECTORS_QUERY_KEY });
+      await expect.element(screen.getByText("Connected to agents")).toBeVisible();
+      await expect.element(approve).not.toBeInTheDocument();
+      await pin.click();
+      await pin.click();
+      await expect.element(pin).toBeChecked();
+      expect(api.connectMcpConnector.mock.calls).toEqual([[{ presetId }]]);
+      await expect.element(approve).not.toBeInTheDocument();
+    } finally {
+      await screen.unmount();
+      client.clear();
+      api.listMcpConnectors.mockReset();
+      api.connectMcpConnector.mockReset();
+      api.openExternal.mockReset();
+    }
+  },
+);
 
 it.each(["slack", null])(
   "shows the changed redirect when reconnecting an own-app connector (%s)",

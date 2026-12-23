@@ -1,3 +1,4 @@
+import { openPinnedSiteLink } from "~/pinnedSites";
 import { readNativeApi } from "~/nativeApi";
 
 const LINK_BODY_SOURCE = String.raw`[^\s<>()\[\]]+`;
@@ -160,8 +161,10 @@ export function describeLinkChip(url: string): LinkChipDescriptor {
   return { label: prettifyUrl(url), isGitHub: false };
 }
 
-export function openExternalLink(url: string): void {
+/** Plain clicks prefer a pinned page. Explicit external opens always leave the app. */
+export function openExternalLink(url: string, forceExternal = false): void {
   const href = normalizeComposerLinkUrl(url) ?? url;
+  if (!forceExternal && openPinnedSiteLink(href)) return;
   const api = readNativeApi();
   if (api) {
     void api.shell.openExternal(href).catch(() => {

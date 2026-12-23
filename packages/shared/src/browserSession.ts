@@ -1,3 +1,65 @@
+import type { McpConnectorPresetId } from "./mcpConnectors";
+
+export const PINNED_SITES = {
+  linear: {
+    name: "Linear",
+    url: "https://linear.app/",
+    glyph: "linear",
+    connectorPresetId: "linear",
+    linkOrigins: [],
+  },
+  notion: {
+    name: "Notion",
+    url: "https://app.notion.com/",
+    glyph: "notion",
+    connectorPresetId: "notion",
+    linkOrigins: ["https://www.notion.so", "https://notion.so"],
+  },
+} as const satisfies Record<
+  string,
+  {
+    name: string;
+    url: string;
+    glyph: string;
+    connectorPresetId: McpConnectorPresetId | null;
+    linkOrigins: readonly string[];
+  }
+>;
+export type PinnedSiteId = keyof typeof PINNED_SITES;
+export const PINNED_SITE_SCOPE_PREFIX = "pinned-site:";
+
+export function isPinnedSiteId(id: string): id is PinnedSiteId {
+  return Object.hasOwn(PINNED_SITES, id);
+}
+
+export const PINNED_SITE_IDS = Object.keys(PINNED_SITES).filter(isPinnedSiteId);
+
+const pinnedSiteByOrigin = new Map(
+  PINNED_SITE_IDS.flatMap((id) => {
+    const site = PINNED_SITES[id];
+    return [new URL(site.url).origin, ...site.linkOrigins].map((origin) => [origin, id] as const);
+  }),
+);
+
+// Exact origins only. Sign-in redirects must regain the address bar.
+export function pinnedSiteForUrl(url: URL | null): PinnedSiteId | undefined {
+  if (
+    !url ||
+    url.username ||
+    url.password ||
+    (url.protocol !== "https:" && url.protocol !== "http:")
+  )
+    return;
+  return pinnedSiteByOrigin.get(url.origin);
+}
+
+export function pinnedSiteForScope(scope: string) {
+  if (!scope.startsWith(PINNED_SITE_SCOPE_PREFIX)) return undefined;
+  const id = scope.slice(PINNED_SITE_SCOPE_PREFIX.length);
+  return isPinnedSiteId(id) ? PINNED_SITES[id] : undefined;
+}
+
+// `window.open` target names that never imply a managed popup window.
 const RESERVED_FRAME_NAMES = new Set(["", "_blank", "_self", "_parent", "_top"]);
 export const BROWSER_BLANK_URL = "about:blank";
 export const BROWSER_SEARCH_URL_PREFIX = "https://www.google.com/search?q=";

@@ -175,6 +175,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:microphoneTheMessageTrailListensToPickABuilt",
   },
   {
+    target: "setting-pinned-sites",
+    section: "appearance",
+    title: "settings:pinnedSites",
+    description: "settings:pinnedSitesDescription",
+  },
+  {
     target: "setting-app-icon",
     section: "appearance",
     title: "settings:appIcon",

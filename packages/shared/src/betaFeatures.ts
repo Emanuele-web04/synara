@@ -69,7 +69,9 @@ export const INFINITY_BETA_FEATURE = "infinity";
 /** Not Beta-only: swarms ship in every flavor with a Beta label. */
 export const SWARMS_BETA_FEATURE = "swarms";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+export const PINNED_SITES_BETA_FEATURE = "pinned-sites";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [PINNED_SITES_BETA_FEATURE];
 
 export function isBetaFeatureEnabled(
   feature: BetaOnlyFeature,

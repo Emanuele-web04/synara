@@ -9,14 +9,7 @@ import {
   normalizeMcpConnectorUrl,
 } from "@synara/shared/mcpConnectors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  type FormEvent,
-  type ReactNode,
-  useCallback,
-  useDeferredValue,
-  useId,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useDeferredValue, useId, useState } from "react";
 
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import { Button } from "~/components/ui/button";
@@ -41,7 +34,12 @@ import { MCP_CONNECTORS_QUERY_KEY, mcpConnectorsQueryOptions } from "~/lib/mcpCo
 import { ensureNativeApi } from "~/nativeApi";
 import { t, useTranslation } from "~/i18n";
 
-import { McpConnectorConnectDialog, type McpConnectorTarget } from "./McpConnectorConnectDialog";
+import {
+  connectorPreset,
+  connectorTarget,
+  presetTarget,
+  useMcpConnectorDialog,
+} from "./McpConnectorConnectDialog";
 import { McpConnectorGlyph } from "./McpConnectorGlyph";
 import {
   MCP_CONNECTOR_CARD_CLASS_NAME,
@@ -96,41 +94,6 @@ const URL_REASON_KEYS: Record<McpConnectorUrlReasonCode, string> = {
   credentials: "settings:connectorUrlCredentials",
   "public-host": "settings:connectorUrlPublicHost",
 };
-
-function presetTarget(preset: McpConnectorPreset): McpConnectorTarget {
-  return {
-    presetId: preset.id,
-    name: preset.name,
-    url: preset.url,
-    docsUrl: preset.docsUrl,
-    ...(preset.requiresOwnApp ? { requiresOwnApp: true } : {}),
-    appSetupUrl: preset.appSetupUrl ?? null,
-  };
-}
-
-function connectorPreset(connector: McpConnector): McpConnectorPreset | undefined {
-  return MCP_CONNECTOR_PRESETS.find((entry) => entry.id === connector.presetId);
-}
-
-function connectorTarget(
-  connector: Exclude<McpConnector, { transport: "stdio" }>,
-): McpConnectorTarget {
-  const preset = connectorPreset(connector);
-  return preset
-    ? {
-        ...presetTarget(preset),
-        requiresOwnApp: connector.usesOwnOAuthApp === true,
-        reuseSavedClient: true,
-      }
-    : {
-        presetId: null,
-        name: connector.name,
-        url: connector.url,
-        docsUrl: null,
-        requiresOwnApp: connector.usesOwnOAuthApp === true,
-        reuseSavedClient: true,
-      };
-}
 
 function connectorHost(connector: McpConnector): string {
   if (connector.transport === "stdio") return connector.command;
@@ -352,7 +315,7 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
   const { t } = useTranslation();
 
   const queryClient = useQueryClient();
-  const [target, setTarget] = useState<McpConnectorTarget | null>(null);
+  const { setTarget, onConnected, dialog } = useMcpConnectorDialog();
   const [addOpen, setAddOpen] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -379,25 +342,6 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
         description: error instanceof Error ? error.message : t("chat:tryAgain"),
       }),
   });
-
-  const onConnected = useCallback(
-    (connector: McpConnector) => {
-      setTarget(null);
-      void queryClient.invalidateQueries({ queryKey: MCP_CONNECTORS_QUERY_KEY });
-      toastManager.add({
-        type: "success",
-        title:
-          connector.status === "unreachable"
-            ? `${connector.name} saved`
-            : t("settings:connectorConnected", { name: connector.name }),
-        description:
-          connector.status === "unreachable"
-            ? "Not running. Start the local server to use its tools."
-            : t("settings:connectorToolsNewChats"),
-      });
-    },
-    [queryClient, t],
-  );
 
   const disconnect = async (connector: McpConnector) => {
     const confirmed = await ensureNativeApi().dialogs.confirm(
@@ -538,13 +482,7 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
         }}
         onConnected={onConnected}
       />
-      <McpConnectorConnectDialog
-        target={target}
-        onOpenChange={(open) => {
-          if (!open) setTarget(null);
-        }}
-        onConnected={onConnected}
-      />
+      {dialog}
     </div>
   );
 }

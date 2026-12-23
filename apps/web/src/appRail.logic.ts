@@ -1,3 +1,4 @@
+import { isPinnedSiteId, PINNED_SITE_IDS, type PinnedSiteId } from "@synara/shared/browserSession";
 import type { ProjectId, SpaceId } from "@synara/contracts";
 
 import {
@@ -17,6 +18,7 @@ export const RAIL_PANEL_ITEM_IDS = ["home", "spaces"] as const;
 export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
 export type RailRouteItemId =
   | Exclude<SidebarNavItemId, "newThread">
+  | PinnedSiteId
   | "studio"
   | "mates"
   | "settings";
@@ -34,6 +36,7 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "automations",
   "studio",
   "mates",
+  ...PINNED_SITE_IDS,
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
 export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [
@@ -71,11 +74,13 @@ export interface RailAvailability {
   readonly studioAvailable: boolean;
   readonly inboxAvailable: boolean;
   readonly matesAvailable: boolean;
+  readonly pinnedSiteIds?: readonly PinnedSiteId[];
   /** Whether this host offers Synara Infinity (all builds, see INFINITY_ON). */
   readonly infinityAvailable: boolean;
 }
 
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
+  if (isPinnedSiteId(id)) return availability.pinnedSiteIds?.includes(id) === true;
   if (id === "studio") return availability.studioAvailable;
   if (id === "mates") return availability.matesAvailable;
   if (id === "inbox") return availability.inboxAvailable;
@@ -172,6 +177,7 @@ export function resolveActiveRailShortcutKey(input: {
  */
 export function railItemShowsPanel(id: RailItemId): boolean {
   return (
+    !isPinnedSiteId(id) &&
     id !== "canvas" &&
     id !== "infinity" &&
     id !== "kanban" &&
@@ -186,6 +192,8 @@ function matchesRoute(pathname: string, route: string): boolean {
 }
 
 export function railItemForPathname(pathname: string): RailRouteItemId | null {
+  const site = PINNED_SITE_IDS.find((id) => matchesRoute(pathname, `/sites/${id}`));
+  if (site) return site;
   if (matchesRoute(pathname, "/canvas")) return "canvas";
   if (matchesRoute(pathname, "/infinity")) return "infinity";
   if (matchesRoute(pathname, "/inbox")) return "inbox";

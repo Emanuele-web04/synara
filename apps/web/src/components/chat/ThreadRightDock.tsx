@@ -1,3 +1,5 @@
+import { isPinnedSiteId } from "@synara/shared/browserSession";
+import { activePinnedSiteIds } from "~/pinnedSites";
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId, TurnId } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useCallback, useMemo } from "react";
@@ -33,6 +35,7 @@ import {
   type RightDockVisibility,
 } from "../../rightDockStore";
 import {
+  withoutUnavailableSites,
   type OpenPaneInput,
   resolveActivePane,
   type RightDockPane,
@@ -156,8 +159,12 @@ export function useThreadRightDock({
   visibility?: RightDockVisibility | null;
 }) {
   const { t } = useTranslation();
-  const storedDockState = useRightDockStore(
-    useMemo(() => selectRightDockState(threadId), [threadId]),
+  const { settings } = useAppSettings();
+  const pinnedSiteIds = activePinnedSiteIds(settings);
+  const savedDock = useRightDockStore(useMemo(() => selectRightDockState(threadId), [threadId]));
+  const storedDockState = useMemo(
+    () => withoutUnavailableSites(savedDock, pinnedSiteIds),
+    [savedDock, pinnedSiteIds],
   );
   const visibleOpen = visibility ? visibility.open : null;
   const dockState = useMemo(
@@ -208,6 +215,7 @@ export function useThreadRightDock({
       hasGitRepository,
       hasReview: dockDiffTotals.fileCount > 0,
       hasDeviceSupport,
+      pinnedSiteIds,
     },
     t,
   );
@@ -427,23 +435,29 @@ export function ThreadRightDock({
 
   const renderDockPane = (
     pane: RightDockPane,
-    context: { runtimeMode: DockPaneRuntimeMode; isActive: boolean; isVisible: boolean },
+    context: {
+      runtimeMode: DockPaneRuntimeMode;
+      isActive: boolean;
+      isVisible: boolean;
+      controlsSlot: HTMLDivElement | null;
+    },
   ): ReactNode => {
+    if (pane.kind === "browser" || isPinnedSiteId(pane.kind)) {
+      return (
+        <Suspense fallback={<PanelStateMessage>{t("computer:loadingBrowser")}</PanelStateMessage>}>
+          <LazyBrowserPanel
+            mode="sidebar"
+            {...(pane.kind === "browser"
+              ? { threadId }
+              : { siteId: pane.kind, controlsSlot: context.controlsSlot })}
+            onClosePanel={() => dock.closeTab(pane.id)}
+            runtimeMode={context.runtimeMode}
+            onRequestLive={dock.requestActivePaneLive}
+          />
+        </Suspense>
+      );
+    }
     switch (pane.kind) {
-      case "browser":
-        return (
-          <Suspense
-            fallback={<PanelStateMessage>{t("computer:loadingBrowser")}</PanelStateMessage>}
-          >
-            <LazyBrowserPanel
-              mode="sidebar"
-              threadId={threadId}
-              onClosePanel={() => dock.closeTab(pane.id)}
-              runtimeMode={context.runtimeMode}
-              onRequestLive={dock.requestActivePaneLive}
-            />
-          </Suspense>
-        );
       case "device":
         return (
           <Suspense fallback={<PanelStateMessage>{t("chat:loadingSimulator")}</PanelStateMessage>}>

@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { openPinnedSiteLink, registerPinnedSiteLinks } from "../pinnedSites";
+import { InlineLinkChip } from "./InlineLinkChip";
 import { useBrowserStateStore } from "../browserStateStore";
 import { BrowserPanel } from "./BrowserPanel";
 import { RightDock } from "./chat/RightDock";
@@ -166,10 +168,78 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useBrowserStateStore.setState(useBrowserStateStore.getInitialState(), true);
   document.body.innerHTML = "";
 });
 
 describe("native browser menu occlusion", () => {
+  it("hosts the pinned page in its own native scope and routes both link styles", async () => {
+    const scope = ThreadId.makeUnsafe("pinned-site:linear");
+    const href = "https://linear.app/example/issue/ENG-42?view=all#comment";
+    const pinned = {
+      ...state,
+      threadId: scope,
+      tabs: [{ ...state.tabs[0]!, url: href, lastCommittedUrl: href }],
+    };
+    api.browser.open.mockResolvedValue(pinned);
+    const controlsSlot = document.createElement("div");
+    document.body.appendChild(controlsSlot);
+    const open = vi.fn();
+    const client = new QueryClient();
+    const mounted = await render(
+      <QueryClientProvider client={client}>
+        <a href={href}>Issue</a>
+        <InlineLinkChip url={href} interactive />
+        <div style={{ width: 640, height: 500 }}>
+          <BrowserPanel
+            mode="sidebar"
+            siteId="linear"
+            controlsSlot={controlsSlot}
+            onClosePanel={() => {}}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    const unregister = registerPinnedSiteLinks(["linear"], open);
+    try {
+      await vi.waitFor(() => expect(api.browser.open).toHaveBeenCalledWith({ threadId: scope }));
+      expect(api.browser.setPanelBounds).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: scope, surface: "native" }),
+      );
+      const controls = page.getByRole("button", { name: "Browser controls" });
+      const address = page.getByPlaceholder("Search or enter a URL");
+      await expect.element(controls).toBeVisible();
+      await expect.element(address).not.toBeInTheDocument();
+      // The shell owns the inset. The native view fills its slot and clips its own corners.
+      await vi.waitFor(() => expect(lastBounds()).toMatchObject({ width: 640, height: 500 }));
+      expect(lastBounds()?.cornerRadius).toBeGreaterThan(0);
+      await controls.click();
+      await expect.element(address).toHaveValue(href);
+      await expect.element(page.getByRole("button", { name: "Close tab" })).toBeVisible();
+      await controls.click();
+      await expect.element(address).not.toBeInTheDocument();
+      await vi.waitFor(() => expect(lastBounds()).toMatchObject({ width: 640, height: 500 }));
+      expect(api.browser.open).toHaveBeenCalledOnce();
+      expect(api.browser.hide).not.toHaveBeenCalled();
+      // Leaving the pinned origin must restore the address even with controls collapsed.
+      useBrowserStateStore.getState().upsertThreadState({ ...state, threadId: scope, version: 2 });
+      await expect.element(address).toHaveValue(state.tabs[0]!.url);
+      await expect.element(controls).not.toBeInTheDocument();
+      expect(openPinnedSiteLink("https://www.notion.so/example")).toBe(false);
+      await page.getByRole("link", { name: "Issue" }).click();
+      await page.getByRole("button", { name: /linear.app\/example/ }).click();
+      expect(open.mock.calls).toEqual([
+        ["linear", href],
+        ["linear", href],
+      ]);
+    } finally {
+      unregister();
+      await mounted.unmount();
+      controlsSlot.remove();
+      client.clear();
+    }
+  });
+
   it("restores the same docked native tab after address suggestions close", async () => {
     await page.viewport(1280, 900);
     const mounted = await render(

@@ -4,6 +4,7 @@ import {
   desktopFlavorFromBundleId,
   desktopFlavorFromProtocol,
   isBetaFeatureEnabled,
+  PINNED_SITES_BETA_FEATURE,
 } from "./betaFeatures";
 import {
   SYNARA_CANARY_BUNDLE_ID,
@@ -14,6 +15,11 @@ import {
 } from "./desktopIdentity";
 
 describe("isBetaFeatureEnabled", () => {
+  it("excludes pinned pages from Stable", () => {
+    expect(isBetaFeatureEnabled(PINNED_SITES_BETA_FEATURE, "production")).toBe(false);
+    expect(isBetaFeatureEnabled(PINNED_SITES_BETA_FEATURE, "canary")).toBe(true);
+  });
+
   it("leaves unlisted features enabled everywhere", () => {
     for (const flavor of [
       "development",

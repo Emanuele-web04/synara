@@ -7,6 +7,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { isPinnedSiteId, type PinnedSiteId } from "@synara/shared/browserSession";
+import { pinnedSiteIcon } from "~/components/Icons";
 import type { RailItemId } from "~/appRail.logic";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
@@ -99,7 +101,11 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   mates: sameGlyphs(MatesMarkIcon),
 };
 
-const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, SingleGlyphRailItemId>, string> = {
+/** Central glyphs matching the Codex rail for the remaining fixed rail items. */
+const RAIL_ITEM_GLYPH_NAMES: Record<
+  Exclude<RailItemId, SingleGlyphRailItemId | PinnedSiteId>,
+  string
+> = {
   kanban: "columns-3-wide",
   settings: "settings-gear-4",
 };
@@ -109,6 +115,7 @@ function isSingleGlyphRailItem(id: RailItemId): id is SingleGlyphRailItemId {
 }
 
 export function railItemGlyphs(id: RailItemId): AppRailGlyphs {
+  if (isPinnedSiteId(id)) return sameGlyphs(pinnedSiteIcon(id));
   if (isSingleGlyphRailItem(id)) return RAIL_SINGLE_GLYPHS[id];
   return railCentralGlyphs(RAIL_ITEM_GLYPH_NAMES[id]);
 }
@@ -162,7 +169,10 @@ export const APP_RAIL_LABEL_KEYS = {
   "editor:file": "workspace:toolCallDetails_filesSection",
   "editor:diff": "workspace:toolCallDetails_diffSection",
   "editor:search": "workspace:primaryActions_search",
-} as const satisfies Record<RailItemId | `editor:${EditorRailItem["id"]}`, string>;
+} as const satisfies Record<
+  Exclude<RailItemId, PinnedSiteId> | `editor:${EditorRailItem["id"]}`,
+  string
+>;
 
 function AppRailButton({ item }: { item: AppRailItem }) {
   const { t } = useTranslation();

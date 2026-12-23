@@ -82,7 +82,7 @@ function getSubscriberLocalStorageItem<T, E>(key: string, schema: Schema.Codec<T
 }
 
 /** Module scope: React Compiler cannot lower ?? inside a try, so an inlined copy would make the whole hook skip compilation. */
-function readLocalStorageItemOrFallback<T, E>(
+export function readLocalStorageItemOrFallback<T, E>(
   key: string,
   fallback: T,
   schema: Schema.Codec<T, E>,

@@ -1,3 +1,5 @@
+import { PINNED_SITES } from "@synara/shared/browserSession";
+import { pinnedSitesAvailable } from "~/pinnedSites";
 import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
 import { isNotchIslandAvailable } from "~/hooks/useDesktopNotchIsland";
@@ -98,6 +100,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "setting-pull-request": ["settings:showTheOpenPullRequestCIChecksAndReview"],
   "setting-editor": ["settings:showTheEditorSectionInAppEditorViewAnd"],
   "setting-ascii-background": ["settings:asciiBackgroundSearch"],
+  "setting-pinned-sites": Object.values(PINNED_SITES).map((site) => site.name),
   "setting-app-icon": ["settings:chooseTheIconSynaraUsesInTheDockOr2"],
   "setting-use-custom-title-bar": [
     "settings:framelessWindowSystemTitleBarWindowsLinuxCaptionControls",
@@ -160,6 +163,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContext) => boolean>> = {
+  "setting-pinned-sites": pinnedSitesAvailable,
   "setting-app-icon": () => isElectron,
   "setting-notch-island": () => isNotchIslandAvailable(),
   "setting-use-custom-title-bar": () => {
