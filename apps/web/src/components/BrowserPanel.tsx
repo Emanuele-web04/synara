@@ -2116,8 +2116,7 @@ export function BrowserPanel({
           <div
             className={cn(
               "relative min-h-0 flex-1 bg-transparent",
-              siteId &&
-                "m-2 overflow-hidden rounded-[var(--app-rail-inset-radius,var(--radius-xl))]",
+              siteId && "overflow-hidden rounded-[var(--app-rail-inset-radius,var(--radius-xl))]",
             )}
           >
             {!isLiveRuntime ? (
