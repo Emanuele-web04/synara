@@ -1,5 +1,7 @@
 import nodePath from "node:path";
 
+import { bareName, lookupRate } from "@synara/shared/modelRate";
+export { lookupRate };
 import type { StatsUsageAnalyticsPricingStatus } from "@synara/contracts";
 import { downloadJsonDocument, makeRemoteJsonDocumentSource } from "./remoteJsonDocument";
 import { type TranscriptUsageRecord, transcriptPromptTokens } from "./transcriptUsageParsers";
@@ -36,11 +38,6 @@ export interface PricedTokens {
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-function bareName(key: string): string {
-  const slash = key.lastIndexOf("/");
-  return slash === -1 ? key : key.slice(slash + 1);
 }
 
 function sameRate(left: ModelRate, right: ModelRate): boolean {
@@ -117,23 +114,6 @@ export function parseRateTable(document: unknown): RateTable {
   }
   for (const [alias, rate] of aliases) if (rate) table.set(alias, rate);
   return table;
-}
-
-const UNPRICEABLE = new Set(["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"]);
-
-export function lookupRate(table: RateTable, model: string): ModelRate | null {
-  let key = model.trim().toLowerCase();
-  const bracket = key.indexOf("[");
-  if (bracket !== -1) key = key.slice(0, bracket);
-  if (!key || UNPRICEABLE.has(bareName(key))) return null;
-  // A dated snapshot falls back to the undated name; a Gemini model priced differently by resellers uses Google's own gemini/ entry.
-  const undated = key.replace(/-\d{8}$/u, "");
-  return (
-    table.get(key) ??
-    table.get(undated) ??
-    (undated.startsWith("gemini-") ? table.get(`gemini/${undated}`) : undefined) ??
-    null
-  );
 }
 
 function ratesForPrompt(rate: ModelRate, prompt: number | null): Rates {

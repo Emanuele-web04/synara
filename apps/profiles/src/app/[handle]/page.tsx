@@ -26,13 +26,15 @@ import {
 import { ShareProfileButton } from "../../components/ShareProfileButton";
 import { activeDayCount, buildDailySeries, tokensInYear } from "../../lib/dailySeries";
 import { buildCalendarYearCells, buildHeatmapCells, weeklyTotals } from "../../lib/heatmapCells";
-import { groupModelUsage, type ModelUsageGroup } from "../../lib/modelUsage";
+import snapshot from "../../lib/inputRates.json";
+import { summarizeModelUsage, type ModelUsageGroup } from "../../lib/modelUsage";
 import { profileAccentStyle, resolveProfileAccent } from "../../lib/profileAccent";
-import { formatStreakShort, joinedAgo } from "../../lib/profileFormat";
+import { formatInputUsd, formatStreakShort, joinedAgo } from "../../lib/profileFormat";
 import { fetchPublicProfile, type PublicProfile } from "../../lib/publicProfile";
 import { handleFromParam } from "../../lib/handleParam";
 import { profileJsonLd, profileUrl } from "../../lib/profileSeo";
 
+const inputRates = new Map<string, number>(Object.entries(snapshot.rates));
 const CHART_WINDOW_DAYS = 30;
 const RING_MODELS = 3;
 const LISTED_MODELS = 10;
@@ -71,7 +73,8 @@ export default async function ProfilePage({ params }: Params) {
   const windowPrompts = series.reduce((sum, point) => sum + point.prompts, 0);
   const cells = buildHeatmapCells(profile.heatmap, profile.localToday);
   const weeks = weeklyTotals(cells);
-  const groups = groupModelUsage(profile.models);
+  const usage = summarizeModelUsage(profile.models, inputRates);
+  const groups = usage.models;
   const activeToday =
     profile.localToday !== undefined &&
     profile.heatmap.some((day) => day.day === profile.localToday && day.tokens > 0);
@@ -140,7 +143,7 @@ export default async function ProfilePage({ params }: Params) {
           </div>
 
           <ActivitySection profile={profile} />
-          <TopModels groups={groups} lifetimeTokens={profile.lifetimeTokens} />
+          <TopModels usage={usage} lifetimeTokens={profile.lifetimeTokens} />
 
           {groups.length > 0 || profile.hours.some((entry) => entry.prompts > 0) ? (
             <div className="grid grid-cols-1 gap-11 sm:grid-cols-2 sm:gap-8">
@@ -282,12 +285,13 @@ function formatShare(tokens: number, total: number): string {
 }
 
 function TopModels({
-  groups,
+  usage,
   lifetimeTokens,
 }: {
-  groups: readonly ModelUsageGroup[];
+  usage: ReturnType<typeof summarizeModelUsage>;
   lifetimeTokens: number;
 }) {
+  const { models: groups, pricedTokens, inputUsd } = usage;
   if (groups.length === 0) return null;
   const total = Math.max(1, lifetimeTokens);
   const listed = groups.slice(0, LISTED_MODELS);
@@ -299,6 +303,16 @@ function TopModels({
       title="Models"
       detail={rest.length > 0 ? `Top ${LISTED_MODELS} of ${groups.length}` : undefined}
     >
+      {pricedTokens > 0 && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-ui">
+          <span className="text-muted-foreground">
+            {pricedTokens < lifetimeTokens
+              ? "API equivalent · priced tokens only"
+              : "Lifetime API equivalent"}
+          </span>
+          <strong className="tabular-nums">{formatInputUsd(inputUsd)}</strong>
+        </div>
+      )}
       <table className="w-full table-fixed border-collapse text-ui">
         <thead className="text-ui-xs text-muted-foreground">
           <tr>
@@ -308,7 +322,7 @@ function TopModels({
             <th scope="col" className="pb-1.5 text-left font-normal">
               Model
             </th>
-            <th scope="col" className="w-12 pb-1.5 text-right font-normal sm:w-52">
+            <th scope="col" className="w-12 pb-1.5 text-right font-normal sm:w-32 xl:w-52">
               Share
             </th>
             <th scope="col" className="w-12 pb-1.5 text-right font-normal sm:w-24">
@@ -316,6 +330,10 @@ function TopModels({
             </th>
             <th scope="col" className="w-[60px] pb-1.5 text-right font-normal sm:w-24">
               Tokens
+              <span className="block sm:hidden">API equiv.</span>
+            </th>
+            <th scope="col" className="hidden w-24 pb-1.5 text-right font-normal sm:table-cell">
+              API equiv.
             </th>
           </tr>
         </thead>
@@ -351,11 +369,31 @@ function TopModels({
                 </span>
               </td>
               <td className={`${numeric} text-muted-foreground`}>{formatCompact(group.turns)}</td>
-              <td className={numeric}>{formatCompact(group.tokens)}</td>
+              <td className={numeric}>
+                {formatCompact(group.tokens)}
+                <span
+                  className="block text-ui-xs text-muted-foreground sm:hidden"
+                  title={formatInputUsd(group.inputUsd)}
+                >
+                  {formatInputUsd(group.inputUsd, true)}
+                </span>
+              </td>
+              <td
+                className={`${numeric} hidden sm:table-cell`}
+                title={formatInputUsd(group.inputUsd)}
+              >
+                {formatInputUsd(group.inputUsd, true)}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <p className="text-ui-xs text-muted-foreground">
+        All tokens at standard API input rates in USD (LiteLLM, {snapshot.asOf}). Actual charges may
+        differ.
+        {pricedTokens < lifetimeTokens &&
+          " Unpriced tokens are excluded. A dash means pricing is unavailable or incomplete."}
+      </p>
     </ProfileSection>
   );
 }

@@ -9,6 +9,7 @@
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "typecheck": "tsc --noEmit",
+    "prices:refresh": "bun scripts/refreshInputRates.ts",
     "test": "vitest run"
   },
   "dependencies": {
