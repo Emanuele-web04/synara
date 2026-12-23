@@ -176,6 +176,65 @@ export function buildActivityViewModel(input: {
   return { pinned, drafts, active, settled, snoozed };
 }
 
+export interface ActivityRows {
+  readonly threads: readonly SidebarThreadSummary[];
+  readonly childrenByRootId: ActivityChildFamilies["childrenByRootId"];
+  readonly preparingThreadIdSet: ReadonlySet<ThreadId>;
+  readonly settledOverrideByThreadId: ReadonlyMap<ThreadId, boolean>;
+  readonly resolveOwnTier: ActivityPriorityTierResolver;
+  readonly resolveChildTier: ActivityPriorityTierResolver;
+  /** The more urgent of a thread's own tier and its children's. */
+  readonly resolveRowTier: ActivityPriorityTierResolver;
+}
+
+const NO_SETTLED_OVERRIDES: ReadonlyMap<ThreadId, boolean> = new Map();
+const NO_CHILDREN: ActivityChildFamilies["childrenByRootId"] = new Map();
+
+export function resolveActivityRows(input: {
+  threads: readonly SidebarThreadSummary[];
+  pinnedThreadIdSet: ReadonlySet<ThreadId>;
+  nestChildThreads: boolean;
+  resolveStatus: (thread: SidebarThreadSummary) => Pick<ThreadStatusPill, "label"> | null;
+  settledOverrideByThreadId?: ReadonlyMap<ThreadId, boolean>;
+}): ActivityRows {
+  const { threads, resolveStatus } = input;
+  const preparingThreadIdSet = new Set(
+    threads
+      .filter((thread) => resolveStatus(thread)?.label === "Preparing worktree")
+      .map((thread) => thread.id),
+  );
+  const families = input.nestChildThreads
+    ? groupActivityChildFamilies(
+        threads.filter((thread) => isActivityThread(thread, preparingThreadIdSet.has(thread.id))),
+        input.pinnedThreadIdSet,
+      )
+    : null;
+  const childrenByRootId = families?.childrenByRootId ?? NO_CHILDREN;
+  const resolveOwnTier = (thread: SidebarThreadSummary) =>
+    resolveActivityPriorityTier(resolveStatus(thread));
+  const childTierByRootId = new Map<ThreadId, ActivityPriorityTier | null>();
+  for (const [rootId, children] of childrenByRootId) {
+    childTierByRootId.set(rootId, resolveChildThreadsTier(children, resolveOwnTier));
+  }
+  const resolveChildTier = (thread: SidebarThreadSummary) =>
+    childTierByRootId.get(thread.id) ?? null;
+  const ownOverrides = input.settledOverrideByThreadId ?? NO_SETTLED_OVERRIDES;
+  const reopened = [...childTierByRootId].filter(([, tier]) => tier !== null);
+  return {
+    threads: families?.roots ?? threads,
+    childrenByRootId,
+    preparingThreadIdSet,
+    settledOverrideByThreadId:
+      reopened.length === 0
+        ? ownOverrides
+        : new Map([...ownOverrides, ...reopened.map(([rootId]) => [rootId, false] as const)]),
+    resolveOwnTier,
+    resolveChildTier,
+    resolveRowTier: (thread) =>
+      mostUrgentActivityPriorityTier(resolveOwnTier(thread), resolveChildTier(thread)),
+  };
+}
+
 export type ActivityDateBucket = "today" | "yesterday" | "earlier";
 
 export function resolveActivityDateBucket(
@@ -485,6 +544,19 @@ function compareActivityPriority(
 export interface ActivityPriorityState {
   readonly threadIds: readonly ThreadId[];
   readonly sortedAtMs: number;
+}
+
+export function collectActivityPriorityCandidates(
+  model: Pick<ActivityViewModel, "pinned" | "drafts" | "active">,
+  settledOverrideByThreadId: ReadonlyMap<ThreadId, boolean>,
+): SidebarThreadSummary[] {
+  return [
+    ...model.pinned.filter(
+      (thread) => !isThreadSettledForActivity(thread, settledOverrideByThreadId),
+    ),
+    ...model.drafts,
+    ...model.active,
+  ];
 }
 
 export function resolveActivityPriority(input: {

@@ -81,10 +81,6 @@ import {
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import {
-  getActiveComposerSendThreadIds,
-  subscribeComposerSends,
-} from "~/lib/composerSendOwnership";
 import { SidebarProjectList, type SortableProjectHandleProps } from "./SidebarProjectList";
 import {
   useCallback,
@@ -202,6 +198,7 @@ import {
   isSidebarThreadVisible,
 } from "../storeSelectors";
 import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
+import { useThreadStatusResolver } from "../hooks/useThreadStatusResolver";
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { countNeedsYouActions } from "./inbox/inbox.logic";
@@ -504,7 +501,6 @@ import {
   resolveThreadProjectLabel,
   resolveThreadRowAriaLabel,
   resolveThreadRowClassName,
-  resolveThreadStatusPill,
   resolveThreadStatusTrailingIndicator,
   type SidebarDerivedProjectData,
   type SidebarProjectEntry,
@@ -1485,11 +1481,6 @@ export default function Sidebar() {
   const openTerminalThreadPage = useTerminalStateStore((state) => state.openTerminalThreadPage);
   const clearProjectDraftThreads = useComposerDraftStore((store) => store.clearProjectDraftThreads);
   const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
-  const activeComposerSendThreadIds = useSyncExternalStore(
-    subscribeComposerSends,
-    getActiveComposerSendThreadIds,
-    getActiveComposerSendThreadIds,
-  );
   const temporaryThreadIds = useTemporaryThreadStore((store) => store.temporaryThreadIds);
   const persistedPinnedProjectIds = usePinnedProjectsStore((store) => store.pinnedProjectIds);
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
@@ -2041,22 +2032,7 @@ export default function Sidebar() {
       }),
     [groupProjectIdSet, summariesByProjectId, coordinatorThreadIds, membersLoaded],
   );
-  const resolveThreadStatusForSidebar = useCallback(
-    (thread: SidebarThreadSummary) => {
-      const dismissedStatusKey = dismissedThreadStatusKeyByThreadId[thread.id];
-      return resolveThreadStatusPill({
-        thread: dismissedStatusKey === undefined ? thread : { ...thread, dismissedStatusKey },
-        hasPendingApprovals: thread.hasPendingApprovals,
-        hasPendingUserInput: thread.hasPendingUserInput,
-        isPreparingWorktree:
-          activeComposerSendThreadIds.has(thread.id) &&
-          thread.envMode === "worktree" &&
-          thread.latestTurn === null &&
-          thread.session === null,
-      });
-    },
-    [activeComposerSendThreadIds, dismissedThreadStatusKeyByThreadId],
-  );
+  const resolveThreadStatusForSidebar = useThreadStatusResolver(dismissedThreadStatusKeyByThreadId);
   const resolveActivityPriorityTierForSidebar = useCallback(
     (thread: SidebarThreadSummary) =>
       resolveActivityPriorityTier(resolveThreadStatusForSidebar(thread)),

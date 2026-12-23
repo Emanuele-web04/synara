@@ -443,4 +443,64 @@ describe("infinityStore", () => {
       false,
     );
   });
+
+  describe("chats in the sidebar's Priority", () => {
+    const chat = (id: string, turnId: string | null = "turn-1") => ({
+      id: ThreadId.makeUnsafe(id),
+      turnId,
+    });
+
+    it("get one pane each on the active desktop, without taking focus or an undo step", async () => {
+      const { useInfinityStore } = await freshStore();
+      const store = useInfinityStore.getState();
+      const firstId = store.desktops[0]!.id;
+      store.addThreadPane(ThreadId.makeUnsafe("elsewhere"), firstId);
+      const secondId = store.addDesktop();
+      const { paneId } = store.addThreadPane(ThreadId.makeUnsafe("open"), secondId);
+      const panesOf = (desktopId: string) =>
+        useInfinityStore
+          .getState()
+          .desktops.find((desktop) => desktop.id === desktopId)!
+          .panes.map((pane) => pane.threadId);
+
+      const priority = [chat("elsewhere"), chat("running"), chat("open"), chat("waiting", null)];
+      store.addPriorityPanes(priority);
+      store.addPriorityPanes(priority);
+      expect(panesOf(firstId)).toEqual(["elsewhere"]);
+      expect(panesOf(secondId)).toEqual(["open", "running", "waiting"]);
+      expect(
+        useInfinityStore.getState().desktops.find((desktop) => desktop.id === secondId)!
+          .focusedPaneId,
+      ).toBe(paneId);
+      // The last step is still the user's own add.
+      useInfinityStore.getState().undo();
+      expect(panesOf(secondId)).toEqual(["running", "waiting"]);
+    });
+
+    it("stay off the canvas once closed, reload included, until they run again", async () => {
+      const first = await freshStore();
+      first.useInfinityStore.getState().addPriorityPanes([chat("a")]);
+      const desktop = first.useInfinityStore.getState().desktops[0]!;
+      first.useInfinityStore.getState().removePane(desktop.id, desktop.panes[0]!.id);
+
+      const { useInfinityStore } = await freshStore();
+      const threadsOnCanvas = () =>
+        useInfinityStore.getState().desktops[0]!.panes.map((pane) => pane.threadId);
+      useInfinityStore.getState().addPriorityPanes([chat("a")]);
+      expect(threadsOnCanvas()).toEqual([]);
+      useInfinityStore.getState().addPriorityPanes([chat("a", "turn-2")]);
+      expect(threadsOnCanvas()).toEqual(["a"]);
+    });
+
+    it("come back after leaving Priority and entering it again", async () => {
+      const { useInfinityStore } = await freshStore();
+      const store = useInfinityStore.getState();
+      store.addPriorityPanes([chat("a")]);
+      const desktop = useInfinityStore.getState().desktops[0]!;
+      store.removePane(desktop.id, desktop.panes[0]!.id);
+      store.addPriorityPanes([]);
+      store.addPriorityPanes([chat("a")]);
+      expect(useInfinityStore.getState().desktops[0]!.panes).toHaveLength(1);
+    });
+  });
 });

@@ -140,7 +140,11 @@ decoration pauses while its chat is hidden.
   attention, on this desktop first. Panes needing attention that are out of view get a marker at
   the canvas's edge; click it to go there. A thread an agent creates for a pane's chat joins that
   desktop below its parent, linked to it by a line, and the parent counts its children still
-  working. **Centered** mode (L or the dock button) keeps the selected pane in the middle
+  working. While Infinity is open, every chat the sidebar lists under **Priority** (running, waiting
+  for you, or finished and unread, in any project) that is on no desktop gets a pane on the
+  active one, after its last pane, without taking focus. A pane stays when its chat leaves
+  Priority; one you close stays away until its chat runs again or returns to Priority.
+  **Centered** mode (L or the dock button) keeps the selected pane in the middle
   even while zooming. A two-finger swipe moves one pane at a time, slowing near the next
   pane so a long gesture stays within that step. Once a swipe picks a chat, keyboard
   shortcuts act on it even as it moves into place. Swipe sideways over the canvas or a chat

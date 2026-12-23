@@ -12,6 +12,7 @@ import type { SidebarThreadSummary, ThreadSession } from "../types";
 import { resolveThreadStatusPill } from "./Sidebar.logic";
 import {
   buildActivityViewModel,
+  collectActivityPriorityCandidates,
   collectActivityScopeOptions,
   collectUnreadActivityThreads,
   collectVisibleActivityThreadIds,
@@ -29,6 +30,7 @@ import {
   resolveActivityPriority,
   resolveActivityPriorityTier,
   resolveActivityRowPullRequests,
+  resolveActivityRows,
   resolveActivityScope,
   resolveActivitySectionRows,
   resolveActivityThreadReadAt,
@@ -1295,5 +1297,68 @@ describe("agent-created child families", () => {
         new Map([[tid("p"), [tid("c1"), tid("c2")]]]),
       ),
     ).toEqual([tid("p"), tid("c1"), tid("c2"), tid("solo")]);
+  });
+});
+
+describe("the chats Priority lists", () => {
+  const listed = (
+    threads: readonly SidebarThreadSummary[],
+    options: { nestChildThreads?: boolean; pinned?: readonly string[] } = {},
+  ) => {
+    const pinnedThreadIdSet = new Set((options.pinned ?? []).map(tid));
+    const rows = resolveActivityRows({
+      threads,
+      pinnedThreadIdSet,
+      nestChildThreads: options.nestChildThreads ?? true,
+      resolveStatus: (thread) =>
+        resolveThreadStatusPill({
+          thread,
+          hasPendingApprovals: thread.hasPendingApprovals,
+          hasPendingUserInput: thread.hasPendingUserInput,
+        }),
+    });
+    const model = buildActivityViewModel({
+      threads: rows.threads,
+      pinnedThreadIdSet,
+      preparingThreadIdSet: rows.preparingThreadIdSet,
+      settledOverrideByThreadId: rows.settledOverrideByThreadId,
+    });
+    return ids(
+      resolveActivityPriority({
+        candidates: collectActivityPriorityCandidates(model, rows.settledOverrideByThreadId),
+        resolveTier: rows.resolveRowTier,
+        previous: null,
+        nowMs: 0,
+      }).threads,
+    );
+  };
+  const settledAt = "2026-08-01T11:00:00.000Z";
+  const turn = completedTurn("2026-08-01T10:00:00.000Z");
+  const read = { latestTurn: turn, lastVisitedAt: "2026-08-01T10:30:00.000Z" };
+
+  it("lifts a parent, even a settled one, for a child that needs the user", () => {
+    const threads = [
+      makeThread({ id: "parent", ...read, settledAt }),
+      {
+        ...makeThread({ id: "child", latestTurn: turn, hasPendingApprovals: true }),
+        creationSource: "synara_mcp" as const,
+        sourceThreadId: tid("parent"),
+      },
+      makeThread({ id: "quiet", ...read }),
+    ];
+    expect(listed(threads)).toEqual([tid("parent")]);
+    expect(listed(threads, { nestChildThreads: false })).toEqual([tid("child")]);
+  });
+
+  it("leaves out a pinned chat once it is settled", () => {
+    const waiting = { latestTurn: turn, hasPendingApprovals: true };
+    expect(
+      listed(
+        [makeThread({ id: "open", ...waiting }), makeThread({ id: "done", ...read, settledAt })],
+        {
+          pinned: ["open", "done"],
+        },
+      ),
+    ).toEqual([tid("open")]);
   });
 });
