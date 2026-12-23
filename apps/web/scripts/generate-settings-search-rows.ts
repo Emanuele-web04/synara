@@ -1,7 +1,3 @@
-// FILE: generate-settings-search-rows.ts
-// Purpose: Regenerate src/settingsSearchRows.generated.ts from the settings rows.
-// Usage: bun run --cwd apps/web settings-search:generate
-
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

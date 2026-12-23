@@ -1,16 +1,9 @@
-// Keep only the Turbo cache entries of the run that just finished. Main saves a
-// Turbo archive per commit after restoring the previous one, so without this
-// every build since the last lockfile change stayed in the archive (55 MB per
-// build, 218 MB after four commits). Pull requests can only hit the entries of
-// main's newest build, so nothing they could use is removed.
-// See .github/CI.md, "December 11 cache audit".
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TASK_HASH = /^[0-9a-f]{16}$/;
 
-/** Prunes `<root>/.turbo/cache` to the tasks of the single run summary in `<root>/.turbo/runs`. */
 export function pruneTurboCache(root) {
   const runs = join(root, ".turbo", "runs");
   const cache = join(root, ".turbo", "cache");
@@ -32,7 +25,6 @@ export function pruneTurboCache(root) {
     keep.add(task.hash);
   }
   const result = { kept: 0, keptBytes: 0, removed: 0, removedBytes: 0 };
-  // Entries are `<hash>.tar.zst`, `<hash>-meta.json` and `<hash>-manifest.json`.
   for (const name of existsSync(cache) ? readdirSync(cache) : []) {
     const path = join(cache, name);
     const bytes = statSync(path).size;
@@ -45,7 +37,6 @@ export function pruneTurboCache(root) {
       result.removedBytes += bytes;
     }
   }
-  // The summary describes this run only; it never belongs in the archive.
   rmSync(runs, { recursive: true, force: true });
   return result;
 }

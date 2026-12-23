@@ -1,10 +1,5 @@
-// FILE: KanbanOverview.tsx
-// Purpose: Top kanban layer — one column per project (In Progress → Draft → Done cards);
-//          clicking a project drills into its full 3-column board. v2 mode threads the
-//          attention-first flatten order and the needs-review filter.
-// Layer: UI component (read-only; drag & drop lives in the project board)
-// Exports: KanbanOverview
-
+import { useCallback, useRef } from "react";
+import type { useWindowedList } from "~/hooks/useWindowedList";
 import type { ProjectId } from "@synara/contracts";
 import { Button } from "~/components/ui/button";
 import { ChevronRightIcon, PlusIcon } from "~/lib/icons";
@@ -14,7 +9,6 @@ import { KanbanCardView, type KanbanCardPrLookup } from "./KanbanCardView";
 import { NeedsReviewFilter } from "./NeedsReviewFilter";
 import {
   overviewVisibleKanbanCards,
-  type KanbanBoard,
   type KanbanCard,
   type KanbanProjectBoard,
 } from "./kanban.logic";
@@ -22,6 +16,7 @@ import { useTranslation } from "~/i18n";
 
 const OverviewProjectColumn = function OverviewProjectColumn({
   projectBoard,
+  scrollPositions,
   onOpenProject,
   onOpenCard,
   onCardContextMenu,
@@ -31,6 +26,7 @@ const OverviewProjectColumn = function OverviewProjectColumn({
   viewMode,
 }: {
   projectBoard: KanbanProjectBoard;
+  scrollPositions: React.RefObject<Map<ProjectId, number>>;
   onOpenProject: (projectId: ProjectId) => void;
   onOpenCard: (card: KanbanCard) => void;
   onCardContextMenu?: ((card: KanbanCard, event: React.MouseEvent) => void) | undefined;
@@ -41,10 +37,24 @@ const OverviewProjectColumn = function OverviewProjectColumn({
 }) {
   const { t } = useTranslation();
 
+  const restoreScroll = useCallback(
+    (list: HTMLUListElement | null) => {
+      if (!list) return;
+      const positions = scrollPositions.current;
+      const id = projectBoard.projectId;
+      const top = positions.get(id);
+      if (top !== undefined) list.scrollTop = top;
+      return () => {
+        if (list.scrollTop) positions.set(id, list.scrollTop);
+        else positions.delete(id);
+      };
+    },
+    [projectBoard.projectId, scrollPositions],
+  );
   const { visibleCards, hiddenCount } = overviewVisibleKanbanCards(projectBoard, viewMode === "v2");
 
   return (
-    <section className="flex w-72 shrink-0 flex-col">
+    <>
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
@@ -73,7 +83,7 @@ const OverviewProjectColumn = function OverviewProjectColumn({
           <PlusIcon className="size-3.5" />
         </Button>
       </div>
-      <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1">
+      <ul ref={restoreScroll} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1">
         {visibleCards.map((card) => (
           <li key={card.cardId} className="list-none">
             <KanbanCardView
@@ -97,12 +107,13 @@ const OverviewProjectColumn = function OverviewProjectColumn({
           </li>
         ) : null}
       </ul>
-    </section>
+    </>
   );
 };
 
 export function KanbanOverview({
-  board,
+  visibleProjects,
+  columns,
   onOpenProject,
   onOpenCard,
   onCardContextMenu,
@@ -111,7 +122,8 @@ export function KanbanOverview({
   nowMs,
   viewMode,
 }: {
-  board: KanbanBoard;
+  visibleProjects: readonly KanbanProjectBoard[];
+  columns: ReturnType<typeof useWindowedList>;
   onOpenProject: (projectId: ProjectId) => void;
   onOpenCard: (card: KanbanCard) => void;
   onCardContextMenu?: ((card: KanbanCard, event: React.MouseEvent) => void) | undefined;
@@ -122,9 +134,7 @@ export function KanbanOverview({
 }) {
   const { t } = useTranslation();
 
-  // Projects without any cards are pure noise on the overview; their boards stay
-  // reachable through /kanban/$projectId if linked directly.
-  const visibleProjects = board.projects.filter((projectBoard) => projectBoard.totalCount > 0);
+  const scrollPositions = useRef(new Map<ProjectId, number>());
 
   if (visibleProjects.length === 0) {
     return (
@@ -148,20 +158,33 @@ export function KanbanOverview({
           <NeedsReviewFilter />
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 gap-4 overflow-x-auto px-4 pb-4">
-        {visibleProjects.map((projectBoard) => (
-          <OverviewProjectColumn
-            key={projectBoard.projectId}
-            projectBoard={projectBoard}
-            onOpenProject={onOpenProject}
-            onOpenCard={onOpenCard}
-            onCardContextMenu={onCardContextMenu}
-            onNewTask={onNewTask}
-            prByThreadId={prByThreadId}
-            {...(nowMs !== undefined ? { nowMs } : {})}
-            viewMode={viewMode}
-          />
-        ))}
+      <div className="flex min-h-0 flex-1 gap-4 overflow-x-auto px-4 pb-4" {...columns.handlers}>
+        {visibleProjects.map((projectBoard) => {
+          const show = !columns.mounted || columns.mounted.has(projectBoard.projectId);
+          return (
+            <section
+              key={projectBoard.projectId}
+              ref={columns.slotRef}
+              data-window-key={projectBoard.projectId}
+              aria-hidden={show ? undefined : true}
+              className="flex w-72 shrink-0 flex-col"
+            >
+              {show ? (
+                <OverviewProjectColumn
+                  scrollPositions={scrollPositions}
+                  projectBoard={projectBoard}
+                  onOpenProject={onOpenProject}
+                  onOpenCard={onOpenCard}
+                  onCardContextMenu={onCardContextMenu}
+                  onNewTask={onNewTask}
+                  prByThreadId={prByThreadId}
+                  {...(nowMs !== undefined ? { nowMs } : {})}
+                  viewMode={viewMode}
+                />
+              ) : null}
+            </section>
+          );
+        })}
       </div>
     </div>
   );

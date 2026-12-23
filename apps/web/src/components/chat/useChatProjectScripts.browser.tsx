@@ -61,7 +61,6 @@ it.each([
     const centerState = useTerminalStateStore.getState().terminalStateByThreadId[thread.id];
     if (!missingTarget) useRightDockStore.getState().openPane(thread.id, { kind: "git" });
     useRightDockStore.getState().setDockOpen(thread.id, false);
-    // Hydration does not restore activity; the renderer cannot authorize a close.
     expect(
       useTerminalStateStore.getState().terminalStateByThreadId[scopeId]?.runningTerminalIds,
     ).toEqual(siblingBusy ? [siblingId] : []);

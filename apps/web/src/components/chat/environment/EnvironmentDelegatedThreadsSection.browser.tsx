@@ -1,8 +1,3 @@
-// FILE: EnvironmentDelegatedThreadsSection.browser.tsx
-// Purpose: Browser tests for the Environment panel's Threads section: the threads this
-//          chat created, the ones that need the reader first, each opening its thread.
-// Layer: Vitest browser tests
-
 import "../../../index.css";
 
 import { ThreadId, TurnId } from "@synara/contracts";
@@ -99,11 +94,34 @@ it("lists the threads that need the reader first and opens one", async () => {
     (mark) => mark.getAttribute("data-delegated-thread-status"),
   );
   expect(statuses).toEqual(["needsYou", "running", "done"]);
-  // The settled thread keeps the span it ran for.
   await expect
     .element(screen.getByRole("button", { name: /Capital of Canada/ }))
     .toHaveTextContent("4s");
 
   await screen.getByRole("button", { name: /Touch the probe file/ }).click();
   expect(onOpenThread).toHaveBeenCalledWith("blocked");
+});
+
+it("shows status dots and the thread count in the header, open or collapsed", async () => {
+  useStore.setState({
+    sidebarThreadSummaryById: {
+      running: createdThread("running", "Calculate 17 times 23"),
+      alsoRunning: createdThread("alsoRunning", "Calculate 19 times 29"),
+      blocked: createdThread("blocked", "Touch the probe file", { hasPendingApprovals: true }),
+    },
+  });
+  const screen = await render(
+    <EnvironmentDelegatedThreadsSection creatorThreadId={CREATOR} onOpenThread={vi.fn()} />,
+  );
+  const header = screen.getByRole("button", { name: "Threads Needs you Running 3", exact: true });
+  const row = screen.getByRole("button", { name: /Touch the probe file/ });
+  await expect.element(header).toHaveAttribute("aria-expanded", "true");
+  await expect.element(row).toBeVisible();
+
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  await expect.element(row).not.toBeInTheDocument();
+
+  await header.click();
+  await expect.element(row).toBeVisible();
 });

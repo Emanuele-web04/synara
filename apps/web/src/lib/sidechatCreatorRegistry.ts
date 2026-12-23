@@ -1,13 +1,3 @@
-// FILE: sidechatCreatorRegistry.ts
-// Purpose: Bridge the composer's /side creation logic to the right-dock "+" button.
-// Layer: Chat capability registry
-// Exports: register/get for a per-host-thread sidechat creator.
-//
-// The composer (inside ChatView) owns the full sidechat-creation flow, including the
-// user's currently selected model. The right dock lives outside ChatView, so instead
-// of duplicating that flow we let the composer publish its creator keyed by host
-// thread id and have the dock invoke it. Only threads that can offer /side register.
-
 import type { ThreadId } from "@synara/contracts";
 
 export type SidechatCreator = (options?: { initialPrompt?: string }) => Promise<unknown>;
@@ -36,9 +26,6 @@ export function getSidechatCreator(threadId: ThreadId): SidechatCreator | undefi
   return creatorsByThreadId.get(threadId);
 }
 
-// The dock can render one commit before its nested composer publishes the
-// creator. Wait briefly for that normal mount ordering instead of presenting a
-// flaky "unavailable" action to the user.
 export function waitForSidechatCreator(
   threadId: ThreadId,
   timeoutMs = 500,

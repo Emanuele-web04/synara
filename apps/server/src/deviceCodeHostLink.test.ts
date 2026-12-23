@@ -13,6 +13,7 @@ describe("runDeviceCodeHostLink", () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-device-code-link-"));
     fs.mkdirSync(path.join(baseDir, "userdata"), { recursive: true });
     fs.writeFileSync(path.join(baseDir, "userdata", "environment-id"), "device-env");
+    let output = "";
     let polls = 0;
     let proof = "";
     const host: AccountHost = {
@@ -71,8 +72,14 @@ describe("runDeviceCodeHostLink", () => {
         platform: "linux",
         hostname: "Headless",
         devicePollDelayMs: 0,
-        stdout: () => {},
+        stdout: (text) => {
+          output += text;
+        },
       });
+      expect(output).toContain("Settings → Connections → Devices → SSH → Enter a code");
+      expect(output).toContain("Enter ABCDEFGH and select Approve");
+      expect(output).not.toContain("https://accounts.example.test/link");
+      expect(output).not.toContain("device-code");
       expect(polls).toBe(2);
       expect(proof.split(".")).toHaveLength(3);
       expect(await readAccountFile(baseDir)).toMatchObject({

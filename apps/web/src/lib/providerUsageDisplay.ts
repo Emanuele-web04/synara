@@ -1,7 +1,3 @@
-// FILE: providerUsageDisplay.ts
-// Purpose: Single source of truth for provider usage rows shown in Settings,
-// the chat header usage chip, and compact environment/Local popovers.
-
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import { t } from "~/i18n";
 import {
@@ -160,7 +156,6 @@ export function selectPrimaryProviderUsageDisplayRow(
   }, null);
 }
 
-/** App-owned sign-in guidance; CLI commands come verbatim from provider metadata. */
 export function localizedProviderUsageNeedsAuthDetail(
   provider: string | null | undefined,
   translate: typeof t = t,

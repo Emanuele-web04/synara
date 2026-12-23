@@ -157,9 +157,7 @@ async function removeEmptyLockDirectory(targetPath: string): Promise<boolean> {
     } else if (entries.length !== 0) {
       return false;
     }
-    // Never recursively remove an unowned path. Owners publish a complete,
-    // nonempty directory atomically, so rmdir refuses if another contender
-    // has already published its owner.json. It also refuses directory links.
+    // Never recursively remove an unowned path; owners publish nonempty directories atomically, so rmdir refuses a published owner or link.
     await fs.rmdir(targetPath);
     return true;
   } catch {
@@ -317,8 +315,6 @@ async function reapDeadOwner(
     try {
       currentOwner = await readOwner(lockPath);
     } catch (cause) {
-      // Another reaper may have retired this exact stale lock immediately
-      // before we acquired the guard. Restart acquisition against current state.
       if (errnoCode(cause) === "ENOENT") return;
       throw cause;
     }

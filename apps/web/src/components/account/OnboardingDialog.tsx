@@ -1,11 +1,3 @@
-// FILE: OnboardingDialog.tsx
-// Purpose: Required onboarding modal shown after the first sign-in — picks the
-// public @handle, display name, avatar color, and workspace name, then writes
-// the profile through account.updateProfile. Not dismissable: a signed-in user
-// without a profile has nowhere else to go. `ProfileSetupForm` is the same form
-// without the dialog, embedded by the first-run onboarding right after sign-in.
-// Layer: Web account feature.
-
 import type { AccountMe } from "@synara/contracts";
 import { useId, useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -32,18 +24,17 @@ import {
   sanitizeHandleInput,
 } from "~/lib/accountLogic";
 import { cn } from "~/lib/utils";
+import { t } from "~/i18n";
 
 interface OnboardingDialogProps {
   readonly open: boolean;
   readonly me: AccountMe;
-  /** Called after the profile is saved; the dialog cannot close any other way. */
   readonly onFinished: () => void;
 }
 
 export function OnboardingDialog({ open, me, onFinished }: OnboardingDialogProps) {
   return (
-    // Required: no open/close control is handed to the dialog, so Esc and
-    // backdrop presses have nothing to call, and the close X is hidden.
+    // No open/close control is handed to the dialog, so Esc and backdrop presses have nothing to call, and the close X is hidden.
     <Dialog open={open}>
       <DialogPopup showCloseButton={false} className="sm:max-w-[380px]">
         <ProfileSetupForm me={me} onFinished={onFinished} />
@@ -65,8 +56,6 @@ export function ProfileSetupForm({
   const [handleTouched, setHandleTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [takenHandle, setTakenHandle] = useState<string | null>(null);
-  // Stable ids linking the handle input to its help/error text and the save
-  // failure to the form, for assistive tech.
   const handleHelpId = useId();
   const saveErrorId = useId();
 
@@ -87,8 +76,7 @@ export function ProfileSetupForm({
         handle,
         displayName: name.trim(),
         avatarColor,
-        // Stored so the public profile buckets days/hours in the owner's
-        // timezone from the very first save.
+        // Stored so the public profile buckets days and hours in the owner's timezone from the very first save.
         utcOffsetMinutes: -new Date().getTimezoneOffset(),
         ...(workspaceName.trim().length > 0 && workspaceName.trim() !== me.organization.name
           ? { workspaceName: workspaceName.trim() }
@@ -126,7 +114,7 @@ export function ProfileSetupForm({
                 key={color}
                 type="button"
                 onClick={() => setAvatarColor(color)}
-                aria-label={`Use ${color}`}
+                aria-label={t("common:useColor", { color })}
                 className={cn(
                   "size-4 rounded-full transition-transform hover:scale-110",
                   avatarColor === color &&
@@ -139,10 +127,10 @@ export function ProfileSetupForm({
         )}
         {variant === "dialog" ? (
           <DialogTitle className="font-system-ui text-lg font-semibold">
-            Set up your profile
+            {t("common:setUpYourProfile")}
           </DialogTitle>
         ) : (
-          <h3 className="text-ui-lg font-medium text-foreground">Set up your profile</h3>
+          <h3 className="text-ui-lg font-medium text-foreground">{t("common:setUpYourProfile")}</h3>
         )}
       </div>
 
@@ -154,24 +142,24 @@ export function ProfileSetupForm({
         }}
       >
         <label className="flex flex-col gap-1.5">
-          <span className={dialogFieldLabelClassName}>Name</span>
+          <span className={dialogFieldLabelClassName}>{t("common:name")}</span>
           <Input
             value={name}
             autoComplete="name"
-            placeholder="Your name"
+            placeholder={t("common:edit_yourName")}
             disabled={saving}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className={dialogFieldLabelClassName}>Handle</span>
+          <span className={dialogFieldLabelClassName}>{t("common:handle")}</span>
           <InputGroup>
             <InputGroupAddon>
               <InputGroupText>@</InputGroupText>
             </InputGroupAddon>
             <InputGroupInput
               value={handle}
-              placeholder="handle"
+              placeholder={t("common:handle2")}
               disabled={saving}
               aria-invalid={formatError !== null || undefined}
               aria-describedby={handleHelpId}
@@ -181,9 +169,7 @@ export function ProfileSetupForm({
               }}
             />
           </InputGroup>
-          {/* One stable region, always described-by the input: help text
-              normally, role="alert" when it flips to a format error so the
-              change is announced. */}
+          {/* One stable region described by the input: help text normally, role="alert" when it flips to a format error so the change is announced. */}
           {formatError ? (
             <span
               id={handleHelpId}
@@ -194,21 +180,22 @@ export function ProfileSetupForm({
             </span>
           ) : (
             <span id={handleHelpId} className="text-ui-sm leading-snug text-muted-foreground">
-              Your profile link, when published: {publicProfileDisplayUrl(handle || "handle")}
+              {t("common:profileLinkWhenPublished", {
+                url: publicProfileDisplayUrl(handle || "handle"),
+              })}
             </span>
           )}
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className={dialogFieldLabelClassName}>Workspace name</span>
+          <span className={dialogFieldLabelClassName}>{t("common:workspaceName")}</span>
           <Input
             value={workspaceName}
-            placeholder="Workspace"
+            placeholder={t("common:workspace")}
             disabled={saving}
             onChange={(event) => setWorkspaceName(event.target.value)}
           />
         </label>
 
-        {/* Announces a save failure (handle conflict, network) on arrival. */}
         {error ? (
           <p id={saveErrorId} role="alert" className="text-ui-sm leading-snug text-destructive">
             {error}
@@ -217,7 +204,7 @@ export function ProfileSetupForm({
 
         <Button type="submit" className="mt-1 w-full" disabled={saving}>
           {saving ? <Spinner className="size-3.5" /> : null}
-          Finish
+          {t("common:finish")}
         </Button>
       </form>
     </div>

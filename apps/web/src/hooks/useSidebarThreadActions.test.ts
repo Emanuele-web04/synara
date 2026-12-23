@@ -1,12 +1,6 @@
-// FILE: useSidebarThreadActions.test.ts
-// Purpose: Covers Sidebar pin races, archive/Done navigation, undo, and batch deletion.
-// Layer: Web hook tests
-
 import { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// These fixtures invoke the hook directly with a slot-based React harness.
-// Keep the real translator without requiring react-i18next's mounted context.
 vi.mock("~/i18n", async (importOriginal) => {
   const runtime = await importOriginal<typeof import("~/i18n")>();
   return {
@@ -1245,7 +1239,6 @@ describe("useSidebarThreadActions", () => {
     const CHILD_ID = ThreadId.makeUnsafe("thread-created-child");
     const GRANDCHILD_ID = ThreadId.makeUnsafe("thread-created-grandchild");
 
-    // A finished thread `creatorId` created through Synara tools.
     function createdBy(
       id: ThreadId,
       creatorId: ThreadId,
@@ -1262,7 +1255,6 @@ describe("useSidebarThreadActions", () => {
           completedAt: "2026-07-24T00:00:00.000Z",
           assistantMessageId: null,
         },
-        // More recent than the fallback, so only the cascade keeps focus off it.
         latestHumanMessageAt: "2026-07-24T00:00:00.000Z",
         latestUserMessageAt: "2026-07-24T00:00:00.000Z",
         ...overrides,
@@ -1346,7 +1338,6 @@ describe("useSidebarThreadActions", () => {
         makeThread(THREAD_ID),
         createdBy(CHILD_ID, THREAD_ID),
         createdBy(GRANDCHILD_ID, CHILD_ID),
-        // Stays out of the archive: a Kanban draft never ran a turn.
         createdBy(ThreadId.makeUnsafe("thread-kanban-draft"), THREAD_ID, { latestTurn: null }),
         makeThread(FALLBACK_ID),
       ];

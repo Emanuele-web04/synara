@@ -1,8 +1,3 @@
-// FILE: CodeEditBoundary.tsx
-// Purpose: Lazy Pierre edit-engine load with a Retry fallback (Stable's engine).
-// Layer: Web editor UI (Pierre engine)
-// Exports: CodeEditBoundary
-
 import { EditProvider, Virtualizer, type CreateEditor } from "@pierre/diffs/react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -62,7 +57,6 @@ export function CodeEditBoundary(props: { children: ReactNode }) {
       </PanelStateMessage>
     );
   }
-  // Limit the DOM rebuilt by line insertions to rows near the viewport.
   return (
     <Virtualizer className="min-h-0 flex-1 overflow-auto">
       <EditProvider createEditor={createEditor}>{props.children}</EditProvider>

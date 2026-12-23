@@ -15,6 +15,7 @@ import {
   deriveActiveBackgroundTasksState,
   deriveActiveTaskListState,
   deriveActiveWorkStartedAt,
+  deriveLatestTurnLiveness,
   derivePendingBackgroundWork,
   findLatestProposedPlan,
   findSidebarProposedPlan,
@@ -33,7 +34,6 @@ import {
 import { makeActivity } from "./storeTestFixtures";
 
 describe("elapsed duration formatting", () => {
-  // Settled work rounds seconds; live clocks only show time already elapsed.
   it.each([
     [250, "250ms", "0s"],
     [1_500, "1.5s", "1s"],
@@ -482,7 +482,6 @@ describe("deriveRunningSubagentTasks", () => {
     ];
     expect(running(activities, null, null)).toBe(NO_RUNNING_SUBAGENT_TASKS);
     expect(running(activities, null, "stopped")).toBe(NO_RUNNING_SUBAGENT_TASKS);
-    // A failed turn leaves the runtime, and its background agents, alive.
     expect(running(activities, null, "error").running).toHaveLength(1);
   });
 });
@@ -991,6 +990,71 @@ describe("deriveActiveWorkStartedAt", () => {
   });
 });
 
+describe("deriveLatestTurnLiveness", () => {
+  const TURN = TurnId.makeUnsafe("turn-1");
+  const STARTED = "2026-04-13T00:00:01.000Z";
+  const turn = (completedAt: string | null) => ({
+    turnId: TURN,
+    state: completedAt ? ("completed" as const) : ("running" as const),
+    requestedAt: "2026-04-13T00:00:00.000Z",
+    startedAt: STARTED,
+    completedAt,
+    assistantMessageId: null,
+  });
+  const session = (status: "running" | "ready", activeTurnId: TurnId | null = null) => ({
+    provider: "codex" as const,
+    status,
+    orchestrationStatus: status,
+    ...(activeTurnId ? { activeTurnId } : {}),
+    createdAt: STARTED,
+    updatedAt: STARTED,
+  });
+  const openTask = makeActivity({
+    id: "task-started-1",
+    kind: "task.started",
+    summary: "Repo scan started",
+    turnId: "turn-1",
+    payload: { taskId: "task-1", taskType: "index", title: "Repo scan" },
+  });
+
+  it("calls a thread without a turn neither settled nor live", () => {
+    expect(
+      deriveLatestTurnLiveness({ latestTurn: null, session: null, messages: [], activities: [] }),
+    ).toEqual({ settled: false, live: false, activeTurnId: null, workStartedAt: null });
+  });
+
+  it("keeps the latest turn active when the provider has cleared the session's own", () => {
+    expect(
+      deriveLatestTurnLiveness({
+        latestTurn: turn(null),
+        session: session("running"),
+        messages: [],
+        activities: [],
+      }),
+    ).toEqual({ settled: false, live: true, activeTurnId: TURN, workStartedAt: STARTED });
+  });
+
+  it("settles a completed turn once nothing of it still runs", () => {
+    const completed = turn("2026-04-13T00:00:05.000Z");
+    expect(
+      deriveLatestTurnLiveness({
+        latestTurn: completed,
+        session: session("ready", TURN),
+        messages: [],
+        activities: [],
+      }),
+    ).toEqual({ settled: true, live: false, activeTurnId: null, workStartedAt: null });
+    expect(
+      deriveLatestTurnLiveness({
+        latestTurn: completed,
+        session: session("running"),
+        messages: [],
+        activities: [openTask],
+      }),
+    ).toEqual({ settled: false, live: true, activeTurnId: TURN, workStartedAt: STARTED });
+  });
+});
+
 describe("hasLiveTurnTailWork", () => {
   const latestTurn = {
     turnId: TurnId.makeUnsafe("turn-1"),
@@ -1142,7 +1206,6 @@ describe("thread liveness predicates", () => {
     "error",
   ];
 
-  // Each predicate replaced an inline expression; these are those expressions verbatim.
   it("match the inline checks they replaced for every status pair", () => {
     for (const status of sessionStatuses) {
       for (const turnState of turnStates) {

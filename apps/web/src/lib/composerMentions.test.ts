@@ -1,7 +1,3 @@
-// FILE: composerMentions.test.ts
-// Purpose: Lock down composer mention token parsing plus outgoing skill/plugin reference filtering.
-// Layer: Web composer helper tests
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -52,7 +48,6 @@ describe("composer mention reference filtering", () => {
   it("resolves connector chips from connector:// references and keeps them while the token stays", () => {
     const superx = { name: "superx.so", path: "connector://superx_so_connector" };
 
-    // A host-like name is a file path until a connector reference claims it.
     expect(resolveMentionChipKind("superx.so")).toBe("path");
     expect(resolveMentionChipKind("superx.so", { mentionReferences: [superx] })).toBe("connector");
     expect(resolveMentionChipKind("connector://superx_so_connector")).toBe("connector");
@@ -135,13 +130,10 @@ describe("formatComposerMentionToken", () => {
   });
 
   it("parses an unclosed quote followed by a backslash run in linear time (no ReDoS)", () => {
-    // Regression guard: with an ambiguous escape alternation this backtracks
-    // exponentially and the test times out instead of finishing instantly.
     const attack = `@"${"\\".repeat(512)}x no closing quote`;
     const matches = [
       ...attack.matchAll(createComposerMentionTokenRegex({ includeTrailingTokenAtEnd: true })),
     ];
-    // Without a closing quote only the unquoted fallback token matches.
     expect(matches.map((match) => extractComposerMentionPath(match))).toEqual([
       `"${"\\".repeat(512)}x`,
     ]);

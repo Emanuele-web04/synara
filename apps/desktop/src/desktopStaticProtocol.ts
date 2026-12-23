@@ -1,7 +1,3 @@
-// FILE: desktopStaticProtocol.ts
-// Purpose: Resolves packaged desktop protocol requests within the prepared static root.
-// Layer: Desktop main-process policy
-
 import { existsSync } from "node:fs";
 import * as Path from "node:path";
 
@@ -9,7 +5,6 @@ export type DesktopStaticProtocolResponse = { path: string } | { error: -6 };
 
 type PathExists = (path: string) => boolean;
 
-// Backend resources belong to the HTTP bridge, never the packaged SPA fallback.
 function isBackendResourcePath(pathname: string): boolean {
   const normalized = Path.posix.normalize(pathname.replaceAll("\\", "/"));
   return ["/api", "/attachments", "/ws", "/v2"].some(

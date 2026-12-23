@@ -1,27 +1,15 @@
-// FILE: projectFolders.ts
-// Purpose: Validate, label, and describe the source folders of a multi-folder project.
-// Layer: Shared util (server decider/provider wiring and the web Create project dialog)
-// Exports: findProjectFolderProblem, deriveProjectFolderLabels, buildProjectFoldersPreamble,
-//          projectFoldersSessionIssue
-
 import type { ProviderKind } from "@synara/contracts";
 
 import { PROVIDER_DESCRIPTOR_BY_KIND } from "./providerMetadata";
 import { isWorkspaceRootWithin, normalizeWorkspaceRootForComparison } from "./threadWorkspace";
 
-/** Native folder grants: Codex writable roots, Claude additional directories, Antigravity --add-dir. */
 const MULTI_FOLDER_PROVIDERS: ReadonlySet<string> = new Set([
   "codex",
   "claudeAgent",
   "antigravity",
 ]);
 
-/**
- * Why a chat in a multi-folder project cannot run, or null when it can. Providers that
- * cannot be granted the extra folders are refused instead of silently dropping folders.
- * Worktree chats are allowed: the worktree isolates the primary folder and the other
- * folders stay live.
- */
+/** Providers that can't be granted the extra folders are refused rather than silently dropping them; worktree chats are fine. */
 export function projectFoldersSessionIssue(input: { readonly provider: string }): string | null {
   if (!MULTI_FOLDER_PROVIDERS.has(input.provider)) {
     const name = PROVIDER_DESCRIPTOR_BY_KIND[input.provider as ProviderKind]?.displayName;
@@ -38,11 +26,7 @@ function folderName(path: string): string {
   return path.replace(/\\/g, "/").split("/").filter(Boolean).at(-1) ?? path;
 }
 
-/**
- * Checks an ordered folder list whose first entry is the primary folder. Returns a
- * user-facing problem, or null when every folder is absolute, distinct, and not nested
- * inside another one (a nested folder adds no access its parent does not already grant).
- */
+/** A nested folder adds no access its parent does not already grant. */
 export function findProjectFolderProblem(
   paths: ReadonlyArray<string>,
   options?: { readonly platform?: string },
@@ -72,7 +56,6 @@ export function findProjectFolderProblem(
   return null;
 }
 
-/** Shortest distinct trailing path for each folder: `api`, or `server/api` when two are named `api`. */
 export function deriveProjectFolderLabels(paths: ReadonlyArray<string>): ReadonlyArray<string> {
   const segments = paths.map((path) => path.replace(/\\/g, "/").split("/").filter(Boolean));
   const labels = segments.map((parts, index) => parts.at(-1) ?? paths[index]!);
@@ -92,15 +75,9 @@ export function deriveProjectFolderLabels(paths: ReadonlyArray<string>): Readonl
   return labels;
 }
 
-/**
- * Ambient context for a multi-folder project, prefixed to the provider input like the
- * project packet. Null for a single-folder project. `primaryFolder` is where the chat
- * runs: the project's primary folder, or its worktree for a worktree chat.
- */
 export function buildProjectFoldersPreamble(input: {
   readonly primaryFolder: string;
   readonly additionalFolders: ReadonlyArray<string>;
-  /** The project's primary folder when `primaryFolder` is a worktree of it. */
   readonly worktreeOf?: string | null | undefined;
 }): string | null {
   if (input.additionalFolders.length === 0) return null;

@@ -1,10 +1,3 @@
-// FILE: sshRuntime.ts
-// Purpose: Gets the host runtime archive that matches this desktop's version, checked against
-//          the SHA-256 published with the same GitHub release, and caches it so each version
-//          downloads once. The archive is then copied to SSH hosts, which never download it.
-// Layer: Desktop-managed SSH hosts
-// Exports: ensureLocalSshRuntime, readPublishedSha256, SshRuntimeProgress
-
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -22,7 +15,6 @@ import {
 
 const inflight = new Map<string, SharedDownload>();
 
-/** `sha256sum` format: the first token is the hex digest. */
 export function readPublishedSha256(text: string): string | undefined {
   const digest = text.trim().split(/\s+/)[0]?.toLowerCase();
   return digest && /^[0-9a-f]{64}$/.test(digest) ? digest : undefined;
@@ -48,7 +40,6 @@ async function fetchOk(url: string, signal: AbortSignal): Promise<Response> {
 
 export type SshRuntimeProgress = (doneBytes: number, totalBytes: number | undefined) => void;
 
-/** A cached archive is trusted only while it still hashes to the digest recorded when it was verified. */
 async function verifiedCache(file: string): Promise<boolean> {
   try {
     const recorded = readPublishedSha256(await readFile(`${file}.sha256`, "utf8"));
@@ -111,12 +102,6 @@ interface SharedDownload {
   waiters: number;
 }
 
-/**
- * Path to a verified runtime archive for this desktop version and the host's architecture.
- * A verified cache is used without the network. Concurrent callers share one download that
- * stops only when every caller has gone. `SYNARA_SSH_RUNTIME_DIR` points at a folder of
- * locally built archives for development builds, which have no published release.
- */
 export async function ensureLocalSshRuntime(options: {
   readonly stateDir: string;
   readonly version: string;

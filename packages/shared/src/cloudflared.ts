@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { spawnProcessSync } from "./processRuntime.ts";
 
 export const CLOUDFLARED_VERSION = "2026.10.3";
-/** Official GitHub asset digests (the downloaded TGZ on macOS), verified 2026-10-26. */
 export const CLOUDFLARED_ASSETS: Readonly<Record<string, { name: string; sha256: string }>> = {
   "darwin-arm64": {
     name: "cloudflared-darwin-arm64.tgz",
@@ -28,7 +27,6 @@ export const CLOUDFLARED_ASSETS: Readonly<Record<string, { name: string; sha256:
   },
 };
 
-/** Build/CLI installation, never an administrative Cloudflare API call. */
 export async function installCloudflared(
   directory: string,
   platform = process.platform,

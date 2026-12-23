@@ -1,8 +1,3 @@
-// FILE: accountRpcErrors.test.ts
-// Purpose: Locks down the account RPC error mapping — codes survive to the
-// client, tryPromise wrapping is unwrapped, and the sensitive path never
-// attaches a cause.
-
 import { WsRpcError } from "@synara/contracts";
 import { AccountApiError } from "@synara/shared/account";
 import { Cause } from "effect";
@@ -54,8 +49,6 @@ describe("toSensitiveWsRpcError", () => {
   });
 
   it("reduces an unrecognized failure to the fallback message alone", () => {
-    // A fetch error can quote the request body, which contained the code —
-    // neither its message nor the object itself may survive.
     const leaky = new Error('fetch failed for body {"code":"654321"}');
     const mapped = toSensitiveWsRpcError(new Cause.UnknownError(leaky), "fallback");
     expect(mapped.message).toBe("fallback");

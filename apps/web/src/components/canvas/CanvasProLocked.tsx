@@ -1,10 +1,3 @@
-// FILE: CanvasProLocked.tsx
-// Purpose: What every canvas entry point shows while the host refuses the canvas without
-//          Synara Pro: a short explanation and Upgrade to Alto (Pro) (the plan section of Settings ›
-//          Usage & limits). No canvas data is read; it reappears once Pro is back.
-// Layer: Canvas UI
-// Exports: CanvasProLockedState, CanvasRouteGate, CanvasDockPaneLocked
-
 import type { ThreadId } from "@synara/contracts";
 import type { ReactNode } from "react";
 import { useTranslation } from "~/i18n";
@@ -27,7 +20,6 @@ import {
 } from "../ui/empty";
 import { useDesignCanvasAccess } from "./designCanvasAccess";
 
-/** The explanation and the way to the plan in Settings › Usage & limits. */
 export function CanvasProLockedState() {
   const { t } = useTranslation();
   const openPlan = useOpenSynaraPlan();
@@ -49,11 +41,6 @@ export function CanvasProLockedState() {
   );
 }
 
-/**
- * The `/canvas` routes: the library or a work only while the host serves the canvas; the
- * locked view (with the computer picker, to reach a host that has Pro) otherwise. Nothing
- * canvas-related mounts, and no canvas RPC runs, until access is granted.
- */
 export function CanvasRouteGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const access = useDesignCanvasAccess();
@@ -80,7 +67,6 @@ export function CanvasRouteGate({ children }: { children: ReactNode }) {
   );
 }
 
-/** A chat's canvas pane while the host refuses the canvas: the same locked view, closable. */
 export function CanvasDockPaneLocked({
   hostThreadId,
   paneId,
@@ -88,7 +74,6 @@ export function CanvasDockPaneLocked({
 }: {
   hostThreadId: ThreadId;
   paneId: string;
-  /** The host's access is not known yet. */
   pending: boolean;
 }) {
   const { t } = useTranslation();

@@ -6,6 +6,13 @@ import {
 } from "./terminalTurnApplicability.ts";
 
 describe("isStartedTurnApplicable", () => {
+  it("only replaces a conflicting active turn when it owns the review continuation", () => {
+    const start = { activeTurnId: "review", eventTurnId: "next" };
+    expect(isStartedTurnApplicable(start)).toBe(false);
+    expect(isStartedTurnApplicable({ ...start, reviewContinuationOf: "previous" })).toBe(false);
+    expect(isStartedTurnApplicable({ ...start, reviewContinuationOf: "review" })).toBe(true);
+  });
+
   it("accepts the first start and a repeated start for the active turn", () => {
     expect(isStartedTurnApplicable({ activeTurnId: null, eventTurnId: "turn-first" })).toBe(true);
     expect(isStartedTurnApplicable({ activeTurnId: "turn-first", eventTurnId: "turn-first" })).toBe(

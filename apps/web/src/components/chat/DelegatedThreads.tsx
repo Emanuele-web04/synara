@@ -1,12 +1,3 @@
-// FILE: DelegatedThreads.tsx
-// Purpose: Shared pieces for threads an agent created with synara_create_threads: the
-//          provider logo with its live status badge, the stacked logos of a wave, one
-//          thread row, and the summary line. The transcript card, the Environment panel
-//          and the composer capsule all draw threads with these.
-// Layer: Chat UI
-// Exports: DelegatedThreadLogo, DelegatedThreadLogoStack, DelegatedThreadRow,
-//          useDelegatedThreadCountsLabel
-
 import type { ProviderKind } from "@synara/contracts";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -22,16 +13,16 @@ import { LiveStatusSpinner } from "../ui/spinner";
 
 type LogoSize = "row" | "stack" | "mini";
 
-/** md (10px, with a glyph) sits under a row's logo; sm (an 8px dot, like the sidebar's
- *  unread dot) sits under stacked logos and beside a label. */
+export const DELEGATED_THREAD_STATUS_FILL_CLASS_NAME: Record<DelegatedThreadStatus, string> = {
+  needsYou: "bg-amber-500 dark:bg-amber-400",
+  running: "bg-foreground",
+  failed: "bg-rose-600 dark:bg-rose-500",
+  stopped: "bg-muted-foreground/55",
+  done: "bg-emerald-600 dark:bg-emerald-500",
+};
+
 const STATUS_MARK_CLASS_NAME = { md: "size-2.5", sm: "size-2" } as const;
 
-/**
- * A thread's live status as a small round mark: spinner while it runs, an amber dot while
- * it waits on the reader, then green, red or grey once it settled; at md those carry a
- * check, a cross or a stop square. Labelled for assistive technology, since no text names
- * the status beside it.
- */
 export function DelegatedThreadStatusMark({
   status,
   size = "md",
@@ -51,17 +42,17 @@ export function DelegatedThreadStatusMark({
       // The icon's 24-unit stroke would be under a pixel at 8px; thicken it to stay legible.
       content: <LiveStatusSpinner className="size-2 stroke-[4]" />,
     },
-    needsYou: { className: "bg-amber-500 dark:bg-amber-400", content: null },
+    needsYou: { className: DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.needsYou, content: null },
     done: {
-      className: "bg-emerald-600 text-white dark:bg-emerald-500",
+      className: cn(DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.done, "text-white"),
       content: withGlyph ? <CheckIcon aria-hidden className="size-1.5" /> : null,
     },
     failed: {
-      className: "bg-rose-600 text-white dark:bg-rose-500",
+      className: cn(DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.failed, "text-white"),
       content: withGlyph ? <XIcon aria-hidden className="size-1.5" /> : null,
     },
     stopped: {
-      className: "bg-muted-foreground/55 text-white",
+      className: cn(DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.stopped, "text-white"),
       content: withGlyph ? <StopIcon aria-hidden className="size-1" /> : null,
     },
   };
@@ -93,10 +84,6 @@ const LOGO_ICON_CLASS_NAME: Record<LogoSize, string> = {
   mini: "size-3",
 };
 
-/**
- * Provider logo on a tile, with the thread's live status as a badge in its corner. The
- * badge rings in the card's own surface, so it reads as cut out of the logo.
- */
 export function DelegatedThreadLogo({
   provider,
   status,
@@ -135,10 +122,6 @@ export interface DelegatedThreadLogoItem {
   readonly status: DelegatedThreadStatus | null;
 }
 
-/**
- * A wave's logos side by side, overlapping; the earlier ones sit on top so every badge
- * shows. Hidden from assistive technology: the line beside it speaks the counts.
- */
 export function DelegatedThreadLogoStack({
   threads,
   max = 4,
@@ -177,7 +160,6 @@ export function DelegatedThreadLogoStack({
   );
 }
 
-/** "2 running, 1 done": the wave's non-zero counts, what needs the reader first. */
 export function useDelegatedThreadCountsLabel(
   statuses: ReadonlyArray<DelegatedThreadStatus | null>,
 ): string {
@@ -187,11 +169,30 @@ export function useDelegatedThreadCountsLabel(
     .join(", ");
 }
 
-/**
- * One created thread: logo and status, title, what it is doing, model and elapsed time.
- * The row opens the thread; a thread waiting on the reader gets a Review button instead
- * of the chevron. Without an opener (a computer that is not connected) it only informs.
- */
+export function DelegatedThreadReviewButton({
+  title,
+  className,
+  onClick,
+}: {
+  readonly title: string;
+  readonly className?: string | undefined;
+  readonly onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      className={cn("shrink-0", className)}
+      aria-label={t("chat:delegatedThreads_reviewThread", { title })}
+      onClick={onClick}
+    >
+      {t("chat:delegatedThreads_review")}
+    </Button>
+  );
+}
+
 export function DelegatedThreadRow({
   title,
   detail,
@@ -209,7 +210,6 @@ export function DelegatedThreadRow({
   readonly elapsed: string | null;
   readonly onOpen?: (() => void) | undefined;
 }) {
-  const { t } = useTranslation();
   const needsYou = status === "needsYou";
   const body = (
     <>
@@ -266,16 +266,7 @@ export function DelegatedThreadRow({
         <div className={bodyClassName}>{body}</div>
       )}
       {onOpen && needsYou ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="mr-2 shrink-0"
-          aria-label={t("chat:delegatedThreads_reviewThread", { title })}
-          onClick={onOpen}
-        >
-          {t("chat:delegatedThreads_review")}
-        </Button>
+        <DelegatedThreadReviewButton title={title} className="mr-2" onClick={onOpen} />
       ) : null}
     </div>
   );

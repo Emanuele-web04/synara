@@ -1,11 +1,9 @@
-// Owns a quiet helper process whose stdin is a kernel-backed parent lifetime lease.
 import type { ChildProcess } from "node:child_process";
 import { prepareProcess } from "./platformProcess";
 import { resolveWindowsTaskkillExecutable } from "./platformEnvironment";
 import { spawnProcess } from "./processRuntime";
 
-// Static source also works in packaged Electron's Node mode without another
-// build entrypoint. Credentials stay in the environment, never the source/argv.
+// Static source works in packaged Electron's Node mode with no extra entrypoint; credentials stay in the environment, never source or argv.
 const guardianSource = String.raw`
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
@@ -123,13 +121,7 @@ if (!stopping) {
 }
 `;
 
-/**
- * Runs a background native executable behind a lifetime guardian. Used for the
- * cloudflared leaf process, which does not monitor stdin itself. The returned
- * stop closes that lease and requires the guardian's child-exit acknowledgement.
- * Never send competing kill timers to the guardian: killing it before its child
- * exits loses the only owner of a child that started after a process snapshot.
- */
+/** Never send competing kill timers to the guardian: killing it before its child exits loses the only owner of a late-started child. */
 export function spawnParentBoundProcess(
   command: string,
   args: ReadonlyArray<string>,
@@ -161,7 +153,6 @@ export function spawnParentBoundProcess(
   child.stdin?.on("error", () => child.stdin?.destroy());
   let acknowledgement = "";
   child.stdout?.on("data", (chunk: Buffer) => {
-    // Only the static guardian writes this pipe; native output is ignored.
     if (acknowledgement.length < 16) acknowledgement += chunk.toString();
   });
   let failedToSpawn = false;
@@ -193,7 +184,10 @@ export function spawnParentBoundProcess(
         } finally {
           clearTimeout(timer);
         }
-      })();
+      })().catch((error: unknown) => {
+        stoppingPromise = undefined;
+        throw error;
+      });
       return stoppingPromise;
     },
   };

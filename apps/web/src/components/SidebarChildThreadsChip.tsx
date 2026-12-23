@@ -1,10 +1,3 @@
-// FILE: SidebarChildThreadsChip.tsx
-// Purpose: Count chip that folds and unfolds a parent's agent-created child threads. Sits in the
-//          empty slot before a project row's glyph, over a pinned row's glyph, and at the start
-//          of an Activity row's reply line, so one control works everywhere a parent appears.
-// Layer: Sidebar UI component
-// Exports: SidebarChildThreadsChip
-
 import type { CSSProperties } from "react";
 
 import { useTranslation } from "~/i18n";
@@ -13,8 +6,6 @@ import { cn } from "~/lib/utils";
 import type { ChildThreadsTone } from "./SidebarActivityView.logic";
 import { DisclosureChevron } from "./ui/DisclosureChevron";
 
-// While folded, the tint names the most urgent child it hides; unfolded, the children show
-// their own states, so the chip just reads as pressed.
 const CHIP_TONE_CLASS_NAME: Record<ChildThreadsTone, string> = {
   waiting: "border-warning/35 bg-warning/14 text-warning",
   active: "border-info/30 bg-info/12 text-info",
@@ -37,7 +28,6 @@ export function SidebarChildThreadsChip({
 }: {
   count: number;
   collapsed: boolean;
-  /** Most urgent state among the children; only drawn while folded. */
   tone: ChildThreadsTone;
   onToggle: () => void;
   className?: string;

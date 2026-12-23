@@ -9,7 +9,6 @@ const SIDECHAT_EXPIRY_MS: Record<SidechatExpiry, number | null> = {
   never: null,
 };
 
-/** Inactivity window for a `sidechatExpiry` setting; `null` means side chats never expire. */
 export function sidechatExpiryMs(setting: SidechatExpiry): number | null {
   return SIDECHAT_EXPIRY_MS[setting];
 }

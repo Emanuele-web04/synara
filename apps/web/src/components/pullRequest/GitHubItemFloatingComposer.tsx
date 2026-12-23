@@ -1,16 +1,6 @@
-// FILE: GitHubItemFloatingComposer.tsx
-// Purpose: The composer that floats at the bottom of a GitHub item's detail page, on the chat
-//          composer's own shell and send control: a one-line question box with a "+" menu, the
-//          project and environment chips above it, and mic and send at its end. Submitting hands the question to the host (the inbox puts it into the
-//          item's side chat). Purely a text box: model, approvals, and context live in the side
-//          chat it opens.
-// Layer: Pull request presentation
-// Exports: GitHubItemFloatingComposer
+import type { ProjectId } from "@synara/contracts";
+import { useRef, useState, type ReactNode } from "react";
 
-import type { ProjectId, ThreadId } from "@synara/contracts";
-import { useMemo, useRef, useState, type ReactNode } from "react";
-
-import { getProviderInstanceOptions, useAppSettings } from "~/appSettings";
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import {
   COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
@@ -19,11 +9,9 @@ import {
   COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME,
 } from "~/components/chat/composerPickerStyles";
 import { ComposerVoiceButton } from "~/components/chat/ComposerVoiceButton";
-import { useComposerVoiceController } from "~/components/chat/useComposerVoiceController";
+import { useScratchComposerVoice } from "~/components/chat/useScratchComposerVoice";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
-import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
-import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
 import { CentralIcon } from "~/lib/central-icons";
 import {
   ChevronDownIcon,
@@ -32,15 +20,11 @@ import {
   LoaderCircleIcon,
   PlusIcon,
 } from "~/lib/icons";
-import { resolveVoiceTranscriptionTarget } from "~/lib/providerAvailability";
 import { resolveThreadEnvironmentPresentation } from "~/lib/threadEnvironment";
 import { cn } from "~/lib/utils";
-import { newThreadId } from "~/lib/utils";
 import { useStore } from "~/store";
 import { useTranslation } from "~/i18n";
 
-// The context chips above the question: the composer toolbar's own picker trigger (project,
-// environment), on the secondary ink because here they frame the question rather than lead it.
 const CHIP_CLASS_NAME = cn(
   COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME,
   "max-w-full cursor-default text-muted-foreground hover:bg-transparent",
@@ -58,11 +42,9 @@ export function GitHubItemFloatingComposer({
   className,
 }: {
   placeholder: string;
-  /** Projects the question can be asked in; more than one makes the project chip a picker. */
   projects: ReadonlyArray<{ projectId: ProjectId; projectTitle: string }>;
   projectId: ProjectId;
   onProjectChange: (projectId: ProjectId) => void;
-  /** Entries of the "+" menu. */
   plusMenu: ReactNode;
   pending: boolean;
   onSubmit: (text: string) => void;
@@ -75,34 +57,10 @@ export function GitHubItemFloatingComposer({
   const project = useStore((store) => store.projects.find((entry) => entry.id === projectId));
   const projectTitle =
     projects.find((entry) => entry.projectId === projectId)?.projectTitle ?? project?.name ?? "";
-  const scratchThreadId = useMemo<ThreadId>(() => newThreadId(), []);
-  const { settings } = useAppSettings();
-  const providerInstances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
-  const providerStatuses = useProviderStatusesForLocalConfig();
-  const refreshProviderStatuses = useRefreshProviderStatusesNow();
-  // Voice notes are transcribed on the Codex ChatGPT session whatever the side chat's provider.
-  const voiceProviderTarget = useMemo(
-    () =>
-      resolveVoiceTranscriptionTarget({
-        statuses: providerStatuses,
-        providerInstances,
-        selectedProvider: "codex",
-        selectedProviderInstanceId: "codex",
-      }),
-    [providerInstances, providerStatuses],
-  );
-  const voice = useComposerVoiceController({
-    activeProject: project,
-    activeThreadId: null,
-    threadId: scratchThreadId,
-    selectedProvider: "codex",
-    selectedProviderInstanceId: "codex",
-    voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
-    activeProviderStatus: voiceProviderTarget?.status ?? null,
-    pendingUserInputCount: 0,
-    onTranscriptReady: (transcript) =>
+  const voice = useScratchComposerVoice({
+    project,
+    onTranscript: (transcript) =>
       setText((current) => (current.trim() ? `${current.trimEnd()} ${transcript}` : transcript)),
-    refreshVoiceStatus: refreshProviderStatuses,
   });
 
   const canSend = text.trim().length > 0 && !pending;
@@ -202,7 +160,6 @@ export function GitHubItemFloatingComposer({
               }
             />
           ) : null}
-          {/* The send control every composer uses. */}
           <Button
             variant="prominent"
             size="icon-xs"

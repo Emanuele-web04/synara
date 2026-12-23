@@ -17,9 +17,7 @@ const DAY = 86_400_000;
 const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
 const SIGN_ALGORITHM = { name: "ECDSA", hash: "SHA-256" };
 
-// Certificates are generated only when a remote identity is created or its leaf is
-// renewed. The library and its ASN.1 schemas are about 200 modules, so they load on
-// first use instead of at every backend start. reflect-metadata must load first.
+// @peculiar/x509 is about 200 modules, so load it lazily; reflect-metadata must load first.
 const loadX509 = lazyModule(async () => {
   await import("reflect-metadata");
   const x509 = await import("@peculiar/x509");
@@ -76,7 +74,6 @@ export function validateRemoteTlsAnchor(anchor: RemoteTlsAnchor): void {
   }
 }
 
-/** Read the current public pairing root without initializing or renewing TLS credentials. */
 export async function readRemoteTlsTrustAnchor(
   filePath: string,
   environmentId: string,
@@ -156,7 +153,6 @@ async function issueLeaf(
   };
 }
 
-/** Only an explicit local pairing action may create a root. Loading never recreates a lost key. */
 async function initializeIdentity(
   filePath: string,
   environmentId: string,
@@ -201,7 +197,6 @@ async function initializeIdentity(
   return created ? identity : loadIdentity(filePath, environmentId, now);
 }
 
-/** Validate persisted keys before renewing; corrupt, expired or mismatched roots fail closed. */
 async function loadIdentity(
   filePath: string,
   environmentId: string,
@@ -259,7 +254,6 @@ export function loadRemoteTlsIdentity(
 ): Promise<RemoteTlsIdentity> {
   return withCredentialFileLock(filePath, () => loadIdentity(filePath, environmentId, now));
 }
-/** Called only after local owner reset has durably revoked every old trust entry. */
 export function resetRemoteTlsIdentity(
   filePath: string,
   environmentId: string,

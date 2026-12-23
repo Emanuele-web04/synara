@@ -63,7 +63,6 @@ const make = Effect.sync(() => {
           : restore(
               acquiredEntry.semaphore.withPermits(1)(
                 Effect.suspend(() => {
-                  // Hold admission closed while existing provider activations drain.
                   const wait =
                     acquiredEntry.drained === undefined
                       ? Effect.void

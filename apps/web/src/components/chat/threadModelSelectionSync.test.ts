@@ -132,12 +132,10 @@ describe("createThreadModelSelectionSync", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(persisted).toEqual([{ threadId: threadA, modelSelection: low }]);
 
-    // The phone changes the speed while our write is in flight: held back...
     sync.updateView(view(threadA, fast, low));
     sync.serverChanged(threadA);
     expect(shown).toEqual([]);
 
-    // ...and shown once the write settles, with no later server change needed.
     resolvePersist();
     await vi.advanceTimersByTimeAsync(0);
     expect(shown).toEqual([{ threadId: threadA, modelSelection: fast }]);
@@ -147,7 +145,6 @@ describe("createThreadModelSelectionSync", () => {
     const sync = makeSync();
     sync.updateView(view(threadA, high, low));
     sync.committed(threadA);
-    // The pane moves to another chat before the pause ends.
     sync.updateView(view(threadB, high, high));
     sync.flush(threadA);
     expect(persisted).toEqual([{ threadId: threadA, modelSelection: low }]);
@@ -158,7 +155,6 @@ describe("createThreadModelSelectionSync", () => {
   it("stores the later pick again when a queued turn starts with its older selection", async () => {
     const sync = makeSync();
     sync.updateView(view(threadA, high, high, [high]));
-    // The user picks low while the queued turn (on high) waits.
     sync.updateView(view(threadA, high, low, [high]));
     sync.committed(threadA);
     await vi.advanceTimersByTimeAsync(300);
@@ -169,7 +165,6 @@ describe("createThreadModelSelectionSync", () => {
     persisted = [];
     shown = [];
 
-    // The queue drains: the turn starts on high and the thread is repainted.
     sync.updateView(view(threadA, high, low, []));
     sync.serverChanged(threadA);
     expect(shown).toEqual([]);

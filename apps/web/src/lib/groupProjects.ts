@@ -1,9 +1,3 @@
-// FILE: groupProjects.ts
-// Purpose: Classify and create Group container projects. Groups are explicit — never
-//          auto-created. A legacy Studio row is adopted as a group when present.
-// Layer: Web orchestration helper
-// Exports: Group container lookup and creation helpers.
-
 import { type ProjectId, type ThreadId } from "@synara/contracts";
 import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
@@ -43,14 +37,11 @@ export function isGroupContainerProject(
   project: Pick<Project, "cwd" | "kind"> | null | undefined,
   paths: ServerWorkspacePaths,
 ): boolean {
-  // Without Groups (Stable) a group folder is an ordinary project.
   if (!project || !GROUPS_ON) {
     return false;
   }
   if (project.kind === "group") {
     const groupsWorkspaceRoot = resolveServerGroupsWorkspaceRoot(paths);
-    // Until the server welcome delivers the Groups root, trust the kind alone so boot
-    // partitioning does not briefly treat group rows as ordinary projects.
     if (!groupsWorkspaceRoot) {
       return true;
     }
@@ -83,11 +74,7 @@ export function collectGroupProjectIds<T extends Pick<Project, "id" | "cwd" | "k
   );
 }
 
-// The pre-Groups Studio container is adopted as a group in place: retitling it
-// "Groups" keeps its chats under the new surface without moving workspaces.
-// Idempotent by title — once renamed it no longer matches. A user-set local alias
-// (localName) is honored: a renamed row is the user's title, not the default
-// "Studio", so it is left alone.
+// Idempotent by title once renamed; a user-set localName is the user's title, not the default "Studio", so it is left alone.
 export function findLegacyStudioContainerForAdoption<
   T extends Pick<Project, "id" | "cwd" | "kind" | "name" | "localName">,
 >(projects: readonly T[], paths: ServerWorkspacePaths): T | null {
@@ -194,13 +181,9 @@ export async function createGroupProject(input: {
     },
     findMatch: (snapshot) => findGroupContainerCandidateById(snapshot.projects, projectId),
   });
-  // A sync miss must not hand back the possibly-nonexistent id: callers open the
-  // onboarding dialog for it and the lookup would silently no-op.
   return match?.id ?? null;
 }
 
-// A lost acknowledgement must not start a second turn. A manual retry checks
-// the original coordinator first and reuses both ids on a confirmed miss.
 export async function postGroupPickup(
   coordinatorThreadId: ThreadId,
   text: string,
@@ -209,8 +192,6 @@ export async function postGroupPickup(
 ): Promise<boolean> {
   const api = readNativeApi();
   if (!api) return false;
-  // Run the coordinator under its configured runtime mode — never a
-  // blanket full-access turn.
   const runtimeMode =
     useStore.getState().threadShellById?.[coordinatorThreadId]?.runtimeMode ?? "approval-required";
   const command = {

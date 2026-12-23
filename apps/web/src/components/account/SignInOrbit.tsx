@@ -1,20 +1,8 @@
-// FILE: SignInOrbit.tsx
-// Purpose: Hero of the sign-in dialog — the Synara app icon inside a slow orbit of the
-//          agents Synara runs, on the dotted band the announcement dialogs use. The code
-//          step swaps the travelling signal for a "code sent" badge on the icon.
-//          The onboarding's ProviderRing is the full-stage version of this idea; its
-//          560px layout, links and tiles do not fit a 196px dialog band.
-// Layer: Web account feature (aria-hidden illustration)
-
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { MailIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { VISIBLE_PROVIDER_DESCRIPTORS } from "../../betaFeatures";
 
-/**
- * The sign-in accent: the design system's terracotta in light, its night accent in
- * dark. Set once on the dialog root; the orbit, focus ring, and links read it.
- */
 export const SIGN_IN_ACCENT_CLASS_NAME =
   "[--sign-in-accent:#a43a0a] dark:[--sign-in-accent:#ffb27f]";
 
@@ -27,14 +15,9 @@ const OUTER_RADIUS = 96;
 const CHIP_SIZE = 30;
 const CORE_SIZE = 84;
 
-// Outer-orbit slots in degrees, alternating sides from the top down. The top and bottom
-// of the circle stay empty so no agent is cut by the dialog edge or crowds the title.
 const SLOT_ANGLES = [145, 35, 180, 0, 215, 325] as const;
-// The lower slots sit in the fade toward the title, so they are drawn quieter —
-// keyed by position, so fewer visible agents still leave a balanced ring.
 const QUIET_SLOT_ANGLES: ReadonlySet<number> = new Set([215, 325]);
 
-// The travelling signal: an arc along the inner orbit from 12 o'clock to 2 o'clock.
 const SIGNAL_END_X = CENTER_X + INNER_RADIUS * Math.cos(Math.PI / 6);
 const SIGNAL_END_Y = CENTER_Y - INNER_RADIUS * Math.sin(Math.PI / 6);
 
@@ -44,7 +27,6 @@ const BAND_BACKGROUND = [
   "radial-gradient(color-mix(in srgb, var(--color-foreground) 8%, transparent) 1px, transparent 1.3px)",
 ].join(", ");
 
-// Fixed for the session: the visible-provider list is resolved once at load.
 const ORBIT_AGENTS = VISIBLE_PROVIDER_DESCRIPTORS.slice(0, SLOT_ANGLES.length).map(
   (descriptor, index) => {
     const degrees = SLOT_ANGLES[index] ?? 0;
@@ -99,7 +81,6 @@ export function SignInOrbit(props: { readonly mail?: boolean }) {
             strokeDasharray="2 5"
           />
           {props.mail ? null : (
-            // One slow lap every 9s; reduced motion leaves it parked at 2 o'clock.
             <g
               className="motion-safe:animate-spin"
               style={{

@@ -1,11 +1,3 @@
-/**
- * Degraded-capability behavior at the backend boundary.
- *
- * The point of the per-capability probe is that one moved symbol costs exactly
- * one feature. These tests drive a real `IosSimulatorBackend` with a stubbed
- * process runner so a broken capability can be simulated without an Xcode that
- * actually broke.
- */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -21,7 +13,6 @@ import {
 import { IosSimulatorBackend } from "./IosSimulatorBackend.ts";
 import type { HelperClient } from "./helperClient.ts";
 
-/** The real helper sources, whose digest forms part of the cache key. */
 const HELPER_SOURCE_DIR = path.resolve(import.meta.dirname, "..", "..", "native", "device-helper");
 
 const DEVICE = "AAAA-1111";
@@ -57,7 +48,6 @@ const ALL_OK = {
   encoder: "ok",
 } as const;
 
-/** A helper whose attach always succeeds; capability gating runs before it. */
 class StubHelper {
   readonly running = true;
   private attaching = false;
@@ -75,7 +65,6 @@ class StubHelper {
     };
   }
   start(): void {}
-  /** Forced re-attaches, which rebuild the helper's input client. */
   static forcedAttaches = 0;
   async attach(_udid?: string, options: { readonly force?: boolean } = {}) {
     if (options.force) {
@@ -90,12 +79,9 @@ class StubHelper {
     if (!this.attachedDevice) throw new Error("helper attachment is not available");
     return { x, y };
   }
-  /** Every helper request, so tests can see how work was split across RPCs. */
   static requests: Array<{ readonly method: string; readonly params: Record<string, unknown> }> =
     [];
-  /** Errors the next requests throw, in order. */
   static failures: Error[] = [];
-  /** When set, `describe-ui` waits on it, standing in for a slow AX walk. */
   static describeGate: Promise<void> | null = null;
   static moveGate: Promise<void> | null = null;
   static forceAttachGate: Promise<void> | null = null;
@@ -118,10 +104,6 @@ class StubHelper {
   async dispose() {}
 }
 
-/**
- * The cache directory name the backend will look for, derived rather than
- * hardcoded so this fixture keeps matching when the helper sources change.
- */
 async function capabilityCacheKey(): Promise<string> {
   const sourcesDir = path.join(HELPER_SOURCE_DIR, "Sources");
   const names = await readdir(sourcesDir);
@@ -136,11 +118,6 @@ async function capabilityCacheKey(): Promise<string> {
   return deviceHelperCacheKey("Xcode 26.3\nBuild version 17D1", revision)!;
 }
 
-/**
- * A backend wired to a cache directory containing a fake helper binary, so
- * `cachedHelperPath()` resolves and the probe runs.
- */
-/** Cache directories made by `makeBackend`, removed after each test. */
 const cacheRoots: string[] = [];
 
 afterEach(async () => {
@@ -150,16 +127,11 @@ afterEach(async () => {
 async function makeBackend(
   capabilities: Record<string, unknown>,
   options: {
-    /** Overrides the nth `xcodebuild -version` answer (1-based); undefined keeps the default. */
     readonly xcodeVersion?: (call: number) => ProcessRunResult | undefined;
   } = {},
 ) {
   const cacheRoot = await mkdtemp(path.join(tmpdir(), "synara-capability-"));
   cacheRoots.push(cacheRoot);
-  // The directory name must match the key the backend derives, or the cache
-  // lookup misses and no probe runs. That key is the stubbed `xcodebuild
-  // -version` output plus a digest of the helper sources, so it is derived here
-  // the same way rather than hardcoded — a helper change must move the cache.
   const binaryDir = path.join(cacheRoot, await capabilityCacheKey());
   await mkdir(binaryDir, { recursive: true });
   const binaryPath = path.join(binaryDir, DEVICE_HELPER_BINARY_NAME);
@@ -173,9 +145,6 @@ async function makeBackend(
     helperCacheRoot: cacheRoot,
     makeHelperClient: () => new StubHelper() as unknown as HelperClient,
     run: async (command, args) => {
-      // The probe is confined like the real run, so on macOS it arrives as
-      // `sandbox-exec ... <binary> --probe`. Match either shape and record the
-      // helper's own argv, so this asserts on the probe rather than the wrapper.
       const probeIndex = args.indexOf(binaryPath);
       if (command === binaryPath || (command.endsWith("sandbox-exec") && probeIndex !== -1)) {
         probeCalls.push(command === binaryPath ? args : args.slice(probeIndex + 1));
@@ -234,8 +203,6 @@ describe("availability from the capability probe", () => {
     await backend.tap(DEVICE, 10, 10);
     await backend.describeUi(DEVICE);
 
-    // Two availability checks still validate the license; the repeated cache
-    // lookups and native actions share one helper identity lookup.
     expect(versionCalls).toBe(3);
     expect(probeCalls).toHaveLength(1);
     expect(probeCalls[0]).toEqual(["--probe"]);
@@ -267,8 +234,6 @@ describe("text input", () => {
 
     await expect(backend.typeText(DEVICE, "a".repeat(300))).resolves.toEqual({ skipped: 0 });
 
-    // ~36 ms a keystroke against a 15 s deadline: a 300-character string sent
-    // whole timed out, and the retry typed it twice.
     const chunks = StubHelper.requests
       .filter((request) => request.method === "text")
       .map((request) => (request.params.text as string).length);
@@ -282,8 +247,6 @@ describe("live touch coalescing", () => {
     StubHelper.requests = [];
 
     await backend.touch(DEVICE, "down", 10, 20);
-    // Fire several moves concurrently; only the in-flight move and the latest
-    // coalesced position should reach the helper.
     await Promise.all([
       backend.touch(DEVICE, "move", 20, 30),
       backend.touch(DEVICE, "move", 30, 40),
@@ -306,7 +269,6 @@ describe("live touch coalescing", () => {
 describe("live touch lane", () => {
   it("delivers pane touches while an accessibility read is still running", async () => {
     const { backend } = await makeBackend(ALL_OK);
-    // Attach first, the way an open pane already has.
     await backend.touch(DEVICE, "down", 1, 1);
     await backend.touch(DEVICE, "up", 1, 1);
     StubHelper.requests = [];
@@ -405,8 +367,6 @@ describe("a broken input path", () => {
   });
 
   it("gates streaming alone on a broken framebuffer capability", async () => {
-    // Screenshots run on `simctl io`, so they are deliberately not gated on the
-    // helper's framebuffer capability.
     const { backend } = await makeBackend({
       ...ALL_OK,
       framebuffer: { missingSymbol: "SimServiceContext" },
@@ -419,7 +379,6 @@ describe("a broken input path", () => {
 });
 
 describe("a transient xcodebuild -version failure", () => {
-  /** What `runProcess` reports when `xcodebuild -version` overruns its 20s timeout. */
   const timedOut: ProcessRunResult = {
     stdout: "",
     stderr: "",
@@ -429,23 +388,16 @@ describe("a transient xcodebuild -version failure", () => {
   };
 
   it("recovers once xcodebuild answers again and the cached helper is still there", async () => {
-    // The first `xcodebuild -version` is the one inside the agent's first tap
-    // (the capability probe resolving the helper cache key); it times out once.
     const { backend } = await makeBackend(ALL_OK, {
       xcodeVersion: (call) => (call === 1 ? timedOut : undefined),
     });
 
-    // The very same tap then finds the cached helper and works.
     await expect(backend.tap(DEVICE, 10, 10)).resolves.toBeUndefined();
 
-    // Every later xcodebuild call succeeds and the binary is in the cache, so
-    // nothing is left to report as broken.
     expect(await backend.availability()).toMatchObject({ kind: "available" });
   });
 
   it("recovers when the transient failure hit the cache-key probe inside availability", async () => {
-    // Call 1 is the license check (fine); call 2 resolves the helper cache key
-    // inside the same availability() and fails once.
     const { backend } = await makeBackend(ALL_OK, {
       xcodeVersion: (call) => (call === 2 ? timedOut : undefined),
     });

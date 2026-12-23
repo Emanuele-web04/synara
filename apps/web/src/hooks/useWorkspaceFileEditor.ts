@@ -23,8 +23,6 @@ export interface UseWorkspaceFileEditorInput {
 const subscribeEmpty = () => () => undefined;
 const readEmpty = () => INITIAL_WORKSPACE_FILE_EDITOR_STATE;
 
-/** The preview already owns its file query (including path relocation). Both
- * entry points attach to the same canonical buffer and serialized writer. */
 export function useWorkspaceFileEditorBuffer(
   input: UseWorkspaceFileEditorInput & {
     file: ProjectReadFileResult | undefined;
@@ -100,8 +98,7 @@ export function useWorkspaceFileEditor(input: UseWorkspaceFileEditorInput) {
     enabled: input.enabled,
     onChange: onFileChange,
   });
-  // A capacity rejection on a re-read is transient: the query keeps its data
-  // and refetches on its own interval, so the buffer stays editable.
+  // A capacity rejection on re-read is transient: the query keeps its data and refetches, so the buffer stays editable.
   const transient = fileQuery.data !== undefined && isRpcCapacityExceededError(fileQuery.error);
   return {
     ...controller,

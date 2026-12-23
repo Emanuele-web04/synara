@@ -1,21 +1,3 @@
-// FILE: AnnouncementSheet.tsx
-// Purpose: Shared one-time announcement sheet — a hero band with a small scene, a
-// centered title and short pitch, then dismiss/confirm.
-// Layer: Root web overlay
-// Exports: AnnouncementSheet (startup slot + dialog), AnnouncementSheetPopup and FeatureAnnouncementPopup (layout only)
-//
-// The band is the same DialogHeroBand that opens Add a device, so every announcement opens
-// the same way. 420px wide; body copy and buttons follow the UI font size from Settings;
-// only the title is fixed.
-//
-// Uses the dialog system's opaque "solid" surface — the frosted composer default
-// reads translucent over the desktop, since the Electron window itself is
-// transparent under macOS vibrancy.
-//
-// The "feature" presentation is for launches that earn more room: a 480px sheet whose
-// hero is a full-bleed illustrated band with its own close button, then a centered
-// pitch and capsule actions.
-
 import { useRef, type ReactNode } from "react";
 
 import { useAnnouncementSheetSlot } from "./announcementSheetSlot";
@@ -31,21 +13,16 @@ import {
   DialogPopup,
   DialogTitle,
 } from "./ui/dialog";
+import { t } from "~/i18n";
 
 const ACTION_BUTTON_CLASS_NAME = "flex-1 rounded-[10px] text-ui-lg sm:text-ui-lg";
 const FEATURE_ACTION_BUTTON_CLASS_NAME = "min-w-28 px-5 text-ui-lg sm:text-ui-lg";
 
 interface AnnouncementSheetContent {
-  // Decorative scene rendered inside the hero band; the band owns its size and backdrop.
   hero: ReactNode;
   title: ReactNode;
-  // Two lines at 364px wide is the reference proportion; longer copy wraps to three and
-  // throws the whole vertical rhythm off.
   description: ReactNode;
-  // Optional structured content (rows, a status note) below the pitch. Kept out of
-  // the description because that renders as a paragraph.
   details?: ReactNode;
-  // Omitted on single-action sheets; the confirm button still closes via onConfirm.
   dismissLabel?: string;
   confirmLabel: string;
   confirmDisabled?: boolean;
@@ -53,19 +30,15 @@ interface AnnouncementSheetContent {
   onConfirm: () => void;
 }
 
-/** The sheet's popup without the startup slot, for surfaces that arbitrate on their own. */
 export function AnnouncementSheetPopup(props: AnnouncementSheetContent) {
   const sheetRef = useRef<HTMLDivElement>(null);
   return (
-    // The dismiss button is the close affordance, so the popup's own X would be a duplicate.
     <DialogPopup
       showCloseButton={false}
       initialFocus={sheetRef}
       className="max-w-[420px] overflow-hidden rounded-[20px]"
     >
-      {/* Take initial focus here rather than on the first button: the sheet opens
-          unprompted at startup, and a ring on the dismiss button points at the wrong
-          action. Tab still reaches both buttons and rings them normally. */}
+      {/* Initial focus goes here: the sheet opens unprompted at startup, and a ring on the dismiss button points at the wrong action. */}
       <div
         ref={sheetRef}
         tabIndex={-1}
@@ -106,7 +79,6 @@ export function AnnouncementSheetPopup(props: AnnouncementSheetContent) {
   );
 }
 
-/** A launch sheet: a full-bleed illustrated hero with its own close, then capsule actions. */
 export function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
   const sheetRef = useRef<HTMLDivElement>(null);
   return (
@@ -124,9 +96,8 @@ export function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
           <div aria-hidden className="absolute inset-0">
             {props.hero}
           </div>
-          {/* Frosted so it reads on any hero art; Escape and the backdrop close too. */}
           <DialogClose
-            aria-label="Close"
+            aria-label={t("workspace:close")}
             className="absolute end-3 top-3 rounded-lg bg-white/25 text-neutral-900 ring-1 ring-white/55 ring-inset backdrop-blur-sm [:hover,[data-pressed]]:bg-white/45 [:hover,[data-pressed]]:text-neutral-900"
             render={<Button size="icon-xs" variant="ghost" />}
           >
@@ -177,18 +148,17 @@ export function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
 export function AnnouncementSheet(
   props: AnnouncementSheetContent & {
     open: boolean;
+    /** False holds the announcement slot without showing the sheet yet. */
+    ready?: boolean;
     presentation?: "sheet" | "feature";
     handOffOnConfirm?: boolean;
     allowAfterHandOff?: boolean;
-    // Ordinary announcements wait for the first-run gate; false opts out.
     waitForOnboarding?: boolean;
   },
 ) {
-  // Announcements probe independently at startup; only the slot holder is shown so two
-  // sheets never stack. The other opens once this one is dismissed, but not after a
-  // confirm, whose follow-on flow it would cover.
   const {
     open: wantsOpen,
+    ready = true,
     presentation,
     handOffOnConfirm,
     allowAfterHandOff,
@@ -203,9 +173,8 @@ export function AnnouncementSheet(
   const Popup = presentation === "feature" ? FeatureAnnouncementPopup : AnnouncementSheetPopup;
   return (
     <Dialog
-      open={open}
+      open={open && ready}
       onOpenChange={(nextOpen) => {
-        // Fired by Escape / backdrop closes; the dismiss button calls onDismiss directly.
         if (!nextOpen) props.onDismiss();
       }}
     >

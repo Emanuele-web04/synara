@@ -13,7 +13,20 @@ import {
 } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import { approvalRequestKindFromRequestType, deriveThreadSummaryMetadata } from "./threadSummary";
+import {
+  approvalRequestKindFromRequestType,
+  deriveThreadSummaryMetadata,
+  maxIso,
+} from "./threadSummary";
+
+it.each([
+  ["2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500Z"],
+  ["2026-01-01T00:00:00.5Z", "2026-01-01T00:00:00.5001Z"],
+  ["2026-01-01T01:00:00+01:00", "2026-01-01T00:00:00.500Z"],
+])("picks the later instant from %s and %s in either order", (earlier, later) => {
+  expect(maxIso(earlier, later)).toBe(later);
+  expect(maxIso(later, earlier)).toBe(later);
+});
 
 describe("approvalRequestKindFromRequestType", () => {
   it.each([
@@ -24,7 +37,6 @@ describe("approvalRequestKindFromRequestType", () => {
     ["apply_patch_approval", "file-change"],
     ["permissions_approval", "permissions"],
     ["tool_approval", "tool"],
-    // Legacy Claude classification for generic/MCP tool approvals.
     ["dynamic_tool_call", "tool"],
     ["unknown", null],
     [null, null],
@@ -34,6 +46,22 @@ describe("approvalRequestKindFromRequestType", () => {
 });
 
 describe("deriveThreadSummaryMetadata", () => {
+  it("retains the latest send and edit across mixed timestamp precision", () => {
+    const later = "2026-01-01T00:00:00.500Z";
+    const earlier = "2026-01-01T00:00:00Z";
+    const summary = deriveThreadSummaryMetadata({
+      messages: [
+        { role: "user", createdAt: later, updatedAt: earlier },
+        { role: "user", createdAt: earlier },
+      ],
+      activities: [],
+      proposedPlans: [],
+      latestTurn: null,
+    });
+    expect(summary.latestUserMessageAt).toBe(later);
+    expect(summary.latestHumanMessageAt).toBe(later);
+  });
+
   it("separates human sends from agent and automation messages, including legacy origins", () => {
     const messages = [
       { role: "user" as const, createdAt: "2026-09-17T10:00:00.000Z" },
@@ -244,8 +272,6 @@ describe("deriveThreadSummaryMetadata", () => {
   });
 
   it("orders unsorted activity arrays by sequence before replaying request lifecycles", () => {
-    // Resolution stored before its request: replayed in array order the request would win and
-    // stay pending; ordering by sequence must close it. Guards the sorted-input fast path.
     const activities: OrchestrationThreadActivity[] = [
       {
         id: EventId.makeUnsafe("activity-2"),

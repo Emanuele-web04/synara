@@ -1,8 +1,3 @@
-// FILE: src/theme.ts
-// Purpose: Follows the OS color scheme and mirrors it into `data-theme` on
-// the root element before render so charts and tokens read the right values.
-// There is no manual theme switch.
-
 import { useSyncExternalStore } from "react";
 
 export type ResolvedMode = "light" | "dark";
@@ -12,8 +7,6 @@ const media =
 
 export function applySystemTheme(): void {
   document.documentElement.dataset.theme = media?.matches ? "dark" : "light";
-  // Attach the OS listener at init so every page follows theme changes, not
-  // just pages whose charts subscribe.
   if (!watching && media) {
     watching = true;
     media.addEventListener("change", () => {
@@ -35,7 +28,6 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Resolved mode, re-rendering when the OS theme changes. */
 export function useResolvedMode(): ResolvedMode {
   return useSyncExternalStore(subscribe, getMode);
 }

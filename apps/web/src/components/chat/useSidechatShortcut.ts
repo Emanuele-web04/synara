@@ -5,7 +5,11 @@ import { requestComposerFocus } from "../../composerFocusRequestStore";
 import { resolveShortcutCommand } from "../../keybindings";
 import { hasOpenDismissibleOverlay } from "../../lib/editableEventTarget";
 import { isTerminalFocused } from "../../lib/terminalFocus";
-import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
+import {
+  selectRightDockState,
+  useRightDockStore,
+  type RightDockVisibility,
+} from "../../rightDockStore";
 import { scheduleDeferredChatMount } from "./deferredChatMount";
 import {
   type RightDockHostId,
@@ -27,19 +31,33 @@ export function useSidechatShortcut({
   createSidechat,
   revealSidechat,
   onHidden,
+  visibility,
 }: {
-  /** The dock host: a thread id, or the GitHub inbox's dock id. */
   threadId: RightDockHostId;
   enabled: boolean;
   keybindings: ResolvedKeybindingsConfig;
-  /** This host's sidechats, newest first. */
   sidechats: readonly { id: ThreadId; sidechatExpiredAt?: string | null }[];
   createSidechat: () => Promise<void>;
   revealSidechat: () => void;
-  /** Returns focus to the host after the shortcut or Escape hides the sidechat. */
   onHidden: () => void;
+  /**
+   * A host that shows the dock on its own terms (Synara Infinity's inspector): the dock reads
+   * as open or closed from it, the shortcut opens and hides it through it, and the thread's
+   * own open flag is left alone.
+   */
+  visibility?: RightDockVisibility | null;
 }) {
-  const dockState = useRightDockStore(useMemo(() => selectRightDockState(threadId), [threadId]));
+  const storedDockState = useRightDockStore(
+    useMemo(() => selectRightDockState(threadId), [threadId]),
+  );
+  const visibleOpen = visibility ? visibility.open : null;
+  const dockState = useMemo(
+    () =>
+      visibleOpen === null || visibleOpen === storedDockState.open
+        ? storedDockState
+        : { ...storedDockState, open: visibleOpen },
+    [storedDockState, visibleOpen],
+  );
   const [focusRequest, setFocusRequest] = useState<{
     sourceId: RightDockHostId;
     targetId: ThreadId;
@@ -57,8 +75,7 @@ export function useSidechatShortcut({
     if (!focusRequest || focusRequest.sourceId !== threadId || !enabled) return;
     const activePane = resolveActivePane(dockState);
     if (!dockState.open || activePane?.threadId !== focusRequest.targetId) return;
-    // A reopened dock may remount its composer and restore the saved Lexical
-    // draft. Request focus after that commit rather than on the hidden editor.
+    // A reopened dock may remount its composer and restore the saved Lexical draft; request focus after that commit.
     return scheduleDeferredChatMount(window, () => {
       requestComposerFocus(focusRequest.targetId);
       setFocusRequest(null);
@@ -67,6 +84,11 @@ export function useSidechatShortcut({
 
   useEffect(() => {
     if (!enabled) return;
+    /** The dock as shown: the host's visibility over the thread's tabs. */
+    const shownState = () => {
+      const state = selectRightDockState(threadId)(useRightDockStore.getState());
+      return visibility ? { ...state, open: visibility.readOpen() } : state;
+    };
     const hideSidechat = () => {
       useRightDockStore.getState().setDockOpen(threadId, false);
       setFocusRequest(null);
@@ -74,7 +96,7 @@ export function useSidechatShortcut({
     };
     const toggleSidechat = () => {
       const store = useRightDockStore.getState();
-      const state = selectRightDockState(threadId)(store);
+      const state = shownState();
       const activePane = resolveActivePane(state);
       if (state.open && activePane?.kind === "sidechat") {
         hideSidechat();
@@ -105,16 +127,13 @@ export function useSidechatShortcut({
       void createSidechat().finally(() => {
         creatingFor.current.delete(threadId);
         if (currentSource.current !== threadId) return;
-        const nextPane = resolveActivePane(
-          selectRightDockState(threadId)(useRightDockStore.getState()),
-        );
+        const nextPane = resolveActivePane(shownState());
         if (nextPane?.kind === "sidechat" && nextPane.threadId) {
           setFocusRequest({ sourceId: threadId, targetId: nextPane.threadId });
         }
       });
     };
-    // Editors can consume Escape before it bubbles. Check overlays first, then
-    // handle it alongside the configured chord in capture phase.
+    // Editors can consume Escape before it bubbles, so handle it in capture phase after checking overlays.
     const capture = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -131,7 +150,12 @@ export function useSidechatShortcut({
         !event.shiftKey &&
         !isTerminalFocused()
       ) {
-        const state = selectRightDockState(threadId)(useRightDockStore.getState());
+        if (
+          visibility &&
+          !(event.target instanceof Element && event.target.closest("[data-right-dock-content]"))
+        )
+          return;
+        const state = shownState();
         if (state.open && resolveActivePane(state)?.kind === "sidechat") {
           event.preventDefault();
           event.stopPropagation();
@@ -151,7 +175,16 @@ export function useSidechatShortcut({
     };
     window.addEventListener("keydown", capture, { capture: true });
     return () => window.removeEventListener("keydown", capture, { capture: true });
-  }, [enabled, threadId, keybindings, sidechats, createSidechat, revealSidechat, onHidden]);
+  }, [
+    enabled,
+    threadId,
+    keybindings,
+    sidechats,
+    createSidechat,
+    revealSidechat,
+    onHidden,
+    visibility,
+  ]);
 
   return {
     focusSidechat: (targetId: ThreadId) => setFocusRequest({ sourceId: threadId, targetId }),

@@ -1,7 +1,3 @@
-// FILE: providerUsage/providers/cursor.test.ts
-// Purpose: Cursor usage looks up state.vscdb with each OS's real Cursor user-data path,
-// and never sends a safe-storage sealed accessToken cell upstream as a Bearer token.
-
 import nodePath from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -125,7 +121,6 @@ describe("safe-storage sealed access tokens", () => {
   const PLAIN_JWT = `${"a".repeat(20)}.${Buffer.from(
     JSON.stringify({ exp: Math.floor((NOW_MS + 3_600_000) / 1000) }),
   ).toString("base64url")}.${"b".repeat(20)}`;
-  // Envelope contents are opaque here — unsealing is the module under test's own seam.
   const SEALED = `cursor-safe-storage:v1:${"QUJD".repeat(16)}`;
   const itemTable = vi.mocked(readItemTableValues);
   const unseal = vi.mocked(cursorSafeStorage.unsealCursorSafeStorageValue);

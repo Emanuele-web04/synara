@@ -1,5 +1,3 @@
-// Shared lifecycle and metadata for a single terminal panel.
-
 import { t } from "~/i18n";
 import { type ThreadId } from "@synara/contracts";
 import { type TerminalCliKind } from "@synara/shared/terminalThreads";
@@ -111,10 +109,7 @@ export async function closeTerminalSurface(
   return true;
 }
 
-// Dock-terminal panes in the regular chat layout run their session under a synthetic
-// scope (dockTerminalThreadId) while the pane itself lives in the right dock, so the
-// host thread's terminalOpen/activeTerminalId cannot reach them. Focus tells the two
-// surfaces apart: the focused element sits inside the pane's data-dock-pane-id marker.
+// Dock terminal panes run under a synthetic scope (dockTerminalThreadId), so the host's terminalOpen/activeTerminalId cannot reach them.
 export function focusedDockTerminalPaneId(hostThreadId: ThreadId): string | null {
   const activeElement = document.activeElement;
   const paneId =
@@ -128,8 +123,6 @@ export function focusedDockTerminalPaneId(hostThreadId: ThreadId): string | null
   return pane?.kind === "terminal" ? paneId : null;
 }
 
-// Shows or hides a terminal beside the chat (the rightDock.terminal command). Hiding the
-// dock gives focus back to the host's composer, which the hidden terminal would keep.
 export function toggleDockTerminalPane(hostThreadId: ThreadId): void {
   useRightDockStore.getState().toggleTerminalPane(hostThreadId);
   if (!selectRightDockState(hostThreadId)(useRightDockStore.getState()).open) {

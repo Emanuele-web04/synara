@@ -12,10 +12,6 @@ import {
 import { resetThreadDetailResumeCursors } from "./threadDetailResumeCursors";
 import { useDeviceStateStore } from "./deviceStateStore";
 import { useComputerStateStore } from "./computerStateStore";
-// FILE: wsNativeApi.ts
-// Purpose: NativeApi implementation backed by the browser WebSocket RPC transport.
-// Layer: Web transport adapter
-// Exports: createWsNativeApi and event subscription helpers for server push channels.
 
 import {
   type AuthBearerBootstrapResult,
@@ -130,9 +126,7 @@ function createListenerRegistry<T>() {
       for (const listener of listeners) {
         try {
           listener(payload);
-        } catch {
-          // A listener must not prevent delivery to the remaining subscribers.
-        }
+        } catch {}
       }
     },
     clear() {
@@ -152,9 +146,7 @@ function subscribeWithReplay<T>(input: {
   if (input.latest) {
     try {
       input.listener(input.latest);
-    } catch {
-      // Replay follows the same listener isolation as live delivery.
-    }
+    } catch {}
   }
   return () => void unsubscribe();
 }
@@ -197,6 +189,8 @@ const computerEventListeners = createListenerRegistry<ComputerEvent>();
 const orchestrationDomainEventListeners = createListenerRegistry<OrchestrationEvent>();
 const orchestrationShellEventListeners = createListenerRegistry<OrchestrationShellStreamItem>();
 const orchestrationThreadEventListeners = createListenerRegistry<OrchestrationThreadStreamItem>();
+const executionGenerationListeners = createListenerRegistry<void>();
+export const onExecutionGenerationChanged = executionGenerationListeners.subscribe;
 const shellStreamFailureListeners = createListenerRegistry<WsShellStreamFailure>();
 const threadStreamFailureListeners = createListenerRegistry<WsThreadStreamFailure>();
 const fallbackBrowserStateListeners = createListenerRegistry<ThreadBrowserState>();
@@ -223,6 +217,7 @@ function clearWsNativeApiListeners(): void {
   orchestrationShellEventListeners.clear();
   orchestrationThreadEventListeners.clear();
   threadStreamFailureListeners.clear();
+  executionGenerationListeners.clear();
   shellStreamFailureListeners.clear();
   fallbackBrowserStateListeners.clear();
 }
@@ -394,20 +389,12 @@ function resolveFallbackBrowserTab(state: ThreadBrowserState, tabId?: string) {
   return tab;
 }
 
-/**
- * Subscribe to the server welcome message. If a welcome was already received
- * before this call, the listener fires synchronously with the cached payload.
- * This avoids the race between WebSocket connect and React effect registration.
- */
+/** Fires synchronously with a cached welcome to avoid the race between WebSocket connect and React effect registration. */
 export function onServerWelcome(listener: (payload: WsWelcomePayload) => void): () => void {
   const latestWelcome = instance?.transport.getLatestPush(WS_CHANNELS.serverWelcome)?.data ?? null;
   return subscribeWithReplay({ registry: welcomeListeners, listener, latest: latestWelcome });
 }
 
-/**
- * Subscribe to server config update events. Replays the latest update for
- * late subscribers to avoid missing config validation feedback.
- */
 export function readLatestServerConfigSnapshot() {
   return instance?.transport.getLatestServerConfigSnapshot() ?? null;
 }
@@ -436,9 +423,6 @@ export function onServerConfigUpdated(
   });
 }
 
-/**
- * Subscribe to provider status updates without forcing a full config reload.
- */
 export function onServerProviderStatusesUpdated(
   listener: (payload: ServerProviderStatusesUpdatedPayload) => void,
 ): () => void {
@@ -475,7 +459,6 @@ export function onServerSettingsUpdated(
   });
 }
 
-/** Subscribe to keep-awake (caffeinate) state; replays the latest push. */
 export function onServerKeepAwakeUpdated(
   listener: (payload: ServerKeepAwakeUpdatedPayload) => void,
 ): () => void {
@@ -488,11 +471,6 @@ export function onServerKeepAwakeUpdated(
   });
 }
 
-/**
- * Subscribe to unrecoverable per-thread stream failures (retries and reconnect
- * exhausted). Lets thread-detail consumers surface a failed hydration state
- * instead of rendering an empty conversation.
- */
 export function onThreadStreamFailure(
   listener: (failure: WsThreadStreamFailure) => void,
 ): () => void {
@@ -500,7 +478,6 @@ export function onThreadStreamFailure(
   return () => void unsubscribe();
 }
 
-/** Subscribe to an exhausted shell stream; retrying it does not reconnect other streams. */
 export function onShellStreamFailure(
   listener: (failure: WsShellStreamFailure) => void,
 ): () => void {
@@ -518,6 +495,7 @@ export function createWsNativeApi(): NativeApi {
 
   setExecutionGenerationHandler(() => {
     resetThreadDetailResumeCursors();
+    executionGenerationListeners.emit();
     useDeviceStateStore.getState().clear();
     useComputerStateStore.getState().clear();
   });
@@ -580,7 +558,6 @@ export function createWsNativeApi(): NativeApi {
       computerEventListeners.emit(message.data);
     });
   }
-  // Do not open the Tasks stream when the connected server has refused it.
   if (TASKS_OFFERED_BY_BUILD) {
     transport.subscribe(WS_CHANNELS.todoEvent, (message) => {
       todoEventListeners.emit(message.data);
@@ -589,8 +566,7 @@ export function createWsNativeApi(): NativeApi {
   transport.subscribe(WS_CHANNELS.projectAgentEvent, (message) => {
     projectAgentEventListeners.emit(message.data);
   });
-  // SynMate subscribes on demand via `api.mates.onEvent` so restarting sync after an Alto
-  // plan activation re-opens `mates.subscribe` cleanly without a permanent refused listener.
+  // SynMate subscribes on demand so restarting sync re-opens mates.subscribe without a permanent refused listener.
   transport.subscribe(ORCHESTRATION_WS_CHANNELS.shellEvent, (message) => {
     orchestrationShellEventListeners.emit(message.data);
   });
@@ -673,8 +649,16 @@ export function createWsNativeApi(): NativeApi {
       discoverScripts: (input) => executionRequest(WS_METHODS.projectsDiscoverScripts, input),
       listDirectories: (input) => executionRequest(WS_METHODS.projectsListDirectories, input),
       searchEntries: (input) => executionRequest(WS_METHODS.projectsSearchEntries, input),
-      searchLocalEntries: (input) => executionRequest(WS_METHODS.projectsSearchLocalEntries, input),
-      searchContent: (input) => executionRequest(WS_METHODS.projectsSearchContent, input),
+      searchLocalEntries: (input, options) =>
+        options?.signal
+          ? executionRequest(WS_METHODS.projectsSearchLocalEntries, input, {
+              signal: options.signal,
+            })
+          : executionRequest(WS_METHODS.projectsSearchLocalEntries, input),
+      searchContent: (input, options) =>
+        options?.signal
+          ? executionRequest(WS_METHODS.projectsSearchContent, input, { signal: options.signal })
+          : executionRequest(WS_METHODS.projectsSearchContent, input),
       prewarmSearchIndex: (input) => executionRequest(WS_METHODS.projectsPrewarmSearchIndex, input),
       readFile: (input, options) =>
         options?.signal
@@ -720,8 +704,7 @@ export function createWsNativeApi(): NativeApi {
           return;
         }
 
-        // Some mobile browsers can return null here even when the tab opens.
-        // Avoid false negatives and let the browser handle popup policy.
+        // Some mobile browsers can return null here even when the tab opens; avoid false negatives and let the browser handle popup policy.
         window.open(externalUrl, "_blank", "noopener,noreferrer");
       },
       showInFolder: async (path) => {
@@ -729,7 +712,6 @@ export function createWsNativeApi(): NativeApi {
         if (window.desktopBridge) {
           await window.desktopBridge.showInFolder(path);
         }
-        // No-op in browser - this is a desktop-only feature
       },
     },
     git: {
@@ -751,8 +733,6 @@ export function createWsNativeApi(): NativeApi {
       listBranches: (input) => executionRequest(WS_METHODS.gitListBranches, input),
       listRecentCommits: (input) => executionRequest(WS_METHODS.gitListRecentCommits, input),
       createWorktree: (input) => executionRequest(WS_METHODS.gitCreateWorktree, input),
-      // Worktree materialization scales with checkout size; progress events
-      // keep the UI honest while the stream runs, so no fixed timeout.
       createDetachedWorktree: (input) =>
         executionRequest(WS_METHODS.gitCreateDetachedWorktree, input, {
           timeoutMs: null,
@@ -786,6 +766,7 @@ export function createWsNativeApi(): NativeApi {
       action: (input) =>
         executionRequest(WS_METHODS.pullRequestsAction, input, { timeoutMs: null }),
       comment: (input) => executionRequest(WS_METHODS.pullRequestsComment, input),
+      editTitle: (input) => executionRequest(WS_METHODS.pullRequestsEditTitle, input),
       setPinned: (input) => executionRequest(WS_METHODS.pullRequestsSetPinned, input),
       getAutoFix: (input) => executionRequest(WS_METHODS.pullRequestsGetAutoFix, input),
       setAutoFix: (input) => executionRequest(WS_METHODS.pullRequestsSetAutoFix, input),
@@ -867,16 +848,16 @@ export function createWsNativeApi(): NativeApi {
       disconnectMcpConnector: (input: McpConnectorDisconnectInput) =>
         executionRequest(WS_METHODS.serverDisconnectMcpConnector, input),
       getMcpConnectorSetup: () => executionRequest(WS_METHODS.serverGetMcpConnectorSetup),
-      // Claude runs sequential CLI and auth probes, so a refresh can exceed the
-      // generic 60-second RPC deadline. Keep this bounded while allowing slow
-      // probes to finish; onboarding shows an error if this deadline expires.
+      // Claude runs sequential CLI and auth probes, so a refresh can exceed the generic 60-second RPC deadline.
       refreshProviders: () =>
         executionRequest(WS_METHODS.serverRefreshProviders, undefined, { timeoutMs: 180_000 }),
-      // Provider updates run up to 2 minutes server-side; callers wrap this in
-      // withProviderUpdateTimeout, which owns the client-side watchdog.
+      // Provider updates run up to 2 minutes server-side; callers wrap this in withProviderUpdateTimeout, which owns the client watchdog.
       updateProvider: (input) =>
         executionRequest(WS_METHODS.serverUpdateProvider, input, { timeoutMs: null }),
       listWorktrees: () => executionRequest(WS_METHODS.serverListWorktrees),
+      getStorageUsage: (input) => executionRequest(WS_METHODS.serverGetStorageUsage, input),
+      getWorktreeFolders: (input) => executionRequest(WS_METHODS.serverGetWorktreeFolders, input),
+      cleanStorage: (input) => executionRequest(WS_METHODS.serverCleanStorage, input),
       listLocalServers: () => executionRequest(WS_METHODS.serverListLocalServers),
       stopLocalServer: (input) => executionRequest(WS_METHODS.serverStopLocalServer, input),
       getProviderUsageSnapshot: (input) =>
@@ -891,7 +872,6 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(WS_METHODS.serverGenerateThreadRecap, input, {
           timeoutMs: null,
         }),
-      // The server bounds generation itself; aborting interrupts it there too.
       generateComposerPrediction: (input, options) =>
         executionRequest(
           WS_METHODS.serverGenerateComposerPrediction,
@@ -926,8 +906,7 @@ export function createWsNativeApi(): NativeApi {
     provider: {
       getComposerCapabilities: (input) =>
         executionRequest(WS_METHODS.providerGetComposerCapabilities, input),
-      // Compaction is capped server-side per provider (ACP providers allow up
-      // to the 10-minute turn-idle ceiling), so the server owns this bound.
+      // Compaction is capped server-side per provider (ACP providers up to the 10-minute turn-idle ceiling), so the server owns the bound.
       compactThread: (input) =>
         executionRequest(WS_METHODS.providerCompactThread, input, { timeoutMs: null }),
       prewarmThread: (input) => executionRequest(WS_METHODS.providerPrewarmThread, input),
@@ -1024,14 +1003,10 @@ export function createWsNativeApi(): NativeApi {
       billingCheckout: (input) => controller.request(WS_METHODS.accountBillingCheckout, input),
       billingPortal: () => controller.request(WS_METHODS.accountBillingPortal),
       sendOtp: (input) => controller.request(WS_METHODS.accountSendOtp, input),
-      // The input carries the emailed code — a credential. Pass it straight
-      // through: do not wrap, retry, or log it, and do not keep it after the
-      // promise settles.
+      // The input carries the emailed code, a credential: pass it straight through; never wrap, retry, log or keep it after it settles.
       authenticateOtp: (input) => controller.request(WS_METHODS.accountAuthenticateOtp, input),
       beginSso: (input) => controller.request(WS_METHODS.accountBeginSso, input),
-      // No deadline: the server waits on the browser callback for as long as
-      // the attempt lives. If the socket drops, the sign-in still completed
-      // server-side — re-querying `status` on reconnect recovers it.
+      // No deadline: the server waits on the browser callback; if the socket drops, re-querying status on reconnect recovers the sign-in.
       completeSso: (input, options) =>
         controller.request(WS_METHODS.accountCompleteSso, input, {
           timeoutMs: null,
@@ -1056,8 +1031,7 @@ export function createWsNativeApi(): NativeApi {
           WS_METHODS.hostsRemoteAccess,
           { request: input },
           {
-            // Copying the SSH runtime over a slow uplink outlasts every other operation; the
-            // server allows 55 minutes for it.
+            // Copying the SSH runtime over a slow uplink outlasts every other operation; the server allows 55 minutes for it.
             timeoutMs: input.operation === "copy-ssh-runtime" ? 60 * 60_000 : 11 * 60_000,
             ...(options?.signal ? { signal: options.signal } : {}),
           },
@@ -1077,8 +1051,7 @@ export function createWsNativeApi(): NativeApi {
       offerSyncKey: (input) => controller.request(WS_METHODS.hostsOfferSyncKey, input),
       receiveSyncKey: () => controller.request(WS_METHODS.hostsReceiveSyncKey),
       confirmSyncKey: (input) => controller.request(WS_METHODS.hostsConfirmSyncKey, input),
-      // Dialing races several transports with a 3s deadline and then does a
-      // two-round-trip handshake; the default RPC deadline is too tight.
+      // Dialing races several transports with a 3s deadline then does a two-round-trip handshake; the default RPC deadline is too tight.
       connect: (input) => controller.request(WS_METHODS.hostsConnect, input, { timeoutMs: 30_000 }),
       disconnect: (input) => controller.request(WS_METHODS.hostsDisconnect, input),
       listConnections: () => controller.request(WS_METHODS.hostsListConnections),
@@ -1141,6 +1114,11 @@ export function createWsNativeApi(): NativeApi {
         await transport.unsubscribeProjectAgentEvents(input.projectId);
       },
       onEvent: projectAgentEventListeners.subscribe,
+    },
+    swarms: {
+      get: (input) => executionRequest(WS_METHODS.swarmGet, input),
+      resolve: (input) => executionRequest(WS_METHODS.swarmResolve, input),
+      stop: (input) => executionRequest(WS_METHODS.swarmStop, input),
     },
     mates: {
       list: () => executionRequest(WS_METHODS.matesList, {}),
@@ -1205,6 +1183,7 @@ export function createWsNativeApi(): NativeApi {
       onEvent: (listener) =>
         transport.subscribe(WS_CHANNELS.canvasEvent, (message) => listener(message.data)),
       list: (input) => executionRequest(WS_METHODS.canvasList, input),
+      libraryItems: (input) => executionRequest(WS_METHODS.canvasLibraryItems, input),
       get: (input) => executionRequest(WS_METHODS.canvasGet, input),
       getAsset: (input) => executionRequest(WS_METHODS.canvasGetAsset, input),
       copyAssets: (input) => executionRequest(WS_METHODS.canvasCopyAssets, input),
@@ -1261,7 +1240,6 @@ export function createWsNativeApi(): NativeApi {
       stopRecording: (input) =>
         executionRequest(DEVICE_WS_METHODS.stopRecording, input, { timeoutMs: null }),
       describeUi: (input) => executionRequest(DEVICE_WS_METHODS.describeUi, input),
-      // A scroll loop runs several swipe/describe round-trips on the device.
       scrollToElement: (input) =>
         executionRequest(DEVICE_WS_METHODS.scrollToElement, input, { timeoutMs: null }),
       onEvent: deviceEventListeners.subscribe,
@@ -1512,8 +1490,6 @@ export function createWsNativeApi(): NativeApi {
   return api;
 }
 
-// Browser-mode tests mount full app roots repeatedly in one page; reset the
-// singleton so each test gets a fresh WebSocket stream and cached push state.
 export async function resetWsNativeApiForTest(): Promise<void> {
   instance = null;
   clearWsNativeApiListeners();

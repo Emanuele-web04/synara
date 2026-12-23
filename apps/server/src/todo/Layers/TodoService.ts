@@ -12,7 +12,6 @@ function isoNow(): string {
   return new Date().toISOString();
 }
 
-/** Keeps updatedAt strictly increasing so clients can merge events by it. */
 export function nextTodoUpdatedAt(previousUpdatedAt: string): string {
   const candidate = isoNow();
   const previousTime = Date.parse(previousUpdatedAt);
@@ -24,7 +23,6 @@ export function nextTodoUpdatedAt(previousUpdatedAt: string): string {
 
 const CHAT_OWNED_ELSEWHERE_MESSAGE = "That chat is already working on another task.";
 
-// The unique index on open to-dos' thread_id rejected a save: a concurrent claim won.
 function isChatOwnershipConflict(cause: unknown): boolean {
   for (let current = cause, depth = 0; current && depth < 6; depth += 1) {
     if (current instanceof Error && current.message.includes("idx_todos_open_thread")) {
@@ -78,7 +76,6 @@ export const TodoServiceLive = Layer.effect(
           yield* publish({ type: "todo-upserted", todo: inserted.value });
           return inserted.value;
         }
-        // A retried create: the id is already stored, so return that row unchanged.
         const existing = yield* repository.getById({ id: input.id });
         if (Option.isNone(existing)) {
           return yield* new TodoServiceError({ message: "The task was not saved." });
@@ -112,8 +109,6 @@ export const TodoServiceLive = Layer.effect(
             input,
             nextTodoUpdatedAt(current.value.updatedAt),
           );
-          // One chat works on one open to-do: both would read the same turns as theirs.
-          // Checked on the result, so reopening a done to-do counts as well as linking.
           const linksNewly = patched.threadId !== current.value.threadId;
           const reopens = current.value.completedAt !== null && patched.completedAt === null;
           let next = patched;
@@ -132,7 +127,6 @@ export const TodoServiceLive = Layer.effect(
             if (ownedElsewhere && linksNewly) {
               return yield* new TodoServiceError({ message: CHAT_OWNED_ELSEWHERE_MESSAGE });
             }
-            // Reopening keeps the to-do but gives up a chat another to-do now works in.
             if (ownedElsewhere) {
               next = { ...patched, threadId: null, delegationBaseTurnId: null, linkedAt: null };
             }
@@ -140,8 +134,6 @@ export const TodoServiceLive = Layer.effect(
           const saved = yield* repository
             .save({ todo: next, expectedUpdatedAt: current.value.updatedAt })
             .pipe(
-              // A claim of the same chat landed after the ownership read. A reopen keeps
-              // the to-do: retry, and the next read drops the link. A new link fails.
               Effect.catchIf(
                 (cause) => !linksNewly && isChatOwnershipConflict(cause),
                 () => Effect.succeed(Option.none()),

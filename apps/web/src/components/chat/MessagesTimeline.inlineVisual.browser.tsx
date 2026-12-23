@@ -23,8 +23,6 @@ const VISUAL = {
   byteLength: 300,
   sha256: "e".repeat(64),
 };
-// The page grows when the test asks, the way a chart grows once its data
-// renders. It reports readiness through the only channel it has.
 const GROWING_PAGE = `<div id="box" style="height:200px;background:var(--series-1)">chart body</div><script>
   addEventListener("message", (event) => {
     if (event.data && typeof event.data.grow === "number") box.style.height = event.data.grow + "px";
@@ -67,7 +65,6 @@ interface TurnState {
   readonly activeTurnStartedAt?: string;
 }
 
-/** The transcript as ChatView wires it: the real follow hook drives the list. */
 function Transcript({ turn = { timelineEntries: baseEntries } }: { turn?: TurnState }) {
   const listRef = useRef<LegendListRef | null>(null);
   const working = turn.activeTurnId !== undefined;
@@ -98,6 +95,9 @@ function Transcript({ turn = { timelineEntries: baseEntries } }: { turn?: TurnSt
         onMessagesWheel={scroll.onMessagesWheelBase}
         onMessagesPointerDown={scroll.onMessagesPointerDownBase}
         onMessagesPointerUp={scroll.onMessagesPointerUpBase}
+        onMessagesPointerCancel={scroll.onMessagesPointerCancelBase}
+        onMessagesTouchStart={scroll.onMessagesTouchStartBase}
+        onMessagesTouchEnd={scroll.onMessagesTouchEndBase}
         onEmbeddedScrollIntent={scroll.onEmbeddedScrollIntent}
         timelineEntries={turn.timelineEntries}
         turnDiffSummaryByAssistantMessageId={new Map()}
@@ -153,7 +153,6 @@ async function mountTranscript() {
   const grow = async (height: number) => {
     frame.contentWindow!.postMessage({ grow: height }, "*");
     await expect.poll(() => frame.getBoundingClientRect().height).toBe(height);
-    // Let the list re-measure and settle before reading its position.
     await new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50))),
     );
@@ -173,6 +172,61 @@ it("keeps a reader at the end while a visual grows", async () => {
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
 });
 
+it.each(["pointer", "touch", "both"] as const)(
+  "resumes follow after a stationary press during growth (%s)",
+  async (kind) => {
+    const { list, distanceFromEnd, grow } = await mountTranscript();
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+    if (kind !== "touch") list.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    if (kind !== "pointer") list.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    await expect.poll(followState).toBe("detached");
+    await grow(kind === "pointer" ? 202 : 296);
+    expect(distanceFromEnd()).toBeGreaterThan(1);
+    if (kind !== "touch") list.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    if (kind !== "pointer") list.dispatchEvent(new Event("touchend", { bubbles: true }));
+    await expect.poll(followState).toBe("following");
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+  },
+);
+
+it.each(["scroll", "drag back", "selection", "cancel", "button"] as const)(
+  "preserves detachment during growth after a press with %s",
+  async (kind) => {
+    const { list, distanceFromEnd, grow } = await mountTranscript();
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+    const target = kind === "button" ? list.appendChild(document.createElement("button")) : list;
+    if (kind === "button") target.style.position = "absolute";
+    const selection = window.getSelection()!;
+    try {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await expect.poll(followState).toBe("detached");
+      if (kind === "scroll") list.scrollTop -= 12;
+      const top = list.scrollTop;
+      await grow(296);
+      if (kind === "drag back") {
+        const scrolled = new Promise<void>((resolve) =>
+          list.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), {
+            once: true,
+          }),
+        );
+        list.scrollTop -= 12;
+        await scrolled;
+        list.scrollTop = top;
+      }
+      if (kind === "selection") selection.selectAllChildren(list.querySelector("p")!);
+      if (kind === "cancel")
+        target.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }));
+      target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      await grow(400);
+      expect(followState()).toBe("detached");
+      expect(list.scrollTop).toBeCloseTo(top, 0);
+    } finally {
+      if (kind === "selection") selection.removeAllRanges();
+      if (target !== list) target.remove();
+    }
+  },
+);
+
 it("leaves a reader who scrolled up in place while a visual grows", async () => {
   const { list, distanceFromEnd, grow } = await mountTranscript();
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
@@ -186,7 +240,6 @@ it("leaves a reader who scrolled up in place while a visual grows", async () => 
 
   await grow(900);
 
-  // The reader stays put; the 700px of growth all lands below them.
   expect(list.scrollTop).toBeCloseTo(readingTop, 0);
   expect(distanceFromEnd()).toBeCloseTo(readingDistance + 700, 0);
 });
@@ -196,11 +249,8 @@ it("releases follow when the reader scrolls up over a visual", async () => {
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
   expect(followState()).toBe("following");
 
-  // Trusted wheel input over the iframe exercises actual browser ancestor scroll chaining.
   await userEvent.wheel(frame, { delta: { y: -120 } });
   await expect.poll(distanceFromEnd).toBeGreaterThan(60);
-  // Detached exactly as a wheel on the transcript would leave it, so the
-  // next message cannot snap the reader back.
   await expect.poll(followState).toBe("detached");
   const readingTop = list.scrollTop;
 
@@ -213,7 +263,6 @@ it("releases follow when the reader scrolls up over a visual", async () => {
 const TURN_ID = TurnId.makeUnsafe("turn-visual");
 const at = (second: number) => `2026-10-12T12:01:0${second}.000Z`;
 const TURN_VISUAL = { ...VISUAL, visualId: `vis_${"7".repeat(32)}`, title: "Budget" };
-// The page keeps a value the reader set and reports it when asked.
 const TURN_PAGE = `<p style="height:160px">budget tool</p><script>
   let value = 0;
   addEventListener("message", (event) => {
@@ -226,10 +275,6 @@ const TURN_PAGE = `<p style="height:160px">budget tool</p><script>
 const ANSWER_LEAD = "Two dependencies are over budget.";
 const ANSWER_TAIL = "Trim them first.";
 
-/**
- * A turn that publishes a visual, live (answer streaming) or settled. The
- * answer places the visual between its two paragraphs unless `placed` is false.
- */
 function turnEntries(settled: boolean, placed = true): TimelineEntry[] {
   return [
     {
@@ -290,7 +335,6 @@ function turnEntries(settled: boolean, placed = true): TimelineEntry[] {
   ];
 }
 
-/** Mounts the live turn after `earlier` rows; `settle` re-renders it settled. */
 async function mountLiveTurn(earlier: TimelineEntry[] = []) {
   vi.stubGlobal("nativeApi", {
     orchestration: {
@@ -337,14 +381,11 @@ async function mountLiveTurn(earlier: TimelineEntry[] = []) {
   return { frame, list, probes, settle };
 }
 
-// One reading block: Worked for, then the answer with the visual where it
-// placed it, inside the answer's own row.
 const paragraph = (text: string) =>
   [...document.querySelectorAll("p")].find((element) => element.textContent === text)!;
 
 it("keeps a placed visual's page inside the answer when the turn settles", async () => {
   const { frame, probes, settle } = await mountLiveTurn();
-  // The reader uses the visual while the answer still streams.
   frame.contentWindow!.postMessage({ set: 7 }, "*");
 
   await settle();
@@ -352,7 +393,6 @@ it("keeps a placed visual's page inside the answer when the turn settles", async
     element.textContent?.trim().startsWith("Worked for"),
   )!;
 
-  // Same frame and page, never reloaded: the value the reader set survives.
   expect(document.querySelector("iframe[data-inline-visual-frame]")).toBe(frame);
   frame.contentWindow!.postMessage({ ask: true }, "*");
   await expect.poll(() => probes.find((entry) => entry.probe === "value")?.value).toBe(7);
@@ -396,7 +436,6 @@ it("shows a visual the answer never placed only once the turn settles, under its
     client.clear();
   };
   await vi.waitUntil(() => document.body.textContent?.includes(ANSWER_LEAD));
-  // While the answer streams the visual waits rather than sitting above it.
   expect(document.querySelector("iframe[data-inline-visual-frame]")).toBeNull();
 
   await screen.rerender(view({ timelineEntries: turnEntries(true, false) }));
@@ -413,20 +452,17 @@ it("shows a visual the answer never placed only once the turn settles, under its
 });
 
 it("leaves follow as the reader set it when a turn with a visual settles", async () => {
-  // An earlier long answer makes the transcript scroll.
   const { list, settle } = await mountLiveTurn(baseEntries.slice(0, 1));
   const distanceFromEnd = () => list.scrollHeight - list.clientHeight - list.scrollTop;
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
   expect(followState()).toBe("following");
 
-  // The reader scrolls up into the earlier answer while this one streams.
   await userEvent.wheel(list, { delta: { y: -300 } });
   await expect.poll(followState).toBe("detached");
   const readingTop = list.scrollTop;
 
   await settle();
 
-  // Settling folds rows below the reader; it neither moves them nor rearms follow.
   expect(list.scrollTop).toBeCloseTo(readingTop, 0);
   expect(followState()).toBe("detached");
 });

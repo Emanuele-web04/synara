@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IdentityProviderError, type IdentityUser } from "./interfaces";
 import {
   clearUserCache,
@@ -8,10 +8,6 @@ import {
   type UserCacheDeps,
 } from "./userCache";
 
-/**
- * A provider stand-in that answers from a mutable user table and counts the
- * lookups, so each test can say exactly when the provider was asked.
- */
 function makeDeps(start = 1_000_000) {
   const users = new Map<string, IdentityUser>();
   let failure: Error | undefined;
@@ -38,10 +34,6 @@ function makeDeps(start = 1_000_000) {
   };
 }
 
-/**
- * A provider stand-in whose every lookup stays pending until the test settles
- * it, so overlapping reads can be staged deterministically.
- */
 function deferredLookup(user: IdentityUser) {
   const calls: Array<{ resolve(): void; reject(error: Error): void }> = [];
   const deps: UserCacheDeps = {
@@ -54,9 +46,8 @@ function deferredLookup(user: IdentityUser) {
   return { deps, calls };
 }
 
-beforeEach(() => {
-  clearUserCache();
-});
+beforeEach(clearUserCache);
+afterEach(clearUserCache);
 
 describe("user cache", () => {
   it("serves a repeat lookup from cache until the entry ages past its TTL", async () => {
@@ -112,7 +103,6 @@ describe("user cache", () => {
     await expect(getCachedUser(provider.deps, "user_1", { fresh: true })).resolves.toMatchObject({
       email: "renamed@example.com",
     });
-    // The fresh answer is what later plain reads see, with no further lookup.
     await expect(getCachedUser(provider.deps, "user_1")).resolves.toMatchObject({
       email: "renamed@example.com",
     });
@@ -124,7 +114,6 @@ describe("user cache", () => {
     await expect(getCachedUser(provider.deps, "user_gone")).rejects.toMatchObject({
       status: 404,
     });
-    // Not cached: the next read asks again.
     await expect(getCachedUser(provider.deps, "user_gone")).rejects.toBeInstanceOf(
       IdentityProviderError,
     );
@@ -138,8 +127,6 @@ describe("user cache", () => {
     );
     expect(deleted).toBeInstanceOf(IdentityProviderError);
     expect(deleted).toMatchObject({ status: 404 });
-    // Evicted: a plain read inside the TTL goes back to the provider instead of
-    // describing the deleted user.
     await expect(getCachedUser(provider.deps, "user_1")).rejects.toMatchObject({ status: 404 });
     expect(provider.lookups.filter((id) => id === "user_1")).toHaveLength(3);
   });
@@ -153,7 +140,6 @@ describe("user cache", () => {
     await getCachedUser(provider.deps, "user_1");
     expect(provider.lookups).toHaveLength(2);
 
-    // An outage on a fresh read neither evicts nor replaces what is cached.
     provider.failNext(new Error("socket hang up"));
     await expect(getCachedUser(provider.deps, "user_1", { fresh: true })).rejects.toThrow(
       "socket hang up",
@@ -177,7 +163,6 @@ describe("user cache", () => {
     ]) {
       provider.clock.now += 60_000;
       provider.failNext(failure);
-      // Expired, so the provider is still asked; its failure is absorbed.
       const asked = provider.lookups.length;
       await expect(getCachedUser(provider.deps, "user_1")).resolves.toMatchObject({
         email: "ada@example.com",
@@ -185,7 +170,6 @@ describe("user cache", () => {
       expect(provider.lookups).toHaveLength(asked + 1);
     }
 
-    // The fallback is not a refill: once the provider answers, its answer wins.
     provider.failNext(undefined);
     provider.users.set("user_1", { id: "user_1", email: "renamed@example.com" });
     await expect(getCachedUser(provider.deps, "user_1")).resolves.toMatchObject({
@@ -230,7 +214,6 @@ describe("user cache", () => {
     provider.clock.now += 60_000;
 
     await expect(getCachedUser(provider.deps, "user_1")).rejects.toMatchObject({ status: 404 });
-    // Evicted as well: a later outage has nothing to fall back to.
     provider.failNext(new IdentityProviderError(503, "Provider outage"));
     await expect(getCachedUser(provider.deps, "user_1")).rejects.toMatchObject({ status: 503 });
   });
@@ -246,7 +229,6 @@ describe("user cache", () => {
     gate.calls[0]!.resolve();
     for (const user of await Promise.all(reads))
       expect(user).toMatchObject({ email: "ada@example.com" });
-    // Settled: the flight is released and the entry answers from cache.
     await getCachedUser(gate.deps, "user_1");
     expect(gate.calls).toHaveLength(1);
   });
@@ -270,13 +252,11 @@ describe("user cache", () => {
     const fresh = getCachedUser(gate.deps, "user_1", { fresh: true });
     expect(gate.calls).toHaveLength(2);
 
-    // The plain read's provider call fails; the fresh one must not inherit it.
     gate.calls[0]!.reject(new IdentityProviderError(503, "Provider outage"));
     await expect(plain).rejects.toMatchObject({ status: 503 });
     gate.calls[1]!.resolve();
     await expect(fresh).resolves.toMatchObject({ email: "ada@example.com" });
 
-    // Two fresh reads never share a call either.
     const both = [
       getCachedUser(gate.deps, "user_1", { fresh: true }),
       getCachedUser(gate.deps, "user_1", { fresh: true }),
@@ -302,6 +282,87 @@ describe("user cache", () => {
     await earlier;
   });
 
+  it.each(["profile", "404"] as const)(
+    "keeps a fresh profile when an older lookup returns a late %s",
+    async (response) => {
+      const old = deferredLookup({ id: "user_1", email: "old@example.com" });
+      const provider = makeDeps();
+      const updated = { id: "user_1", email: "new@example.com" };
+      provider.users.set(updated.id, updated);
+      const earlier = getCachedUser(old.deps, updated.id);
+      await getCachedUser(provider.deps, updated.id, { fresh: true });
+
+      if (response === "404") {
+        const missing = new IdentityProviderError(404, "User not found");
+        old.calls[0]!.reject(missing);
+        await expect(earlier).rejects.toBe(missing);
+      } else {
+        old.calls[0]!.resolve();
+        await expect(earlier).resolves.toMatchObject({ email: "old@example.com" });
+      }
+
+      await expect(getCachedUser(provider.deps, updated.id)).resolves.toEqual(updated);
+      expect(provider.lookups).toEqual([updated.id]);
+    },
+  );
+
+  it.each(["invalidation", "404"] as const)(
+    "refills a profile despite an unrelated user's %s",
+    async (drop) => {
+      const provider = makeDeps();
+      provider.users.set("user_1", { id: "user_1", email: "old@example.com" });
+      provider.users.set("user_2", { id: "user_2", email: "other@example.com" });
+      await getCachedUser(provider.deps, "user_1");
+      await getCachedUser(provider.deps, "user_2");
+      const updated = { id: "user_1", email: "new@example.com" };
+      const gate = deferredLookup(updated);
+      const refill = getCachedUser(gate.deps, updated.id, { fresh: true });
+      if (drop === "invalidation") {
+        invalidateUserCache("user_2");
+      } else {
+        provider.users.delete("user_2");
+        await expect(getCachedUser(provider.deps, "user_2", { fresh: true })).rejects.toMatchObject(
+          {
+            status: 404,
+          },
+        );
+      }
+      gate.calls[0]!.resolve();
+      await expect(refill).resolves.toEqual(updated);
+      await expect(getCachedUser(provider.deps, updated.id)).resolves.toEqual(updated);
+      expect(userCacheSize()).toBe(1);
+    },
+  );
+
+  it("keeps a successful refill when a newer request fails transiently", async () => {
+    const updated = { id: "user_1", email: "new@example.com" };
+    const gate = deferredLookup(updated);
+    const refill = getCachedUser(gate.deps, updated.id, { fresh: true });
+    const retry = getCachedUser(gate.deps, updated.id, { fresh: true });
+    gate.calls[1]!.reject(new IdentityProviderError(503, "Provider outage"));
+    await expect(retry).rejects.toMatchObject({ status: 503 });
+    gate.calls[0]!.resolve();
+    await refill;
+    await expect(getCachedUser(makeDeps().deps, updated.id)).resolves.toEqual(updated);
+  });
+
+  it.each([invalidateUserCache, clearUserCache])(
+    "ignores a late 404 from before %s while a replacement lookup is running",
+    async (drop) => {
+      const gate = deferredLookup({ id: "user_1", email: "new@example.com" });
+      const earlier = getCachedUser(gate.deps, "user_1");
+      drop("user_1");
+      const replacement = getCachedUser(gate.deps, "user_1");
+      gate.calls[0]!.reject(new IdentityProviderError(404, "User not found"));
+      await expect(earlier).rejects.toMatchObject({ status: 404 });
+      const joined = getCachedUser(gate.deps, "user_1");
+      expect(gate.calls).toHaveLength(2);
+      gate.calls[1]!.resolve();
+      await Promise.all([replacement, joined]);
+      expect(userCacheSize()).toBe(1);
+    },
+  );
+
   it("lets a plain read share a fresh read already in flight", async () => {
     const gate = deferredLookup({ id: "user_1", email: "ada@example.com" });
     const fresh = getCachedUser(gate.deps, "user_1", { fresh: true });
@@ -315,7 +376,6 @@ describe("user cache", () => {
     const gate = deferredLookup({ id: "user_1", email: "ada@example.com" });
     const racing = getCachedUser(gate.deps, "user_1");
     invalidateUserCache("user_1");
-    // A reader arriving after the invalidation does not share the older call.
     const later = getCachedUser(gate.deps, "user_1");
     expect(gate.calls).toHaveLength(2);
     gate.calls[0]!.resolve();
@@ -335,13 +395,10 @@ describe("user cache", () => {
     }
     expect(userCacheSize()).toBe(40);
 
-    // Expired for reads, but still inside the stale window: kept.
     provider.clock.now += 10 * 60_000 - 1;
     for (let pass = 0; pass < 10; pass += 1) await getCachedUser(provider.deps, "user_0");
     expect(userCacheSize()).toBe(40);
 
-    // Past the stale window nothing can use them; each lookup reclaims a few
-    // and only the user still being read remains.
     provider.clock.now += 1;
     for (let pass = 0; pass < 10; pass += 1) await getCachedUser(provider.deps, "user_0");
     expect(userCacheSize()).toBe(1);

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useRemoteSettingsComputerRoute } from "../lib/hosts/settingsComputer";
 import { useWorkspaceSessions } from "../lib/hosts/workspaceSessions";
+import { t } from "~/i18n";
 
 export const Route = createFileRoute("/_chat/remote")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -16,8 +17,7 @@ function RemoteWorkspaceRoute() {
     (item) => item.host.executionScope.environmentId === environment,
   );
   const redirecting = useRemoteSettingsComputerRoute(path, session?.host);
-  // The pane owns its loading/error UI once its router is ready. Do not leave
-  // an obscured loading status in the outer document’s accessibility tree.
+  // The pane owns its loading/error UI once ready; do not leave an obscured status in the outer accessibility tree.
   if (redirecting || session?.navigation) return null;
   return (
     <div
@@ -25,8 +25,8 @@ function RemoteWorkspaceRoute() {
       role="status"
     >
       {session
-        ? (session.error ?? `Opening ${session.host.hostName}…`)
-        : "This computer is not connected. Open Settings → Connections to reconnect it."}
+        ? (session.error ?? t("workspace:openingHostname", { hostName: session.host.hostName }))
+        : t("workspace:thisComputerIsNotConnectedOpenSettingsConnections")}
     </div>
   );
 }

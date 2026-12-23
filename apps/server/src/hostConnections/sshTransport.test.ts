@@ -71,6 +71,22 @@ describe("listSshAliases", () => {
     expect(await listSshAliases()).toEqual(["dev-a", "staging", "orb", "sandbox", "gpu-box"]);
   });
 
+  it("follows quoted include paths that contain spaces", async () => {
+    const directory = join(home, "Library", "Application Support", "tool");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "ssh_config"), "Host tool-box\n");
+    await writeFile(join(home, ".ssh", "config.d", "a.conf"), "Host dev-a\n");
+    await writeFile(
+      join(home, ".ssh", "config"),
+      [
+        'Include "~/Library/Application Support/tool/ssh_config" config.d/*.conf',
+        'Host "quoted" plain',
+      ].join("\n"),
+    );
+
+    expect(await listSshAliases()).toEqual(["tool-box", "dev-a", "quoted", "plain"]);
+  });
+
   it("returns nothing when there is no SSH config", async () => {
     await rm(join(home, ".ssh"), { recursive: true });
     expect(await listSshAliases()).toEqual([]);

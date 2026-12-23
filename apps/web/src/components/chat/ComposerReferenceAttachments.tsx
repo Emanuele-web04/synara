@@ -1,9 +1,3 @@
-// FILE: ComposerReferenceAttachments.tsx
-// Purpose: Render assistant-selection, file-comment, pasted-text, pull-request-context,
-//   file, and image composer attachments in one reusable row. Surfaces with their own
-//   attachment (the canvas selection) pass it as `leadingAttachment` to share the row.
-// Layer: Chat composer presentation
-
 import type { ReactNode } from "react";
 import {
   type ComposerFileAttachment,
@@ -26,7 +20,6 @@ import { FileCommentsSummaryChip } from "./FileCommentsSummaryChip";
 import { BrowserAnnotationStrip } from "./BrowserAnnotationStrip";
 
 interface ComposerReferenceAttachmentsProps {
-  /** An attachment owned elsewhere, shown first in the same row. */
   leadingAttachment?: ReactNode;
   assistantSelections: ReadonlyArray<ChatAssistantSelectionAttachment>;
   browserAnnotations?: ReadonlyArray<BrowserAnnotationDraft>;

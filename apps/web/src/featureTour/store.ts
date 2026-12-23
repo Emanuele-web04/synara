@@ -1,13 +1,13 @@
 import { create } from "zustand";
 
-// The app tour only runs when the user replays it from Settings.
+import type { AppTourId } from "./content";
 
 export const useFeatureTourStore = create<{
-  replay: boolean;
-  open: () => void;
+  tour: AppTourId | null;
+  open: (tour?: AppTourId) => void;
   close: () => void;
 }>((set) => ({
-  replay: false,
-  open: () => set({ replay: true }),
-  close: () => set({ replay: false }),
+  tour: null,
+  open: (tour = "highlights") => set({ tour }),
+  close: () => set({ tour: null }),
 }));

@@ -1,6 +1,3 @@
-// FILE: appBadge.test.ts
-// Purpose: Verifies the Dock badge's sum of notifications and items waiting on the user.
-
 import { describe, expect, it } from "vitest";
 
 import { MAX_APP_BADGE_COUNT, parseAttentionBadgeCount, resolveAppBadgeCount } from "./appBadge";

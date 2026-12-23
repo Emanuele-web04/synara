@@ -8,6 +8,7 @@ import { readHostsApi } from "~/lib/hosts/api";
 import { useAccountDialogStore } from "~/components/account/accountDialogStore";
 import { Button } from "~/components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
+import { getFormatLocale, t } from "~/i18n";
 
 type HistoryProps = {
   recap: StatsGetRecapResult | undefined;
@@ -15,20 +16,31 @@ type HistoryProps = {
 };
 
 export function InboxRecapHistory(props: HistoryProps) {
-  const { status } = useAccount();
+  const account = useAccount();
+  const status = account.status;
   const openSignIn = useAccountDialogStore((store) => store.openSignIn);
   if (status?.state !== "signed-in") {
+    if (!account.signedOut) {
+      return (
+        <div className="flex items-center justify-between gap-3 text-ui-sm text-muted-foreground">
+          <span>
+            {account.statusUnavailable
+              ? t("workspace:yourAccountIsUnavailableSavedRecapsResumeWhen")
+              : t("workspace:checkingYourAccount")}
+          </span>
+        </div>
+      );
+    }
     return (
       <div className="flex items-center justify-between gap-3 text-ui-sm text-muted-foreground">
-        <span>Sign in to automatically save private recaps across your devices.</span>
+        <span>{t("workspace:signInToAutomaticallySavePrivateRecapsAcross")}</span>
         <Button variant="outline" size="sm" onClick={openSignIn}>
-          Sign in
+          {t("workspace:signIn")}
         </Button>
       </div>
     );
   }
   const scope = JSON.stringify([status.accountAuthority, status.me.id, status.me.organization.id]);
-  // Remount on account/workspace changes so mutation messages cannot survive an identity switch.
   return (
     <PrivateRecapHistory
       key={scope}
@@ -48,8 +60,7 @@ function PrivateRecapHistory({
   expectedOrganizationId,
 }: HistoryProps & { scope: string; expectedUserId: string; expectedOrganizationId: string }) {
   const queryClient = useQueryClient();
-  // Remote frames run in the controller's timezone, not on the source host.
-  // Their recap window cannot be saved under the source host's identity.
+  // Remote frames run in the controller's timezone, so their recap window cannot be saved under the source host's identity.
   const executionContext = readExecutionContext();
   const isRemoteExecution = Boolean(executionContext?.remoteHostId || executionContext?.remote);
   const recapSaveDescription = isRemoteExecution
@@ -102,7 +113,6 @@ function PrivateRecapHistory({
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
   });
   const recaps = history.data?.pages.flatMap((page) => page.recaps) ?? [];
-  // A save during pagination may move a row between pages; render its latest occurrence once.
   const seenIds = new Set<string>();
   const uniqueRecaps = recaps.filter((item) => {
     if (seenIds.has(item.id)) return false;
@@ -113,7 +123,7 @@ function PrivateRecapHistory({
     <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <CollapsibleTrigger className="text-ui font-medium">
-          Saved recaps {open ? "−" : "+"}
+          {t("workspace:savedRecaps")} {open ? "−" : "+"}
         </CollapsibleTrigger>
         <Button
           variant="outline"
@@ -121,34 +131,36 @@ function PrivateRecapHistory({
           disabled={!recap || save.isPending || isRemoteExecution}
           onClick={() => save.mutate()}
         >
-          {save.isPending ? "Saving…" : "Save privately"}
+          {save.isPending ? t("workspace:saving2") : t("workspace:savePrivately")}
         </Button>
       </div>
       <p className="text-ui-sm text-muted-foreground">{recapSaveDescription}</p>
       {save.isSuccess ? (
         <p role="status" className="text-ui-sm text-status-success">
-          Recap saved to your account.
+          {t("workspace:recapSavedToYourAccount")}
         </p>
       ) : null}
       {save.isError || remove.isError ? (
         <p role="alert" className="text-ui-sm text-destructive">
-          {save.error?.message ?? remove.error?.message ?? "The saved recap could not be updated."}
+          {save.error?.message ??
+            remove.error?.message ??
+            t("workspace:theSavedRecapCouldNotBeUpdated")}
         </p>
       ) : null}
       <CollapsiblePanel className="flex flex-col gap-3">
         {history.isPending ? (
-          <p className="text-ui-sm text-muted-foreground">Loading saved recaps…</p>
+          <p className="text-ui-sm text-muted-foreground">{t("workspace:loadingSavedRecaps")}</p>
         ) : null}
         {history.isError ? (
           <div className="flex items-center justify-between gap-3 text-ui-sm">
-            <span>Saved recaps could not be loaded.</span>
+            <span>{t("workspace:savedRecapsCouldNotBeLoaded")}</span>
             <Button variant="outline" size="xs" onClick={() => void history.refetch()}>
-              Try again
+              {t("workspace:tryAgain")}
             </Button>
           </div>
         ) : null}
         {history.isSuccess && uniqueRecaps.length === 0 ? (
-          <p className="text-ui-sm text-muted-foreground">No saved recaps yet.</p>
+          <p className="text-ui-sm text-muted-foreground">{t("workspace:noSavedRecapsYet")}</p>
         ) : null}
         {uniqueRecaps.map((saved) => (
           <Collapsible key={saved.id} className="rounded-2xl border border-border p-4">
@@ -156,7 +168,10 @@ function PrivateRecapHistory({
               <CollapsibleTrigger className="min-w-0 text-left text-ui">
                 {saved.day} · {saved.sourceHostName}
                 <span className="block text-ui-xs text-muted-foreground">
-                  {saved.timezone} · saved {new Date(saved.savedAt).toLocaleString()}
+                  {t("workspace:recapSavedAt", {
+                    timezone: saved.timezone,
+                    date: new Date(saved.savedAt).toLocaleString(getFormatLocale()),
+                  })}
                 </span>
               </CollapsibleTrigger>
               <Button
@@ -165,7 +180,7 @@ function PrivateRecapHistory({
                 disabled={remove.isPending}
                 onClick={() => remove.mutate(saved.id)}
               >
-                Delete
+                {t("workspace:delete2")}
               </Button>
             </div>
             <CollapsiblePanel className="pt-4">{renderRecap(saved)}</CollapsiblePanel>
@@ -178,7 +193,7 @@ function PrivateRecapHistory({
             disabled={history.isFetchingNextPage}
             onClick={() => void history.fetchNextPage()}
           >
-            {history.isFetchingNextPage ? "Loading…" : "Load older recaps"}
+            {history.isFetchingNextPage ? t("workspace:loading") : t("workspace:loadOlderRecaps")}
           </Button>
         ) : null}
       </CollapsiblePanel>

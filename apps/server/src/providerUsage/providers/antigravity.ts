@@ -1,8 +1,3 @@
-// FILE: providerUsage/providers/antigravity.ts
-// Purpose: Convert the native Antigravity quota report (`agy usage`, or `/usage` on older CLIs)
-// into Synara's live usage snapshot.
-// The CLI owns Google sign-in, credential storage, and refresh.
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +6,7 @@ import type { ServerProviderUsageLimit } from "@synara/contracts";
 
 import { runAntigravityHelperProcess } from "../../provider/antigravityCli";
 import { compareSemverVersions, parseGenericCliVersion } from "../../provider/providerMaintenance";
+import { providerUsageReadSignal } from "../http";
 import {
   asRecord,
   asString,
@@ -23,17 +19,14 @@ import type { ProviderUsageFetcher } from "../types";
 
 const PROVIDER = "antigravity";
 const SOURCE = "antigravity-cli";
-// Earlier versions may send /usage to the model as a regular prompt in print mode.
 const MINIMUM_NATIVE_USAGE_VERSION = "1.1.11";
-// `agy usage` reads the quota without a model turn. Signed out, it says so and exits, where
-// `--print /usage` starts a Google sign-in.
+// `agy usage` reads quota without a model turn; signed out it says so and exits, whereas `--print /usage` starts a Google sign-in.
 const USAGE_COMMAND_VERSION = "1.5.22";
 const VERSION_PROBE_TIMEOUT_MS = 3_000;
 const SIGN_IN_PROMPT = "Authentication required. Please visit the URL to log in";
 const USAGE_SIGN_IN_PROMPT = "Please sign in to view account usage";
 const WINDOW_MINUTES = { "5h": 300, weekly: 10_080 } as const;
 
-// Preserve the primary Gemini window labels selected by the existing usage rings.
 function readLimit(value: unknown, groupName: string): ServerProviderUsageLimit | undefined {
   const bucket = asRecord(value);
   const fraction = bucket?.remaining_fraction;
@@ -51,15 +44,12 @@ function readLimit(value: unknown, groupName: string): ServerProviderUsageLimit 
     window: label,
     usedPercent: Math.min(100, Math.max(0, (1 - fraction) * 100)),
     ...(resetsAt ? { resetsAt } : {}),
-    // The usage panel normalizes standard durations to bare labels, so retain the names of other pools.
     ...(primary && (rawWindow === "5h" || rawWindow === "weekly")
       ? { windowDurationMins: WINDOW_MINUTES[rawWindow] }
       : {}),
   };
 }
 
-// Only accept the CLI-owned command result. A model response is never a quota report; only
-// print mode can run one, and `agy usage` reports no turn count.
 function readLimits(stdout: string, printMode: boolean): ServerProviderUsageLimit[] | undefined {
   const report = asRecord(JSON.parse(stdout));
   const command = asRecord(report?.command);
@@ -87,7 +77,6 @@ function readLimits(stdout: string, printMode: boolean): ServerProviderUsageLimi
 
 export const antigravityUsageFetcher: ProviderUsageFetcher = {
   provider: PROVIDER,
-  // The native login can change without the profile launch context changing.
   retainSnapshot: false,
   async fetch(ctx) {
     const unavailable = () =>
@@ -97,15 +86,16 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
         SOURCE,
         "Could not read limits from Antigravity. Check that the Antigravity CLI is installed and up to date.",
       );
+    const signal = providerUsageReadSignal();
     const binaryPath = ctx.antigravityBinaryPath?.trim() || "agy";
     const baseEnvironment = { HOME: ctx.homeDir, ...ctx.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
     let cwd: string | undefined;
     try {
-      // A neutral cwd keeps the quota query outside projects and their local settings.
       cwd = await mkdtemp(join(tmpdir(), "synara-agy-usage-"));
       const probe = await runAntigravityHelperProcess(binaryPath, ["--version"], {
         cwd,
         baseEnvironment,
+        signal,
         timeoutMs: VERSION_PROBE_TIMEOUT_MS,
       });
       const version = parseGenericCliVersion(probe.stdout + "\n" + probe.stderr);
@@ -138,6 +128,7 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
         {
           cwd,
           baseEnvironment,
+          signal,
           timeoutMs: 12_000,
           stopOnStderr: SIGN_IN_PROMPT,
         },

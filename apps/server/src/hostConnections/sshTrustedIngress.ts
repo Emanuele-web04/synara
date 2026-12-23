@@ -1,11 +1,3 @@
-// FILE: sshTrustedIngress.ts
-// Purpose: On a desktop-managed SSH host, accept the desktop's sessions on the loopback SSH
-//          forward port. Each socket must present the SSH capability (0600 file, read per
-//          connection so rotation applies at once) and is bridged exactly like a Remote v2
-//          client: role client, remote origin, a remote-device principal (ADR 0017).
-// Layer: Desktop-managed SSH hosts (host side)
-// Exports: startSshTrustedIngress
-
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
@@ -37,6 +29,7 @@ import {
   sshCapabilityMatches,
   SSH_TRUSTED_RPC_PATH,
   SSH_TRUSTED_SESSION_SECONDS,
+  SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE,
 } from "./sshTrustedProtocol";
 
 const SSH_USER = "ssh";
@@ -46,7 +39,6 @@ export interface SshTrustedIngressOptions {
   readonly port: number;
   readonly capabilityFile: string;
   readonly environmentId: string;
-  /** The host's own server port; bridged sessions use its ordinary local admission. */
   readonly listeningPort: number;
   readonly localSessions: SessionCredentialServiceShape;
   readonly remoteSessions: RemoteSessionRegistry;
@@ -55,7 +47,6 @@ export interface SshTrustedIngressOptions {
 export async function startSshTrustedIngress(
   options: SshTrustedIngressOptions,
 ): Promise<() => Promise<void>> {
-  // Alto for SSH hosts is enforced by the controlling desktop (ADR 0017).
   const releaseAdmission = options.remoteSessions.registerControllerAttestedAdmission();
   const capability = async () =>
     (await readFile(options.capabilityFile, "utf8").catch(() => "")).trim();
@@ -157,7 +148,7 @@ export async function startSshTrustedIngress(
   const websocket = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES,
-    perMessageDeflate: false,
+    perMessageDeflate: SSH_TRUSTED_WS_PER_MESSAGE_DEFLATE,
   });
   server.on("upgrade", (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     void (async () => {

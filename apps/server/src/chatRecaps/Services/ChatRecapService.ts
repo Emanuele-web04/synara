@@ -1,9 +1,3 @@
-// FILE: ChatRecapService.ts (service)
-// Purpose: Inbox chat recaps (Beta): one short AI recap per finished turn (a message in the Inbox
-//          chat), read and marked read there, with a live event stream.
-// Layer: Server domain service
-// See: packages/contracts/src/chatRecaps.ts
-
 import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -43,18 +37,11 @@ export interface ChatRecapServiceShape {
     input: ChatRecapsMarkReadInput,
   ) => Effect.Effect<ChatRecapsMarkReadResult, ChatRecapServiceError>;
   readonly markAllRead: () => Effect.Effect<ChatRecapsMarkReadResult, ChatRecapServiceError>;
-  /** A snapshot of the first page, then every change. */
   readonly streamEvents: () => Stream.Stream<ChatRecapStreamEvent, ChatRecapServiceError>;
-  /**
-   * A turn of `threadId` ended (or its diff landed): (re)arms the chat's recap, written once the
-   * chat has been quiet for a few seconds. `changedFiles` are the paths turn `turnId`'s diff
-   * touched, when known; they count only for the recap of that turn.
-   */
   readonly noteTurnEnded: (input: {
     readonly threadId: ThreadId;
     readonly changedFiles?: { readonly turnId: TurnId; readonly paths: ReadonlyArray<string> };
   }) => Effect.Effect<void>;
-  /** The chat is gone (deleted or archived): its recap leaves the Inbox. */
   readonly removeThread: (threadId: ThreadId) => Effect.Effect<void>;
 }
 

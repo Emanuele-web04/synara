@@ -6,7 +6,6 @@ import type { ChatMessage } from "../types";
 import { latestMateActivityAt, latestMatePreview } from "./matePreview.logic";
 
 const thread = ThreadId.makeUnsafe("mate-thread");
-/** A mate from a host that predates `lastSpokeAt`. */
 const mate = { threadId: thread };
 
 function stateWith(messages: readonly Partial<ChatMessage>[]): AppState {

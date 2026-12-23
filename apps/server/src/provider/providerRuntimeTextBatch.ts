@@ -1,7 +1,8 @@
-import type { ProviderRuntimeEvent } from "@synara/contracts";
+import type { ProviderRuntimeEvent, RuntimeEventRawSource } from "@synara/contracts";
+import { Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 
-export const PROVIDER_RUNTIME_TEXT_BATCH_WINDOW_MS = 25;
+export const PROVIDER_RUNTIME_TEXT_BATCH_WINDOW_MS = 40;
 export const PROVIDER_RUNTIME_TEXT_BATCH_MAX_BYTES = 32 * 1024;
 export const PROVIDER_RUNTIME_TEXT_BATCH_MAX_EVENTS = 256;
 
@@ -43,11 +44,25 @@ const emptyPlainRecord = (value: unknown) => {
   );
 };
 
-/** Unknown metadata can encode ordering/segmentation semantics: never discard it. */
+const BATCHABLE_STREAM_KINDS = new Set([
+  "assistant_text",
+  "reasoning_text",
+  "reasoning_summary_text",
+  "command_output",
+  "file_change_output",
+]);
+
+const STRIP_RAW_PAYLOAD_STREAM_KINDS = new Set([
+  "assistant_text",
+  "reasoning_summary_text",
+  "command_output",
+  "file_change_output",
+]);
+
 export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is TextEvent {
   return (
     event.type === "content.delta" &&
-    event.payload.streamKind === "assistant_text" &&
+    BATCHABLE_STREAM_KINDS.has(event.payload.streamKind) &&
     event.turnId !== undefined &&
     knownKeys(event, EVENT_KEYS) &&
     knownKeys(event.payload, PAYLOAD_KEYS) &&
@@ -55,6 +70,25 @@ export function isBatchableAssistantText(event: ProviderRuntimeEvent): event is 
     (event.raw === undefined ||
       (knownKeys(event.raw, RAW_KEYS) && emptyPlainRecord(event.raw.payload)))
   );
+}
+
+export function freshMappedRuntimeEvents(
+  stream: Stream.Stream<ProviderRuntimeEvent>,
+  diagnosticSource: RuntimeEventRawSource,
+) {
+  return {
+    runtimeEventDelivery: "fresh-ids-once" as const,
+    streamEvents: Stream.map(stream, (event) => {
+      if (
+        event.type !== "content.delta" ||
+        !STRIP_RAW_PAYLOAD_STREAM_KINDS.has(event.payload.streamKind) ||
+        event.raw?.source !== diagnosticSource
+      )
+        return event;
+      const mapped = { ...event, raw: { ...event.raw, payload: {} } };
+      return isBatchableAssistantText(mapped) ? mapped : event;
+    }),
+  };
 }
 
 export function compatibleAssistantText(

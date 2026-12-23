@@ -54,8 +54,12 @@ The Mates page takes HoloBot's layout inside Synara's window:
   per mate with its last message and time, amber while it waits on you, blue while it works.
   Right-click a mate for **Open**, **Edit**, **Pin**/**Unpin**, **Stop** (while it works or waits)
   and **Remove** (asks first; owner sessions only, since it deletes the mate's Hub); the desktop
-  app shows its native menu. **New mate** and **Stop
-  all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the mate name.
+  app shows its native menu. Use **+** beside Mates to create a mate on the selected computer,
+  including a connected SSH host. On a narrow screen, open the sidebar from the button beside the mate name.
+  With another computer connected, a filter above the list (**This computer**, then each
+  computer, with an amber dot where a mate waits) picks whose mates are listed: one computer at a
+  time, so a mate never shows twice. A SynMate with no mate yet shows a **New mate** tile beside
+  it.
 - **Thread.** The selected mate's chat as a messaging thread: your words on the right (in the
   mate's color in a mate's chat), the mate's replies on the left, a date over each new stretch, and
   three dots with what the mate is doing while it answers. File, web and task links in a reply
@@ -273,6 +277,4 @@ sidebar their mascots shrink to fit.
 
 To change the look, edit
 [`renderer.js`](../apps/web/scripts/mates-mascots/renderer.js) or the tones and run
-`bun run mates-mascots:generate` in `apps/web`. To sync the images into an iOS checkout, run
-`python3 scripts/export-mates-mascots.py /path/to/SynaraIOS/Synara/SynaraIOS/Assets.xcassets`
-from this repository (macOS, it uses `sips`).
+`bun run mates-mascots:generate` in `apps/web`.

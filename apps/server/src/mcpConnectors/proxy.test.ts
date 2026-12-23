@@ -16,7 +16,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Replays `chunks` through the caller's stop hook like the real client does. */
 function mockOutbound(input: {
   readonly status: number;
   readonly headers: Record<string, string>;

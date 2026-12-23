@@ -1,11 +1,6 @@
-// FILE: _chat.settings.tsx
-// Purpose: Render the dedicated settings experience with its own section sidebar and grouped panels.
-// Layer: Route screen
-// Exports: Settings route component for `/settings`
-
 import type { ProviderKind } from "@synara/contracts";
 import { createFileRoute, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import { XIcon } from "~/lib/icons";
 
@@ -13,7 +8,7 @@ import { useAppSettings } from "../appSettings";
 import { APP_VERSION } from "../branding";
 import { RouteInsetSurface } from "../components/RouteInsetSurface";
 import { IconButton } from "../components/ui/icon-button";
-import ReleaseHistoryDialog from "../components/ReleaseHistoryDialog";
+const LazyReleaseHistoryDialog = lazy(() => import("../components/ReleaseHistoryDialog"));
 import { SidebarHeaderNavigationControls } from "../components/SidebarHeaderNavigationControls";
 import {
   CHAT_SURFACE_HEADER_HEIGHT_CLASS,
@@ -31,10 +26,7 @@ import {
 import { AccountsSettingsPanel } from "../components/settings/accounts/AccountsSettingsPanel";
 import { ComputerSettingsPanel } from "../components/settings/ComputerSettingsPanel";
 import { ConnectionsSettingsPanel } from "../components/settings/ConnectionsSettingsPanel";
-import {
-  ArchivedSettingsPanel,
-  WorktreesSettingsPanel,
-} from "../components/settings/ConversationStorageSettingsPanels";
+import { ArchivedSettingsPanel } from "../components/settings/ConversationStorageSettingsPanels";
 import {
   AppSnapSettingsPanel,
   NotificationsSettingsPanel,
@@ -57,6 +49,7 @@ import { GeneralSettingsView } from "../components/settings/views/GeneralSetting
 import { LayoutSettingsView } from "../components/settings/views/LayoutSettingsView";
 import { PrivacySettingsView } from "../components/settings/views/PrivacySettingsView";
 import { UsageLimitSettingsSection } from "../components/settings/views/UsageLimitSettingsSection";
+import { StorageSettingsPanel } from "../components/settings/StorageSettingsPanel";
 import { WorktreeDefaultsSection } from "../components/settings/views/WorktreeDefaultsSection";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -76,8 +69,6 @@ import {
   SETTINGS_NAV_ITEMS,
 } from "../settingsNavigation";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "../settingsPanelStyles";
-
-// ── Route screen ───────────────────────────────────────────────────────────
 
 function SettingsRoute() {
   const search = useSearch({ strict: false }) as Record<string, unknown>;
@@ -149,13 +140,11 @@ function SettingsRouteView() {
 
   const binding = { settings, defaults, updateSettings };
 
-  // Opening or leaving an account shows its view from the top, like a new page.
   useEffect(() => {
     if (settingsTarget) return;
     contentScrollRef.current?.scrollTo({ top: 0 });
   }, [settingsAccountTarget, settingsTarget]);
 
-  // Deep links and sidebar search targets all resolve to stable DOM ids in the active panel.
   useEffect(() => {
     if (!settingsTarget) return;
     const frame = window.requestAnimationFrame(() => {
@@ -182,12 +171,12 @@ function SettingsRouteView() {
         return <PrivacySettingsView />;
       case "about":
         return <AboutSettingsView onOpenReleaseHistory={() => setReleaseHistoryOpen(true)} />;
-      case "worktrees":
-        return isController ? (
-          <div className="mb-6">
-            <WorktreeDefaultsSection {...binding} />
-          </div>
-        ) : null;
+      case "storage":
+        return (
+          <StorageSettingsPanel
+            defaults={isController ? <WorktreeDefaultsSection {...binding} /> : null}
+          />
+        );
       case "shortcuts":
         return (
           <div className="space-y-6">
@@ -202,8 +191,6 @@ function SettingsRouteView() {
       case "mates":
         return <MatesSettingsPanel />;
       case "usage":
-        // The plan lives with usage ("Usage and billing"), never above the profile.
-        // Keyed by target so a plan deep link reopens the Billing tab.
         return (
           <UsageSettingsPanel
             key={settingsTarget ?? ""}
@@ -226,16 +213,7 @@ function SettingsRouteView() {
       )}
     >
       <RouteInsetSurface surfaceClassName={SETTINGS_PAGE_BACKGROUND_CLASS_NAME}>
-        {/* Companion sidebar trigger so settings is reachable-and-exitable even when the
-          sidebar is collapsed (web/mobile have no global Back arrow). Pinned to the
-          card's top-left — at the same header height + traffic-light gutter as the
-          chat and route headers — so the collapsed-state toggle sits by the traffic
-          lights instead of floating in the centered settings body. It renders nothing
-          while the sidebar is open (SidebarHeaderNavigationControls returns null), so it
-          adds no navigation chrome in the common (open) state and never shifts the centered
-          content (hence absolute, not a layout-occupying header row). The strip stays a
-          drag-region so the Windows frameless window can be moved by its top edge; the
-          caption buttons themselves are a separate fixed cluster (see root route). */}
+        {/* Absolute, not a header row, so it never shifts the centered content; the drag-region lets the frameless Windows window move. */}
         <div
           className={cn(
             "drag-region absolute inset-x-0 top-0 z-10 flex items-center",
@@ -263,11 +241,13 @@ function SettingsRouteView() {
             <div
               className={cn(
                 "mx-auto w-full px-6 py-8",
-                activeSection === "connectors" || activeSection === "usage"
-                  ? "max-w-4xl"
-                  : activeSection === "profile"
-                    ? "max-w-3xl"
-                    : "max-w-2xl",
+                activeSection === "storage"
+                  ? "max-w-5xl"
+                  : activeSection === "connectors" || activeSection === "usage"
+                    ? "max-w-4xl"
+                    : activeSection === "profile"
+                      ? "max-w-3xl"
+                      : "max-w-2xl",
               )}
             >
               <SettingsComputerPicker section={activeSection} />
@@ -307,8 +287,7 @@ function SettingsRouteView() {
               ) : null}
 
               {renderRouteOwnedPanel()}
-              {/* These workflow owners stay mounted so drafts, request guards, and pending
-                  mutations retain route lifetime while inactive panels render no DOM. */}
+              {/* These workflow owners stay mounted so drafts, request guards and pending mutations keep route lifetime. */}
               <div className="contents">
                 <NotificationsSettingsPanel
                   active={activeSection === "notifications"}
@@ -328,7 +307,6 @@ function SettingsRouteView() {
                   defaults={defaults}
                   updateSettings={updateSettings}
                 />
-                <WorktreesSettingsPanel active={activeSection === "worktrees"} />
                 <ArchivedSettingsPanel active={activeSection === "archived"} />
                 <ModelsSettingsPanel
                   active={activeSection === "models"}
@@ -370,14 +348,16 @@ function SettingsRouteView() {
             </div>
           </div>
         </div>
-        {/* Mounted at the route level (outside the scrollable panel) so the
-          dialog portal can overlay the entire settings view without being
-          clipped by the content wrapper's overflow. */}
-        <ReleaseHistoryDialog
-          open={releaseHistoryOpen}
-          onOpenChange={setReleaseHistoryOpen}
-          defaultExpandedVersion={APP_VERSION}
-        />
+        {/* Mounted at route level so the dialog portal is not clipped by the content wrapper's overflow. */}
+        {releaseHistoryOpen ? (
+          <Suspense fallback={null}>
+            <LazyReleaseHistoryDialog
+              open={releaseHistoryOpen}
+              onOpenChange={setReleaseHistoryOpen}
+              defaultExpandedVersion={APP_VERSION}
+            />
+          </Suspense>
+        ) : null}
       </RouteInsetSurface>
     </div>
   );

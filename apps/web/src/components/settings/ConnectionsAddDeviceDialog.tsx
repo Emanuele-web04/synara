@@ -1,10 +1,3 @@
-// FILE: ConnectionsAddDeviceDialog.tsx
-// Purpose: "Add" on Control this computer — a single-use pairing code shown as a QR
-//          for phones and as a short code for other computers, plus the requests
-//          that still need a manual approval.
-// Layer: Settings UI components
-// Exports: ConnectionsAddDeviceDialog
-
 import { useState } from "react";
 
 import { remoteDeviceKind, type RemoteHostState } from "~/lib/hosts/remoteAccess";
@@ -30,6 +23,8 @@ import {
   useDevicePairing,
 } from "./DevicePairing";
 import { PairingQrCode } from "./PairingQrCode";
+import { t } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 type DeviceTab = "phone" | "computer";
 
@@ -51,7 +46,6 @@ export function ConnectionsAddDeviceDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** False when opened only to review pending requests. */
   createCode: boolean;
   state: RemoteHostState | null;
   loadError: string | null;
@@ -127,42 +121,45 @@ function AddDeviceDialogContent({
         {view === "approval" ? (
           <>
             <DialogTitle>
-              {pending.length === 1 ? "Approve this device?" : "Approve these devices?"}
+              {pending.length === 1
+                ? t("settings:approveThisDevice")
+                : t("settings:approveTheseDevices")}
             </DialogTitle>
             <DialogDescription>
               {pending.length === 1
-                ? "A device used your pairing code. Approve it only if you recognize it and its fingerprint matches."
-                : "Devices used your pairing codes. Approve each only if you recognize it and its fingerprint matches."}
+                ? t("settings:aDeviceUsedYourPairingCodeApproveIt")
+                : t("settings:devicesUsedYourPairingCodesApproveEachOnly")}
             </DialogDescription>
           </>
         ) : view === "joined" ? (
           <>
             <DialogTitle>
-              {joinedNames} {joined.length === 1 ? "is" : "are"} connected
+              {t("settings:devicesConnected", { names: joinedNames, count: joined.length })}
             </DialogTitle>
             <DialogDescription>
-              {joined.length === 1 ? "It" : "They"} can now control this {computerNoun}.
+              {t("settings:devicesCanNowControl", { computerNoun, count: joined.length })}
             </DialogDescription>
           </>
         ) : view === "code" ? (
           <>
-            <DialogTitle>Connect a device to this {computerNoun}</DialogTitle>
+            <DialogTitle>{t("settings:connectADeviceToThis", { computerNoun })}</DialogTitle>
             <DialogDescription>
               {email ? (
-                <>
-                  Use the same Synara account on both:{" "}
-                  <span className="font-medium break-all text-foreground">{email}</span>
-                </>
+                <Translation
+                  message="settings:useSameAccountOnBoth"
+                  values={{ email }}
+                  components={{ email: <span className="font-medium break-all text-foreground" /> }}
+                />
               ) : (
-                "Use the same Synara account on both devices."
+                t("settings:useTheSameSynaraAccountOnBothDevices")
               )}
             </DialogDescription>
           </>
         ) : (
           <>
-            <DialogTitle>No requests waiting</DialogTitle>
+            <DialogTitle>{t("settings:noRequestsWaiting")}</DialogTitle>
             <DialogDescription>
-              Devices that use your code and still need your approval appear here.
+              {t("settings:devicesThatUseYourCodeAndStillNeed")}
             </DialogDescription>
           </>
         )}
@@ -201,7 +198,10 @@ function AddDeviceDialogContent({
                     aria-hidden={remaining ? undefined : true}
                   >
                     {tab === "phone" && qrLink ? (
-                      <PairingQrCode value={qrLink} label="Scan to connect to this computer" />
+                      <PairingQrCode
+                        value={qrLink}
+                        label={t("settings:scanToConnectToThisComputer")}
+                      />
                     ) : (
                       <PairingCode code={invitation.code} />
                     )}
@@ -217,28 +217,28 @@ function AddDeviceDialogContent({
                       disabled={busy}
                       onClick={() => void newCode()}
                     >
-                      Try again
+                      {t("settings:sshTryAgain")}
                     </Button>
                   </div>
                 ) : busy || !codeRequested ? (
                   <p className="flex items-center gap-2 text-ui text-muted-foreground">
                     <Spinner className="size-4" aria-hidden />
-                    Creating a code…
+                    {t("settings:creatingACode")}
                   </p>
                 ) : (
                   <Button shape="capsule" variant="subtle" onClick={() => void newCode()}>
-                    New code
+                    {t("settings:newCode")}
                   </Button>
                 )}
                 {invitation && !remaining ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-center">
                     <p className="text-ui font-semibold text-foreground">
-                      {used ? "This code was used" : "This code expired"}
+                      {used ? t("settings:thisCodeWasUsed") : t("settings:thisCodeExpired")}
                     </p>
                     <p className="mb-2 text-ui-sm text-muted-foreground">
                       {used
-                        ? "Create a new code to connect another device."
-                        : "Create a new code to try again."}
+                        ? t("settings:createANewCodeToConnectAnotherDevice")
+                        : t("settings:createANewCodeToTryAgain")}
                     </p>
                     <Button
                       shape="capsule"
@@ -246,7 +246,7 @@ function AddDeviceDialogContent({
                       disabled={busy}
                       onClick={() => void newCode()}
                     >
-                      New code
+                      {t("settings:newCode")}
                     </Button>
                   </div>
                 ) : null}
@@ -255,15 +255,15 @@ function AddDeviceDialogContent({
                 <div className="mt-2 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-ui-sm text-muted-foreground tabular-nums">
                     <ClockIcon className="size-3.5" aria-hidden />
-                    Expires in {remaining}
+                    {t("settings:expiresInTime", { time: remaining })}
                   </span>
                   <span className="flex items-center gap-0.5 text-muted-foreground">
-                    <CopyTextButton text={invitation.code} label="code" iconOnly />
+                    <CopyTextButton text={invitation.code} label={t("settings:code")} iconOnly />
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label="New code"
-                      title="New code"
+                      aria-label={t("settings:newCode")}
+                      title={t("settings:newCode")}
                       disabled={busy}
                       onClick={() => void newCode()}
                     >
@@ -275,26 +275,29 @@ function AddDeviceDialogContent({
             </div>
             {invitation && remaining && tab === "phone" ? (
               <p className={HELP_TEXT_CLASS_NAME}>
-                {qrLink ? "Can’t scan? Enter " : "Enter "}
-                <span className="font-mono font-medium text-foreground">
-                  {invitation.code}
-                </span> in
-                Synara on your phone or iPad.
+                <Translation
+                  message={
+                    qrLink ? "settings:cantScanEnterCodeOnPhone" : "settings:enterCodeOnPhone"
+                  }
+                  values={{ code: invitation.code }}
+                  components={{ code: <span className="font-mono font-medium text-foreground" /> }}
+                />
               </p>
             ) : null}
             {invitation && remaining && tab === "computer" ? (
               <>
                 <p className={HELP_TEXT_CLASS_NAME}>
-                  On your other computer, open{" "}
-                  <span className="font-medium text-foreground">
-                    Settings › Connections › Control other devices
-                  </span>
-                  , click <span className="font-medium text-foreground">Add</span> and enter this
-                  code.
+                  <Translation
+                    message="settings:enterCodeOnOtherComputer"
+                    components={{
+                      path: <span className="font-medium text-foreground" />,
+                      action: <span className="font-medium text-foreground" />,
+                    }}
+                  />
                 </p>
                 <div className="space-y-1.5 rounded-[14px] border border-border py-2.5 ps-3.5 pe-2">
                   <p className="text-ui-xs text-muted-foreground">
-                    Then check it shows this {computerNoun}’s fingerprint
+                    {t("settings:thenCheckFingerprint", { computerNoun })}
                   </p>
                   <RootFingerprint value={invitation.rootFingerprint} className="text-foreground" />
                 </div>
@@ -316,7 +319,7 @@ function AddDeviceDialogContent({
             className="w-full"
             onClick={onClose}
           >
-            Done
+            {t("settings:done")}
           </Button>
         ) : null}
       </DialogPanel>

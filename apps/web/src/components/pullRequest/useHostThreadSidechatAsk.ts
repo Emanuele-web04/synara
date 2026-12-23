@@ -1,10 +1,3 @@
-// FILE: useHostThreadSidechatAsk.ts
-// Purpose: Ask about a pull request shown in a chat thread's dock: the thread's own side chat
-//          (its live one, or a new one from the thread's /side creator, which keeps the model,
-//          permissions, and workspace inherited), seeded with the pull request's context card.
-// Layer: Pull request presentation hook
-// Exports: useHostThreadSidechatAsk
-
 import type { ThreadId } from "@synara/contracts";
 import { useState } from "react";
 
@@ -25,7 +18,6 @@ function seedAndFocus(threadId: ThreadId, target: GitHubItemAgentTarget): void {
     threadId,
     createGitHubItemContextDraft(target.source, { checkedOut: false }),
   );
-  // The pane's composer mounts after the dock switches tabs; focus it then.
   scheduleDeferredChatMount(window, () => requestComposerFocus(threadId));
 }
 
@@ -55,7 +47,6 @@ export function useHostThreadSidechatAsk(hostThreadId: ThreadId | null) {
           return;
         }
         return createSidechat().then(() => {
-          // The creator opens the new side chat in this thread's dock.
           const pane = resolveActivePane(
             selectRightDockState(hostThreadId)(useRightDockStore.getState()),
           );

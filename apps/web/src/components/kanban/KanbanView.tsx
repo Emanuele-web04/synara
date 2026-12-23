@@ -1,9 +1,3 @@
-// FILE: KanbanView.tsx
-// Purpose: Kanban control-center page shell — header chrome plus the nested
-//          overview (all projects) / single-project board navigation.
-// Layer: Kanban route surface
-// Exports: KanbanView (default)
-
 import type { ProjectId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,6 +6,7 @@ import { Button } from "~/components/ui/button";
 import { FilterPillGroup } from "~/components/FilterPillGroup";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { useNowMs } from "~/hooks/useNowMs";
+import { useWindowedList } from "~/hooks/useWindowedList";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { ArrowLeftIcon } from "~/lib/icons";
 import { isNewTaskShortcut } from "~/lib/newTaskShortcut";
@@ -55,13 +50,18 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
   );
   const nowMs = useNowMs(hasActiveCardWork);
 
-  // PR badges resolve like the sidebar's: live git status per checkout validates the
-  // persisted PR instead of trusting stale lastKnownPr metadata. Scoped to the cards the
-  // current surface renders (one board, or each overview column's capped list).
   const allProjects = useStore((state) => state.projects);
   const projectCwdById = useMemo(
     () => new Map(allProjects.map((project) => [project.id, project.cwd] as const)),
     [allProjects],
+  );
+  const overviewProjects = useMemo(
+    () => (projectBoard ? [] : board.projects.filter((project) => project.totalCount > 0)),
+    [board.projects, projectBoard],
+  );
+  const columns = useWindowedList(
+    overviewProjects.map((project) => project.projectId),
+    "horizontal",
   );
   const renderedCardThreads = useMemo(() => {
     const isV2 = kanbanViewMode === "v2";
@@ -72,11 +72,13 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
           ...projectBoard.draft,
           ...projectBoard.done,
         ]
-      : board.projects.flatMap(
-          (candidate) => overviewVisibleKanbanCards(candidate, isV2).visibleCards,
+      : overviewProjects.flatMap((candidate) =>
+          columns.mounted && !columns.mounted.has(candidate.projectId)
+            ? []
+            : overviewVisibleKanbanCards(candidate, isV2).visibleCards,
         );
     return cards.flatMap((card) => (card.thread ? [card.thread] : []));
-  }, [board.projects, kanbanViewMode, projectBoard]);
+  }, [overviewProjects, columns.mounted, kanbanViewMode, projectBoard]);
   const prByThreadId = useThreadPullRequests({
     threads: renderedCardThreads,
     projectCwdById,
@@ -101,8 +103,6 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
   const handleNewTaskInProjectBoard = () => {
     handleNewTask(projectBoardId);
   };
-  // The Draft column's "+" implies "add a card here" — seed the dialog's
-  // "Send as draft" toggle so the task parks in Draft instead of dispatching.
   const handleNewDraftInProjectBoard = () => {
     handleNewTask(projectBoardId, { sendAsDraft: true });
   };
@@ -111,10 +111,6 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
     name: project.projectName,
   }));
 
-  // Kanban-scoped ⌥⌘T: open the New task dialog targeting the current board (or
-  // unscoped on the overview). A ref mirrors the open state so a repeat press
-  // doesn't remount an already-open dialog and wipe a half-typed prompt — and so
-  // the listener stays registered once instead of re-binding on every open/close.
   const isNewTaskDialogOpenRef = useRef(false);
   useEffect(() => {
     isNewTaskDialogOpenRef.current = newTaskDialog !== null;
@@ -137,8 +133,6 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
   }, [handleNewTask, newTaskProjectOptions.length, projectBoardId]);
 
   useEffect(() => {
-    // Unknown/stale project id (deleted project, old link): fall back to the overview
-    // instead of a blank board — but only once hydration can tell stale from loading.
     if (projectId !== null && projectBoard === null && threadsHydrated) {
       void navigate({ to: "/kanban", replace: true });
     }
@@ -210,7 +204,8 @@ export default function KanbanView({ projectId }: { projectId: string | null }) 
             />
           ) : (
             <KanbanOverview
-              board={board}
+              visibleProjects={overviewProjects}
+              columns={columns}
               onOpenProject={handleOpenProject}
               onOpenCard={handleOpenCard}
               onCardContextMenu={onCardContextMenu}

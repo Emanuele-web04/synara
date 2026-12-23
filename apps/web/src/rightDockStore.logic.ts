@@ -1,17 +1,9 @@
-// FILE: rightDockStore.logic.ts
-// Purpose: Pure, testable transitions for the right dock (tabbed multi-pane right sidebar).
-// Layer: UI state helpers
-// Exports: dock pane types, default-state factory, and immutable open/close/activate helpers.
-
 import { isPinnedSiteId, PINNED_SITE_IDS } from "@synara/shared/browserSession";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { resolveTabAfterClose } from "./lib/tabStrip";
 import { isPlainObject, sanitizeStringKeyedRecord } from "./persistedRecord";
 
-// Single source of truth for the dock pane kinds. The union type, the runtime
-// validator, the per-kind metadata map, and the add-menu order are all derived
-// from this list so they can never drift apart.
 const RIGHT_DOCK_PANE_KINDS = [
   "browser",
   ...PINNED_SITE_IDS,
@@ -27,6 +19,7 @@ const RIGHT_DOCK_PANE_KINDS = [
   "canvas",
   "artifact",
   "backgroundTasks",
+  "swarm",
 ] as const;
 
 export type RightDockPaneKind = (typeof RIGHT_DOCK_PANE_KINDS)[number];
@@ -37,29 +30,21 @@ const RIGHT_DOCK_PANE_KIND_SET: ReadonlySet<string> = new Set(RIGHT_DOCK_PANE_KI
 export interface RightDockPane {
   id: string;
   kind: RightDockPaneKind;
-  // sidechat panes point at the embedded thread.
   threadId: ThreadId | null;
-  // diff panes remember which turn/file they were opened on.
   diffTurnId: TurnId | null;
   diffFilePath: string | null;
-  // file panes preview one workspace-relative file.
   filePath: string | null;
   pullRequestProjectId: ProjectId | null;
   pullRequestRepository: string | null;
   pullRequestNumber: number | null;
   pullRequestInitialTab: PullRequestInitialTab | null;
-  // canvas panes show one design canvas work, on a page (absent on older saved panes).
   artifactId?: string | null;
+  swarmId?: string | null;
   canvasWorkId?: string | null;
   canvasPageId?: string | null;
 }
 
-/**
- * The GitHub inbox hosts a dock without a thread: standalone side chats about the selected
- * item. It is keyed by this fixed id, which can never collide with a thread id.
- */
 export const GITHUB_INBOX_DOCK_HOST_ID = "github-inbox";
-/** Who owns a dock: a chat thread, the GitHub inbox page, or a full-size canvas (its chat). */
 export const canvasDockHostId = (workId: string): `canvas:${string}` => `canvas:${workId}`;
 export type RightDockHostId =
   | ThreadId
@@ -72,11 +57,8 @@ export interface RightDockThreadState {
   activePaneId: string | null;
 }
 
-// Terminals and file previews have independent tabs. Side chats share one destination.
 const MULTI_INSTANCE_PANE_KINDS: ReadonlySet<RightDockPaneKind> = new Set(["file", "terminal"]);
 
-// Kinds that can only ever have one instance per host thread, derived as
-// "every kind that is not multi-instance" so the two sets can never drift.
 const SINGLETON_PANE_KINDS: ReadonlySet<RightDockPaneKind> = new Set(
   RIGHT_DOCK_PANE_KINDS.filter((kind) => !MULTI_INSTANCE_PANE_KINDS.has(kind)),
 );
@@ -97,10 +79,6 @@ export function isRightDockPaneKind(value: unknown): value is RightDockPaneKind 
   return typeof value === "string" && RIGHT_DOCK_PANE_KIND_SET.has(value);
 }
 
-// Persisted dock state predates the current pane-kind union, so a stale entry
-// (e.g. a kind that was renamed or removed) can crash the dock during render.
-// Drop any pane we no longer understand and keep the active tab pointing at a
-// surviving pane.
 function sanitizePersistedPane(value: unknown): RightDockPane | null {
   if (!isPlainObject(value)) {
     return null;
@@ -138,6 +116,9 @@ function sanitizePersistedPane(value: unknown): RightDockPane | null {
     typeof candidate.artifactId === "string" &&
     /^[a-f0-9]{32}$/.test(candidate.artifactId)
       ? { artifactId: candidate.artifactId }
+      : {}),
+    ...(candidate.kind === "swarm" && typeof candidate.swarmId === "string"
+      ? { swarmId: candidate.swarmId }
       : {}),
     canvasWorkId: typeof candidate.canvasWorkId === "string" ? candidate.canvasWorkId : null,
     canvasPageId: typeof candidate.canvasPageId === "string" ? candidate.canvasPageId : null,
@@ -200,6 +181,7 @@ export interface OpenPaneInput {
   pullRequestNumber?: number | null;
   pullRequestInitialTab?: PullRequestInitialTab | null;
   artifactId?: string | null;
+  swarmId?: string | null;
   canvasWorkId?: string | null;
   canvasPageId?: string | null;
 }
@@ -217,20 +199,21 @@ function createPane(input: OpenPaneInput): RightDockPane {
     pullRequestNumber: input.pullRequestNumber ?? null,
     pullRequestInitialTab: input.pullRequestInitialTab ?? null,
     ...(input.kind === "artifact" ? { artifactId: input.artifactId ?? null } : {}),
+    ...(input.kind === "swarm" ? { swarmId: input.swarmId ?? null } : {}),
     canvasWorkId: input.canvasWorkId ?? null,
     canvasPageId: input.canvasPageId ?? null,
   };
 }
 
-// Payload to merge into an existing singleton pane when re-opening it. Only
-// overwrite content metadata when the caller explicitly targets new content,
-// so a bare re-open/toggle keeps the pane focused on what it currently shows.
 function singletonPaneReopenPatch(input: OpenPaneInput): Partial<RightDockPane> | null {
   if (input.kind === "sidechat" && input.threadId !== undefined) {
     return { threadId: input.threadId ?? null };
   }
   if (input.kind === "artifact" && input.artifactId !== undefined) {
     return { artifactId: input.artifactId };
+  }
+  if (input.kind === "swarm" && input.swarmId !== undefined) {
+    return { swarmId: input.swarmId };
   }
   if (input.kind === "canvas" && input.canvasWorkId !== undefined) {
     return { canvasWorkId: input.canvasWorkId ?? null, canvasPageId: input.canvasPageId ?? null };
@@ -258,8 +241,6 @@ function singletonPaneReopenPatch(input: OpenPaneInput): Partial<RightDockPane> 
   return null;
 }
 
-// Multi-instance file panes reuse an existing pane when it already shows the
-// requested path, so re-clicking a file focuses its tab instead of duplicating it.
 function findMatchingMultiInstancePane(
   state: RightDockThreadState,
   input: OpenPaneInput,
@@ -278,9 +259,6 @@ function findSingletonPane(
   return state.panes.find((pane) => pane.kind === kind);
 }
 
-// Opens (or focuses) a pane and makes the dock visible. Singleton kinds reuse
-// the existing pane and merge diff metadata; multi-instance kinds add a new
-// pane unless one already shows the same content (thread / file).
 export function openPaneInState(
   state: RightDockThreadState,
   input: OpenPaneInput,
@@ -361,7 +339,6 @@ export function withoutPinnedSites(state: RightDockThreadState): RightDockThread
   );
 }
 
-/** Drops a dragged tab onto another tab's slot; the active pane and the dock stay as they are. */
 export function movePaneInState(
   state: RightDockThreadState,
   paneId: string,
@@ -435,9 +412,6 @@ export function updatePaneInState(
   return changed ? { ...state, panes: nextPanes } : state;
 }
 
-// Points the (singleton) side chat pane at another thread, or removes it for null, without
-// opening or closing the dock. A host whose side chat follows a selection (the GitHub inbox)
-// uses it so a closed dock stays closed and an open one shows the new target.
 export function setSidechatPaneThreadInState(
   state: RightDockThreadState,
   input: { paneId: string; threadId: ThreadId | null },
@@ -453,9 +427,6 @@ export function setSidechatPaneThreadInState(
   return { open: state.open, panes: [...state.panes, pane], activePaneId: pane.id };
 }
 
-// Header toggles behave like a visibility switch for a singleton kind: if that
-// kind is the active visible pane, collapse the dock (preserving tabs);
-// otherwise open/focus it.
 export function toggleSingletonPaneInState(
   state: RightDockThreadState,
   input: OpenPaneInput,
@@ -467,9 +438,6 @@ export function toggleSingletonPaneInState(
   return openPaneInState(state, input);
 }
 
-// Keyboard toggle for a terminal beside the chat. A visible terminal pane collapses the
-// dock (tabs are kept). Otherwise the dock shows the active or newest terminal tab, or
-// adds a terminal pane when there is none, the same as Add panel → Terminal.
 export function toggleTerminalPaneInState(
   state: RightDockThreadState,
   input: { paneId: string },
@@ -504,9 +472,6 @@ export function findMissingSidechatPaneIds(
   );
 }
 
-// An active sidechat embeds a full chat, so it needs a detail lease just like a
-// split-view pane. Persisted inactive or currently unrendered docks stay out of
-// the scarce live-stream budget.
 export function resolveVisibleDockSidechatThreadIds(input: {
   dockRendered: boolean;
   dockStateByThreadId: Record<string, RightDockThreadState | undefined>;

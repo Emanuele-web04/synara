@@ -1,30 +1,16 @@
-// FILE: timelineRowHeight.logic.ts
-// Purpose: Size hints for transcript rows the virtualizer has not measured yet.
-//          A content-aware estimate keeps the scroll range close to the real
-//          transcript. Validated plain-message measurements can survive remounts;
-//          mutable rows are re-estimated instead of borrowing stale geometry.
-// Layer: Web chat presentation helpers
-// Exports: estimateTimelineRowHeight, createTimelineRowHeightEstimator,
-//          rememberTimelineRowHeight, TimelineRowHeightLayout
-
 import { getChatTranscriptUserMessageLineHeightPx } from "./chatTypography";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { USER_MESSAGE_COLLAPSED_MAX_LINES } from "./userMessageCollapse";
 
-/** The default 46rem chat column; used until a rendered row reports its real width. */
 export const DEFAULT_TIMELINE_ROW_WIDTH_PX = 736;
-// Estimate invisible rows from a bounded sample; never scan the full transcript text.
 const MAX_TEXT_SAMPLE_CHARS = 4096;
 
 export interface TimelineRowHeightLayout {
-  /** Width of a transcript row (the chat column), in CSS pixels. */
   readonly rowWidthPx: number;
   readonly chatFontSizePx: number;
   readonly fontKey?: string;
 }
 
-// Calibrated against measured rows of real transcripts at the default 13px chat font
-// and the 46rem column: median error about 3%, total transcript height within 1%.
 const GLYPH_WIDTH_EM = 0.5;
 const PROSE_LINE_HEIGHT_EM = 1.7;
 const PARAGRAPH_GAP_EM = 1.4;
@@ -32,7 +18,6 @@ const CODE_LINE_HEIGHT_EM = 1.55;
 const CODE_BLOCK_CHROME_PX = 40;
 const USER_BUBBLE_WIDTH_RATIO = 0.75;
 const USER_CHROME_PX = 64;
-// "Show more" under a clamped user message: one chat-sized line plus its top margin.
 const USER_SHOW_MORE_EM = 1.625;
 const USER_SHOW_MORE_MARGIN_PX = 4;
 const ASSISTANT_CHROME_PX = 50;
@@ -41,7 +26,6 @@ const CHANGED_FILES_CARD_PX = 50;
 const CHANGED_FILE_ROW_PX = 42;
 const MAX_ESTIMATED_CHANGED_FILE_ROWS = 8;
 const ATTACHMENT_STRIP_PX = 140;
-// A 24px work row plus its 14px row padding; each further row adds 24px + 14px gap.
 const WORK_ROW_PX = 38;
 const WORK_ENTRY_PX = 38;
 const MAX_ESTIMATED_WORK_ENTRIES = 4;
@@ -54,7 +38,6 @@ const WORKTREE_SETUP_ROW_PX = 48;
 const WORKTREE_SETUP_STEP_PX = 32;
 const MIN_ROW_HEIGHT_PX = 24;
 
-/** Height of Markdown-ish text laid out in `widthPx`, counting fences and blank lines. */
 function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): number {
   const sample = text.length > MAX_TEXT_SAMPLE_CHARS ? text.slice(0, MAX_TEXT_SAMPLE_CHARS) : text;
   const charsPerLine = Math.max(8, Math.floor(widthPx / (fontSizePx * GLYPH_WIDTH_EM)));
@@ -98,7 +81,6 @@ function estimateWorkEntriesHeight(entryCount: number): number {
     : 0;
 }
 
-/** Best-effort pixel height of a row before it renders. Never used once measured. */
 export function estimateTimelineRowHeight(
   row: MessagesTimelineRow,
   layout: TimelineRowHeightLayout,
@@ -109,7 +91,6 @@ export function estimateTimelineRowHeight(
     case "message": {
       const { message } = row;
       if (message.role === "user") {
-        // Long user messages render collapsed to a fixed number of lines.
         const clampPx =
           USER_MESSAGE_COLLAPSED_MAX_LINES *
           getChatTranscriptUserMessageLineHeightPx(chatFontSizePx);
@@ -167,14 +148,11 @@ export function estimateTimelineRowHeight(
       height = WORKTREE_SETUP_ROW_PX + WORKTREE_SETUP_STEP_PX * row.steps.length;
       break;
     default:
-      // Additive row kinds use the list's existing fallback until actually measured.
       height = 90;
   }
   return Math.max(MIN_ROW_HEIGHT_PX, Math.round(height));
 }
 
-// Only unchanged, settled plain messages can retain a measured height across mounts.
-// Live/work/rich rows have disclosure or external geometry that a message ID cannot validate.
 const MAX_REMEMBERED_ROW_HEIGHTS = 20_000;
 type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
 const rememberedRowHeights = new Map<
@@ -206,7 +184,6 @@ function isPlainSettledMessage(row: MessagesTimelineRow): row is MessageRow {
   let plain = plainMessageContent.get(row.message);
   if (plain === undefined) {
     const text = row.message.text;
-    // Rich Markdown and multiline user contexts can own independent disclosures.
     plain =
       text.length <= MAX_TEXT_SAMPLE_CHARS &&
       !text.includes("`") &&
@@ -253,7 +230,6 @@ export function rememberTimelineRowHeight(
   }
 }
 
-/** Cache estimates per immutable row, and reuse only validated plain-row measurements. */
 export function createTimelineRowHeightEstimator(
   getLayout: () => TimelineRowHeightLayout,
   options: TimelineRowHeightCacheOptions = {},

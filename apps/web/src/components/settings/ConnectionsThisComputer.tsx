@@ -1,10 +1,3 @@
-// FILE: ConnectionsThisComputer.tsx
-// Purpose: "Control this Mac" — the owner's allow switch, the devices trusted to
-//          control this computer, and an Advanced disclosure with the
-//          account's devices, live sessions, and this machine's account link.
-// Layer: Settings UI components
-// Exports: ConnectionsThisComputer
-
 import type {
   AccountDevice,
   HostSession,
@@ -44,6 +37,7 @@ import {
   SettingsSection,
   SettingsSectionShell,
 } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 function confirmAction(message: string): Promise<boolean> {
   return (readNativeApi() ?? ensureNativeApi()).dialogs.confirm(message);
@@ -57,8 +51,7 @@ function showAccountActionError(title: string, cause: unknown) {
   });
 }
 
-// Kept at module scope: a `throw` inside a component's try/catch makes React
-// Compiler skip the whole component.
+// A throw inside a component's try/catch makes React Compiler skip the whole component, so keep it at module scope.
 async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
   const result = await readHostsApi()?.remoteAccess?.({
     operation: "revoke-account-sessions",
@@ -69,19 +62,16 @@ async function revokeAccountSessions(deviceId: AccountDevice["id"]) {
   return result;
 }
 
-/** Rendered only when signed in with remote connections available. */
 export function ConnectionsThisComputer({
   computerNoun,
   onRefreshBilling,
   onViewProPlans,
 }: {
-  /** "Mac" on macOS, "computer" elsewhere. */
   computerNoun: string;
   onRefreshBilling?: (() => void) | undefined;
   onViewProPlans?: (() => void) | undefined;
 }) {
   const { state, loadError, refresh } = useRemoteHostState();
-  // Re-checks invitation expiry between polls; Date.now() in render is impure.
   const nowMs = useNowMs(true, 30_000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,17 +89,19 @@ export function ConnectionsThisComputer({
     if (busy) return;
     setBusy(true);
     setError(null);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await callRemoteAccess(request);
-        await refresh();
-      } catch (cause) {
-        setError(remoteAccessErrorMessage(cause, failure));
-      }
-    })().finally(() => {
-      setBusy(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await callRemoteAccess(request);
+          await refresh();
+        } catch (cause) {
+          setError(remoteAccessErrorMessage(cause, failure));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
 
   const setAllow = async (enabled: boolean) => {
@@ -156,11 +148,11 @@ export function ConnectionsThisComputer({
   return (
     <>
       <SettingsSectionShell
-        title={`Devices that can control this ${computerNoun}`}
+        title={t("settings:devicesThatCanControlThisComputernoun", { computerNoun })}
         action={
           <div className="flex items-center gap-1.5">
             <IconButton
-              label="Refresh"
+              label={t("settings:refresh")}
               variant="ghost"
               onClick={() => {
                 void refresh();
@@ -170,7 +162,7 @@ export function ConnectionsThisComputer({
               <RotateCcwIcon className="size-3.5" />
             </IconButton>
             <Button size="xs" shape="capsule" onClick={() => setDialog("add")}>
-              Connect a device
+              {t("settings:connectADevice")}
             </Button>
           </div>
         }
@@ -179,24 +171,26 @@ export function ConnectionsThisComputer({
           {onViewProPlans ? (
             <SettingsListRow
               title={t("settings:synaraAltoPro")}
-              description={`Alto includes remote access to this ${computerNoun}. Local use stays free.`}
+              description={t("settings:altoIncludesRemoteAccessToThisComputernounLocal", {
+                computerNoun,
+              })}
               actions={
                 <Button size="xs" shape="capsule" variant="subtle" onClick={onViewProPlans}>
-                  View Alto plans
+                  {t("settings:viewAltoPlans")}
                 </Button>
               }
             />
           ) : null}
           <SettingsListRow
-            title="Allow connections"
+            title={t("settings:allowConnections")}
             description={
-              allowChecked ? undefined : "Devices below can't connect until you turn this on."
+              allowChecked ? undefined : t("settings:devicesBelowCantConnectUntilYouTurnThis")
             }
             actions={
               <Switch
                 checked={allowChecked}
                 disabled={busy || state === null}
-                aria-label="Allow connections"
+                aria-label={t("settings:allowConnections")}
                 onCheckedChange={(next) => void setAllow(next)}
               />
             }
@@ -205,8 +199,10 @@ export function ConnectionsThisComputer({
             <SettingsListRow
               title={
                 pending.length === 1
-                  ? `${pending[0]!.pendingDevice.label} is waiting for approval`
-                  : `${pending.length} devices are waiting for approval`
+                  ? t("settings:pendingdevicelabelIsWaitingForApproval", {
+                      pendingDeviceLabel: pending[0]!.pendingDevice.label,
+                    })
+                  : t("settings:countDevicesAreWaitingForApproval", { count: pending.length })
               }
               actions={
                 <Button
@@ -215,7 +211,7 @@ export function ConnectionsThisComputer({
                   variant="subtle"
                   onClick={() => setDialog("review")}
                 >
-                  Review
+                  {t("settings:review")}
                 </Button>
               }
             />
@@ -230,14 +226,18 @@ export function ConnectionsThisComputer({
           ))}
           {state !== null && devices.length === 0 ? (
             <SettingsListRow
-              title={<span className="font-normal text-muted-foreground">No devices yet</span>}
-              description={`Add your iPhone or iPad to control this ${computerNoun} from anywhere.`}
+              title={
+                <span className="font-normal text-muted-foreground">
+                  {t("settings:noDevicesYet")}
+                </span>
+              }
+              description={t("settings:addYourIphoneOrIpadToControlThis", { computerNoun })}
             />
           ) : null}
           {state?.rootNeedsRepair ? (
             <SettingsListRow
-              title="Remote access needs repair"
-              description="Devices can't verify this computer until it is repaired."
+              title={t("settings:remoteAccessNeedsRepair")}
+              description={t("settings:devicesCantVerifyThisComputerUntilItIs")}
               actions={
                 <Button
                   size="xs"
@@ -246,7 +246,7 @@ export function ConnectionsThisComputer({
                   disabled={busy}
                   onClick={() => void repair()}
                 >
-                  Repair
+                  {t("settings:repair")}
                 </Button>
               }
             />
@@ -270,7 +270,7 @@ export function ConnectionsThisComputer({
           }}
         >
           <DisclosureChevron open={advancedOpen} />
-          Advanced
+          {t("settings:advanced")}
         </button>
         <DisclosureRegion open={advancedOpen}>
           {advancedSeen ? <AccountAdvanced /> : null}
@@ -292,7 +292,6 @@ export function ConnectionsThisComputer({
   );
 }
 
-/** The account-level view: this machine's link, signed-in devices, and live sessions. */
 function AccountAdvanced() {
   const account = useAccount();
   const remote = useHosts({ enabled: true });
@@ -382,10 +381,10 @@ function AccountAdvanced() {
   return (
     <div className="pt-1">
       {remote.enrollment?.host ? (
-        <SettingsSection title="This machine on your account">
+        <SettingsSection title={t("settings:thisMachineOnYourAccount")}>
           <SettingsListRow
             title={remote.enrollment.host.name}
-            description="Signing out unlinks it automatically. Synara keeps working locally."
+            description={t("settings:signingOutUnlinksItAutomaticallySynaraKeepsWorking")}
             actions={
               <Button
                 size="xs"
@@ -394,19 +393,19 @@ function AccountAdvanced() {
                 disabled={remote.unlinkLocalHost.isPending}
                 onClick={() => void unlink()}
               >
-                {remote.unlinkLocalHost.isPending ? "Unlinking…" : "Unlink"}
+                {remote.unlinkLocalHost.isPending ? t("settings:unlinking") : t("settings:unlink")}
               </Button>
             }
           />
           {localHost && remote.canManageHost(localHost) ? (
             <SettingsListRow
-              title="Share with your workspace"
-              description="Members of your workspace can see and use this machine."
+              title={t("settings:shareWithYourWorkspace")}
+              description={t("settings:membersOfYourWorkspaceCanSeeAndUse")}
               actions={
                 <Switch
                   checked={localHost.discoverable}
                   disabled={remote.setDiscoverable.isPending}
-                  aria-label="Share this machine with your workspace"
+                  aria-label={t("settings:shareThisMachineWithYourWorkspace")}
                   onCheckedChange={(discoverable) =>
                     void remote.setDiscoverable
                       .mutateAsync({ hostId: localHost.id, discoverable })
@@ -424,7 +423,7 @@ function AccountAdvanced() {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title="Account devices">
+      <SettingsSection title={t("settings:accountDevices")}>
         <QueryRows
           query={devices.devicesQuery}
           loading="Loading devices…"
@@ -444,7 +443,7 @@ function AccountAdvanced() {
         </QueryRows>
       </SettingsSection>
 
-      <SettingsSection title="Active sessions">
+      <SettingsSection title={t("settings:activeSessions")}>
         <QueryRows
           query={sessions.sessionsQuery}
           loading="Loading sessions…"

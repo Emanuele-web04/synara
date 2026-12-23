@@ -12,11 +12,6 @@ export class PullRequestAutoFixError extends Schema.TaggedErrorClass<PullRequest
   { message: Schema.String },
 ) {}
 
-/**
- * Auto-fix CI (all builds): the per-PR switches behind the Environment panel's pull request
- * rows. The live layer also runs the watcher that polls each watched PR's checks and starts a
- * fix turn in the chat when one fails.
- */
 export interface PullRequestAutoFixServiceShape {
   readonly get: (
     input: PullRequestAutoFixGetInput,

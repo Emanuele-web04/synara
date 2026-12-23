@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   BrowserAutomationErrorMessages,
@@ -9,8 +9,7 @@ import {
   type BrowserVaultSnapshot,
 } from "@synara/contracts";
 import type { CredentialVault } from "betterwright";
-// Narrow vault subpath avoids evaluating the full betterwright runtime during desktop startup.
-import { createLocalCredentialVault, type LocalCredentialVault } from "betterwright/vault";
+import type { LocalCredentialVault } from "betterwright/vault";
 import { Schema } from "effect";
 import { VaultKeyProtection, type VaultKeyStore } from "./vaultKeyProtection";
 
@@ -29,10 +28,9 @@ interface PageOrigin {
   isDestroyed(): boolean;
 }
 
-/** Owner metadata stays in desktop IPC; only the scoped adapter reaches a worker. */
 export class BrowserVault {
-  private readonly vault: LocalCredentialVault;
-  private readonly ready: Promise<void>;
+  private vaultInstance: LocalCredentialVault | undefined;
+  private readyPromise: Promise<void> | undefined;
   private keyProtection: VaultKeyProtection | undefined;
   private disposed = false;
   private settings: BrowserVaultSettings = { agentUse: true, offerSave: false, autosave: false };
@@ -48,16 +46,25 @@ export class BrowserVault {
   constructor(
     private readonly home: string,
     private readonly keyStore?: VaultKeyStore,
-  ) {
-    if (
-      ["key-protection.json", "vault.key", "vault.enc"].some((name) =>
-        existsSync(join(home, "vault", name)),
-      )
-    ) {
-      this.keyProtection = new VaultKeyProtection(join(home, "vault"), keyStore);
+  ) {}
+
+  private ensureReady(): Promise<void> {
+    this.readyPromise ??= this.load();
+    return this.readyPromise;
+  }
+
+  private get vault(): LocalCredentialVault {
+    if (!this.vaultInstance) {
+      // Capture must register secrets synchronously with the same bounded redactor used by the vault.
+      const { createLocalCredentialVault } = createRequire(__filename)(
+        "betterwright/vault",
+      ) as typeof import("betterwright/vault");
+      this.vaultInstance = createLocalCredentialVault({
+        home: this.home,
+        keyProvider: () => this.keys.provide(),
+      });
     }
-    this.vault = createLocalCredentialVault({ home, keyProvider: () => this.keys.provide() });
-    this.ready = this.load();
+    return this.vaultInstance;
   }
 
   private get keys(): VaultKeyProtection {
@@ -67,6 +74,20 @@ export class BrowserVault {
   }
 
   private async load(): Promise<void> {
+    if (!this.keyProtection && !this.disposed) {
+      const vaultDir = join(this.home, "vault");
+      const exists = await Promise.all(
+        ["key-protection.json", "vault.key", "vault.enc"].map((name) =>
+          access(join(vaultDir, name)).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+      if (exists.some(Boolean) && !this.keyProtection && !this.disposed) {
+        this.keyProtection = new VaultKeyProtection(vaultDir, this.keyStore);
+      }
+    }
     let text: string;
     try {
       text = await readFile(join(this.home, "preferences.json"), "utf8");
@@ -104,9 +125,7 @@ export class BrowserVault {
     for (const listener of this.listeners) {
       try {
         listener();
-      } catch {
-        /* A closed renderer cannot block vault writes. */
-      }
+      } catch {}
     }
   }
 
@@ -118,7 +137,7 @@ export class BrowserVault {
   }
 
   async snapshot(): Promise<BrowserVaultSnapshot> {
-    await this.ready;
+    await this.ensureReady();
     const protection = (await this.keyProtection?.status()) ?? {
       configured: false,
       locked: true,
@@ -127,7 +146,7 @@ export class BrowserVault {
     const { credentials, pendingCredentials } = protection.locked
       ? { credentials: [], pendingCredentials: [] }
       : await this.vault.ownerList({ category: "login" });
-    return this.vault.redact({
+    return this.redact({
       protection,
       settings: this.settings,
       logins: [
@@ -156,7 +175,7 @@ export class BrowserVault {
   }
 
   async setupMaster(password: string): Promise<void> {
-    await this.ready;
+    await this.ensureReady();
     await this.keys.setup(password);
     this.changed();
   }
@@ -176,17 +195,18 @@ export class BrowserVault {
     id: string;
     password: string;
   }): Promise<{ password: string; expiresAt: number }> {
-    await this.ready;
+    await this.ensureReady();
     await this.keys.authenticate(input.password);
-    const record = await this.vault.ownerReveal(input.id);
+    const vault = this.vault;
+    const record = await vault.ownerReveal(input.id);
     if (record.category !== "login" || record.secret == null)
       throw new Error("No saved password exists for this login.");
-    this.vault.trackRedactionSecret(record.secret);
+    vault.trackRedactionSecret(record.secret);
     return { password: record.secret, expiresAt: Date.now() + 20_000 };
   }
 
   async configure(input: BrowserVaultSettings): Promise<BrowserVaultSnapshot> {
-    await this.ready;
+    await this.ensureReady();
     const settings = Schema.decodeUnknownSync(BrowserVaultSettings)(input);
     if (settings.autosave && !settings.offerSave)
       throw new Error("Enable password saving before autosave.");
@@ -198,7 +218,7 @@ export class BrowserVault {
   }
 
   async remove(id: string): Promise<BrowserVaultSnapshot> {
-    await this.ready;
+    await this.ensureReady();
     await this.vault.ownerRemove(id);
     this.sources.delete(id);
     await this.persist();
@@ -223,9 +243,6 @@ export class BrowserVault {
       try {
         await this.persist();
       } catch (error) {
-        // The password is already durably saved. Removing it is not rollback:
-        // an upsert may have replaced an existing login. Retain the password
-        // and in-memory provenance so a later successful write can persist it.
         this.changed();
         throw error;
       }
@@ -255,7 +272,7 @@ export class BrowserVault {
     };
     return {
       handleRequest: async (action, payload, origin) => {
-        await this.ready;
+        await this.ensureReady();
         assertOrigin(origin);
         // Agent code can read and transform anything filled into its page, even
         // across worker restarts. Never give this adapter a secret-bearing action.
@@ -266,13 +283,12 @@ export class BrowserVault {
         assertOrigin(origin);
         return result;
       },
-      redact: (value) => this.vault.redact(value),
-      // Deliberately no resetRedactionSecrets: the user-owned page outlives workers.
+      redact: (value) => this.redact(value),
     };
   }
 
   redact<T>(value: T): T {
-    return this.vault.redact(value);
+    return this.vaultInstance ? this.vaultInstance.redact(value) : value;
   }
 
   trackSecret(secret: string): void {
@@ -284,14 +300,15 @@ export class BrowserVault {
     username: string;
     password: string;
   }): Promise<boolean> {
-    await this.ready;
+    await this.ensureReady();
     if (!this.settings.offerSave || (await this.keys.status()).locked) return false;
-    const { credentials } = await this.vault.ownerList({ category: "login" });
+    const vault = this.vault;
+    const { credentials } = await vault.ownerList({ category: "login" });
     const existing = credentials.find(
       (entry) => entry.origin === input.origin && entry.username === input.username,
     );
     if (!existing) return true;
-    const filled = await this.vault.handleRequest("fill", { id: existing.id }, input.origin);
+    const filled = await vault.handleRequest("fill", { id: existing.id }, input.origin);
     return !(
       filled &&
       typeof filled === "object" &&
@@ -313,13 +330,13 @@ export class BrowserVault {
   }
 
   async saveCaptured(origin: string, payload: Payload, source: Source): Promise<void> {
-    await this.ready;
+    await this.ensureReady();
     if (!this.settings.offerSave) return;
     await this.request("save", payload, origin, source);
   }
 
   async askSave(input: Omit<BrowserVaultSavePrompt, "id">): Promise<"save" | "dismiss"> {
-    await this.ready;
+    await this.ensureReady();
     if (!this.settings.offerSave) return "dismiss";
     if (this.settings.autosave) return "save";
     if (this.pending.size >= 8) return "dismiss";

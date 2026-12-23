@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBillingService } from "./service";
@@ -241,12 +241,10 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       vi.setSystemTime(checkedAt + 30_000);
       expect(await service.access(userId)).toEqual(original);
       expect(provider.state).toHaveBeenCalledTimes(1);
-      // pool.query checks a client out through connect(callback) internally;
-      // a transaction needs an explicit checkout, which never happens here.
+      // pool.query checks a client out through connect(callback); a transaction needs an explicit checkout, which never happens here.
       expect(connect.mock.calls.filter((args) => typeof args[0] !== "function")).toHaveLength(0);
       expect(query).toHaveBeenCalledTimes(1);
       expect(String(query.mock.calls[0]![0])).not.toMatch(
-        // Whole keywords only: the statement reads the `deleted_at` column.
         /\b(insert|update|delete|for update|begin|pg_advisory\w*)\b/i,
       );
       vi.setSystemTime(checkedAt + 30_001);
@@ -270,6 +268,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       const statements = query.mock.calls.map(([sql]) => String(sql));
       expect(statements.some((sql) => /INSERT INTO billing_accounts/i.test(sql))).toBe(false);
       expect(statements.filter((sql) => /UPDATE billing_accounts SET/i.test(sql))).toHaveLength(1);
+      expect(statements.join("\n")).not.toMatch(/SELECT \* FROM billing_accounts|RETURNING \*/i);
       expect(statements.some((sql) => /FROM billing_accounts[\s\S]*FOR UPDATE/i.test(sql))).toBe(
         true,
       );
@@ -277,6 +276,74 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     } finally {
       query.mockRestore();
     }
+  });
+  it("scopes complimentary access without changing the open checkout or the Polar ledger", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    const initial = await service.checkout(userId, "a@example.com", "year");
+    const expiresAt = new Date(Date.now() + 86400000);
+    const digest = createHash("sha256").update(userId).digest("hex");
+    const otherId = randomUUID();
+    const otherExpiry = new Date(Date.now() + 172800000);
+    const complimentaryAccess = new Map([
+      [digest, expiresAt],
+      [createHash("sha256").update(otherId).digest("hex"), otherExpiry],
+    ]);
+    const active = createBillingService({ pool, provider, complimentaryAccess });
+    const validUntil = expiresAt.toISOString();
+    expect(await active.status(userId)).toMatchObject({
+      access: "granted",
+      validUntil,
+      canCheckout: false,
+      subscriptionStatus: null,
+    });
+    expect(await active.access(userId)).toMatchObject({ access: "granted", validUntil });
+    expect(await active.storedAccess(userId)).toEqual({ accessGranted: true, validUntil });
+    expect(await active.status(randomUUID())).toMatchObject({ access: "none", canCheckout: true });
+    await expect(active.checkout(userId, "a@example.com", "month")).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await service.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
+    expect(await service.checkout(userId, "a@example.com", "year")).toEqual(initial);
+    expect(provider.checkout).toHaveBeenCalledTimes(1);
+    paid(userId, { validUntil: null });
+    expect(await active.status(userId)).toMatchObject({
+      access: "granted",
+      validUntil: null,
+      subscriptionStatus: "active",
+    });
+    states.delete(userId);
+    expect(await active.status(userId, "entitlement")).toMatchObject({
+      access: "granted",
+      validUntil,
+    });
+    const expired = createBillingService({
+      pool,
+      provider,
+      complimentaryAccess: new Map(complimentaryAccess).set(digest, new Date(0)),
+    });
+    expect(await expired.access(otherId)).toMatchObject({
+      access: "granted",
+      validUntil: otherExpiry.toISOString(),
+    });
+    expect(await expired.access(userId)).toMatchObject({ access: "none" });
+    expect(await expired.storedAccess(userId)).toEqual({ accessGranted: false, validUntil: null });
+    expect(await expired.status(userId)).toMatchObject({ access: "none", canCheckout: true });
+    await pool.query("UPDATE billing_accounts SET deleted_at=now() WHERE user_id=$1", [userId]);
+    expect(await active.storedAccess(userId)).toBeNull();
+    await expect(active.access(userId)).rejects.toMatchObject({ status: 409 });
+  });
+  it("returns the persisted expiry on refresh and subsequent authorization", async () => {
+    const { service, paid } = fixture();
+    const userId = randomUUID();
+    await service.status(userId, "entitlement");
+    // Postgres rounds to microseconds before the driver converts to milliseconds.
+    paid(userId, { validUntil: "2099-01-01T00:00:00.9999999Z" });
+    const refreshed = await service.status(userId, "entitlement");
+    const stored = await service.storedAccess(userId);
+    expect(stored?.validUntil).toBe("2099-01-01T00:00:01.000Z");
+    expect(refreshed.validUntil).toBe(stored?.validUntil);
+    expect((await service.access(userId)).validUntil).toBe(stored?.validUntil);
   });
   it("reinitializes a row removed between the probe and the locked refresh", async () => {
     const { service, provider, paid, states } = fixture();
@@ -320,11 +387,8 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       paid(userId);
       await service.access(userId);
     }
-    // Erasure intent alone, before the ledger copied it into deleted_at.
     await pool.query("INSERT INTO account_deletions(user_id) VALUES($1)", [fenced]);
-    // The ledger tombstone alone.
     await pool.query("UPDATE billing_accounts SET deleted_at=now() WHERE user_id=$1", [tombstoned]);
-    // Erasure intent before any ledger row exists.
     const unledgered = randomUUID();
     paid(unledgered);
     await pool.query("INSERT INTO account_deletions(user_id) VALUES($1)", [unledgered]);
@@ -348,7 +412,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
         "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked",
         [`billing:${userId}`],
       );
-      // Today's in-transaction call held one client and the lock for this whole wait.
       observed.push({ lockFree: rows[0]!.locked, checkedOut: pool.totalCount - pool.idleCount });
       return snapshot;
     });
@@ -440,7 +503,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       return "https://sandbox.polar.sh/portal";
     });
     const first = service.status(userId, "entitlement");
-    // Reserve the first slot before inserting the portal operation.
     await Promise.resolve();
     const portal = service.portal(userId);
     const second = service.status(userId, "entitlement");
@@ -522,7 +584,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     const results = await Promise.all(Array.from({ length: 5 }, () => service.access(userId)));
     expect(new Set(results.map((result) => result.checkedAt)).size).toBe(1);
     expect(provider.state).toHaveBeenCalledTimes(1);
-    // A pending webhook still forces every queued authorization to reconcile.
     await service.webhook(JSON.stringify({ eventId: randomUUID(), userId }), {});
     await Promise.all(Array.from({ length: 3 }, () => service.access(userId)));
     expect(provider.state).toHaveBeenCalledTimes(4);
@@ -537,7 +598,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     const stale =
       "UPDATE billing_accounts SET checked_at=now()-interval '31 seconds' WHERE user_id=$1";
     await pool.query(stale, [userId]);
-    // A concurrent writer reconciles first: its fresh, webhook-free check is reused.
     vi.mocked(provider.state).mockImplementationOnce(async () => {
       await pool.query(
         "UPDATE billing_accounts SET checked_at=now(), access_granted=false WHERE user_id=$1",
@@ -547,7 +607,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     });
     expect(await service.access(userId)).toMatchObject({ access: "none" });
     expect(provider.state).toHaveBeenCalledTimes(2);
-    // A changed product scope invalidates the snapshot: the provider is asked again under the lock.
     await pool.query(stale, [userId]);
     const added = randomUUID();
     vi.mocked(provider.state).mockImplementationOnce(async () => {
@@ -626,8 +685,8 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       stored.checkout_attempt_id,
       "test-month",
       stored.checkout_id,
+      "month",
     ]);
-    // A pre-0025 row with its original attempt recovers once, then stores its ID.
     await pool.query("UPDATE billing_accounts SET checkout_id=NULL WHERE user_id=$1", [b]);
     expect(await restarted.checkout(b, "b@example.com", "month")).toEqual(completed[0]!.value);
     expect(
@@ -696,7 +755,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     ).rows[0].checkout_attempt_id;
     const newerAttempt = randomUUID();
     const otherUser = randomUUID();
-    // Another worker's newer intent must survive a late refusal from this request.
     vi.mocked(provider.checkout).mockImplementationOnce(async () => {
       await pool.query("UPDATE billing_accounts SET checkout_attempt_id=$2 WHERE user_id=$1", [
         otherUser,
@@ -729,7 +787,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     vi.mocked(provider.checkout).mockImplementationOnce(
       async (_userId, _email, _interval, attempt) => {
         attemptId = attempt;
-        // A second connection sees the fence before the vendor request has returned.
         expect(
           (
             await pool.query("SELECT checkout_attempt_id FROM billing_accounts WHERE user_id=$1", [
@@ -752,7 +809,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     checkouts.set(attemptId, {
       checkoutId: randomUUID(),
       url: "https://sandbox.polar.sh/checkout/late",
-      productId: "test-product",
+      productId: "test-month",
       status: "open",
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -779,6 +836,26 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       status: 409,
     });
     expect(provider.checkout).toHaveBeenCalledTimes(2);
+  });
+  it("resumes the same attempt after a plan change and restart", async () => {
+    const { service, provider, checkouts } = fixture();
+    const userId = randomUUID();
+    const first = await service.checkout(userId, "a@example.com", "year");
+    const [attempt, checkout] = [...checkouts.entries()][0]!;
+    vi.mocked(provider.recoverCheckout).mockImplementationOnce(
+      async (_, id, initial, known, interval) => {
+        expect([id, initial, known, interval]).toEqual([
+          attempt,
+          "test-year",
+          checkout.checkoutId,
+          "month",
+        ]);
+        return { ...checkout, productId: "test-month" };
+      },
+    );
+    const restarted = createBillingService({ pool, provider });
+    expect(await restarted.checkout(userId, "a@example.com", "month")).toEqual(first);
+    expect(provider.checkout).toHaveBeenCalledTimes(1);
   });
   it("allows annual checkout after the earlier monthly attempt is positively expired", async () => {
     const { service, provider, checkouts } = fixture();
@@ -810,7 +887,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     await service.checkout(userId, "a@example.com", "month");
     const attemptId = [...checkouts.keys()][0]!;
     checkouts.set(attemptId, { ...checkouts.get(attemptId)!, status: "succeeded" });
-    // A manually granted benefit or another subscription must not erase an uncertain purchase.
     paid(userId, {
       subscriptionStatus: null,
       hasSubscription: false,
@@ -837,7 +913,6 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       status: 409,
     });
     expect(provider.checkout).toHaveBeenCalledTimes(1);
-    // The matching subscription really started and ended while the app was offline.
     paid(userId, {
       accessGranted: false,
       subscriptionStatus: "canceled",

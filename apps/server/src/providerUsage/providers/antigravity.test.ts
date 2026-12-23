@@ -1,7 +1,3 @@
-// FILE: providerUsage/providers/antigravity.test.ts
-// Purpose: Protect the official quota report boundary (`agy usage`, or `/usage` on older CLIs)
-//          and honest signed-out/error states.
-
 import { defaultInstanceIdForProvider } from "@synara/shared/providerInstances";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -26,7 +22,6 @@ function nativeOutput(groups: unknown[], numTurns = 0) {
 
 const usageCommandVersion = { code: 0, stderr: "", stdout: "1.5.24" };
 
-// As recorded from `agy usage --json` 1.5.22: no turn count, since no model runs.
 function usageCommandOutput(groups: unknown[]) {
   return JSON.stringify({
     conversation_id: "",

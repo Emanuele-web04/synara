@@ -213,7 +213,6 @@ const getFixedBrowserErrorInvariant = (
 ): BrowserFixedAutomationErrorInvariant | undefined =>
   BrowserFixedAutomationErrorInvariants[code as BrowserFixedAutomationErrorCode];
 
-/** Codes whose host may attach a sanitized `cause` describing the script failure. */
 export const BrowserAutomationErrorCauseCodes: ReadonlySet<BrowserErrorCode> = new Set([
   "BrowserEvaluationFailed",
   "BrowserScriptApiUnavailable",
@@ -299,7 +298,6 @@ type BrowserContextualAutomationErrorInput = BrowserAutomationErrorCorrelation &
   readonly retryable: boolean;
   readonly phase: BrowserAutomationErrorPhase;
   readonly effectMayHaveCommitted: boolean;
-  /** Accepted only for BrowserAutomationErrorCauseCodes. */
   readonly cause?: BrowserAutomationErrorCause;
 };
 

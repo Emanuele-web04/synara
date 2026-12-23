@@ -9,6 +9,7 @@ import {
   startRemoteAuthorization,
 } from "./cloudflare/authorization";
 import { reportReliabilityIssue } from "./reliability";
+import { makeRetryableTeardown } from "./retryableTeardown";
 import { recordRemoteBillingPolicyHint } from "./remoteBillingPolicy";
 import { registerHostAuthorizationNudge } from "./hostConnectivitySignals";
 import { accountStateDirectory } from "./accountAuth";
@@ -77,7 +78,6 @@ export async function startHostConnectivity(
   const credentials = await readAccountFile(
     accountStateDirectory(options.config.baseDir, options.config.devUrl),
   );
-  // A legacy mixed-owner file must stay offline until account enrollment repairs it.
   if (
     !credentials?.hostId ||
     !credentials.hostOwnerUserId ||
@@ -99,7 +99,6 @@ export async function startHostConnectivity(
       hostId: credentials.hostId!,
       keyGeneration: credentials.hostKeyGeneration!,
     });
-  // `requestedAt` is the monotonic start of the snapshot request that carried the policy.
   const rememberBillingPolicy = async (enforced: boolean, requestedAt: number) => {
     const saved = await recordRemoteBillingPolicy(
       accountStateDirectory(options.config.baseDir, options.config.devUrl),
@@ -111,14 +110,11 @@ export async function startHostConnectivity(
       enforced,
     );
     if (!saved) throw new Error("The linked host changed during remote authorization");
-    // Fence older public OFF replies as soon as this still-current host proves paid policy.
     if (enforced) {
       options.remoteSessions.setRemoteBillingEnforced(true);
       if (!options.remoteSessions.canAdmitRemoteSession())
         options.remoteSessions.closeAll("Remote billing policy requires authorization");
     }
-    // The snapshot carries the deployment flag the public policy reads, so the
-    // running policy adopts it instead of asking for it again.
     await recordRemoteBillingPolicyHint(
       accountStateDirectory(options.config.baseDir, options.config.devUrl),
       credentials.accountUrl,
@@ -128,11 +124,6 @@ export async function startHostConnectivity(
     );
     if (!enforced) options.remoteSessions.setRemoteBillingEnforced(false);
   };
-  /**
-   * The poll and admission paths bound each request and retry a stalled one
-   * once (`requestAuthorizationSnapshot`); the startup read keeps the client's
-   * general bound. Every attempt mints its own proof.
-   */
   const readAuthorization = async (signal?: AbortSignal) => {
     let requestedAt = performance.now();
     const request = (attemptSignal?: AbortSignal) => {
@@ -155,7 +146,6 @@ export async function startHostConnectivity(
       }
       return authorization;
     } catch (error) {
-      // Startup and the poll share this read; a stop is not a failure.
       if (!signal?.aborted) reportReliabilityIssue(authorizationFailureCode(error));
       if (
         error instanceof AccountApiError &&
@@ -166,7 +156,6 @@ export async function startHostConnectivity(
       throw error;
     }
   };
-  // Learn policy before TLS/connector setup can fail. This is not an admission lease.
   try {
     await readAuthorization();
   } catch (error) {
@@ -174,7 +163,6 @@ export async function startHostConnectivity(
       options.remoteSessions.closeAll("Remote authorization unavailable");
     throw error;
   }
-  // Startup cannot silently replace a missing root. Only local pairing initializes it.
   const tlsIdentity = await loadRemoteTlsIdentity(
     remoteTlsIdentityPath(options.config.secretsDir),
     environmentId,
@@ -187,7 +175,6 @@ export async function startHostConnectivity(
     organizationId: credentials.organizationId,
   };
   let admissionAvailable = () => false;
-  // Every admission first waits for a snapshot as fresh as the revocation poll.
   let ensureAdmission: () => Promise<void> = async () => {};
   const admitNow = async () => {
     await ensureAdmission();
@@ -214,8 +201,6 @@ export async function startHostConnectivity(
     }
     const pending = authorization.pendingRevocationDeviceJkts ?? [];
     if (pending.length) {
-      // Acknowledgement follows the durable local tombstone. Failed delivery
-      // remains pending in the account service.
       await client
         .acknowledgeDeviceRevocations(
           await hostProof(),
@@ -237,7 +222,6 @@ export async function startHostConnectivity(
     getApiJwks: () => apiJwks.get(),
     refreshApiJwksForUnknownKid: () => apiJwks.refreshForUnknownKid(),
   };
-  // Minting and owner-grant pairing share one replay cache.
   const grants = new HostGrantVerifier(grantOptions);
   const mintService = new HostMintService({
     ...grantOptions,
@@ -285,26 +269,22 @@ export async function startHostConnectivity(
     finishSetup = resolve;
   });
   let activeTunnelId: string | undefined;
-  let stopping: Promise<void> | undefined;
+  // A revocation can arrive while a listener is still binding; own all resources from that setup before declaring teardown complete.
+  const runTeardown = makeRetryableTeardown(stops, setupDone);
   const stop = () => {
     controller.abort();
     remoteSessions.closeAll();
-    return (stopping ??= (async () => {
-      // A revocation can arrive while a listener is still binding. Own all
-      // resources acquired by that setup before declaring teardown complete.
-      await setupDone;
-      const results = await Promise.allSettled(
-        stops.splice(0).map((cleanup) => Promise.resolve().then(cleanup)),
-      );
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed?.status === "rejected") throw failed.reason;
-    })());
+    return runTeardown();
   };
   try {
     const tunnel = new RemoteTlsServer({
       identity: tlsIdentity,
-      // Direct, SSH-forwarded and Cloudflare streams all pass here before any inner route.
       admit: () => admitNow(),
+      onOuterAccept: () => {
+        void ensureAdmission().catch(() => {});
+      },
+      upgradeHeaders: (path) =>
+        path === REMOTE_INNER_RPC_PATH ? ["X-Synara-Remote-Auth: v2-single-rtt"] : [],
       request: createRemoteResourceGateway({
         identity,
         environmentId,
@@ -355,8 +335,7 @@ export async function startHostConnectivity(
           const disabling = hostProof()
             .then((proof) => client.disableRemoteTunnel(proof, credentials.hostId!, activeTunnelId))
             .catch(() => {});
-          // Serialize retirement with a replacement root/host instance. When an
-          // allocation is known, its ID also fences a delayed disable response.
+          // Serialize retirement with a replacement root/host instance; a known allocation's ID also fences a delayed disable response.
           stops.push(() => disabling);
           void stop().catch(() =>
             console.warn("[synara] Remote connector cleanup could not be verified."),
@@ -410,8 +389,6 @@ export async function startHostConnectivity(
             options.remoteTrust.disable(trustScope, new Date().toISOString()),
           );
       },
-      // Revocations must reach open connections on the poll cadence; without any,
-      // admission asks for a fresh snapshot and a slow poll keeps tombstones current.
       active: () => remoteSessions.remoteConnectionsOpen,
       log: (message) => console.warn(`[synara] ${message}`),
     });
@@ -422,7 +399,8 @@ export async function startHostConnectivity(
     admissionAvailable = () =>
       authorizationPoll.available() &&
       (!remoteSessions.remoteBillingEnforced || remoteSessions.canAdmitRemoteSession());
-    stops.push(() => authorizationPoll.done);
+    // The loop handles its own failure. Teardown only waits for it to end, and retrying could not change a settled outcome.
+    stops.push(() => authorizationPoll.done.catch(() => {}));
     let connectorReady = false;
     const ingress = await startCloudflareIngress(
       tunnel,

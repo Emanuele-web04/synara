@@ -1,12 +1,7 @@
-// FILE: ConnectionsAddComputerDialog.tsx
-// Purpose: "Add" on Control other devices — redeem another computer's pairing
-//          code, compare its identity, and request access from it.
-// Layer: Settings UI components
-// Exports: ConnectionsAddComputerDialog
-
 import { useEffect, useId, useRef, useState } from "react";
 
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 import { accountErrorMessage, readAccountErrorCode } from "~/lib/accountLogic";
 import {
   DEVICE_USER_CODE_GROUP_SIZE,
@@ -98,8 +93,7 @@ function AddComputerDialogContent({
           setError(null);
           setNotice(null);
           if (preparingDevice) {
-            // Get the fingerprint before redeeming the single-use code so a local
-            // setup failure leaves that code available for the next attempt.
+            // Get the fingerprint before redeeming the single-use code so a local setup failure leaves the code available for the next attempt.
             const info = await callRemoteAccess({ operation: "device-info" });
             if (!mounted.current) return;
             if (info.kind === "device-registration-revoked") {
@@ -147,8 +141,6 @@ function AddComputerDialogContent({
             const fallback = t("settings:pairingDeviceIdentityUnavailable");
             setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
           } else if (request.operation === "re-register-device") {
-            // A failed attempt may have consumed this challenge or saved a new key.
-            // Find rechecks the current identity before offering another challenge.
             setDeviceRecoveryId(null);
             const fallback = t("settings:pairingDeviceRegistrationFailed");
             setError(readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback);
@@ -207,23 +199,23 @@ function AddComputerDialogContent({
   return (
     <DialogPopup className="max-w-md">
       <DialogHeader>
-        <DialogTitle>Add a computer</DialogTitle>
+        <DialogTitle>{t("settings:addAComputer")}</DialogTitle>
         <DialogDescription>
-          On the other computer, open Settings → Connections and click Add. Enter the code it shows.
+          {t("settings:onTheOtherComputerOpenSettingsConnectionsAnd")}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel className="space-y-4">
         {paired ? (
           <p role="status" className="py-4 text-center text-ui text-foreground">
-            {paired} approved this computer. You can connect to it now.
+            {t("settings:computerApprovedThisComputer", { name: paired })}
           </p>
         ) : !preview ? (
           <ShortCodeField
-            label="Pairing code"
+            label={t("settings:pairingCode")}
             value={code}
             codeLength={DEVICE_USER_CODE_LENGTH}
             groupSize={DEVICE_USER_CODE_GROUP_SIZE}
-            placeholder="ABCD-2345"
+            placeholder={t("settings:abcd2345")}
             disabled={busy}
             onValueChange={setCode}
             onSubmit={find}
@@ -232,8 +224,7 @@ function AddComputerDialogContent({
           <div className="space-y-3">
             <p className="text-ui font-medium">{preview.label}</p>
             <p className="text-ui-sm text-muted-foreground">
-              Check that the other computer shows this identity. Finding it by code alone does not
-              verify it.
+              {t("settings:checkThatTheOtherComputerShowsThisIdentity")}
             </p>
             <RootFingerprint
               value={preview.rootFingerprint}
@@ -247,13 +238,18 @@ function AddComputerDialogContent({
                 disabled={busy || waiting}
               />
               <label htmlFor={confirmationId} className="text-ui-sm">
-                The identity matches on both computers
+                {t("settings:theIdentityMatchesOnBothComputers")}
               </label>
             </div>
             {deviceJkt ? (
               <p className="text-ui-sm text-muted-foreground">
-                If asked to approve, this computer appears as{" "}
-                <code className="break-all font-mono text-ui-xs text-foreground">{deviceJkt}</code>
+                <Translation
+                  message="settings:ifAskedToApproveAppearsAs"
+                  values={{ fingerprint: deviceJkt }}
+                  components={{
+                    code: <code className="break-all font-mono text-ui-xs text-foreground" />,
+                  }}
+                />
               </p>
             ) : null}
           </div>
@@ -272,13 +268,13 @@ function AddComputerDialogContent({
       <DialogFooter>
         {paired ? (
           <Button shape="capsule" onClick={onClose}>
-            Done
+            {t("settings:done")}
           </Button>
         ) : preview ? (
           <>
             {waiting ? (
               <Button shape="capsule" variant="subtle" onClick={cancelRequest}>
-                Cancel request
+                {t("settings:cancelRequest")}
               </Button>
             ) : (
               <Button
@@ -287,7 +283,7 @@ function AddComputerDialogContent({
                 disabled={busy}
                 onClick={() => void forgetPrevious()}
               >
-                Forget previous pairing
+                {t("settings:forgetPreviousPairing")}
               </Button>
             )}
             <Button
@@ -302,13 +298,13 @@ function AddComputerDialogContent({
                 });
               }}
             >
-              {waiting ? "Waiting for approval…" : "Request access"}
+              {waiting ? t("settings:waitingForApproval") : t("settings:requestAccess")}
             </Button>
           </>
         ) : (
           <>
             <Button shape="capsule" variant="subtle" onClick={onClose}>
-              Cancel
+              {t("settings:cancel")}
             </Button>
             {deviceRecoveryId ? (
               <Button
@@ -324,7 +320,7 @@ function AddComputerDialogContent({
               </Button>
             ) : (
               <Button shape="capsule" disabled={busy || !complete} onClick={find}>
-                Find computer
+                {t("settings:findComputer")}
               </Button>
             )}
           </>

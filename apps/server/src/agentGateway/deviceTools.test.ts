@@ -45,9 +45,7 @@ async function setup(options?: {
     | undefined;
 }) {
   const backend = new FakeDeviceBackend();
-  // Virtual clock (as in DeviceManager.observation.test.ts): the fake backend
-  // never changes its foreground app, so a launch would wait out the real
-  // 10 s app-change bound.
+  // Virtual clock: the fake backend never changes its foreground app, so a launch would wait out the real 10 s bound.
   let clock = 0;
   const manager = new DeviceManager({
     backend,
@@ -94,7 +92,6 @@ function collectOpenPaneRequests(manager: DeviceManager): Array<Record<string, u
   return events;
 }
 
-/** Every tool that drives or reads the device the user is watching. */
 const INTERACTION_CALLS = [
   ["device_tap", { udid: DEVICE, x: 10, y: 10 }],
   ["device_swipe", { udid: DEVICE, fromX: 0, fromY: 0, toX: 10, toY: 10 }],
@@ -127,7 +124,6 @@ describe("agent gateway device tools surface", () => {
       "device_configure",
     ]);
     expect(tools.every((tool) => tool.requiredCapability === "device:control")).toBe(true);
-    // Every tool, the read-only ones included, needs a live caller turn.
     expect(tools.every((tool) => tool.requiresActiveTurn === true)).toBe(true);
   });
 });
@@ -153,7 +149,6 @@ describe("agent gateway device tool handlers", () => {
       label: "Fake Toggle",
     })) as { x: number; element: { subrole: string; valueBeforeTap: string } };
 
-    // The switch, not the row centre at x=196.
     expect(result.x).toBe(340);
     expect(result.element).toMatchObject({ subrole: "Switch", valueBeforeTap: "0" });
     expect(backend.callsOfKind("tap")[0]).toMatchObject({ x: 340, y: 222 });
@@ -169,7 +164,6 @@ describe("agent gateway device tool handlers", () => {
 
     expect(result.element.label).toBe("Deep Row");
     expect(backend.callsOfKind("swipe").length).toBeGreaterThan(0);
-    // Landed somewhere tappable rather than merely on screen.
     expect(result.tapPoint.y).toBeGreaterThan(0);
     expect(result.tapPoint.y).toBeLessThan(852);
   });
@@ -182,8 +176,6 @@ describe("agent gateway device tool handlers", () => {
     const entry = result.content.find((item) => item.type === "text");
     const message = entry && entry.type === "text" ? entry.text : "";
     expect(result.isError).toBe(true);
-    // A dead-end error is one that names no alternative; the real labels have
-    // to survive into the message the agent reads.
     expect(message).toMatch(/No element labelled/);
     expect(message).toMatch(/Fake Toggle/);
   });
@@ -518,7 +510,6 @@ describe("agent gateway device tools auto-attach", () => {
 
     await structured("device_launch", { udid: DEVICE, bundleId: "com.example.Demo" });
 
-    // The open-pane request is only useful if the pane has a device to stream.
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe(DEVICE);
   });
 
@@ -536,8 +527,6 @@ describe("agent gateway device tools auto-attach", () => {
 
     await structured("device_boot", { udid: "FAKE-0002" });
 
-    // Booting alone has nothing to watch yet, and the first real interaction
-    // surfaces the pane anyway.
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe("FAKE-0002");
     expect(opened).toHaveLength(0);
   });
@@ -561,14 +550,11 @@ describe("agent gateway device tools auto-attach", () => {
       bundleId: "com.example.Demo",
     })) as { bundleId?: string };
 
-    // A stream failure must not turn a successful launch into a tool error.
     expect(result.bundleId).toBe("com.example.Demo");
   });
 });
 
 describe("agent gateway device tools surface the pane on any interaction", () => {
-  // The demo failure: an Expo app already running on a booted simulator, so the
-  // agent never installs or launches and goes straight to describe/tap.
   for (const [name, args] of INTERACTION_CALLS) {
     it(`attaches and opens the pane on ${name}`, async () => {
       const { manager, call } = await setup();
@@ -589,8 +575,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     });
   }
 
-  // Idempotency and non-stealing live in the one shared surfacing wrapper
-  // (handleInteraction -> manager.surfaceDeviceForAgent), so one tool proves them.
   const [tapName, tapArgs] = INTERACTION_CALLS[0];
 
   it("asks the pane to open only once across repeated device_tap calls", async () => {
@@ -601,8 +585,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     await call(tapName, { ...tapArgs });
     await call(tapName, { ...tapArgs });
 
-    // An agent taps every few seconds; re-requesting per call would spam the
-    // UI and could yank back a user who navigated away.
     expect(opened).toHaveLength(1);
   });
 
@@ -615,8 +597,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     await call(tapName, { ...tapArgs });
 
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe("FAKE-0002");
-    // The attachment the user chose survives; the request names the agent's
-    // device, which stays reachable from the picker.
     expect(opened.map((event) => event.udid)).toEqual([DEVICE]);
   });
 
@@ -626,7 +606,6 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
 
     await structured("device_list", { includeShutdown: true });
 
-    // Pure discovery, usually called before the agent has picked a device.
     expect(opened).toHaveLength(0);
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBeNull();
   });
@@ -648,12 +627,10 @@ describe("agent gateway device tools surface the pane on any interaction", () =>
     for (const [name, args] of INTERACTION_CALLS) await call(name, { ...args });
 
     expect(opened).toHaveLength(1);
-    // One attach, so no duplicate stream for the pane to reconcile.
     expect((await manager.getThreadState(THREAD)).attachedDeviceUdid).toBe(DEVICE);
   });
 });
 
-/** The last text block of a result: the screen snapshot, or an error message. */
 function screenText(result: McpToolCallResult): string {
   const texts = result.content.filter((entry) => entry.type === "text");
   const last = texts.at(-1);

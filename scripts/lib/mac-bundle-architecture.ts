@@ -1,8 +1,3 @@
-// FILE: mac-bundle-architecture.ts
-// Purpose: Proves every native binary in a packaged macOS app runs on its target CPU.
-// Layer: Release verification helper
-// Exports: findMacBundleArchitectureMismatches for the packaged startup smoke.
-
 import { closeSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
@@ -20,7 +15,6 @@ function readMachOArchitectures(path: string): string[] | null {
     const magic = header.readUInt32BE(0);
     if (magic === 0xcffaedfe || magic === 0xcefaedfe) return [cpuName(header.readUInt32LE(4))];
     if (magic !== 0xcafebabe && magic !== 0xcafebabf) return null;
-    // Java class files share the universal magic; their version reads as a large count.
     const count = header.readUInt32BE(4);
     if (count === 0 || count > 20) return null;
     const entrySize = magic === 0xcafebabe ? 20 : 32;
@@ -34,9 +28,7 @@ function readMachOArchitectures(path: string): string[] | null {
   }
 }
 
-// Release CI cross-builds the Intel app on Apple Silicon, and the startup smoke
-// launches only some of its binaries. Each Mach-O must carry the target slice,
-// except prebuilds a package files under another darwin-<arch> directory.
+// Release CI cross-builds Intel on Apple Silicon and the smoke launches few binaries, so each Mach-O must carry the target slice.
 export function findMacBundleArchitectureMismatches(appBundle: string, arch: string): string[] {
   const mismatches: string[] = [];
   const pending = [appBundle];

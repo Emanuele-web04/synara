@@ -1,9 +1,3 @@
-// FILE: SettingsPanelPrimitives.tsx
-// Purpose: Shared settings section card and row primitives (Codex-style bordered groups).
-// Layer: Settings UI components
-// Exports: SettingsCard, SettingsSectionShell, SettingsSection, SettingsEmptyState,
-//          SettingsListRow, SettingsRow, SettingsSelectPopup
-
 import { type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -20,11 +14,6 @@ import {
 import { SelectPopup } from "~/components/ui/select";
 import { composerPickerMenuShellClassName } from "~/components/chat/composerPickerSize";
 
-/**
- * Grouped settings card. Children stack as rows separated by hairlines; pass
- * `divided={false}` for a card that draws its own internal structure (the theme editor's
- * header/body split) and `className` for one that adds layout to the card itself.
- */
 export function SettingsCard({
   divided: dividedProp,
   className,
@@ -48,15 +37,6 @@ export function SettingsCard({
   );
 }
 
-/**
- * Labelled settings group without the card — the `<section>`, its heading, and an
- * optional trailing header action (Refresh, …). Use it when a group holds something
- * other than a single card (a card plus editors, a loading/empty swap); use
- * {@link SettingsSection} for the common card-only case.
- *
- * `id` exposes the section itself as a search/deep-link target for the case where
- * the header owns the setting (a toggle in the action slot) and no row carries it.
- */
 export function SettingsSectionShell({
   title,
   translateTitle = true,
@@ -102,11 +82,6 @@ export function SettingsSection({
   );
 }
 
-/**
- * A titled block of on/off options inside a settings card, laid out two to a line. For a
- * family of small switches that all say "show X here" (the Environment panel's sections),
- * where a full row each would bury the card. Separators come from the parent card.
- */
 export function SettingsToggleGroup({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useTranslation();
   return (
@@ -117,10 +92,6 @@ export function SettingsToggleGroup({ title, children }: { title: string; childr
   );
 }
 
-/**
- * One option in a {@link SettingsToggleGroup}: its name and switch on one line. The
- * description stays available as the hover hint; `id` keeps search deep links working.
- */
 export function SettingsToggleItem({
   id,
   title,
@@ -146,12 +117,6 @@ export function SettingsToggleItem({
   );
 }
 
-/**
- * Dashed placeholder block for "nothing here yet" / "nothing matched" / status copy.
- * `layout` picks the two shapes in use: a one-line left-aligned status strip, or a
- * taller centered empty block. `tone` switches to the destructive treatment for
- * failures (worktree load errors).
- */
 export function SettingsEmptyState({
   layout: layoutProp,
   tone: toneProp,
@@ -182,7 +147,6 @@ export function SettingsEmptyState({
   );
 }
 
-/** Frosted select dropdown panel with settings `rounded-lg` chrome. */
 export function SettingsSelectPopup({
   align: alignProp,
   alignItemWithTrigger: alignItemWithTriggerProp,
@@ -202,30 +166,21 @@ export function SettingsSelectPopup({
   );
 }
 
-/**
- * A list item row inside a settings card — same chrome and typography as
- * {@link SettingsRow}, but for dynamic collections (archived threads, managed
- * worktrees, …) rather than a single setting + control. It deliberately omits
- * the search anchor (titles are data, not stable setting names) and supports a
- * right-click handler plus top-alignment for rows whose body can grow tall.
- *
- * Separators come from the parent card's `divide-y` (see {@link SettingsCard} /
- * {@link SettingsSection}); the row never draws its own border.
- */
 export function SettingsListRow({
   title,
   description,
   actions,
   leading,
   align: alignProp,
+  inlineActions,
   onContextMenu,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
-  /** Glyph before the text block (a device or platform icon). */
   leading?: ReactNode;
   align?: "center" | "start";
+  inlineActions?: boolean;
   onContextMenu?: ComponentProps<"div">["onContextMenu"];
 }) {
   const align = alignProp ?? "center";
@@ -237,7 +192,10 @@ export function SettingsListRow({
     >
       <div
         className={cn(
-          "flex flex-col gap-2.5 sm:flex-row sm:justify-between",
+          inlineActions
+            ? "flex justify-between gap-2.5"
+            : "flex flex-col gap-2.5 sm:flex-row sm:justify-between",
+          inlineActions && (align === "start" ? "items-start" : "items-center"),
           align === "start" ? "sm:items-start" : "sm:items-center",
         )}
       >
@@ -255,7 +213,12 @@ export function SettingsListRow({
           </div>
         </div>
         {actions != null ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-2 sm:w-auto sm:justify-end",
+              !inlineActions && "w-full",
+            )}
+          >
             {actions}
           </div>
         ) : null}
@@ -275,7 +238,6 @@ export function SettingsRow({
   onClick,
 }: {
   title: ReactNode;
-  /** Stable navigation target, independent of display copy and locale. */
   id?: string;
   description: string;
   status?: ReactNode;

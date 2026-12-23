@@ -5,6 +5,7 @@ import {
   type ProviderInteractionMode,
   type ProviderKind,
 } from "@synara/contracts";
+import { t } from "./i18n";
 import { DEFAULT_PROVIDER_ORDER } from "./providerOrdering";
 import {
   BUILT_IN_COMPOSER_SLASH_COMMANDS,
@@ -82,11 +83,7 @@ function expandProviderNativeSlashCommandNames(
   return [...expandedNames];
 }
 
-/**
- * Providers where app-owned /review (target picker + structured prompt) must
- * win over listing a native "review" command. OpenCode exposes /review in its
- * command list but does not honor bare `/review` text turns (#218).
- */
+/** OpenCode lists native /review but does not honor bare /review text turns (#218). */
 export function providerUsesAppOwnedReviewSlashCommand(provider: ProviderKind): boolean {
   return provider === "codex" || provider === "opencode";
 }
@@ -100,13 +97,11 @@ function shouldKeepBuiltInSlashCommandDespiteNativeCollision(
     command === "default" ||
     command === "automation" ||
     command === "computer-use" ||
-    // /design is Synara Design everywhere; it takes the name from Claude's artifact /design.
     command === "design" ||
+    command === "swarm" ||
     command === "export" ||
     command === "feedback" ||
-    // /fork is app-owned everywhere: it creates a Synara thread with fork
-    // lineage (native session forking per provider), which a provider-native
-    // "fork" text command cannot do.
+    // /fork is app-owned: it creates a Synara thread with fork lineage, which a provider-native text command cannot do.
     command === "fork" ||
     command === "goal" ||
     command === "rename" ||
@@ -127,6 +122,7 @@ export function shouldHideProviderNativeCommandFromComposerMenu(
     normalizedCommand === "debug" ||
     normalizedCommand === "default" ||
     (normalizedCommand === "design" && appCommandIsAvailable) ||
+    (normalizedCommand === "swarm" && appCommandIsAvailable) ||
     (normalizedCommand === "export" && appCommandIsAvailable) ||
     (normalizedCommand === "feedback" && appCommandIsAvailable) ||
     (normalizedCommand === "fork" && appCommandIsAvailable) ||
@@ -136,10 +132,6 @@ export function shouldHideProviderNativeCommandFromComposerMenu(
   );
 }
 
-/**
- * True when a discovered native "review" command should be sent as plain
- * `/review` text. Codex/OpenCode use the app review UX instead (#218).
- */
 export function providerSupportsTextNativeReviewCommand(
   provider: ProviderKind,
   nativeCommandNames: ReadonlyArray<{ readonly name: string } | string>,
@@ -279,6 +271,12 @@ const COMPOSER_SLASH_COMMAND_DEFINITIONS: Record<
     description: "Make a new Synara Design from a brief",
     source: "app",
   },
+  swarm: {
+    command: "swarm",
+    label: "/swarm",
+    description: "chat:swarm_commandDescription",
+    source: "app",
+  },
 };
 
 export function isBuiltInComposerSlashCommand(value: string): value is ComposerSlashCommand {
@@ -316,7 +314,7 @@ export function filterComposerSlashCommands(
     return [
       { value: command },
       { value: definition.label.slice(1) },
-      { value: definition.description, weight: 200 },
+      { value: t(definition.description), weight: 200 },
     ];
   });
 
@@ -345,9 +343,7 @@ export function canOfferForkSlashCommand(input: {
   );
 }
 
-// Structural Side availability: attachments/mode/thread kind. Prompt emptiness is only
-// required when offering `/side` in the composer menu — executing `/side <provider>
-// [prompt]` intentionally carries args in the composer text.
+// Prompt emptiness is only required when offering /side in the menu; executing /side <provider> [prompt] carries args in the composer text.
 export function canExecuteSideSlashCommand(input: {
   imageCount: number;
   terminalContextCount: number;
@@ -411,9 +407,12 @@ export function buildSubagentsPrompt(existingPrompt: string): string {
   return trimmedPrompt.length > 0 ? `${trimmedPrompt}\n\n${cannedPrompt}` : cannedPrompt;
 }
 
-/** The turn `/design <brief>` sends: the agent makes a new Synara Design beside the chat. */
 export function buildDesignSlashCommandPrompt(brief: string): string {
   return `Make a new Synara Design from this brief:\n\n${brief.trim()}`;
+}
+
+export function buildSwarmSlashCommandPrompt(objective: string): string {
+  return `Propose a Synara swarm for this objective. Inspect the project first, then call synara_swarm_propose with the plan. Do not start the work yourself; I approve the plan on its card.\n\n${objective.trim()}`;
 }
 
 export function buildReviewPrompt(input: { target: "changes" | "base-branch" }): string {
@@ -500,8 +499,8 @@ export function getAvailableComposerSlashCommands(input: {
   canOfferForkCommand: boolean;
   canOfferSideCommand: boolean;
   canOfferExportCommand: boolean;
-  /** Synara Design can open beside this chat (its access is known). */
   canOfferDesignCommand: boolean;
+  canOfferSwarmCommand: boolean;
   providerNativeCommandNames?: ReadonlyArray<string>;
 }): ComposerSlashCommand[] {
   const collidingNativeCommandNames = new Set<ComposerSlashCommand>(
@@ -529,6 +528,7 @@ export function getAvailableComposerSlashCommands(input: {
           ...(input.canOfferForkCommand ? (["fork"] as const) : []),
           ...(input.canOfferSideCommand ? (["side"] as const) : []),
           ...(input.canOfferDesignCommand ? (["design"] as const) : []),
+          ...(input.canOfferSwarmCommand ? (["swarm"] as const) : []),
           "status",
           "subagents",
           "computer-use",
@@ -539,16 +539,12 @@ export function getAvailableComposerSlashCommands(input: {
           "automation",
         ]
       : [
-          // Claude owns most slash-command UX natively; sidechat remains app-level because it
-          // creates a Synara split/context clone before the provider sees the first turn.
-          // /fork is app-level for the same reason — it creates a Synara thread with fork
-          // lineage (native session forking under the hood), not a provider text command.
-          // /export is app-level too — Synara owns the thread transcript, so the download
-          // happens in the app rather than being forwarded to Claude's native /export.
+          // sidechat, /fork and /export stay app-level: they create Synara threads or splits, or use Synara's transcript, not Claude's native commands.
           ...(input.canOfferForkCommand ? (["fork"] as const) : []),
           ...(input.canOfferSideCommand ? (["side"] as const) : []),
           // /design is Synara Design, not Claude's artifact command of the same name.
           ...(input.canOfferDesignCommand ? (["design"] as const) : []),
+          ...(input.canOfferSwarmCommand ? (["swarm"] as const) : []),
           ...(input.canOfferExportCommand ? (["export"] as const) : []),
           "goal",
           "rename",
@@ -605,8 +601,6 @@ function matchSideProviderToken(token: string): ProviderKind | null {
   );
 }
 
-// `/side [provider] [prompt]`: an optional leading provider token (kind or
-// display name) starts the sidechat on that provider.
 export function parseSideSlashCommandArgs(
   args: string,
   input: {
@@ -630,7 +624,6 @@ export function parseSideSlashCommandArgs(
   return { targetProvider: matchedProvider, prompt, unavailableProvider: null };
 }
 
-// `/fork` optionally accepts only an explicit target shorthand like `/fork local`.
 export function parseForkSlashCommandArgs(args: string): {
   target: ForkSlashCommandTarget | null;
   invalid: boolean;

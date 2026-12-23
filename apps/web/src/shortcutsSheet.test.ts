@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { STATIC_KEYBINDING_COMMANDS } from "@synara/contracts";
 
-import { buildShortcutSheetSections, listShortcutEditorDefinitions } from "./shortcutsSheet";
+import {
+  buildShortcutSheetSections,
+  listShortcutEditorDefinitions,
+  shortcutSheetCommandLabel,
+} from "./shortcutsSheet";
 import type { ProjectScript } from "./types";
 
 const PROJECT_SCRIPTS: ProjectScript[] = [
@@ -173,7 +177,6 @@ describe("buildShortcutSheetSections", () => {
 
     const editorSection = sections.find((section) => section.id === "code-editor");
     expect(editorSection?.title).toBe("Code editor");
-    // Go to symbol, Go to line and Show problems ship unassigned, so they are not listed until bound.
     expect(
       editorSection?.entries.map((entry) => [entry.command, entry.label, entry.shortcutLabel]),
     ).toEqual([
@@ -293,7 +296,7 @@ const build = (canvas: boolean, platform: string) =>
 
 describe("listShortcutEditorDefinitions", () => {
   it("shows a friendly label instead of the raw command id for every built-in command", () => {
-    const unlabeledCommands = listShortcutEditorDefinitions()
+    const unlabeledCommands = listShortcutEditorDefinitions({ quickChat: true })
       .filter(
         (definition) =>
           definition.label === definition.commands[0] ||
@@ -305,7 +308,9 @@ describe("listShortcutEditorDefinitions", () => {
   });
 
   it("lists every active built-in command exactly once", () => {
-    const listed = listShortcutEditorDefinitions().flatMap((definition) => definition.commands);
+    const listed = listShortcutEditorDefinitions({ quickChat: true }).flatMap(
+      (definition) => definition.commands,
+    );
 
     expect(listed.toSorted()).toEqual(
       STATIC_KEYBINDING_COMMANDS.filter(
@@ -313,6 +318,15 @@ describe("listShortcutEditorDefinitions", () => {
       ).toSorted(),
     );
     expect(listed.some((command) => command.startsWith("terminal.split"))).toBe(false);
+  });
+
+  it("lists the quick chat shortcut only where the desktop can register it", () => {
+    const commandsOf = (quickChat: boolean) =>
+      listShortcutEditorDefinitions({ quickChat }).flatMap((definition) => definition.commands);
+
+    expect(commandsOf(true)).toContain("quickChat.toggle");
+    expect(commandsOf(false)).not.toContain("quickChat.toggle");
+    expect(shortcutSheetCommandLabel("quickChat.toggle")).toBe("Quick chat");
   });
 
   it("gives each numbered family one member per number key", () => {
@@ -332,7 +346,6 @@ describe("listShortcutEditorDefinitions", () => {
 
   it("adds a Canvas section built from the canvas key rules, only when the canvas is on", () => {
     expect(build(false, "MacIntel").some((section) => section.id === "canvas")).toBe(false);
-    // Unless the caller knows the host serves the canvas (Synara Pro), its keys stay out.
     expect(
       buildShortcutSheetSections({
         keybindings: [],
@@ -350,16 +363,47 @@ describe("listShortcutEditorDefinitions", () => {
     expect(macLabels.get("Hug the content")).toBe("⌥⇧⌘R");
     expect(macLabels.get("Distribute horizontally")).toBe("⌃⌥H");
     expect(macLabels.get("Resize the selection")).toBe("⌘Right");
-    // Every row is translated and the ids are unique.
     expect(mac!.entries.every((entry) => !entry.label.startsWith("workspace:"))).toBe(true);
     expect(new Set(mac!.entries.map((entry) => entry.id)).size).toBe(mac!.entries.length);
 
-    // Elsewhere Ctrl is the command key, so the ⌃⌥ distribute keys do not exist there.
     const windows = build(true, "Win32").find((section) => section.id === "canvas")!;
     const windowsLabels = new Map(
       windows.entries.map((entry) => [entry.label, entry.shortcutLabel]),
     );
     expect(windowsLabels.get("Strikethrough")).toBe("Ctrl+Shift+X");
     expect(windowsLabels.has("Distribute horizontally")).toBe(false);
+  });
+
+  it("adds an Infinity section with its canvas keys and the app keys it gives a meaning", () => {
+    const build = (infinity: boolean) =>
+      buildShortcutSheetSections({
+        keybindings: [],
+        projectScripts: [],
+        platform: "MacIntel",
+        context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
+        infinity,
+      });
+    expect(build(false).some((section) => section.id === "infinity")).toBe(false);
+    const section = build(true).find((entry) => entry.id === "infinity")!;
+    expect(section).toMatchObject({ title: "Synara Infinity", tone: "muted" });
+    const labels = new Map(section.entries.map((entry) => [entry.label, entry.shortcutLabel]));
+    expect(labels.get("Undo a layout change")).toBe("⌘Z");
+    expect(labels.get("Redo a layout change")).toBe("⇧⌘Z");
+    expect(labels.get("Jump to a pane")).toBe("/");
+    expect(labels.get("Show keyboard shortcuts")).toBe("?");
+    expect(labels.get("Leave the composer for the canvas")).toBe("Esc");
+    // ⌘⌥A as the keybindings have it, under its canvas meaning.
+    expect(labels.get("Next pane needing attention")).toBe("⌥⌘A");
+    expect(labels.get("Centered mode (the focused pane stays in the middle)")).toBe("L");
+    // The three-finger swipe says what macOS needs for it, on one line of its own.
+    const threeFinger = section.entries.find(
+      (entry) => entry.id === "infinity:gesture:three-finger",
+    );
+    expect(threeFinger).toMatchObject({
+      label: "Next or previous desktop",
+      shortcutLabel: "Three-finger swipe",
+      note: expect.stringContaining("Swipe between pages"),
+    });
+    expect(new Set(section.entries.map((entry) => entry.id)).size).toBe(section.entries.length);
   });
 });

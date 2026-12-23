@@ -14,7 +14,19 @@ A Git worktree gives a task a separate working directory and checked-out branch 
 
 A separate conversation is not filesystem isolation. Two tasks using the same local checkout can overwrite files, invalidate tests, and confuse Git state.
 
+## Setup from a paired device
+
+A compatible paired client can ask the host to run the project’s saved setup action in a new worktree. Setup continues for up to ten minutes even if the phone disconnects. Reconnecting can retrieve the result without installing dependencies twice. The host keeps the result for 15 minutes. Removing the worktree stops setup.
+
 ## Before creating the worktree
+
+Choose a branch in **From**. Synara remembers it per project. If it disappears or you have never chosen one, Synara uses the branch checked out in the project folder.
+
+**Settings → Storage → Fetch before creating worktrees** is on by default for new chat worktrees. If the local base is only behind its upstream, Synara starts from the newer remote commit without moving your local branch. If the fetch fails or takes over five seconds, it can use the last fetched state. Check the commit if freshness matters.
+
+Unpushed commits, divergent branches and copying local edits keep the local base. Turn the setting off to always use the local branch. Automations, handoffs and agent-created threads keep their existing starting rules.
+
+Source evidence: Synara v2.4.0 `apps/server/src/git/Layers/GitCore.ts` and `apps/web/src/components/chat/prepareChatSendWorkspace.ts`.
 
 Inspect the source checkout:
 
@@ -127,6 +139,14 @@ Confirm that:
 - No temporary or generated artifacts remain
 - Tests were run from this worktree
 - The commits are understandable and independently reviewable
+
+## Review disk usage in Storage
+
+Open **Settings → Storage** and select a project. Pick a worktree to inspect its largest folders and linked chats, or switch to **List**. Disk estimates exclude most of `node_modules` because cloned dependencies can share space. **Other files** breaks down the rest of Synara’s data.
+
+**Free up** only considers worktrees in the current view. A checkout must have no active chat or project using it, no uncommitted changes and no commits outside branches or tags. It must also be over 24 hours old or have been used by an archived chat. Synara checks again before removal.
+
+Copy any ignored files you need, including local `.env` files, outside the checkout before confirming. Cleanup removes those files with the checkout and keeps branches and chats.
 
 ## Safe cleanup
 

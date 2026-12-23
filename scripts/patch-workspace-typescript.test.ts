@@ -30,8 +30,6 @@ function install(root: string, workspace: string, compilerName: string, fail = f
   mkdirSync(compiler, { recursive: true });
   mkdirSync(patcher, { recursive: true });
   writeFileSync(join(compiler, "package.json"), JSON.stringify({ name: "typescript" }));
-  // A real child process claims a shared write marker. Parallel execution would
-  // collide; completed lifetimes also make serial order visible to the parent.
   writeFileSync(
     join(patcher, "cli.js"),
     `const fs = require('node:fs');

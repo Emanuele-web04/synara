@@ -7,26 +7,18 @@ import { computerToolInstructions } from "./computerGuidance.ts";
 
 import { AUTOMATION_AUTHORING_GUIDANCE } from "./automationAuthoringGuidance.ts";
 
-/** Canonical, versioned host policy delivered to every supported provider. */
-export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-12.2";
+export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-17.1";
 export const SYNARA_HARNESS_POLICY_MARKER = `[Synara harness policy ${SYNARA_HARNESS_POLICY_VERSION}]`;
 
 export interface SynaraHarnessCapabilities {
   readonly gatewayControlAvailable: boolean;
   readonly automationAuthoring?: "tool-descriptions";
   readonly enableComputerControl?: boolean | undefined;
-  /** The `synara_show_visual` tool is offered by this session. */
   readonly inlineVisuals?: boolean | undefined;
 }
 
-/** Whether this server offers inline visuals; the gateway catalog uses the same gate. */
 const INLINE_VISUALS_ENABLED = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
 
-/**
- * Render one truthful policy. Providers without a safely thread-scoped MCP
- * connection still receive host identity, but are never told they can mutate
- * Synara resources.
- */
 export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilities): string {
   const controlPolicy = capabilities.gatewayControlAvailable
     ? [
@@ -45,7 +37,6 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
         "Hub roles come from the server: the coordinator routes assigned hub work and owns hub automations; workers do their assigned work and cannot create threads or message other threads. Other conversations retain ordinary thread tools.",
         "Use synara_create_threads for each exact batch (new requestId per phase; respect maxThreadsPerActiveTurn; pick exact targets via synara_capabilities). Correct validation errors with the same requestId. After a timeout, retry the exact request; after operationId, retry the same requestId/plan (no replacement threads without user approval; hub retries are server-owned). After creating threads, end the turn only if completion.next says this thread resumes; else wait with synara_wait_for_threads until allTerminal. Await native subagents.",
         "Use fastInterval: true only when the user explicitly accepts a bounded sub-minute run.",
-        // Claude discovers these same instructions on create/update tool schemas.
         ...(capabilities.automationAuthoring === "tool-descriptions"
           ? []
           : [AUTOMATION_AUTHORING_GUIDANCE]),
@@ -65,6 +56,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
     SYNARA_HARNESS_POLICY_MARKER,
     "Synara is the host and harness for this session.",
     "For known local files in user-facing Markdown, use readable labels and absolute file URLs, one file per link, such as [config.ts](file:///absolute/path/config.ts). Relative links are only for the session working directory; otherwise use plain text and never invent a path.",
+    "Mermaid fences render as diagrams in the chat and the Markdown file preview: use a ```mermaid fence for flows, sequences, state machines, or architecture when a diagram is clearer than prose. Keep it under 50,000 characters and 500 edges; invalid or oversized diagrams fall back to their source.",
     'Synara collapses progress and tools under "Worked for...". Final responses must restate every needed scope, plan, decision, result, caveat, instruction, or question. Never request approval using "this", "the above", or another referent available only in collapsed content.',
     "When a structured user-input tool is available for a genuine decision, prefer it and include all decision context in its question or card.",
     ...controlPolicy,
@@ -107,7 +99,6 @@ export function providerHasSynaraGatewayControl(input: {
   );
 }
 
-/** Return the private host-context block exactly once for one provider session. */
 export function takeSynaraHarnessPolicyForSession(
   state: SynaraHarnessPolicyDeliveryState,
   capabilities: SynaraHarnessCapabilities,
@@ -121,10 +112,6 @@ export function takeSynaraHarnessPolicyForSession(
   ].join("\n");
 }
 
-/**
- * Provider-aware delivery guard. The transport flag must only become true
- * after a provider has installed thread-scoped gateway tools successfully.
- */
 export function takeSynaraHarnessPolicyForProviderSession(
   state: SynaraHarnessPolicyDeliveryState,
   input: {

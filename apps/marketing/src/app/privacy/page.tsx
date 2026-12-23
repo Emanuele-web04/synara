@@ -1,12 +1,3 @@
-// FILE: privacy/page.tsx
-// Purpose: Full privacy page — the detailed, honest account of what Synara does
-//          (and doesn't do) with your data. Linked from the homepage + footer.
-// Layer: App Router page (static)
-// Depends on: Navbar, SiteFooter, react-icons/lu
-// Note: Claims verified against the synara codebase. Keep them in sync with the
-//       app: local workspaces, optional account features, explicit feedback,
-//       product analytics choices and Remote diagnostics.
-
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { LuCheck, LuX, LuArrowDownToLine } from "react-icons/lu";
@@ -21,7 +12,7 @@ export const metadata = pageMetadata({
   path: "/privacy",
 });
 
-const LAST_UPDATED = "December 9, 2026";
+const LAST_UPDATED = "December 22, 2026";
 
 const RECEIVED_WHEN_SHARED = [
   "Fixed event names, built-in command categories, connection outcomes and failure categories",
@@ -45,7 +36,7 @@ const PRIVACY_JSONLD = [
     "@id": `${SITE_URL}/privacy#webpage`,
     name: "Synara privacy",
     url: `${SITE_URL}/privacy`,
-    dateModified: "2026-12-09",
+    dateModified: "2026-12-22",
     description:
       "Synara privacy details covering local workspaces, optional account features, product analytics choices and Remote diagnostics.",
   },
@@ -108,6 +99,11 @@ export default function PrivacyPage() {
             tunnels use Cloudflare. Approved devices can access the selected host, including its
             chats and files, through that connection. You can revoke device access. Information you
             choose to publish on your profile is public; saved Inbox recaps are private.
+          </p>
+          <p>
+            If you make your profile public, it can appear in search engines. If you make it private
+            again, the page becomes unavailable at once, but search engines may keep showing it
+            until they update their results.
           </p>
         </Section>
 
@@ -207,15 +203,18 @@ export default function PrivacyPage() {
 
         <Section title="Feedback you choose to send">
           <p>
-            The in-app <strong>Feedback Synara</strong> dialog sends only when you press Submit. It
-            includes the text you wrote, app version, operating system, provider and model, runtime
-            modes, and session/turn status so we can understand the conditions around a problem.
+            The in-app <strong>Feedback Synara</strong> dialog sends your selected category and the
+            details you enter when you send feedback. With diagnostics sharing enabled, Synara
+            Remote bug reports attach up to 40 errors from this window in the 30 minutes before the
+            first send attempt, when available. A retry of that report can reuse the same snapshot.
+            The log contains predefined operation names, error categories, line and column numbers,
+            and seconds since the window loaded. It excludes exception text, chat content, file
+            paths and account identifiers.
           </p>
           <p>
-            Feedback context excludes chat messages, prompts, project paths, repository contents,
-            session logs and screenshots. Feedback reports are delivered through our website and
-            email provider to the Synara maintainer for support and product improvement, rather than
-            being added to an analytics profile.
+            Feedback reports are delivered through our website and email provider to the Synara
+            maintainer for support and product improvement, rather than being added to an analytics
+            profile.
           </p>
         </Section>
 

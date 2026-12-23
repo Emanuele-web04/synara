@@ -201,9 +201,6 @@ describe("shouldAttemptSystemTaskNotification", () => {
   });
 });
 
-// thread.turn-diff-completed rebuilds latestTurn with the checkpoint's own
-// timestamp, so the same turn can re-settle under a different completedAt
-// than the one originally notified. The key must not depend on it.
 const settledTurnAt = (completedAt: string) =>
   ({
     turnId: TurnId.makeUnsafe("turn-1"),
@@ -225,8 +222,6 @@ const taskCompleted = (taskId: string, createdAt: string) => ({
   createdAt,
 });
 
-// The agent launched one subagent in turn-1 and was woken into turn-2 when
-// another one finished. Shapes follow Claude's real activity stream.
 const movedToBackground = (taskId: string) => ({
   id: EventId.makeUnsafe(`moved-${taskId}`),
   tone: "info" as const,

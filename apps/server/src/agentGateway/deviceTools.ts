@@ -1,33 +1,3 @@
-/**
- * Agent gateway device tools - the agent's control surface for the device pane.
- *
- * Shaped exactly like `browserTools.ts`: one `ToolEntry` array appended to the
- * gateway's tool assembly, gated on the `device:control` capability, and
- * requiring a live turn so a detached provider cell cannot drive a simulator
- * after its turn ended.
- *
- * Consent rides the Synara-owned approval flow (`authorizeAction`) for every
- * approval-required tool, mirroring the computer family: provider-native
- * permission bridges cannot see MCP calls, so a gated provider like OMP still
- * cannot ask about a device action unless Synara asks on its behalf — and a
- * gateless provider (`PROVIDERS_WITHOUT_APPROVAL_GATE`; Antigravity runs with
- * `--dangerously-skip-permissions`, Pi executes gateway tools with no approval
- * bridge) needs the same card or a prompt-injected agent could drive the
- * device with no user in the loop. `device_open_url` is always in that set:
- * it is an exfiltration vector (an arbitrary URL opened in the device's
- * browser), so it cancels before the effect, following the
- * `BrowserDownloadApprovalRequired` precedent. When no Synara authorize
- * surface was supplied at all, mutating tools refuse with the
- * approval-unavailable error rather than running unasked.
- *
- * The loop these tools are built for is an agent testing an app end to end:
- * act, see the settled screen, decide. Every input tool therefore waits for
- * the screen to stop changing and returns it, with whether it changed at all,
- * so one call replaces the act-then-describe pair and a missed tap is visible
- * immediately.
- *
- * @module agentGateway/deviceTools
- */
 import {
   DEVICE_SCROLL_MAX_SWIPES,
   DEVICE_SCROLL_MIN_SWIPES,
@@ -76,19 +46,7 @@ export function deviceToolRequiresApproval(name: string): boolean {
   return DEVICE_APPROVAL_REQUIRED_TOOLS.has(name);
 }
 
-/**
- * Errors the pane's status row is allowed to show.
- *
- * The agent hears about every tool failure; the person watching should only be
- * interrupted by the ones they can act on — the helper will not build, the
- * simulator will not boot, the stream died. A scroll that ran out of list, a
- * label that matched nothing, a tap whose element moved: those are the agent's
- * feedback loop, and painting them in red under the device reads as the pane
- * being broken while the agent is already recovering.
- *
- * Deliberately a denylist of the recoverable shapes rather than an allowlist of
- * fatal ones: an unrecognised failure is more useful shown than hidden.
- */
+/** Denylist of agent-recoverable failures so the pane shows only errors the user can act on; an unknown failure is better shown than hidden. */
 const AGENT_RECOVERABLE_ERROR_PATTERNS: readonly RegExp[] = [
   /appears to be at its end/iu,
   /no element (?:matching|labelled|labeled|with identifier)/iu,
@@ -106,7 +64,6 @@ function isViewerFacingDeviceError(error: unknown): boolean {
   return !AGENT_RECOVERABLE_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }
 
-/** Input plus `device_open_url`: anything that changes what the device does. */
 const DEVICE_APPROVAL_REQUIRED_TOOLS = new Set([
   "device_boot",
   "device_install",
@@ -114,25 +71,13 @@ const DEVICE_APPROVAL_REQUIRED_TOOLS = new Set([
   "device_open_url",
   "device_tap",
   "device_swipe",
-  // Scrolling drives real swipes, so it belongs with the input tools rather
-  // than the read-only ones despite reading as a lookup.
   "device_scroll_to_element",
   "device_type",
   "device_press_button",
-  // Permissions, location, and appearance are device state the user owns.
   "device_configure",
 ]);
 
-/**
- * The buttons an agent may press.
- *
- * `rotate` is in the contract's button union but deliberately absent here: the
- * backend refuses it on every call, because rotation is a Simulator.app window
- * command with no HID usage and no simctl equivalent on a headless boot.
- * Advertising a value that is guaranteed to fail only invites agents to plan
- * around it and then report an error the user cannot act on. The pane's own
- * rail offers only a view rotation for the same reason.
- */
+/** rotate is left out on purpose: the backend refuses it on every call (no HID usage, no simctl equivalent on a headless boot). */
 const DEVICE_HARDWARE_BUTTONS: readonly DeviceHardwareButton[] = [
   "home",
   "lock",
@@ -171,21 +116,14 @@ const DEVICE_PRIVACY_SERVICES = [
   "siri",
 ] as const;
 
-// Screenshots ride MCP tool-result and provider session frames as base64;
-// 4 MB of PNG stays well under the shared 16 MB JSON-RPC frame cap after
-// encoding, for every provider transport.
+// 4 MB of PNG stays well under the shared 16 MB JSON-RPC frame cap once base64-encoded, for every provider transport.
 const DEVICE_SCREENSHOT_MAX_INLINE_BYTES = 4 * 1024 * 1024;
 
-/**
- * A swipe starting this close to an edge is the OS edge gesture (back,
- * notification shade, home, Control Center), as on a real device.
- */
+/** A swipe starting this close to an edge triggers the OS edge gesture (back, shade, home, Control Center), as on a real device. */
 const DEVICE_EDGE_GESTURE_POINTS = 4;
 
-/** Long-press bounds: past a few seconds it is a hold, not a gesture. */
 const DEVICE_HOLD_MAX_MS = 5_000;
 
-/** Launching paints a first screen later than a tap changes one. */
 const DEVICE_LAUNCH_SETTLE_TIMEOUT_MS = 6_000;
 
 const DEVICE_WAIT_DEFAULT_MS = 5_000;
@@ -246,7 +184,6 @@ function approvalUnavailableResult(name: string): McpToolCallResult {
   };
 }
 
-/** Results a handler built itself (text plus a screen), passed through as-is. */
 const PREBUILT_RESULTS = new WeakSet<object>();
 
 function prebuilt(result: McpToolCallResult): McpToolCallResult {
@@ -254,10 +191,6 @@ function prebuilt(result: McpToolCallResult): McpToolCallResult {
   return result;
 }
 
-/**
- * Metadata as JSON, then the screen as plain text: the snapshot is line-based,
- * and escaping it into a JSON string would make every line harder to read.
- */
 function observedResult(
   value: Record<string, unknown>,
   observation: DeviceObservation | null,
@@ -324,7 +257,6 @@ function readEnumArg<const T extends string>(
   return value as T;
 }
 
-/** label, identifier and role, read the way targeting expects them. */
 function readTarget(args: Record<string, unknown>): DeviceUiTarget {
   return {
     label: readStringArg(args, "label") ?? undefined,
@@ -333,7 +265,6 @@ function readTarget(args: Record<string, unknown>): DeviceUiTarget {
   };
 }
 
-/** The edge a swipe starts on, when it starts within the edge-gesture margin. */
 export function edgeForSwipeStart(
   point: { readonly x: number; readonly y: number },
   screen: { readonly width: number; readonly height: number } | null,
@@ -415,14 +346,12 @@ function readConfigurations(args: Record<string, unknown>): DeviceConfiguration[
 
 export interface AgentGatewayDeviceToolsOptions {
   readonly manager: DeviceManager;
-  /** Synara-owned consent for approval-required calls; see computerTools.ts. */
   readonly authorizeAction?: (
     name: string,
     args: Record<string, unknown>,
     context: ToolContext,
     signal: AbortSignal,
   ) => Promise<boolean>;
-  /** Where proof screenshots land; tests substitute a temp directory. */
   readonly saveProof?: (threadId: string, pngBase64: string) => Promise<string>;
 }
 
@@ -435,11 +364,6 @@ export function makeAgentGatewayDeviceTools(
     ((threadId: string, data: string) =>
       saveBrowserProof(threadId, data, undefined, "device-proof"));
 
-  /**
-   * Shared handler body: refuse when approval is impossible, mark the thread as
-   * agent-driven for the badge, and turn any failure into a tool error rather
-   * than a transport error.
-   */
   const handle = (
     name: string,
     run: (
@@ -468,7 +392,6 @@ export function makeAgentGatewayDeviceTools(
             const value = await manager.withAgentActivity(
               context.callerThreadId,
               () => {
-                // An idle poweroff may have delayed admission; Stop still cancels native work.
                 signal.throwIfAborted();
                 return run(args, context, signal);
               },
@@ -505,16 +428,6 @@ export function makeAgentGatewayDeviceTools(
     await manager.surfaceDeviceForAgent(context.callerThreadId, udid, reason);
   };
 
-  /**
-   * Wrap an interaction tool so driving the device also puts it in front of the
-   * user. Any interaction counts, not just install and launch: the common case
-   * is an app already running on a booted simulator, where the agent goes
-   * straight to describe/tap and the pane would otherwise never open.
-   *
-   * Surfacing runs after the action so a failed tap does not open a pane on a
-   * device the agent could not drive, and it is a no-op once the pane has been
-   * surfaced for that thread and device.
-   */
   const handleInteraction = (
     name: string,
     run: (
@@ -531,7 +444,6 @@ export function makeAgentGatewayDeviceTools(
       return result;
     });
 
-  /** Run one input action, observing the screen around it unless opted out. */
   const act = async (
     args: Record<string, unknown>,
     udid: string,
@@ -589,10 +501,6 @@ export function makeAgentGatewayDeviceTools(
       handler: handle("device_boot", async (args, context) => {
         const udid = readUdid(args);
         const result = await manager.boot(udid);
-        // Booting is the agent claiming a device even when it never installs
-        // or launches (driving Settings, opening a URL). Attach so the pane has
-        // something to show, but stay silent: opening the pane is reserved for
-        // install/launch, when there is actually an app to watch.
         if (result.kind === "booted") {
           await manager.ensureThreadAttached(context.callerThreadId, udid).catch(() => undefined);
         }
@@ -705,10 +613,6 @@ export function makeAgentGatewayDeviceTools(
         },
         annotations: { title: "Open URL", ...WRITE_TOOL_ANNOTATIONS, openWorldHint: true },
       },
-      // Surfaced like any other interaction. Opening a deep link is how an Expo
-      // or React Native app reaches the screen, so it is exactly the moment the
-      // user needs to see the device; without this the dock stays shut until a
-      // later tap or describe happens to open it.
       handler: handleInteraction("device_open_url", async (args, _context, signal) => {
         const udid = readUdid(args);
         const url = readStringArg(args, "url", { required: true })!;
@@ -795,8 +699,6 @@ export function makeAgentGatewayDeviceTools(
           signal,
         );
         const tapped = match!;
-        // Report the node so the agent sees what it hit and, for a toggle, the
-        // state it had before the tap; the screen shows the state after.
         return observedResult(
           {
             udid,
@@ -905,8 +807,6 @@ export function makeAgentGatewayDeviceTools(
           },
           signal,
         );
-        // Read back from the settled tree when there is one; a submit usually
-        // moves focus, in which case there is nothing left to read.
         const focused = observation?.root ? findFocusedNode(observation.root) : null;
         const readBack =
           focused === null
@@ -1019,8 +919,6 @@ export function makeAgentGatewayDeviceTools(
               );
               signal.throwIfAborted();
               await surfaceDevice(context, udid, "agent-tool");
-              // Image content beside the JSON so the model sees the screen
-              // without a second decode step, matching browser_screenshot.
               const { bytesBase64, proofBytesBase64: _proofBytesBase64, ...metadata } = result;
               const described = { ...metadata, coordinates: "device points", ...artifact };
               return {

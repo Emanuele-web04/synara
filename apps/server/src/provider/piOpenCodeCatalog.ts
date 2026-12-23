@@ -67,7 +67,6 @@ function isCatalogModel(value: unknown): value is Model<Api> {
   );
 }
 
-/** Only advertise active models whose complete Pi protocol metadata is known. */
 export function parsePiOpenCodeCatalog(catalog: unknown, inventory: unknown): Model<Api>[] {
   if (
     !record(catalog) ||
@@ -146,8 +145,6 @@ export async function refreshPiOpenCodeCatalog(
       }
     }
     if (signal.aborted) return;
-    // Keep the SDK's native authentication and per-model protocol dispatch.
-    // ModelRuntime composes models.json over this base; extensions load afterward.
     const resolvedModels = models;
     const [{ opencodeProvider }, { isModelType }] = await Promise.all([
       importPackage<typeof import("@earendil-works/pi-ai/providers/opencode")>(

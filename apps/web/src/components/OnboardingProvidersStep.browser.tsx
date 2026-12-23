@@ -158,7 +158,6 @@ it("keeps the default agent connected while re-enabling it alongside a custom in
     await codexSwitch.click();
     await expect.element(connected).toBeVisible();
   } finally {
-    // A rejected save settles after settings are refetched, still disabled here.
     finishWrite();
   }
   await expect.element(disabled).toBeVisible();
@@ -182,10 +181,8 @@ it("switches on only the agents installed on this machine", async () => {
     .element(page.getByText("1 connected · 1 need sign-in · 8 not installed"))
     .toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Codex", exact: true })).toBeChecked();
-  // Installed but signed out: on, with sign-in offered in place.
   await expect.element(page.getByRole("switch", { name: "Claude", exact: true })).toBeChecked();
   await expect.element(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
-  // Not on this machine: off, and not switchable until it is installed.
   const cursorSwitch = page.getByRole("switch", { name: "Cursor", exact: true });
   await expect.element(cursorSwitch).not.toBeChecked();
   await expect.element(cursorSwitch).toBeDisabled();

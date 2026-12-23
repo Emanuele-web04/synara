@@ -1,8 +1,3 @@
-// FILE: CanvasZoomField.tsx
-// Purpose: The typed zoom percentage at the top of the canvas zoom menu.
-// Layer: Canvas editor UI
-// Depends on: the app's input chrome (sm), with the inspector's bare input inside it.
-
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { clampZoom } from "~/lib/designCanvas";
@@ -12,11 +7,6 @@ import { INSPECTOR_INPUT_CLASS_NAME } from "../inspector/InspectorControls";
 
 const percentOf = (zoom: number) => String(Math.round(zoom * 100));
 
-/**
- * A zoom percentage the user can type. Enter applies it (clamped to the canvas limits); Escape
- * and blur drop the draft and leave the zoom alone. Inside a menu it keeps typed keys from the
- * menu's typeahead; arrows and Escape still reach the menu.
- */
 export function CanvasZoomField({
   zoom,
   onZoom,
@@ -24,9 +14,7 @@ export function CanvasZoomField({
   className,
 }: {
   zoom: number;
-  /** Receives the clamped zoom factor (1 = 100%). */
   onZoom: (zoom: number) => void;
-  /** Focuses and selects the value on mount, so typing replaces it. */
   autoFocus?: boolean;
   className?: string;
 }) {
@@ -37,7 +25,6 @@ export function CanvasZoomField({
   const value = editing ? draft : percentOf(zoom);
   useEffect(() => {
     if (!autoFocus) return;
-    // The menu moves focus to its popup when it opens; take it once that has happened.
     const frame = requestAnimationFrame(() => {
       input.current?.focus({ preventScroll: true });
       input.current?.select();
@@ -73,8 +60,7 @@ export function CanvasZoomField({
             commit();
             return;
           }
-          // Arrows move into the menu items and Escape closes the menu; every other key is
-          // typing, which the menu's typeahead must not see.
+          // Arrows and Escape reach the menu; every other key is typing and must not reach its typeahead.
           if (event.key !== "Escape" && event.key !== "ArrowDown" && event.key !== "ArrowUp")
             event.stopPropagation();
         }}

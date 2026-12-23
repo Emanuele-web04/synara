@@ -1,9 +1,3 @@
-// FILE: useTaskDelegateChat.ts
-// Purpose: The "Chat" choice of the Tasks delegate form — a new chat, or one of the recent
-//          chats that can still take this to-do.
-// Layer: Tasks UI hook
-// Exports: useTaskDelegateChat, TaskDelegateChatState
-
 import type { ThreadId, Todo } from "@synara/contracts";
 import { useMemo, useState } from "react";
 
@@ -16,8 +10,6 @@ export function useTaskDelegateChat(todoId: Todo["id"]) {
   const projects = useStore((state) => state.projects);
   const threadSummaryById = useStore((state) => state.sidebarThreadSummaryById);
   const { todos } = useTodoList();
-  // A chat already working on another open to-do can't take this one too (the server
-  // refuses it as well): both would read that chat's turns as theirs.
   const chatIdsOwnedElsewhere = useMemo(
     () =>
       new Set(

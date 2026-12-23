@@ -37,7 +37,6 @@ describe("bundle size budget checker", () => {
 
       writeFileSync(join(root, "apps/desktop/dist-electron/main.js"), Buffer.alloc(100));
       writeFileSync(join(root, "apps/server/dist/index.mjs"), Buffer.alloc(200));
-      // device-helper is excluded from server JS budget
       writeFileSync(join(root, "apps/server/dist/device-helper/helper.swift"), Buffer.alloc(500));
       writeFileSync(join(root, "apps/server/dist/client/index.html"), Buffer.alloc(50));
       writeFileSync(join(root, "apps/server/dist/client/assets/app.js"), Buffer.alloc(150));

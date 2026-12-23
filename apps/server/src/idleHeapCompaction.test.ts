@@ -1,7 +1,3 @@
-// FILE: idleHeapCompaction.test.ts
-// Purpose: Verifies when the desktop backend hands idle heap pages back to the OS.
-// Layer: Server runtime memory tests
-
 import { performance } from "node:perf_hooks";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -60,10 +56,10 @@ describe("nextIdleHeapCompactionStep", () => {
       heapTotalBytes: 100 * MB,
       heapUsedBytes: 80 * MB,
     });
-    const quiet = step(compacted, 60_000, 0.01, 120);
-    expect(step(quiet.state, 65_000, 0.01, 120).compact).toBe(false);
-    const grown = step(compacted, 60_000, 0.01, 140);
-    expect(step(grown.state, 65_000, 0.01, 140).compact).toBe(true);
+    const quiet = step(compacted, 60_000, 0.01, 110);
+    expect(step(quiet.state, 65_000, 0.01, 110).compact).toBe(false);
+    const grown = step(compacted, 60_000, 0.01, 120);
+    expect(step(grown.state, 65_000, 0.01, 120).compact).toBe(true);
   });
 
   it("reclaims pages left committed after live data shrinks, once per drop", () => {
@@ -75,8 +71,8 @@ describe("nextIdleHeapCompactionStep", () => {
     });
     const quiet = step(baseline, 60_000, 0.01, 124, 20).state;
     expect(step(quiet, 65_000, 0.01, 124, 20).compact).toBe(true);
-    expect(step(quiet, 65_000, 0.01, 36, 20).compact).toBe(false);
-    expect(step(quiet, 65_000, 0.01, 124, 95).compact).toBe(false);
+    expect(step(quiet, 65_000, 0.01, 30, 20).compact).toBe(false);
+    expect(step(quiet, 65_000, 0.01, 124, 110).compact).toBe(false);
     const after = recordIdleHeapCompaction(quiet, {
       nowMs: 65_000,
       durationMs: 5,
@@ -136,22 +132,25 @@ describe("startIdleHeapCompaction", () => {
       arrayBuffers: 0,
     });
     const collect = vi.fn();
+    const onBeforeCompact = vi.fn();
     let active = true;
     const stop = startIdleHeapCompaction({
       mode: "desktop",
       hasActiveWork: () => active,
+      onBeforeCompact,
       intervalMs: 5_000,
       collect,
     });
     expect(stop).toBeTypeOf("function");
     vi.advanceTimersByTime(60_000);
     expect(collect).not.toHaveBeenCalled();
+    expect(onBeforeCompact).not.toHaveBeenCalled();
     active = false;
     vi.advanceTimersByTime(5_000);
     expect(collect).not.toHaveBeenCalled();
     vi.advanceTimersByTime(5_000);
+    expect(onBeforeCompact).toHaveBeenCalledTimes(1);
     expect(collect).toHaveBeenCalledTimes(1);
-    // A natural GC during a later stream frees objects within the same heap.
     active = true;
     memory.mockReturnValue({
       rss: 300 * MB,

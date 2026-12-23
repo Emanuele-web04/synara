@@ -1,7 +1,3 @@
-// FILE: PdfResourceLifecycle.browser.tsx
-// Purpose: Browser regressions for A -> B -> A PDF/image resources and PDF page drafts.
-// Layer: Focused component lifecycle tests
-
 import "../index.css";
 
 import { useState } from "react";
@@ -10,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import type { PDFDocumentProxy } from "~/lib/pdf/pdfEngine";
+import { fetchExecutionResourceUrl } from "~/lib/wsHttpUrl";
 import { usePdfDocument } from "~/lib/pdf/usePdfDocument";
 import { LocalImagePreview } from "./LocalImagePreview";
 import { PdfFilePreview } from "./PdfFilePreview";
@@ -18,6 +15,8 @@ import { PdfViewerToolbar } from "./pdf/PdfViewerToolbar";
 const { loadPdfDocumentMock } = vi.hoisted(() => ({
   loadPdfDocumentMock: vi.fn(),
 }));
+
+vi.mock("~/lib/wsHttpUrl", { spy: true });
 
 vi.mock("~/lib/pdf/pdfEngine", () => ({
   loadPdfDocument: loadPdfDocumentMock,
@@ -116,6 +115,27 @@ function ImageHarness() {
 }
 
 describe("local preview resource generations", () => {
+  it("loads a remote PDF through its execution requester and aborts on unmount", async () => {
+    const url = "/api/remote/resource/host?reference=fixture";
+    const requester = vi.mocked(fetchExecutionResourceUrl);
+    const doc = createPdfDocument("remote");
+    loadPdfDocumentMock.mockResolvedValueOnce(doc.document);
+    requester.mockResolvedValueOnce(responseForDocument(3));
+    function RemotePdf() {
+      const pdf = usePdfDocument(url);
+      return <output data-testid="remote-pdf">{pdf.status}</output>;
+    }
+    const screen = await render(<RemotePdf />);
+    try {
+      await expect.element(browserPage.getByTestId("remote-pdf")).toHaveTextContent("ready");
+      expect(fetchRequests.has(url)).toBe(false);
+      expect(requester).toHaveBeenCalledWith(url, { signal: expect.any(AbortSignal) });
+    } finally {
+      await screen.unmount();
+    }
+    expect(requester.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+  });
+
   it("does not revive a destroyed PDF document after A -> B -> A", async () => {
     const firstA = createPdfDocument("first-a");
     const secondA = createPdfDocument("second-a");

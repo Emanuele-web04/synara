@@ -1,8 +1,3 @@
-// FILE: -rootEventInvalidation.test.ts
-// Purpose: Covers root event cache invalidation decisions for streamed orchestration updates.
-// Layer: Route utility unit tests
-// Depends on: rootEventInvalidation predicates and Vitest assertions.
-
 import { ProjectId, ThreadId, type OrchestrationEvent } from "@synara/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
@@ -34,9 +29,7 @@ describe("root event invalidation", () => {
     const turnDiffEvent = event("thread.turn-diff-completed", { threadId });
 
     expect(shouldInvalidateGitQueriesForEvent(turnDiffEvent)).toBe(true);
-    // Full Git refresh (pull requests included), not the local tool-activity one.
     expect(isLocalGitActivityInvalidationEvent(turnDiffEvent)).toBe(false);
-    // No longer drops every provider and project cache.
     expect(shouldInvalidateProviderQueriesForEvent(turnDiffEvent)).toBe(false);
     expect(getTurnDiffInvalidationThreadIdForEvent(turnDiffEvent)).toBe(threadId);
     expect(getProjectFileInvalidationThreadIdForEvent(turnDiffEvent)).toBe(threadId);
@@ -252,7 +245,6 @@ describe("root event invalidation", () => {
       otherDiff: ["providers", "checkpointDiff", otherId, 0, 1, false, null],
       finishedScripts: ["projects", "discover-scripts", "/repo/main", 2],
       otherScripts: ["projects", "discover-scripts", "/repo/other", 2],
-      // Left to the throttled file-change pass that the same event feeds.
       finishedFile: ["projects", "read-file", "/repo/main", "README.md"],
     };
     for (const key of Object.values(keys)) queryClient.setQueryData(key, {});

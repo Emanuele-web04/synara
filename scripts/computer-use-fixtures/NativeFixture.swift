@@ -1,4 +1,3 @@
-// A test target only. It does not inject input or inspect other applications.
 import AppKit
 import Foundation
 
@@ -66,16 +65,12 @@ let mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .
 app.finishLaunching()
 fixtures.forEach { $0.report() }
 emit(["ready": true, "pid": ProcessInfo.processInfo.processIdentifier])
-// Commands mutate only the fixture's own state, to establish independent test
-// preconditions. Closing stdin also closes the fixture, even after a runner dies.
 DispatchQueue.global().async {
   while let line = readLine() {
     DispatchQueue.main.async {
       switch line {
       case "state": fixtures.forEach { $0.report() }
       case "select-a": fixtures[0].window.makeFirstResponder(fixtures[0].text); fixtures[0].text.selectText(nil)
-      // Setup only: a second fixture process represents the human's window.
-      // The runner arms its focus sampler after this explicit activation.
       case "focus-a":
         app.activate(ignoringOtherApps: true)
         fixtures[0].window.makeKeyAndOrderFront(nil)

@@ -1,10 +1,3 @@
-// FILE: ProvidersSettingsPanel.tsx
-// Purpose: Settings → Providers. The drag-sortable Agents list with enablement, picker
-//          visibility, provider-wide CLI options, and updates; process priority; and
-//          provider update checks. Accounts live on the Accounts page.
-// Layer: Settings panel
-// Exports: ProvidersSettingsPanel, ProvidersSettingsPanelProps
-
 import {
   TURN_IDLE_TIMEOUT_CHOICES,
   PROVIDER_DISPLAY_NAMES,
@@ -95,6 +88,7 @@ import {
   providerUpdateFailureMessage,
   providerUpdateStatusLabel,
 } from "./providerUpdateLabels";
+import { settleAfter } from "~/lib/settle";
 
 function setProviderListMembership(
   current: ReadonlyArray<ProviderKind>,
@@ -110,7 +104,6 @@ export type ProvidersSettingsPanelProps = AppSettingsBinding & {
   readonly providerTarget?: ProviderKind | null;
   readonly resetEpoch: number;
   readonly updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
-  /** Opens the Accounts page on one provider's accounts. */
   readonly onManageAccounts: (provider: ProviderKind) => void;
 };
 
@@ -245,7 +238,6 @@ export function ProvidersSettingsPanel({
     new Set(settings.disabledProviders),
     new Set(defaults.disabledProviders),
   );
-  // Only what the Agents list resets: accounts are the Accounts page's.
   const agentsListDirty =
     providerEnablementDirty ||
     !setsEqual(new Set(settings.hiddenProviders), new Set(defaults.hiddenProviders)) ||
@@ -257,13 +249,15 @@ export function ProvidersSettingsPanel({
       if (providerEnablementMutationInFlightRef.current) return;
       providerEnablementMutationInFlightRef.current = true;
       setProviderEnablementMutationPending(true);
-      // `.finally` instead of try/finally: React Compiler skips components that use it.
-      await (async () => {
-        await updateSettingsAndWait({ disabledProviders });
-      })().finally(() => {
-        providerEnablementMutationInFlightRef.current = false;
-        setProviderEnablementMutationPending(false);
-      });
+      await settleAfter(
+        async () => {
+          await updateSettingsAndWait({ disabledProviders });
+        },
+        () => {
+          providerEnablementMutationInFlightRef.current = false;
+          setProviderEnablementMutationPending(false);
+        },
+      );
     },
     [updateSettingsAndWait],
   );
@@ -369,13 +363,15 @@ export function ProvidersSettingsPanel({
     if (refreshProvidersInFlightRef.current) return;
     refreshProvidersInFlightRef.current = true;
     setRefreshingProviders(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      await refreshProviderStatuses();
-    })().finally(() => {
-      refreshProvidersInFlightRef.current = false;
-      setRefreshingProviders(false);
-    });
+    await settleAfter(
+      async () => {
+        await refreshProviderStatuses();
+      },
+      () => {
+        refreshProvidersInFlightRef.current = false;
+        setRefreshingProviders(false);
+      },
+    );
   };
 
   const renderDisabledProviderRow = (option: ProviderVisibilityOption) => (
@@ -410,7 +406,6 @@ export function ProvidersSettingsPanel({
     updateSettings({
       hiddenProviders: defaults.hiddenProviders,
       providerOrder: defaults.providerOrder,
-      // Provider-wide CLI options only; accounts stay as they are.
       ...createProviderCliFieldsResetPatch(defaults),
     });
     setOpenInstallProviders(createClosedProviderInstallDisclosureState());

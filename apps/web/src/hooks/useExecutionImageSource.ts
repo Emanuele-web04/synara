@@ -1,6 +1,7 @@
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@synara/contracts";
 import { type SyntheticEvent, useEffect, useState } from "react";
 
+import { recallImageSize, rememberImageSize, type ImageSize } from "~/lib/imageSizeMemory";
 import { fetchExecutionImageResourceUrl, isDesktopFrameResourceUrl } from "~/lib/wsHttpUrl";
 
 function isCurrentImageEvent(
@@ -62,7 +63,6 @@ export async function readExecutionImageBlob(
   return new Blob(chunks, { type: mimeType });
 }
 
-/** Remote desktop frames receive only image bytes; the controller retains the native broker. */
 export function useExecutionImageSource(
   source: string | undefined,
   lazy = true,
@@ -71,11 +71,12 @@ export function useExecutionImageSource(
   const proxied = isDesktopFrameResourceUrl(source);
   const [element, setElement] = useState<HTMLImageElement | null>(null);
   const [visibility, setVisibility] = useState({ source, visible: false, visit: 0 });
-  const [dimensions, setDimensions] = useState<{
+  const [measured, setMeasured] = useState<{
     layoutIdentity: string | undefined;
-    width: number;
-    height: number;
-  } | null>(null);
+    size: ImageSize | null;
+  }>(() => ({ layoutIdentity, size: recallImageSize(layoutIdentity) }));
+  if (measured.layoutIdentity !== layoutIdentity)
+    setMeasured({ layoutIdentity, size: recallImageSize(layoutIdentity) });
   const [loaded, setLoaded] = useState<{
     source: string | undefined;
     visit: number;
@@ -133,9 +134,9 @@ export function useExecutionImageSource(
 
   const current = loaded.source === source && loaded.visit === visit ? loaded : null;
   const eventSource = proxied ? (visible ? current?.url : undefined) : source;
-  const intrinsicSize = dimensions?.layoutIdentity === layoutIdentity ? dimensions : null;
-  // An img without src loses its intrinsic ratio in Chromium. This empty vector keeps
-  // layout stable without retaining the decoded photograph or an object URL offscreen.
+  const knownSize = measured.layoutIdentity === layoutIdentity ? measured.size : null;
+  const intrinsicSize = proxied ? knownSize : null;
+  // An img without src loses its intrinsic ratio in Chromium; an empty vector keeps layout stable without retaining decoded bytes.
   const placeholder = intrinsicSize
     ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${intrinsicSize.width}" height="${intrinsicSize.height}"/>`)}`
     : undefined;
@@ -143,7 +144,7 @@ export function useExecutionImageSource(
     ref: proxied ? setElement : undefined,
     src: proxied ? ((visible ? current?.url : undefined) ?? placeholder) : source,
     error: proxied && current?.error === true,
-    // Preserve the decoded image's intrinsic geometry when offscreen bytes are released.
+    knownSize,
     intrinsicProps: intrinsicSize
       ? {
           width: intrinsicSize.width,
@@ -156,15 +157,14 @@ export function useExecutionImageSource(
       : {},
     onLoad: (event: SyntheticEvent<HTMLImageElement>) => {
       if (!isCurrentImageEvent(event, eventSource)) return false;
-      const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-      if (proxied && width > 0 && height > 0)
-        setDimensions((current) =>
-          current !== null &&
-          current.layoutIdentity === layoutIdentity &&
-          current.width === width &&
-          current.height === height
-            ? current
-            : { layoutIdentity, width, height },
+      const size = rememberImageSize(layoutIdentity, event.currentTarget);
+      if (proxied && size)
+        setMeasured((previous) =>
+          previous.layoutIdentity === layoutIdentity &&
+          previous.size?.width === size.width &&
+          previous.size.height === size.height
+            ? previous
+            : { layoutIdentity, size },
         );
       return true;
     },

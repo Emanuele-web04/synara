@@ -6,12 +6,6 @@ import { showExecutionFolderPicker } from "../lib/hosts/ExecutionFolderPicker";
 import { readAvailableWorkspaceNavigation } from "../lib/hosts/workspaceSessions";
 import { workspaceRoute } from "../lib/hosts/workspaceFrame";
 import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
-// FILE: CreateProjectDialog.tsx
-// Purpose: Single entry point for adding a project — typed path, source folders
-//          (drag/drop or native browse; extra folders make a multi-folder project),
-//          and destination Space.
-// Layer: Web UI dialog
-// Exports: CreateProjectDialog, CreateProjectSubmitValue
 
 import {
   type GitHubProjectProvisionProgressEvent,
@@ -63,18 +57,15 @@ import { ComposerPickerSelectPopup } from "./chat/ComposerPickerMenuPopup";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Select, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { CentralIcon } from "~/lib/central-icons";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { settleAttempt } from "~/lib/settle";
 
 interface CreateLocalProjectSubmitValue {
   readonly source: "local";
   readonly name: string;
   readonly workspaceRoot: string;
-  /** Extra source folders of a multi-folder project; `workspaceRoot` is the primary one. */
   readonly additionalFolders: ReadonlyArray<string>;
-  /** Destination Space; `null` is Void (unassigned). */
   readonly spaceId: SpaceId | null;
-  /** True when the path was typed/edited by hand, so a missing folder may be created. */
   readonly createIfMissing: boolean;
 }
 
@@ -129,27 +120,17 @@ export function CreateProjectDialog(props: {
   const [repositoryInput, setRepositoryInput] = useState("");
   const [destinationParent, setDestinationParent] = useState("");
   const [directoryName, setDirectoryName] = useState("");
-  // Read only by the repository-input handler, so a ref avoids a render per edit.
   const directoryNameEditedRef = useRef(false);
   const [provisionProgress, setProvisionProgress] = useState<string | null>(null);
-  /**
-   * The last path delivered verbatim by the native picker or an OS drop. Those
-   * folders exist by construction, so only hand-typed (or hand-edited) paths
-   * opt into create-if-missing — the same split the old Browse/Type-path pair had.
-   */
+  /** Folders from the native picker or an OS drop exist by construction, so only hand-typed paths opt into create-if-missing. */
   const [pickedPath, setPickedPath] = useState<string | null>(null);
   const [selectedSpaceKey, setSelectedSpaceKey] = useState<string>(VOID_SPACE_KEY);
   const [spaceEditorOpen, setSpaceEditorOpen] = useState(false);
-  /**
-   * A space created from this dialog, kept locally until the refreshed shell
-   * snapshot delivers it through `props.spaces` — otherwise submitting right
-   * after creating would not find the id and silently fall back to Void.
-   */
+  /** Kept locally until the shell snapshot delivers it; otherwise submitting right after creating would fall back to Void. */
   const [createdSpace, setCreatedSpace] = useState<Space | null>(null);
   const [isPickingFolder, setIsPickingFolder] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  /** Extra folders after the primary `path`, in display order. */
   const {
     additionalFolders,
     setAdditionalFolders,
@@ -172,7 +153,6 @@ export function CreateProjectDialog(props: {
   const errorId = `${fieldId}-error`;
 
   useEffect(() => {
-    // Seed on the closed -> open transition only, mirroring SpaceEditorDialog.
     if (props.open === openedRef.current) return;
     openedRef.current = props.open;
     if (!props.open) return;
@@ -203,8 +183,7 @@ export function CreateProjectDialog(props: {
     setIsPickingFolder(false);
     setSubmitting(false);
     setFormError(null);
-    // Deferred a frame: the dialog moves focus itself on open, so focusing the
-    // name field has to happen after that lands or it is immediately undone.
+    // Deferred a frame: the dialog moves focus itself on open, which would undo focusing the name field.
     const frame = requestAnimationFrame(() => document.getElementById(nameInputId)?.focus());
     return () => cancelAnimationFrame(frame);
   }, [
@@ -216,7 +195,6 @@ export function CreateProjectDialog(props: {
     setAdditionalFolders,
   ]);
 
-  // Adjusted during render: GitHub became unavailable while it was the selected source.
   if (!submitting && !githubAvailable && source === "github") {
     setSource("local");
   }
@@ -260,7 +238,6 @@ export function CreateProjectDialog(props: {
     setFormError(
       picked !== picked.trim() ? t("workspace:projectFolderPathWhitespaceUnsupported") : null,
     );
-    // Land focus on the confirm button so a plain Enter finishes the flow.
     requestAnimationFrame(() => document.getElementById(submitButtonId)?.focus());
   };
 
@@ -272,12 +249,10 @@ export function CreateProjectDialog(props: {
     requestAnimationFrame(() => document.getElementById(directoryNameInputId)?.focus());
   };
 
-  // Replaces the primary folder (`path`); the rest keep their order.
   const setFolders = (folders: ReadonlyArray<string>) => {
     const [primary = "", ...rest] = folders;
     setPath(primary);
-    // Extra folders must already exist, so one promoted to primary never opts into
-    // create-if-missing; only a primary typed into the path field does.
+    // Extra folders must already exist, so one promoted to primary never opts into create-if-missing.
     setPickedPath(primary || null);
     setAdditionalFolders(rest);
     setFormError(null);
@@ -309,8 +284,7 @@ export function CreateProjectDialog(props: {
       selectedNavigation &&
       readAvailableWorkspaceNavigation(remoteSession) === selectedNavigation;
     setIsPickingFolder(true);
-    // The try/catch lives in `settleAttempt`: React Compiler cannot lower a `throw` or a
-    // value block inside a component's try. `false` means "stop, a newer dialog owns state".
+    // The try/catch lives in `settleAttempt`: React Compiler cannot lower a `throw` or value block inside a component's try.
     const finished = await settleAttempt(
       async () => {
         const picked =
@@ -355,11 +329,8 @@ export function CreateProjectDialog(props: {
     if (finished) setIsPickingFolder(false);
   };
 
-  // While the dialog is open it is the only interactive surface, so a folder dropped
-  // anywhere in the window counts (see useWindowFolderDrop).
   const isDropTarget = useWindowFolderDrop({
     enabled: props.open && isElectron && !remote && source === "local",
-    // With a primary folder in place, another dropped folder joins the project.
     onFolder: (dropped) => {
       if (trimmedPath) addAdditionalFolder(dropped);
       else applyPickedFolder(dropped);
@@ -373,7 +344,7 @@ export function CreateProjectDialog(props: {
       setFormError("This computer is unavailable. Reconnect it or choose another computer.");
       return;
     }
-    // Project registration canonicalizes paths. Reject instead of registering a trimmed sibling.
+    // Project registration canonicalizes paths; reject instead of registering a trimmed sibling.
     if (
       source === "local"
         ? path !== trimmedPath || additionalFolders.some((folder) => folder !== folder.trim())
@@ -382,8 +353,6 @@ export function CreateProjectDialog(props: {
       setFormError(t("workspace:projectFolderPathWhitespaceUnsupported"));
       return;
     }
-    // The confirm button stays enabled (and white) like the reference dialog;
-    // an empty submit explains what is missing instead of being unclickable.
     if (source === "local" && trimmedPath.length === 0) {
       setFormError(
         remote
@@ -536,8 +505,6 @@ export function CreateProjectDialog(props: {
     props.onOpenChange(open);
   };
 
-  // The space is created right away (same command the sidebar uses) and picked
-  // as the destination, so one Create click ships the project into it.
   const handleCreateSpace = async (value: SpaceEditorValue) => {
     const api = readNativeApi();
     if (!api) throw new Error("The app server is unavailable.");
@@ -556,22 +523,17 @@ export function CreateProjectDialog(props: {
   };
 
   const selectedSpace = spaces.find((space) => space.id === selectedSpaceKey) ?? null;
-  // Only echo the drop/browse result while the path field still matches it;
-  // hand-editing the path afterwards puts the box back in its idle state.
   const pickedFolderName =
     pickedPath !== null && path === pickedPath
       ? (pickedPath.split(/[/\\]/).findLast(Boolean) ?? pickedPath)
       : null;
   const finalClonePath = joinProjectPath(trimmedDestinationParent, trimmedDirectoryName);
-  // Electron keeps the drop/browse box until a primary folder is picked; a typed primary
-  // switches to the list once another folder joins it. Browser builds list folders as soon
-  // as a path is typed, since there is no picker to fall back on.
   const showFolderList =
     folders.length > 0 && (!isElectron || pickedPath === path || additionalFolders.length > 0);
 
   const computerPicker = (
     <div className="flex flex-wrap items-center gap-1 text-ui text-muted-foreground">
-      <span>{source === "github" ? t("git:cloneOnComputer") : "Add a folder on"}</span>
+      <span>{source === "github" ? t("git:cloneOnComputer") : t("workspace:addAFolderOn")}</span>
       <ComputerPicker
         computers={computers}
         value={computerId}
@@ -644,8 +606,8 @@ export function CreateProjectDialog(props: {
                 <InputGroupInput
                   id={nameInputId}
                   value={name}
-                  aria-label="Project name"
-                  placeholder="Project name"
+                  aria-label={t("workspace:projectName")}
+                  placeholder={t("workspace:projectName")}
                   maxLength={120}
                   disabled={submitting}
                   onChange={(event) => {
@@ -738,7 +700,7 @@ export function CreateProjectDialog(props: {
                     </button>
                     {!selectedComputer?.available ? (
                       <p role="status" className="text-ui-sm text-muted-foreground">
-                        This computer is unavailable. Reconnect or choose another computer.
+                        {t("workspace:thisComputerIsUnavailableReconnectOrChooseAnother")}
                       </p>
                     ) : null}
                   </div>

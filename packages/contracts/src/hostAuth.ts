@@ -17,7 +17,6 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas";
 
-/** Protected-header `typ` values. Consumers must exact-match them. */
 export const HOST_LINK_JWT_TYP = "synara-host-link+jwt" as const;
 export const HOST_PROOF_JWT_TYP = "synara-host-proof+jwt" as const;
 export const DEVICE_REGISTER_JWT_TYP = "synara-device-register+jwt" as const;
@@ -25,10 +24,6 @@ export const GRANT_JWT_TYP = "synara-grant+jwt" as const;
 export const MINT_REQUEST_JWT_TYP = "synara-mint-request+jwt" as const;
 export const SESSION_CREDENTIAL_JWT_TYP = "synara-session-credential+jwt" as const;
 export const DPOP_JWT_TYP = "dpop+jwt" as const;
-
-// Claim KEY names are not exported as constants: the Schema.Struct claim
-// definitions below are the single source of the wire shape — a drifted key
-// fails schema decode on the consumer side, which is the real guarantee.
 
 export const HOST_LINK_MAX_AGE_SECONDS = 5 * 60;
 export const HOST_PROOF_MAX_AGE_SECONDS = 60;
@@ -49,12 +44,7 @@ const Base64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
 const Jkt = boundedTrimmedNonEmptyString(256);
 const JwtTime = NonNegativeInt;
 const Jti = Schema.String.check(Schema.isUUID(4));
-/**
- * The display alphabet excludes I and O (and 0/1) so a code read aloud or
- * copied by hand cannot be ambiguous. The schema mirrors the generator
- * exactly: accepting a character no code can contain would let a typo burn
- * an approval attempt against the rate limit.
- */
+/** The alphabet excludes I, O, 0 and 1; the schema mirrors the generator so a typo cannot burn an approval attempt against the rate limit. */
 export const DEVICE_USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const DeviceUserCode = Schema.String.check(
   Schema.isPattern(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/),
@@ -155,13 +145,8 @@ export const SessionCredentialClaims = Schema.Struct({
 export type SessionCredentialClaims = typeof SessionCredentialClaims.Type;
 
 /**
- * RFC 9449 DPoP proof. `ath` (the access-token hash) binds the proof to a
- * specific credential and is REQUIRED on every request that presents one —
- * verifiers must check it. It is absent in exactly one case: the mint
- * handshake, which is the request that *obtains* the credential and so has
- * nothing to hash yet. Verifiers of a credential-bearing request must
- * therefore decode with `DpopProofWithCredentialClaims`, which makes the
- * omission impossible rather than merely discouraged.
+ * ath is absent only in the mint handshake, which obtains the credential;
+ * verifiers use DpopProofWithCredentialClaims so omitting it is impossible.
  */
 export const DpopProofClaims = Schema.Struct({
   htu: TrimmedNonEmptyString,
@@ -172,7 +157,6 @@ export const DpopProofClaims = Schema.Struct({
 });
 export type DpopProofClaims = typeof DpopProofClaims.Type;
 
-/** A DPoP proof accompanying a session credential: `ath` is mandatory. */
 export const DpopProofWithCredentialClaims = Schema.Struct({
   ...DpopProofClaims.fields,
   ath: Base64Url,
@@ -198,7 +182,6 @@ export type LinkStartResponse = typeof LinkStartResponse.Type;
 export const LinkCompleteRequest = Schema.Struct({ challengeId: Uuid, proof: JwtString });
 export type LinkCompleteRequest = typeof LinkCompleteRequest.Type;
 
-/** Linked hosts always carry the complete authorization/key state. */
 export const LinkedAccountHost = Schema.Struct({
   ...AccountHost.fields,
   ownerUserId: TrimmedNonEmptyString,
@@ -269,23 +252,46 @@ export type GrantRequest = typeof GrantRequest.Type;
 export const GrantResponse = Schema.Struct({ grant: JwtString });
 export type GrantResponse = typeof GrantResponse.Type;
 
+export const BatchGrantRequest = Schema.Struct({
+  deviceJkt: Jkt,
+  hostIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
+});
+export type BatchGrantRequest = typeof BatchGrantRequest.Type;
+
+export const BatchGrantHostResult = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    grant: JwtString,
+    environmentId: TrimmedNonEmptyString,
+    endpoints: Schema.Array(
+      Schema.Struct({
+        transport: TrimmedNonEmptyString,
+        url: TrimmedNonEmptyString,
+      }),
+    ),
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    status: Schema.Int,
+    error: TrimmedNonEmptyString,
+  }),
+]);
+export type BatchGrantHostResult = typeof BatchGrantHostResult.Type;
+
+export const BatchGrantResponse = Schema.Struct({
+  results: Schema.Record(Schema.String, BatchGrantHostResult),
+});
+export type BatchGrantResponse = typeof BatchGrantResponse.Type;
+
 export const HostAuthorizationSnapshot = Schema.Struct({
   discoverable: Schema.Boolean,
   ownerUserId: TrimmedNonEmptyString,
   orgId: TrimmedNonEmptyString,
   ownerInOrg: Schema.Boolean,
-  /** Commercial policy from the authenticated account service; absent on older APIs. */
   remoteBillingEnforced: Schema.optional(Schema.Boolean),
   /**
-   * Device thumbprints revoked recently enough that a live session could
-   * still be holding one (the credential TTL plus slack).
-   *
-   * Without this the snapshot cannot express device revocation at all, so a
-   * host that MISSED the push event — relay restarted, host was offline, or
-   * the fan-out cap elided it — could never drop that session on reconnect,
-   * and the stolen-device kill silently degraded to waiting out the ~1h
-   * credential TTL. Reverification is the recovery path for every other
-   * revocation kind; this makes it cover the most security-critical one.
+   * A host that missed the revocation push could otherwise never drop a stolen device's session,
+   * and would wait out the ~1h credential TTL.
    */
   revokedDeviceJkts: Schema.Array(TrimmedNonEmptyString),
   pendingRevocationDeviceJkts: Schema.optional(Schema.Array(TrimmedNonEmptyString)),

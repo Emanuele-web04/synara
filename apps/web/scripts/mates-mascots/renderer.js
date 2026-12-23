@@ -1,10 +1,3 @@
-// FILE: renderer.js
-// Purpose: Runs in a headless browser page for generate-mates-mascots.ts. Turns a mascot
-//          outline into a soft 3D body (velvet with a little felt grain) and returns it as WebP.
-//          It runs once per image at generation time; the app only ships the images.
-// Layer: Build tooling (browser side)
-// Exports: window.bakeMascot({ shape, tone, size }) -> data URL
-
 function rgb(hex) {
   const n = Number.parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
@@ -12,10 +5,9 @@ function rgb(hex) {
 
 (() => {
   const OUTLINES = window.OUTLINES;
-  const N = 320; // distance-field resolution
-  const RANGE = 1.2; // the field covers [-RANGE, RANGE] in body units
+  const N = 320;
+  const RANGE = 1.2;
 
-  // ---- 1. outline -> distance field (exact Euclidean, Felzenszwalb) ----
   function edt1(f, n) {
     const d = new Float32Array(n);
     const v = new Int32Array(n);
@@ -105,7 +97,7 @@ function rgb(hex) {
     const sdf = new Float32Array(N * N);
     for (let i = 0; i < N * N; i++) sdf[i] = (dOut[i] - dIn[i] + (inside[i] ? 0.5 : -0.5)) * px;
     const smooth = blur(sdf, 1);
-    const bulge = blur(sdf, 22); // a heavily blurred field shapes the pillow's dome
+    const bulge = blur(sdf, 22);
     const rg = new Float32Array(N * N * 2);
     for (let i = 0; i < N * N; i++) {
       rg[i * 2] = smooth[i];
@@ -114,7 +106,6 @@ function rgb(hex) {
     return rg;
   }
 
-  // ---- 2. the shader: pillow volume, velvet sheen, a little felt grain ----
   const glCanvas = document.createElement("canvas");
   const gl = glCanvas.getContext("webgl2", {
     premultipliedAlpha: true,
@@ -202,7 +193,6 @@ void main(){
     textures.set(shape, tex);
     return tex;
   }
-  // ---- 3. render supersampled, halve down for clean edges, encode ----
   window.bakeMascot = ({ shape, tone, size }) => {
     const big = size * 3;
     glCanvas.width = glCanvas.height = big;

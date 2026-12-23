@@ -1,8 +1,3 @@
-// FILE: SidebarActivityView.browser.tsx
-// Purpose: Browser regressions for Activity rows (reply preview, PR pill), paging, stateful
-//          actions, scope fallback, and live PR data.
-// Layer: Sidebar Activity UI test
-
 import "../index.css";
 
 import {
@@ -171,9 +166,7 @@ function renderActivity(input: {
   onProjectContextMenu?: (projectId: ProjectId, position: { x: number; y: number }) => void;
   resolveThreadStatus?: (thread: SidebarThreadSummary) => ThreadStatusPill | null;
   threadsHydrated?: boolean;
-  /** Turns on agent-created child nesting, with the fold state kept in the harness. */
   nestChildThreads?: boolean;
-  /** Controlled scope (the sidebar's role); omitted, the harness keeps it in local state. */
   scope?: {
     selection: ActivityScopeSelection;
     onChange: (selection: ActivityScopeSelection) => void;
@@ -240,7 +233,6 @@ function ActivityHarness(input: Parameters<typeof renderActivity>[0]) {
   );
 }
 
-/** The status pill the sidebar really resolves, so Priority tiers follow live thread state. */
 function realThreadStatus(thread: SidebarThreadSummary): ThreadStatusPill | null {
   return resolveThreadStatusPill({
     thread,
@@ -249,7 +241,6 @@ function realThreadStatus(thread: SidebarThreadSummary): ThreadStatusPill | null
   });
 }
 
-/** Section labels ("# Label") and row ids in document order. */
 function activityLayout(): string[] {
   return [
     ...document.querySelectorAll(
@@ -421,15 +412,12 @@ describe("SidebarActivityView", () => {
       </SidebarProvider>,
     );
 
-    // The waiting child lifts its parent into Priority; children never get their own rows.
     await vi.waitFor(() => expect(activityLayout()).toEqual(["# Priority", "activity-thread-1"]));
     expect(childRowIds()).toEqual(["2", "3"]);
 
-    // Quiet children wait behind "+1 done".
     await page.getByRole("button", { name: "+1 done" }).click();
     await vi.waitFor(() => expect(childRowIds()).toEqual(["2", "3", "4"]));
 
-    // Folding hides the children; the chip and summary carry the urgent one.
     await page.getByRole("button", { name: "Hide 3 child threads" }).click();
     await vi.waitFor(() => expect(childRowIds()).toEqual([]));
     await expect.element(page.getByRole("button", { name: "Show 3 child threads" })).toBeVisible();
@@ -516,8 +504,6 @@ describe("SidebarActivityView", () => {
     expect(page.getByRole("button", { name: "Pinned" })).toBeVisible();
     const remoteRow = page.getByTestId(`activity-thread-${remote.id}`);
     expect(remoteRow).toHaveAttribute("draggable", "false");
-    // The computer is named by the hover card and the accessible label, not the project line;
-    // the globe follows the title.
     expect(remoteRow).toHaveAttribute("aria-label", expect.stringContaining("Studio Mac"));
     const remoteContent = remoteRow.element().parentElement!;
     expect(remoteContent.textContent).not.toContain("Studio Mac");
@@ -527,7 +513,6 @@ describe("SidebarActivityView", () => {
     expect(remoteFooter.textContent).toBe("Project B");
     expect(remoteFooter.querySelector('[data-slot="remote-thread-marker"]')).toBeNull();
     expect(remoteContent.querySelector('[data-slot="remote-thread-marker"]')).not.toBeNull();
-    // Remote rows open the same hover card as local ones.
     expect(remoteRow.element().closest("[data-thread-hover-anchor]")).not.toBeNull();
     expect(renderThreadHoverCard).toHaveBeenCalledWith(
       expect.objectContaining({ id: remote.id }),
@@ -854,7 +839,6 @@ describe("SidebarActivityView", () => {
     await expect.element(mounted.getByTestId(`activity-thread-${thread.id}`)).toBeVisible();
     await expect.element(mounted.getByText(/^Returns /)).toBeVisible();
     await expect.poll(() => onVisibleThreadIdsChange.mock.calls.at(-1)?.[0]).toEqual([thread.id]);
-    // Scoping must not repeatedly report the same rows as its filter Set changes.
     await page.getByRole("button", { name: "Filter activity by project" }).click();
     await page.getByRole("menuitemradio", { name: /Project A/u }).click();
     await expect.element(mounted.getByTestId(`activity-thread-${thread.id}`)).toBeVisible();
@@ -889,8 +873,6 @@ describe("SidebarActivityView", () => {
     });
     expect(footer().textContent).toContain("Project A");
     expect(footer().textContent).toContain("feature/sidebar-icons");
-    // A worktree keeps the project's glyph on its project line and is marked once, beside
-    // the title, as on the project list's thread rows.
     const worktreeLine = activityRowFooter(worktree);
     expect(worktreeLine.querySelector('[aria-label="Worktree"]')).toBeNull();
     expect(worktreeLine.innerHTML).toBe(
@@ -903,7 +885,6 @@ describe("SidebarActivityView", () => {
     expect(worktreeGlyphs).toHaveLength(1);
     expect(worktreeGlyphs[0]!.parentElement).toBe(worktreeTitle.parentElement);
     expect(wrapper().querySelector('[aria-label="Worktree"]')).toBeNull();
-    // Nothing sits above the title; the project line sits below the reply.
     const title = wrapper().querySelector<HTMLElement>('[data-slot="activity-thread-title"]')!;
     expect(title.parentElement).toBe(title.parentElement!.parentElement!.firstElementChild);
     expect(title.textContent).not.toContain("Project A");
@@ -935,7 +916,6 @@ describe("SidebarActivityView", () => {
       pullRequests: [makePullRequestLink(makeOpenPullRequest(2186), "2026-08-02T08:00:00.000Z")],
     });
     const onOpenThread = vi.fn();
-    // Like the sidebar's handler, which takes the press over to open the PR pane.
     const onOpenThreadPullRequest = vi.fn((event: ReactMouseEvent<HTMLElement>) => {
       event.preventDefault();
       event.stopPropagation();
@@ -945,7 +925,6 @@ describe("SidebarActivityView", () => {
       <div className="w-80">
         {renderActivity({
           threads: [several, single],
-          // The row's own PR, with its live state, decides the glyph and color.
           prByThreadId: new Map([
             [several.id, merged],
             [single.id, makeOpenPullRequest(2186)],
@@ -964,7 +943,6 @@ describe("SidebarActivityView", () => {
       countElement.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       expect(onRenameThread).not.toHaveBeenCalled();
 
-      // A press lists every PR (its own first, then open, then newest); none opens by itself.
       await countChip.click();
       const items = page.getByRole("menuitem");
       await expect
@@ -978,7 +956,6 @@ describe("SidebarActivityView", () => {
       expect(onRenameThread).not.toHaveBeenCalled();
       await expect.poll(() => items.elements().length).toBe(0);
 
-      // One PR keeps its #number and opens directly.
       const singleChip = page.getByRole("button", { name: "Open pull request #2186" });
       expect(singleChip.element().textContent).toBe("#2186");
       await singleChip.click();
@@ -1021,7 +998,6 @@ describe("SidebarActivityView", () => {
       );
       expect(localFooter.querySelector('[aria-label="Worktree"]')).toBeNull();
 
-      // A chat keeps its folder and name, and its PR.
       expect(activityRowFooter(chatWithPr).textContent).toBe("Synara#2187");
       expect(activityRowFooter(chat).textContent).toBe("Synara");
     } finally {
@@ -1087,11 +1063,8 @@ describe("SidebarActivityView", () => {
     try {
       const unreadReply = activityRowPart(unread, "p")!;
       expect(unreadReply.textContent).toBe(reply);
-      // No reply, no reply line.
       expect(activityRowPart(silent, "p")).toBeNull();
 
-      // The PR is plain icon + number in its state's color, yet a button of its own, outside
-      // the row's, named for what it does, with a target reaching past its glyphs.
       const chip = page.getByRole("button", { name: "Open pull request #2186" });
       const chipElement = chip.element() as HTMLElement;
       expect(activityRowButton(unread).contains(chipElement)).toBe(false);
@@ -1103,7 +1076,6 @@ describe("SidebarActivityView", () => {
       chipElement.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       expect(onRenameThread).not.toHaveBeenCalled();
 
-      // Everywhere else the whole row, reply included, opens the thread.
       await page.getByTestId(`activity-thread-${unread.id}`).click();
       expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(unread.id);
       expect(
@@ -1255,7 +1227,6 @@ describe("SidebarActivityView", () => {
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 34 }),
     );
     expect(onThreadContextMenu).toHaveBeenCalledWith(thread.id, { x: 12, y: 34 });
-    // The row menu must not also bubble into the project block it sits under.
     expect(onProjectContextMenu).not.toHaveBeenCalled();
 
     const projectBlockLabel = document.querySelector('[data-slot="activity-section-label"]');
@@ -1367,7 +1338,6 @@ describe("SidebarActivityView", () => {
   });
 
   it("reads a chat back from snooze at its reminder with Mark all as read and Done", async () => {
-    // Its last reply was read before the reminder fired.
     const returned = makeThread(104, {
       lastVisitedAt: "2026-08-02T11:00:00.000Z",
       snoozedUntil: null,
@@ -1405,7 +1375,6 @@ describe("SidebarActivityView", () => {
       expect(onMarkThreadRead.mock.calls).toEqual([[unread.id, unread.latestTurn?.completedAt]]);
       expect(page.getByRole("menu").elements()).toHaveLength(0);
 
-      // Nothing left to read: the button stays put and focusable, but does nothing.
       onMarkThreadRead.mockClear();
       await mounted.rerender(renderActivity({ threads: [read], onMarkThreadRead }));
       await expect.element(button).toHaveAttribute("aria-disabled", "true");
@@ -1451,7 +1420,6 @@ describe("SidebarActivityView", () => {
     const projectB = makeProject(PROJECT_B, "Project B");
     const threads = [makeThread(210), makeThread(211, { projectId: PROJECT_B })];
     const projects = [projectA, projectB];
-    // Stands in for the sidebar, which owns the scope across Settings round-trips.
     let selection: ActivityScopeSelection = null;
     const scope = () => ({
       selection,
@@ -1518,7 +1486,6 @@ describe("SidebarActivityView", () => {
       }),
     );
 
-    // Priority lists the pin, so Pinned has nothing left to show.
     await expect.element(page.getByText("Priority", { exact: true })).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Pinned", exact: true }))
@@ -1657,14 +1624,10 @@ describe("SidebarActivityView", () => {
       await vi.waitFor(() => {
         expect(document.querySelector('[role="menu"]')).toBeNull();
       });
-      // Nothing read yet, so Priority's header offers no eraser.
       expect(
         page.getByRole("button", { name: "Clear read from Priority" }).elements(),
       ).toHaveLength(0);
 
-      // The approval is answered and runs, the unread chat is opened, the running one
-      // finishes unseen, and the idle one asks for input: rows keep their places, the
-      // read row stays listed, and the newcomer joins at the end.
       const answered = { ...waiting, hasPendingApprovals: false, hasLiveTailWork: true };
       const opened = { ...unread, lastVisitedAt: "2026-08-02T12:00:00.000Z" };
       const finished = {
@@ -1707,14 +1670,12 @@ describe("SidebarActivityView", () => {
       } else {
         await page.getByRole("button", { name: "Activity options" }).click();
         await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
-        // Radio choices keep the shared menu open; switch back in that same popup.
         await expect.element(page.getByText("Priority", { exact: true })).not.toBeInTheDocument();
         await page.getByRole("menuitemradio", { name: "Time", exact: true }).click();
         await expect
           .element(page.getByRole("menuitemradio", { name: "Time", exact: true }))
           .toHaveAttribute("aria-checked", "true");
       }
-      // The menu interaction has committed. A fresh sort returns read rows to Today.
       expect(activityLayout()).toEqual([
         "# Priority",
         idle.id,
@@ -1727,6 +1688,53 @@ describe("SidebarActivityView", () => {
       await mounted.unmount();
     },
   );
+
+  it("keeps the logical jump order, preview heights and focus while paging through recent rows", async () => {
+    const threads = Array.from({ length: 100 }, (_, index) =>
+      makeThread(index, {
+        latestReplyPreview: index % 2 === 0 ? "a long reply ".repeat(10) : "short",
+      }),
+    );
+    const pr: OrchestrationThreadPullRequest = {
+      number: 42,
+      title: "Live PR",
+      url: "https://github.com/acme/synara/pull/42",
+      baseBranch: "main",
+      headBranch: "feature/activity",
+      state: "open",
+    };
+    const prByThreadId = new Map(threads.map((thread) => [thread.id, pr]));
+    const onVisibleThreadIdsChange = vi.fn();
+    const layout = (activeThreadId: ThreadId | null) => (
+      <div data-slot="scroll-area-viewport" className="h-64 w-80 overflow-y-auto">
+        {renderActivity({ threads, prByThreadId, activeThreadId, onVisibleThreadIdsChange })}
+      </div>
+    );
+    const mounted = await render(layout(null));
+    try {
+      const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      const ids = onVisibleThreadIdsChange.mock.lastCall?.[0] as ThreadId[];
+      expect(ids).toHaveLength(100);
+      const button = (id: ThreadId) =>
+        viewport.querySelector<HTMLButtonElement>(`[data-testid="activity-thread-${id}"]`);
+      const first = button(ids[0]!)!;
+      first.focus();
+      const height = viewport.scrollHeight;
+      const last = ids.at(-1)!;
+      expect(button(last)).toBeNull();
+      viewport.scrollTop = height;
+      await vi.waitFor(() => expect(button(last)).toBeTruthy());
+      expect(document.activeElement).toBe(first);
+      expect(viewport.scrollHeight).toBe(height);
+      first.blur();
+      await vi.waitFor(() => expect(button(ids[0]!)).toBeNull());
+      expect(onVisibleThreadIdsChange.mock.lastCall?.[0]).toEqual(ids);
+      await mounted.rerender(layout(ids[0]!));
+      await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(100));
+    } finally {
+      await mounted.unmount();
+    }
+  });
 
   it("reveals a selected Activity row without moving focus or following background updates", async () => {
     const leading = Array.from({ length: 8 }, (_, index) => makeThread(700 + index));
@@ -1766,7 +1774,6 @@ describe("SidebarActivityView", () => {
         .element(page.getByRole("button", { name: "Earlier", exact: true }))
         .toHaveAttribute("aria-expanded", "false");
 
-      // The reader can browse elsewhere after the one-time route reveal.
       viewport.scrollTop = 0;
       await mounted.rerender(
         layout([...leading.slice(1), { ...old, hasLiveTailWork: true }], old.id),
@@ -1777,7 +1784,6 @@ describe("SidebarActivityView", () => {
       expect(viewport.scrollTop).toBe(0);
       expect(document.activeElement).toBe(composer);
 
-      // A later route selection reveals it again.
       await mounted.rerender(layout(threads, null));
       await mounted.rerender(layout(threads, old.id));
       await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
@@ -1836,7 +1842,6 @@ describe("SidebarActivityView", () => {
       expect(onVisibleThreadIdsChange).toHaveBeenLastCalledWith([recent.id, old.id]),
     );
 
-    // Expanding moves the row into the section instead of rendering it twice.
     await earlier.click();
     await expect.element(earlier).toHaveAttribute("aria-expanded", "true");
     expect(oldRows()).toHaveLength(1);

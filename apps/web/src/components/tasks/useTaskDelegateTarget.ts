@@ -1,10 +1,3 @@
-// FILE: useTaskDelegateTarget.ts
-// Purpose: The "Run in" choice of the Tasks delegate form — a project or a picked
-//          folder — seeded from the to-do's project, then the latest project, then the
-//          first one.
-// Layer: Tasks UI hook
-// Exports: useTaskDelegateTarget, DelegateTarget, TaskDelegateTargetState
-
 import type { ProjectId, Todo } from "@synara/contracts";
 import { useMemo, useState } from "react";
 
@@ -26,11 +19,7 @@ export function useTaskDelegateTarget(todoProjectId: Todo["projectId"]) {
     () => userProjects.map((project) => ({ id: project.id, name: project.name })),
     [userProjects],
   );
-  // Automatic selection follows task project edits. An explicit Run in choice stays
-  // independent, including a custom folder, until the form is opened for another task.
   const [selectedTarget, setTarget] = useState<DelegateTarget | null>(null);
-  // The layout's current project only seeds the form; switching spaces later must
-  // not silently retarget an unassigned task. A deleted fallback requires a choice.
   const [fallbackProjectId] = useState(
     () =>
       userProjects.find((project) => project.id === latestProjectId)?.id ??

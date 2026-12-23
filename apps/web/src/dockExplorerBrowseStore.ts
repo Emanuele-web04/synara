@@ -1,13 +1,3 @@
-// FILE: dockExplorerBrowseStore.ts
-// Purpose: Per-thread browse state for the right-dock Explorer pane — the
-//          selected file, expanded directories, and search query. The pane's
-//          subtree unmounts when the user switches threads, so component-local
-//          state was destroyed on every switch even though the dock's pane list
-//          (persisted per thread in rightDockStore) restores the Explorer tab.
-//          Keying the browse state by thread here lets a remounted pane reopen
-//          exactly where the user left it.
-// Layer: Web UI state store
-
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
@@ -17,8 +7,6 @@ export interface DockExplorerBrowseState {
   searchQuery: string;
 }
 
-// Shared immutable snapshot returned for threads with no recorded state, so a
-// selector never hands React a fresh object per render.
 export const EMPTY_DOCK_EXPLORER_BROWSE_STATE: DockExplorerBrowseState = {
   selectedFilePath: null,
   expandedDirectories: new Set<string>(),
@@ -82,8 +70,6 @@ export const useDockExplorerBrowseStore = create<DockExplorerBrowseStore>()((set
   };
 });
 
-// Selector for a single thread's browse state; falls back to the frozen shared
-// snapshot so untouched threads do not subscribe to store writes at all.
 export function selectDockExplorerBrowseState(
   threadId: ThreadId,
 ): (store: DockExplorerBrowseStore) => DockExplorerBrowseState {

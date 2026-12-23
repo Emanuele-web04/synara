@@ -6,11 +6,19 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopNotchIslandChatCommand,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
 import { normalizeDesktopWsUrl, resolveDesktopWsUrlFromEnv } from "./desktopWsBridge";
 import { DESKTOP_IPC_CHANNELS } from "./ipcChannels";
+import {
+  createContextMenuIconWireSender,
+  createNotificationIconWireSender,
+  encodeClipboardPngForIpc,
+  encodeVoiceTranscriptionForIpc,
+  type BrowserPreviewWireResult,
+} from "./ipcWireCodec";
 import {
   parseQuitConfirmationReference,
   parseQuitConfirmationResponse,
@@ -18,7 +26,110 @@ import {
 import { createRendererIdleMemoryReclamation } from "./rendererIdleMemoryReclamation";
 
 const IPC = DESKTOP_IPC_CHANNELS;
-// Live computerPreview.onFrame listeners in this renderer.
+const contextMenuIconWireSender = createContextMenuIconWireSender();
+const notificationIconWireSender = createNotificationIconWireSender();
+const MAX_BROWSER_PREVIEW_CACHE_ENTRIES = 16;
+type PreviewFrame = { readonly hash: string; readonly url: string };
+const browserPreviewCache = new Map<string, { frame: PreviewFrame | undefined }>();
+
+function clearBrowserPreviewCacheForTab(key: string): void {
+  const existing = browserPreviewCache.get(key);
+  if (existing?.frame) URL.revokeObjectURL(existing.frame.url);
+  browserPreviewCache.delete(key);
+}
+
+function clearBrowserPreviewCacheForThread(threadId: string): void {
+  const prefix = `${threadId}:`;
+  for (const key of Array.from(browserPreviewCache.keys())) {
+    if (key.startsWith(prefix)) {
+      clearBrowserPreviewCacheForTab(key);
+    }
+  }
+}
+
+function clearAllBrowserPreviewCache(): void {
+  for (const entry of browserPreviewCache.values()) {
+    if (entry.frame) URL.revokeObjectURL(entry.frame.url);
+  }
+  browserPreviewCache.clear();
+}
+
+function beginBrowserPreviewCapture(key: string) {
+  // Reserved even for a first capture: a close, eviction or newer request invalidates this slot while the IPC reply is in flight.
+  const entry = { frame: browserPreviewCache.get(key)?.frame };
+  browserPreviewCache.delete(key);
+  while (browserPreviewCache.size >= MAX_BROWSER_PREVIEW_CACHE_ENTRIES) {
+    const oldestKey = browserPreviewCache.keys().next();
+    if (oldestKey.done) break;
+    clearBrowserPreviewCacheForTab(oldestKey.value);
+  }
+  browserPreviewCache.set(key, entry);
+  return entry;
+}
+
+ipcRenderer.on(IPC.browser.state, (_event, rawState: unknown) => {
+  if (typeof rawState !== "object" || rawState === null) return;
+  const state = rawState as {
+    readonly threadId?: unknown;
+    readonly open?: unknown;
+    readonly tabs?: unknown;
+  };
+  if (typeof state.threadId !== "string") return;
+  if (state.open === false) {
+    clearBrowserPreviewCacheForThread(state.threadId);
+    return;
+  }
+  if (!Array.isArray(state.tabs)) return;
+  const activeTabIds = new Set<string>();
+  for (const tab of state.tabs) {
+    if (
+      typeof tab === "object" &&
+      tab !== null &&
+      typeof (tab as { id?: unknown }).id === "string"
+    ) {
+      activeTabIds.add((tab as { id: string }).id);
+    }
+  }
+  const prefix = `${state.threadId}:`;
+  for (const key of Array.from(browserPreviewCache.keys())) {
+    if (key.startsWith(prefix) && !activeTabIds.has(key.slice(prefix.length))) {
+      clearBrowserPreviewCacheForTab(key);
+    }
+  }
+});
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", clearAllBrowserPreviewCache);
+}
+
+async function captureBrowserPreviewViaIpc(input: {
+  readonly threadId: string;
+  readonly tabId: string;
+}): Promise<string | null> {
+  const key = `${input.threadId}:${input.tabId}`;
+  const entry = beginBrowserPreviewCapture(key);
+  const cached = entry.frame;
+  const result = (await ipcRenderer.invoke(IPC.browser.capturePreview, {
+    ...input,
+    ...(cached ? { lastHash: cached.hash } : {}),
+  })) as BrowserPreviewWireResult | string | null;
+  if (browserPreviewCache.get(key) !== entry) return null;
+  if (result === null) {
+    clearBrowserPreviewCacheForTab(key);
+    return null;
+  }
+  if (typeof result === "string") {
+    return result;
+  }
+  if (result.kind === "unchanged") {
+    return cached?.url ?? null;
+  }
+  const bytes = new Uint8Array(result.jpeg);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  if (cached) URL.revokeObjectURL(cached.url);
+  entry.frame = { hash: result.hash, url };
+  return url;
+}
 let computerPreviewListenerCount = 0;
 
 interface PreloadBootConfig {
@@ -52,9 +163,6 @@ function readPreloadBootConfig(): PreloadBootConfig | null {
 }
 
 const preloadBootConfig = readPreloadBootConfig();
-// The backend URL carries its auth token, so it is never a process argument.
-// Read it once over IPC, then keep it current from the main process's pushes
-// whenever it reserves a new backend endpoint (e.g. after a backend restart).
 let cachedDesktopWsUrl: string | null = null;
 ipcRenderer.on(IPC.wsUrl, (_event, nextUrl: unknown) => {
   cachedDesktopWsUrl = normalizeDesktopWsUrl(nextUrl);
@@ -121,9 +229,7 @@ function parseBrowserOpenPanelRequest(payload: unknown): BrowserUseOpenPanelRequ
   return { threadId: threadId as BrowserUseOpenPanelRequest["threadId"] };
 }
 
-// Structured clone delivers a Node Buffer as Uint8Array; the JSON-era
-// {type:"Buffer",data:[...]} shape is normalized too so the listener always
-// receives a plain Uint8Array.
+// Structured clone delivers a Node Buffer as Uint8Array; the JSON-era {type:"Buffer",data:[...]} shape is normalized too.
 function computerPreviewFrameBytes(value: unknown): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -197,12 +303,9 @@ function recordBrowserActivity(activity: DesktopDiagnosticActivity): void {
       lastBrowserResize = now;
     }
     betaDiagnosticsBridge.recordActivity({ activity, phase: "started" });
-  } catch {
-    /* best effort */
-  }
+  } catch {}
 }
 
-/** Subscribes a listener to one quit-confirmation channel and returns its teardown. */
 function subscribeQuitConfirmation(
   channel: string,
   listener: (reference: { readonly requestId: string }) => void,
@@ -234,9 +337,7 @@ function sampleRendererMemory() {
       jsHeapUsedBytes = perfMemory.usedJSHeapSize;
       jsHeapTotalBytes = perfMemory.totalJSHeapSize;
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   let blinkTotalBytes = 0;
   try {
     const blinkInfo = (
@@ -247,9 +348,7 @@ function sampleRendererMemory() {
     if (blinkInfo && Number.isFinite(blinkInfo.total)) {
       blinkTotalBytes = Math.max(0, blinkInfo.total * 1024);
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   let reclaimableWebCacheBytes = 0;
   try {
     const usage = webFrame.getResourceUsage();
@@ -258,9 +357,7 @@ function sampleRendererMemory() {
         reclaimableWebCacheBytes += Math.max(0, bucket.size - bucket.liveSize);
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   return {
     jsHeapUsedBytes,
     jsHeapTotalBytes,
@@ -304,7 +401,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
     ipcRenderer.sendSync(IPC.remoteResourceUrl, hostId, reference),
-  // Absolute path for OS-dropped File objects (folders with spaces/parens, etc.).
+  getSystemLanguages: () => ipcRenderer.sendSync(IPC.getSystemLanguages),
   getPathForFile: (file: File) => {
     try {
       const path = webUtils.getPathForFile(file);
@@ -317,11 +414,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   saveFile: (input) => ipcRenderer.invoke(IPC.saveFile, input),
   confirm: (message) => ipcRenderer.invoke(IPC.confirm, message),
   setTheme: (theme) => ipcRenderer.invoke(IPC.setTheme, theme),
+  setLanguagePreference: (preference) => ipcRenderer.invoke(IPC.setLanguagePreference, preference),
   setWindowMaterial: (input) => ipcRenderer.invoke(IPC.setWindowMaterial, input),
   ...(windowTranslucency ? { windowTranslucency } : {}),
   getAppIcon: () => ipcRenderer.invoke(IPC.getAppIcon),
   setAppIcon: (icon) => ipcRenderer.invoke(IPC.setAppIcon, icon),
-  showContextMenu: (items, position) => ipcRenderer.invoke(IPC.contextMenu, items, position),
+  showContextMenu: (items, position) =>
+    ipcRenderer.invoke(IPC.contextMenu, contextMenuIconWireSender.encode(items), position),
   openExternal: (url: string) => ipcRenderer.invoke(IPC.openExternal, url),
   safariAccess: {
     getInfo: () => ipcRenderer.invoke(IPC.safariAccess.getInfo),
@@ -333,7 +432,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     showInFolder: (path: string) => ipcRenderer.invoke(IPC.showInFolder, path),
   },
   clipboard: {
-    writeImagePngDataUrl: (dataUrl: string) => ipcRenderer.invoke(IPC.clipboardWriteImage, dataUrl),
+    writeImagePngDataUrl: (dataUrl: string) =>
+      ipcRenderer.invoke(IPC.clipboardWriteImage, encodeClipboardPngForIpc(dataUrl)),
   },
   windowControls: {
     minimize: () => ipcRenderer.invoke(IPC.windowMinimize),
@@ -365,6 +465,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     setRemoteAccessAllowed: (allowed) =>
       ipcRenderer.invoke(IPC.keepAwake.setRemoteAccessAllowed, allowed),
   },
+  notchIsland: {
+    getState: () => ipcRenderer.invoke(IPC.notchIsland.getState),
+    setEnabled: (enabled) => ipcRenderer.invoke(IPC.notchIsland.setEnabled, enabled),
+    setEntitled: (entitled) => ipcRenderer.invoke(IPC.notchIsland.setEntitled, entitled),
+    publishSnapshot: (snapshot) => ipcRenderer.send(IPC.notchIsland.publishSnapshot, snapshot),
+    publishChat: (chat) => ipcRenderer.send(IPC.notchIsland.publishChat, chat),
+    onChatCommand: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, command: unknown) => {
+        if (typeof command !== "object" || command === null) return;
+        listener(command as DesktopNotchIslandChatCommand);
+      };
+      ipcRenderer.on(IPC.notchIsland.chatCommand, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.notchIsland.chatCommand, wrappedListener);
+      };
+    },
+  },
   computerPreview: {
     onFrame: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
@@ -373,8 +490,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
 
       ipcRenderer.on(IPC.computerPreviewFrame, wrappedListener);
-      // A frame listener is the preview's demand signal: the main process runs
-      // the native capture helper only while this window has one.
       computerPreviewListenerCount += 1;
       if (computerPreviewListenerCount === 1) ipcRenderer.send(IPC.computerPreviewSubscribe);
       let released = false;
@@ -387,8 +502,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
   },
-  // The renderer mirrors the agent cursor colors on change; the main process
-  // owns persistence and the live push to a running driver generation.
   computer: {
     setCursorStyle: (style: DesktopAgentCursorStyle | null) =>
       ipcRenderer.invoke(IPC.computerSetCursorStyle, style),
@@ -420,8 +533,42 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IPC.menuAction, wrappedListener);
     };
   },
+  onWindowSwipe: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, direction: unknown) => {
+      if (direction !== "left" && direction !== "right") return;
+      listener(direction);
+    };
+
+    ipcRenderer.on(IPC.windowSwipe, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IPC.windowSwipe, wrappedListener);
+    };
+  },
   setMenuShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.setMenuShortcuts, shortcuts),
   setAttentionBadgeCount: (count) => ipcRenderer.send(IPC.setAttentionBadgeCount, count),
+  miniChat: {
+    onOpen: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
+        if (!request || typeof request !== "object") return;
+        const { kind, threadId } = request as { kind?: unknown; threadId?: unknown };
+        if (kind === "new") listener({ kind });
+        else if (kind === "thread" && typeof threadId === "string" && threadId.length > 0) {
+          listener({ kind, threadId });
+        }
+      };
+      ipcRenderer.on(IPC.miniChat.open, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.miniChat.open, wrappedListener);
+      };
+    },
+    setCompact: (compact) => ipcRenderer.send(IPC.miniChat.setCompact, compact),
+    setCompactHeight: (height) => ipcRenderer.send(IPC.miniChat.setCompactHeight, height),
+    dockChat: (threadId) => ipcRenderer.send(IPC.miniChat.dockChat, threadId),
+    openThreadInApp: (threadId) => ipcRenderer.send(IPC.miniChat.openThreadInApp, threadId),
+  },
+  quickChat: {
+    setShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.quickChat.setShortcuts, shortcuts),
+  },
   onQuitConfirmationRequest: (listener) =>
     subscribeQuitConfirmation(IPC.quitConfirmationRequest, listener),
   replyQuitConfirmation: (response) => {
@@ -470,7 +617,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   notifications: {
     isSupported: () => ipcRenderer.invoke(IPC.notificationsIsSupported),
-    show: (input) => ipcRenderer.invoke(IPC.notificationsShow, input),
+    show: (input) =>
+      ipcRenderer.invoke(IPC.notificationsShow, notificationIconWireSender.encode(input)),
   },
   appSnap: {
     captureCurrentApp: (requestId) => ipcRenderer.invoke(IPC.appSnap.captureCurrentApp, requestId),
@@ -533,7 +681,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
   },
   server: {
-    transcribeVoice: (input) => ipcRenderer.invoke(IPC.transcribeVoice, input),
+    transcribeVoice: (input) =>
+      ipcRenderer.invoke(IPC.transcribeVoice, encodeVoiceTranscriptionForIpc(input)),
   },
   browser: {
     vault: {
@@ -560,8 +709,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       recordBrowserActivity("browser.open");
       return ipcRenderer.invoke(IPC.browser.open, input);
     },
-    close: (input) => ipcRenderer.invoke(IPC.browser.close, input),
-    hide: (input) => ipcRenderer.invoke(IPC.browser.hide, input),
+    close: (input) => {
+      clearBrowserPreviewCacheForThread(input.threadId);
+      return ipcRenderer.invoke(IPC.browser.close, input);
+    },
+    hide: (input) => {
+      clearBrowserPreviewCacheForThread(input.threadId);
+      return ipcRenderer.invoke(IPC.browser.hide, input);
+    },
     getState: (input) => ipcRenderer.invoke(IPC.browser.getState, input),
     setPanelBounds: async (input) => {
       recordBrowserActivity("browser.resize");
@@ -573,7 +728,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     copyScreenshotToClipboard: (input) =>
       ipcRenderer.invoke(IPC.browser.copyScreenshotToClipboard, input),
     captureScreenshot: (input) => ipcRenderer.invoke(IPC.browser.captureScreenshot, input),
-    capturePreview: (input) => ipcRenderer.invoke(IPC.browser.capturePreview, input),
+    capturePreview: (input) => captureBrowserPreviewViaIpc(input),
     navigate: (input) => {
       recordBrowserActivity("browser.navigate");
       return ipcRenderer.invoke(IPC.browser.navigate, input);
@@ -582,7 +737,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     goBack: (input) => ipcRenderer.invoke(IPC.browser.goBack, input),
     goForward: (input) => ipcRenderer.invoke(IPC.browser.goForward, input),
     newTab: (input) => ipcRenderer.invoke(IPC.browser.newTab, input),
-    closeTab: (input) => ipcRenderer.invoke(IPC.browser.closeTab, input),
+    closeTab: (input) => {
+      clearBrowserPreviewCacheForTab(`${input.threadId}:${input.tabId}`);
+      return ipcRenderer.invoke(IPC.browser.closeTab, input);
+    },
     selectTab: (input) => ipcRenderer.invoke(IPC.browser.selectTab, input),
     openDevTools: (input) => ipcRenderer.invoke(IPC.browser.openDevTools, input),
     annotations: {
@@ -634,9 +792,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
 } satisfies DesktopBridge);
 
-// Event-driven idle reclamation (V8/Oilpan GC + decoded Blink WebCache) when
-// settled after navigation/work or after the window stays hidden. Zero timers
-// remain armed at rest.
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     rendererIdleReclamation.onVisibilityChange(document.visibilityState === "hidden");

@@ -1,40 +1,19 @@
-// FILE: hostSecrets.ts
-// Purpose: The client-side cryptographic core of Host Secrets sync (ADR 0004,
-// ADR 0015). Per-host configuration — SSH destination, launcher config,
-// host-key verification policy — syncs across the owner's devices through the
-// account service, which stores opaque bytes and can never read them.
-//
-// Everything here runs on WebCrypto through `globalThis.crypto.subtle` and
-// nothing else. The same code has to execute in a browser tab, an Electron
-// renderer, and Node/bun under vitest; reaching for `node:crypto` would fork
-// the implementation and, worse, let the two forks disagree about a byte
-// layout that ciphertext already in the database depends on.
+// WebCrypto only: the same code runs in browser, Electron and Node; node:crypto would fork the byte layout stored ciphertext depends on.
 
 import { DEVICE_USER_CODE_ALPHABET } from "@synara/contracts";
 
-/**
- * Why an envelope carries a version at all: the account service does
- * compare-and-swap on it (spec §3), and this module binds it into the AEAD's
- * additional data, so a stale ciphertext replayed at a newer version fails to
- * open rather than silently reviving old config.
- */
+/** The account service does compare-and-swap on the version and it is bound into the AAD, so a stale ciphertext fails to open. */
 export const HOST_SECRET_INITIAL_VERSION = 1;
 
-/** AES-GCM's standard IV width. Fresh random bytes per write, never a counter. */
 export const HOST_SECRET_IV_BYTES = 12;
 
-/** Bits of the SHA-256 pairing transcript a user is asked to compare. */
 export const PAIRING_VERIFICATION_CODE_LENGTH = 6;
 
 const SYNC_KEY_BITS = 256;
 const GCM_TAG_BITS = 128;
 const P256_COORDINATE_BYTES = 32;
 
-/**
- * Domain separators. Every hash and KDF invocation in this module is prefixed
- * with one, so a digest computed for pairing can never be mistaken for — or
- * substituted into — the key-derivation transcript, and vice versa.
- */
+/** Every hash and KDF is prefixed with a domain separator so pairing digests and key-derivation transcripts never substitute for each other. */
 const SEAL_AAD_DOMAIN = "synara.hostSecret.aad.v1";
 const PAIRING_KDF_DOMAIN = "synara.hostSecrets.pairing.kdf.v1";
 const PAIRING_CODE_DOMAIN = "synara.hostSecrets.pairing.code.v1";
@@ -42,14 +21,7 @@ const PAIRING_CODE_DOMAIN = "synara.hostSecrets.pairing.code.v1";
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
-/**
- * Why every failure funnels through one class with a coarse `reason`: an
- * attacker who can feed this module candidate envelopes must learn nothing
- * from the error beyond "it did not open". Wrong host, wrong owner, wrong
- * version, flipped byte, and wrong key are all `open-failed` with the same
- * message — distinguishing them would turn a rejection into an oracle for
- * which field was wrong.
- */
+/** One coarse error reason: telling wrong host, owner, version, byte or key apart would turn rejections into an oracle. */
 export class HostSecretsError extends Error {
   readonly reason: "invalid-input" | "open-failed" | "unwrap-failed";
 
@@ -60,35 +32,18 @@ export class HostSecretsError extends Error {
   }
 }
 
-/**
- * The stored form of one host's secrets. Deliberately a plain JSON-safe object
- * so it drops into a `jsonb` column whole, or splits into the spec's
- * `ciphertext bytea` / `nonce bytea` / `version integer` columns via
- * {@link decodeBase64Url} — with no second, divergent codec at the storage
- * layer.
- */
 export interface HostSecretEnvelope {
-  /** base64url, AES-GCM output with its 16-byte tag appended. */
   readonly ciphertext: string;
-  /** base64url, exactly {@link HOST_SECRET_IV_BYTES} random bytes. */
   readonly iv: string;
-  /** Monotonic per host; also bound into the AEAD's additional data. */
   readonly version: number;
 }
 
-/** A host's envelope alongside the identifiers its ciphertext is bound to. */
 export interface HostSecretEntry {
   readonly hostId: string;
   readonly ownerUserId: string;
   readonly envelope: HostSecretEnvelope;
 }
 
-/**
- * A P-256 public point in JWK form. Matches `Es256PublicKeyJwk` in
- * `@synara/contracts` structurally on purpose: a device already publishes a
- * P-256 key, and pairing should not introduce a second key shape for the UI
- * and the account service to keep straight.
- */
 export interface PairingPublicJwk {
   readonly kty: "EC";
   readonly crv: "P-256";
@@ -96,34 +51,20 @@ export interface PairingPublicJwk {
   readonly y: string;
 }
 
-/** The ephemeral receiving keypair a device generates when it starts pairing. */
 export interface PairingKeyPair {
   /** Non-extractable: it only ever needs to derive, never to be copied out. */
   readonly privateKey: CryptoKey;
   readonly publicJwk: PairingPublicJwk;
 }
 
-/**
- * The pairing hand-off blob. Travels through the account service
- * (`GET/PUT /sync-key-wraps`), which cannot open it: the Sync Key is wrapped
- * under a key derived from an ECDH shared secret whose private halves never
- * leave the two devices.
- */
+/** The account service relays this blob and cannot open it. */
 export interface WrappedSyncKey {
-  /** The sender's single-use ECDH public key; half of the KDF transcript. */
   readonly ephemeralPublicJwk: PairingPublicJwk;
-  /** Echoed back so the recipient can rebuild the exact transcript. */
   readonly recipientPublicJwk: PairingPublicJwk;
-  /** base64url AES-KW output over the 32-byte Sync Key. */
   readonly wrapped: string;
 }
 
-/**
- * Bytes backed by a plain `ArrayBuffer`, which is what every `BufferSource`
- * parameter in WebCrypto requires. A bare `Uint8Array` may sit on a
- * `SharedArrayBuffer`, and `subtle` will not touch one — so the narrowing lives
- * in these signatures rather than in a cast at each of the dozen call sites.
- */
+/** A bare Uint8Array may sit on a SharedArrayBuffer, which `subtle` rejects; typing it here avoids a cast at every call site. */
 type Bytes = Uint8Array<ArrayBuffer>;
 
 function subtle(): SubtleCrypto {
@@ -143,17 +84,11 @@ function randomBytes(length: number): Bytes {
   return globalThis.crypto.getRandomValues(new Uint8Array(length));
 }
 
-/** Encodes to a fresh `ArrayBuffer`-backed view; see {@link Bytes}. */
 function utf8(text: string): Bytes {
   return TEXT_ENCODER.encode(text) as Bytes;
 }
 
-/**
- * base64url without padding — the encoding every byte string in an envelope
- * uses. Exported as a pair with {@link decodeBase64Url} because storage layers
- * moving envelopes in and out of `bytea` columns need exactly this codec, and
- * a second hand-rolled one is how a padding disagreement corrupts a column.
- */
+/** Exported as a pair with decodeBase64Url: a second hand-rolled codec is how padding disagreements corrupt a bytea column. */
 export function encodeBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) {
@@ -162,12 +97,7 @@ export function encodeBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-/**
- * Strict inverse of {@link encodeBase64Url}. Rejects non-alphabet characters
- * and impossible lengths instead of leaning on `atob`, which quietly accepts
- * some malformed inputs — a decoder that guesses would let two devices
- * disagree about the bytes behind the same string.
- */
+/** Strict decode instead of `atob`, which accepts some malformed input: a guessing decoder lets two devices disagree about bytes. */
 export function decodeBase64Url(text: string): Bytes {
   if (!/^[A-Za-z0-9_-]*$/.test(text)) {
     throw new HostSecretsError("invalid-input", "Value is not base64url");
@@ -198,30 +128,12 @@ function requireVersion(version: number): number {
   return version;
 }
 
-/**
- * The AEAD's additional data: the identity this ciphertext is allowed to be.
- * JSON-encoded rather than joined with a separator because a `hostId`
- * containing the separator could otherwise be crafted to produce the same AAD
- * as a different `{hostId, ownerUserId}` pair — JSON escapes the delimiters, so
- * the encoding stays injective.
- */
+/** JSON-encoded, not separator-joined: a crafted hostId containing the separator could collide with another pair's AAD. */
 function hostSecretAad(input: { hostId: string; ownerUserId: string; version: number }): Bytes {
   return utf8(JSON.stringify([SEAL_AAD_DOMAIN, input.hostId, input.ownerUserId, input.version]));
 }
 
-/**
- * A 256-bit AES-GCM Sync Key, generated once by the owner's first device.
- *
- * Extractable by necessity, not by preference: `SubtleCrypto.wrapKey` refuses
- * a non-extractable key, and pairing exists precisely to hand this key to a
- * second device ({@link wrapSyncKey}). Rotation ({@link rotateHostSecrets})
- * also has to compare key material to prove it is really rotating.
- *
- * The cost is that anything holding the handle can export the raw bytes, so
- * callers must keep it in a store that is not casually enumerable — IndexedDB
- * via structured clone, or the platform keychain — and must never serialize it
- * into logs, telemetry, or a crash report.
- */
+/** Extractable because wrapKey refuses non-extractable keys and rotation compares key material; never log or serialize it. */
 export async function generateSyncKey(): Promise<CryptoKey> {
   return subtle().generateKey({ name: "AES-GCM", length: SYNC_KEY_BITS }, true, [
     "encrypt",
@@ -229,14 +141,7 @@ export async function generateSyncKey(): Promise<CryptoKey> {
   ]);
 }
 
-/**
- * Encrypts one host's secrets under the Sync Key.
- *
- * `secret` must be JSON-serializable. It is typed `unknown` on the way in and
- * out on purpose: the shape of a host's config belongs to `@synara/contracts`,
- * and a module that claimed to return a typed value would be vouching for
- * bytes it merely decrypted. Callers decode the result with a Schema.
- */
+/** Typed unknown in and out: the config shape belongs to contracts, so callers decode the result with a Schema. */
 export async function sealHostSecret(input: {
   syncKey: CryptoKey;
   hostId: string;
@@ -249,9 +154,7 @@ export async function sealHostSecret(input: {
   const version = requireVersion(input.version);
 
   const plaintext = utf8(JSON.stringify(input.secret));
-  // Fresh per write. AES-GCM catastrophically loses confidentiality if an IV
-  // repeats under one key, and the same host config is rewritten often enough
-  // (and identically enough) that a derived or counter IV would be a real risk.
+  // Fresh per write: AES-GCM loses confidentiality if an IV repeats under one key, so no derived or counter IV.
   const iv = randomBytes(HOST_SECRET_IV_BYTES);
 
   const ciphertext = await subtle().encrypt(
@@ -272,15 +175,7 @@ export async function sealHostSecret(input: {
   };
 }
 
-/**
- * Decrypts one host's secrets, refusing any ciphertext not sealed for exactly
- * this `{hostId, ownerUserId, version}`.
- *
- * That refusal is the point of the AAD: the account service hands back rows it
- * cannot inspect, so nothing except this check stops a ciphertext lifted from
- * one host row (or another user's row, or an older version) from being replayed
- * into a different one and silently supplying attacker-chosen SSH config.
- */
+/** The AAD stops a ciphertext lifted from another host row, user or older version from supplying attacker-chosen SSH config. */
 export async function openHostSecret(input: {
   syncKey: CryptoKey;
   hostId: string;
@@ -292,12 +187,7 @@ export async function openHostSecret(input: {
   const ownerUserId = requireIdentifier(input.ownerUserId, "ownerUserId");
   const version = requireVersion(input.version);
 
-  // `version` is what the caller expects (the row's version column, the one it
-  // did compare-and-swap against); `envelope.version` is what the stored blob
-  // claims. Only the former is authenticated by the AAD, so a disagreement
-  // means the two travelled apart — a mixed-up row, or a tampered column that
-  // would otherwise be invisible because the AAD never saw it. Fail closed
-  // rather than quietly trusting whichever one the call site happened to pass.
+  // Only the caller's version is authenticated by the AAD; a disagreeing envelope.version means a mixed-up or tampered row, so fail closed.
   if (input.envelope.version !== version) {
     throw new HostSecretsError("open-failed", "Host secret could not be decrypted");
   }
@@ -321,29 +211,18 @@ export async function openHostSecret(input: {
       ciphertext,
     );
   } catch {
-    // Uniform message: see HostSecretsError. Also swallows the underlying
-    // DOMException so no call site starts branching on `OperationError`.
+    // Uniform message and swallowed DOMException so no call site branches on `OperationError`.
     throw new HostSecretsError("open-failed", "Host secret could not be decrypted");
   }
 
   try {
     return JSON.parse(TEXT_DECODER.decode(plaintext));
   } catch {
-    // Authenticated but unparseable means our own writer produced it wrong (or
-    // a future format). Not an attack — but not openable either.
     throw new HostSecretsError("open-failed", "Host secret payload is not valid JSON");
   }
 }
 
-/**
- * Normalizes a public JWK to the exact bytes both devices must agree on.
- *
- * Re-encoding through a decode is not busywork: base64url coordinates can
- * differ in padding, and a 3-character group's trailing bits are ignored on
- * decode, so two byte-identical keys can arrive as two different strings. Left
- * as-is, that produces a verification-code mismatch (users learn to ignore the
- * check) or a KDF transcript mismatch (pairing fails for no visible reason).
- */
+/** Re-encode through a decode: byte-identical keys can arrive as different base64url strings, causing code or transcript mismatches. */
 function canonicalPairingJwk(jwk: PairingPublicJwk, field: string): string {
   if (jwk === null || typeof jwk !== "object") {
     throw new HostSecretsError("invalid-input", `${field} must be a public JWK`);
@@ -368,9 +247,7 @@ function toPairingPublicJwk(jwk: {
   if (jwk.kty !== "EC" || jwk.crv !== "P-256" || jwk.x === undefined || jwk.y === undefined) {
     throw new HostSecretsError("invalid-input", "Generated pairing key is not EC P-256");
   }
-  // Drop `ext`, `key_ops`, and anything else the platform attached: only the
-  // curve point is part of the transcript, and extra fields would vary by
-  // engine.
+  // Drop `ext`, `key_ops` and extras: only the curve point belongs in the transcript, and extras vary by engine.
   return { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
 }
 
@@ -381,21 +258,11 @@ async function importPairingPublicKey(jwk: PairingPublicJwk, field: string): Pro
     { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y },
     { name: "ECDH", namedCurve: "P-256" },
     false,
-    // A public ECDH key carries no usages of its own; it is an argument to the
-    // private key's derivation.
     [],
   );
 }
 
-/**
- * The receiving half of pairing: a single-use ECDH keypair the new device
- * generates and publishes so an existing device can wrap the Sync Key to it.
- *
- * P-256 rather than X25519, per ADR 0004's fallback: it is the curve device
- * keys already use, Secure Enclave will only hold P-256, and X25519 in
- * WebCrypto is still not something every one of browser / Electron / Node can
- * be relied on to provide.
- */
+/** P-256 rather than X25519 (ADR 0004 fallback): device keys use it, Secure Enclave holds only P-256, WebCrypto X25519 isn't universal. */
 export async function generatePairingKeyPair(): Promise<PairingKeyPair> {
   const pair = await subtle().generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
     "deriveBits",
@@ -407,19 +274,8 @@ export async function generatePairingKeyPair(): Promise<PairingKeyPair> {
 }
 
 /**
- * The key-encryption key both devices independently arrive at.
- *
- * A raw ECDH result is the shared point's x-coordinate — uniform-ish but not
- * uniform, and never safe to use directly as a key. HKDF-SHA-256 extracts it,
- * with the full pairing transcript (both public keys, in the sender→recipient
- * order) as `info`. Binding the transcript means a wrap produced for one
- * recipient cannot be re-pointed at another: the transcript changes, the KEK
- * changes, and AES-KW's integrity check fails.
- *
- * AES-KW (RFC 3394) rather than AES-GCM for the wrap itself: it is the
- * primitive built for wrapping key material, it is deterministic, and it needs
- * no nonce — and a KEK used exactly once is the situation where an accidental
- * nonce reuse would be least likely to be noticed.
+ * HKDF over the raw ECDH x-coordinate with the full transcript as info, so a wrap for one recipient can't be re-pointed.
+ * AES-KW is built for key wrapping, deterministic and nonce-free, so nonce reuse can't happen.
  */
 async function derivePairingKek(input: {
   privateKey: CryptoKey;
@@ -445,9 +301,7 @@ async function derivePairingKek(input: {
     {
       name: "HKDF",
       hash: "SHA-256",
-      // A fixed, non-secret salt: there is no shared randomness at extract time
-      // beyond the ephemeral key, which is already in `info`. Its job here is
-      // domain separation, not entropy.
+      // A fixed non-secret salt for domain separation, not entropy: the ephemeral key is already in `info`.
       salt: utf8(PAIRING_KDF_DOMAIN),
       info: transcript,
     },
@@ -458,18 +312,7 @@ async function derivePairingKek(input: {
   );
 }
 
-/**
- * Wraps the Sync Key to a new device's pairing key — the existing device's half
- * of the hand-off. No cloud escrow: the result is opaque to the account service
- * that relays it.
- *
- * Ordering the caller must honor: publish the result, let both devices derive
- * {@link pairingVerificationCode} from `ephemeralPublicJwk` and
- * `recipientPublicJwk`, and only adopt the unwrapped key once the user has
- * confirmed the codes match. Unwrapping before confirmation would defeat the
- * check — the blob is useless to anyone else, but the user's confirmation is
- * what rules out having wrapped to a hostile prompt's key in the first place.
- */
+/** Adopt the unwrapped key only after the user confirms matching verification codes; unwrapping first defeats the check. */
 export async function wrapSyncKey(input: {
   syncKey: CryptoKey;
   recipientPublicJwk: PairingPublicJwk;
@@ -501,17 +344,7 @@ export async function wrapSyncKey(input: {
   };
 }
 
-/**
- * The new device's half of the hand-off.
- *
- * The recipient's own public JWK is read back out of the blob rather than
- * passed in, because it is not a secret and it is not trusted: it only feeds
- * the KDF transcript, so a tampered echo derives a different KEK and the
- * unwrap fails closed.
- *
- * The recovered key is extractable for the same reason the original is — this
- * device must be able to wrap it onward for a third device.
- */
+/** The recipient JWK is read from the blob and untrusted: a tampered echo derives another KEK and the unwrap fails closed. */
 export async function unwrapSyncKey(input: {
   wrapped: WrappedSyncKey;
   recipientPrivateKey: CryptoKey;
@@ -544,22 +377,8 @@ export async function unwrapSyncKey(input: {
 }
 
 /**
- * The short code shown on both devices during pairing, so the user can see that
- * the peer they are about to trust is the one in front of them and not a
- * hostile prompt that raced the real device.
- *
- * **Argument order does not matter.** The two canonical key encodings are
- * sorted before hashing, so a device that believes it is the sender and one
- * that believes it is the recipient still derive the same code. That is
- * deliberate: role confusion between two peers would otherwise show a spurious
- * mismatch, and a check that cries wolf is a check users click through. Nothing
- * is lost — the code commits to the *set* of two keys, and a MITM necessarily
- * substitutes a key that is not in the set.
- *
- * Six characters over the 32-symbol unambiguous alphabet already used for
- * device codes: 30 bits, so an attacker who must make the user's two codes
- * collide gets roughly one chance in a billion, and 32 being a power of two
- * means slicing 5 bits per character is exactly uniform — no modulo bias.
+ * Keys are sorted before hashing so role confusion shows no spurious mismatch, yet a MITM still needs a key outside the set.
+ * Six chars of a 32-symbol alphabet give 30 bits, sliced 5 per character with no modulo bias.
  */
 export async function pairingVerificationCode(input: {
   senderPublicJwk: PairingPublicJwk;
@@ -574,7 +393,6 @@ export async function pairingVerificationCode(input: {
   const digest = new Uint8Array(
     await subtle().digest("SHA-256", utf8(JSON.stringify([PAIRING_CODE_DOMAIN, ...ordered]))),
   );
-  // Top 30 bits of the digest, unsigned: 6 characters x 5 bits.
   let remaining = new DataView(digest.buffer, digest.byteOffset, 4).getUint32(0) >>> 2;
 
   const characters: string[] = [];
@@ -605,18 +423,7 @@ function bytesEqual(a: Bytes, b: Bytes): boolean {
   return difference === 0;
 }
 
-/**
- * Re-encrypts every Host Secret to a new Sync Key at `version + 1` — what a
- * surviving device runs after a device is removed (ADR 0015). The removed
- * device keeps whatever plaintext it already cached; what it loses is the
- * ability to read anything written from now on.
- *
- * All-or-nothing by construction: validation happens before any crypto, the
- * new envelopes are built into a fresh array, and a single failure rejects. The
- * caller therefore either gets a complete replacement set to upload or an
- * error — never a half-rotated mixture, which would leave some hosts readable
- * by the removed device with nothing recording which.
- */
+/** All-or-nothing: a half-rotated set would leave some hosts readable by the removed device with nothing recording which. */
 export async function rotateHostSecrets(input: {
   oldSyncKey: CryptoKey;
   newSyncKey: CryptoKey;
@@ -628,16 +435,13 @@ export async function rotateHostSecrets(input: {
     requireIdentifier(entry.ownerUserId, "ownerUserId");
     requireVersion(entry.envelope.version);
     if (seen.has(hostId)) {
-      // Two rows for one host would make the upload's compare-and-swap
-      // order-dependent, and the loser silently disappears.
+      // Two rows for one host would make the upload's compare-and-swap order-dependent and silently drop the loser.
       throw new HostSecretsError("invalid-input", `Duplicate hostId in rotation: ${hostId}`);
     }
     seen.add(hostId);
   }
 
-  // Rotating onto the same key is a no-op that looks like a successful
-  // rotation, which is the one failure mode that matters here: the whole point
-  // is that the removed device's copy of the key stops working.
+  // Rotating onto the same key looks successful but leaves the removed device's key working.
   const oldBytes = await exportSyncKeyBytes(input.oldSyncKey, "oldSyncKey");
   const newBytes = await exportSyncKeyBytes(input.newSyncKey, "newSyncKey");
   if (bytesEqual(oldBytes, newBytes)) {

@@ -1,11 +1,3 @@
-// FILE: TimelineWorkEntryRow.skillProgress.browser.tsx
-// Purpose: A running Skill call that forked a subagent (e.g. /code-review)
-// shows that subagent's step count and latest command on its row and on the
-// working indicator's live line, so a long run reads as working; settled or
-// inline Skill rows show nothing extra.
-// Layer: Vitest browser tests (the row reads the live store, which a
-// server render would not see)
-
 import "../../index.css";
 
 import { ThreadId } from "@synara/contracts";

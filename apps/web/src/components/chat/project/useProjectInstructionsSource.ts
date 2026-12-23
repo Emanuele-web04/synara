@@ -14,7 +14,6 @@ export function useProjectInstructionsSource(projectId: ProjectId | null) {
   const [conflict, setConflict] = useState<string | null>(null);
   const [serverBacked, setServerBacked] = useState(false);
   const projectIdRef = useRef(projectId);
-  // Published before this commit's effects and any later save reads it.
   useLayoutEffect(() => {
     projectIdRef.current = projectId;
   });

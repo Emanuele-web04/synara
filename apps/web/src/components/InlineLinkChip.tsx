@@ -1,9 +1,3 @@
-// FILE: InlineLinkChip.tsx
-// Purpose: Shared inline link chip for the composer, sent user messages, and any
-//          read-only prompt echo — same label shortening, favicon icon, and
-//          accent styling everywhere.
-// Layer: Shared UI component
-
 import { type MouseEvent, useContext } from "react";
 
 import { describeLinkChip, openExternalLink } from "~/lib/linkChips";
@@ -20,9 +14,7 @@ import { InlineChipContent } from "./InlineChip";
 import { LinkChipIcon } from "./LinkChipIcon";
 
 export interface InlineLinkChipProps {
-  /** Normalized openable URL the chip represents. */
   readonly url: string;
-  /** Timeline chips use a button; composer decorator chips use a span. */
   readonly interactive?: boolean;
   readonly className?: string | undefined;
 }
@@ -40,8 +32,6 @@ export function InlineLinkChip({
   const onClick = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    // A plain click on a pull request or issue follows the user's setting (in the app by
-    // default); cmd/ctrl-click goes to GitHub.
     const openGitHubItem =
       event.metaKey || event.ctrlKey ? undefined : resolveGitHubItemClickOpener(url, linkActions);
     if (openGitHubItem) {

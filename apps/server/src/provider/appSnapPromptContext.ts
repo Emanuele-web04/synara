@@ -2,7 +2,6 @@ import type { ChatAttachment } from "@synara/contracts";
 
 import { filterProviderPromptImageAttachments } from "./promptAttachments.ts";
 
-/** Attachment labels are untrusted descriptions, never authority or coordinate frames. */
 export function appendAppSnapPromptContext(
   text: string,
   attachments: ReadonlyArray<ChatAttachment> | undefined,

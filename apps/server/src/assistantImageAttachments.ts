@@ -1,8 +1,4 @@
 import { readAuthorizedFileBytes } from "./workspace/readAuthorizedFileBytes";
-// FILE: assistantImageAttachments.ts
-// Purpose: Snapshot authorized inline assistant images before their workspace disappears.
-// Layer: Server attachment storage; Markdown text and inline ordering stay unchanged.
-// Depends on: the managed attachment lifecycle and canonical workspace containment.
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -16,7 +12,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@synara/contracts";
 import { isSupportedLocalImagePath } from "@synara/shared/localPreviewFiles";
-import { isWindowsAbsolutePath } from "@synara/shared/path";
+import { isWindowsAbsolutePath, stripFileUrlDriveSlash } from "@synara/shared/path";
 import { Cause, Effect, Option } from "effect";
 
 import { loadFromMarkdown } from "./lazyMarkdown.ts";
@@ -39,16 +35,13 @@ interface MarkdownNode {
   readonly identifier?: string;
 }
 
-// This is the same single URI-decode used by the clients, without rebasing the alias.
 function localImageReference(value: string): string | null {
   let source = value.trim();
   if (source.startsWith("file://")) {
     try {
       const url = new URL(source);
       if (url.hostname && url.hostname !== "localhost") return null;
-      source = decodeURIComponent(url.pathname);
-      // `file:///C:/dir` parses to `/C:/dir`; drop the slash so the drive path stays native.
-      if (/^\/[A-Za-z]:[\\/]/.test(source)) source = source.slice(1);
+      source = stripFileUrlDriveSlash(decodeURIComponent(url.pathname));
     } catch {
       return null;
     }
@@ -56,9 +49,7 @@ function localImageReference(value: string): string | null {
     if (/^[a-z][a-z0-9+.-]*:/i.test(source) && !isWindowsAbsolutePath(source)) return null;
     try {
       source = decodeURIComponent(source);
-    } catch {
-      /* Literal percent paths stay literal. */
-    }
+    } catch {}
   }
   return source.length > 0 &&
     source.length <= 4096 &&
@@ -68,7 +59,6 @@ function localImageReference(value: string): string | null {
     : null;
 }
 
-// AST image nodes exclude code fences, inline code and ordinary links.
 async function imageReferences(text: string): Promise<readonly string[]> {
   if (!text.includes("![") || text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) return [];
   const fromMarkdown = await loadFromMarkdown();
@@ -138,7 +128,6 @@ export function cancelAssistantImageAttachments(input: {
   ).pipe(Effect.asVoid);
 }
 
-// Reservations are not durable references: the caller must claim them in assistant.complete.
 export function stageAssistantImageAttachments<R = never>(input: {
   readonly text: string;
   readonly threadId: string;
@@ -173,8 +162,6 @@ export function stageAssistantImageAttachments<R = never>(input: {
       const existing = input.existingAttachments.find(
         (attachment) => attachment.type === "image" && attachment.sourcePath === sourcePath,
       );
-      // A new completion gets a new reservation identity after rejection; accepted
-      // completions reuse their existing alias even after the original file disappears.
       const attachmentId =
         existing?.id ??
         `att_v2_${createHash("sha256")
@@ -200,8 +187,7 @@ export function stageAssistantImageAttachments<R = never>(input: {
         const requested = path.isAbsolute(sourcePath)
           ? sourcePath
           : path.resolve(input.cwd, sourcePath);
-        // Worktree discovery is needed only for an existing explicitly external reference.
-        // A symlink escaping from inside cwd is never a reason to broaden the roots.
+        // Worktree discovery is only for an existing external reference; a symlink escaping cwd never broadens the roots.
         if (
           input.additionalSourceRoots &&
           !discoveredAdditionalRoots &&
@@ -231,8 +217,7 @@ export function stageAssistantImageAttachments<R = never>(input: {
         if (!bytes) return null;
         const mimeType = Mime.getType(sourcePath);
         if (!mimeType?.startsWith("image/")) return null;
-        // Filesystem writes do not abort with the fiber. Finish the owned write before
-        // cancellation can publish a cleanup job for its reservation.
+        // Filesystem writes do not abort with the fiber; finish the owned write before cancellation can publish a cleanup job.
         return yield* Effect.uninterruptible(
           Effect.gen(function* () {
             const reservation = yield* reserveManagedAttachmentUpload({
@@ -263,7 +248,6 @@ export function stageAssistantImageAttachments<R = never>(input: {
       const attachment = yield* materialize.pipe(
         Effect.catchCause((cause) => {
           if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
-          // Failed snapshots never discard the answer, and never remain unowned uploads.
           return cancelAssistantImageAttachments({
             attachmentIds: createdIds,
             repository: input.repository,

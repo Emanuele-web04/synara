@@ -1,9 +1,5 @@
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
-// FILE: DesktopSettingsPanels.tsx
-// Purpose: Own settings panels whose behavior depends on browser or desktop-native lifecycles.
-// Layer: Settings UI components
-// Exports: NotificationsSettingsPanel, AppSnapSettingsPanel
 
 import {
   type DesktopAppSnapSettingsPane,
@@ -12,10 +8,12 @@ import {
 } from "@synara/contracts";
 import { appSnapShortcutLabels } from "@synara/shared/appSnapShortcut";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { AppSettingsBinding } from "~/appSettings";
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
+import { useDesktopNotchIsland, useNotchIslandAltoAccess } from "~/hooks/useDesktopNotchIsland";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
 import { playAppSnapCaptureSound } from "~/lib/appSnapSound";
 import { CentralIcon } from "~/lib/central-icons";
@@ -68,10 +66,21 @@ export function NotificationsSettingsPanel({
   active,
 }: AppSettingsBinding & { readonly active: boolean }) {
   const { t } = useTranslation();
+  const notchIsland = useDesktopNotchIsland();
+  const notchIslandAlto = useNotchIslandAltoAccess(active && notchIsland.state?.supported === true);
+  const navigate = useNavigate();
 
   const [browserNotificationPermission, setBrowserNotificationPermission] = useState(
     readBrowserNotificationPermissionState,
   );
+
+  function setNotchIslandEnabled(enabled: boolean) {
+    void notchIsland
+      .setEnabled(enabled)
+      .catch(() =>
+        toastManager.add({ type: "error", title: t("settings:couldNotUpdateNotchIsland") }),
+      );
+  }
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -240,6 +249,45 @@ export function NotificationsSettingsPanel({
             />
           }
         />
+
+        {notchIsland.state?.supported && notchIslandAlto === false ? (
+          <SettingsRow
+            id="setting-notch-island"
+            title="settings:notchIsland"
+            description="settings:notchIslandAltoDescription"
+            control={
+              <Button
+                size="xs"
+                shape="capsule"
+                variant="subtle"
+                onClick={() => void navigate({ to: "/settings", search: { section: "profile" } })}
+              >
+                {t("settings:viewAltoPlans")}
+              </Button>
+            }
+          />
+        ) : notchIsland.state?.supported ? (
+          <SettingsRow
+            id="setting-notch-island"
+            title="settings:notchIsland"
+            description="settings:notchIslandDescription"
+            resetAction={
+              notchIsland.state.enabled ? null : (
+                <SettingResetButton
+                  label={t("settings:notchIsland")}
+                  onClick={() => setNotchIslandEnabled(true)}
+                />
+              )
+            }
+            control={
+              <Switch
+                checked={notchIsland.state.enabled}
+                onCheckedChange={(checked) => setNotchIslandEnabled(Boolean(checked))}
+                aria-label={t("settings:notchIsland")}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
     </div>
   );
@@ -249,7 +297,7 @@ export function AppSnapSettingsPanel(props: AppSettingsBinding & { readonly acti
   return readExecutionContext()?.remote ? (
     props.active ? (
       <p className="text-ui text-muted-foreground">
-        {REMOTE_NATIVE_UNAVAILABLE} Return to this computer to manage its permissions.
+        {REMOTE_NATIVE_UNAVAILABLE} {t("settings:returnToThisComputerForPermissions")}
       </p>
     ) : null
   ) : (
@@ -271,13 +319,9 @@ function LocalAppSnapSettingsPanel({
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
-  // getState publishes through onState below. A passive refresh must not
-  // invalidate an enable request that is waiting for the macOS permission dialog.
   useRefreshOnWindowReturn(() => window.desktopBridge?.appSnap?.getState(), active);
 
-  // Panel-level on purpose: hooks above the `!active` return stay mounted while
-  // the surface is hidden, so a dismissed coach still clears the remembered
-  // pane instead of resurrecting the guide on return.
+  // Panel-level because hooks above the `!active` return stay mounted while hidden, so a dismissed coach still clears the pane.
   useAppSnapPermissionGuideBridge({
     onStateChange: setAppSnapState,
     onGuidePaneChange: setOpenGuidePane,

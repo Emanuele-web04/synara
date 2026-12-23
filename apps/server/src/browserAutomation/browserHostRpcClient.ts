@@ -3,11 +3,10 @@ import * as Net from "node:net";
 import * as OS from "node:os";
 
 import type { BrowserToolName, ProviderKind, ThreadId } from "@synara/contracts";
+import { ByteAccumulator } from "@synara/shared/byteAccumulator";
 
 const FRAME_HEADER_BYTES = 4;
-// A bounded 8 MiB PNG expands to roughly 10.7 MiB as base64 inside the
-// snapshot host envelope. Leave protocol overhead while keeping the private
-// transport capped well below arbitrary-memory framing.
+// An 8 MiB PNG becomes about 10.7 MiB as base64 in the host envelope; 12 MiB leaves overhead and still caps memory.
 const MAX_FRAME_BYTES = 12 * 1024 * 1024;
 const CONNECT_TIMEOUT_MS = 5_000;
 const INFO_TIMEOUT_MS = 5_000;
@@ -77,14 +76,14 @@ function encodeFrame(message: unknown): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-function readFrameLength(buffer: Buffer): number {
-  return IS_LITTLE_ENDIAN ? buffer.readUInt32LE(0) : buffer.readUInt32BE(0);
+function readFrameLength(accumulator: ByteAccumulator): number {
+  return IS_LITTLE_ENDIAN ? accumulator.readUInt32LE(0) : accumulator.readUInt32BE(0);
 }
 
 class BrowserHostRpcConnection {
   private readonly socket: Net.Socket;
   private readonly pending = new Map<RpcId, PendingRequest>();
-  private buffer = Buffer.alloc(0);
+  private readonly buffer = new ByteAccumulator();
   private nextId = 1;
   private terminalError: Error | null = null;
 
@@ -196,18 +195,19 @@ class BrowserHostRpcConnection {
   }
 
   private onData(chunk: Buffer): void {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
+    this.buffer.appendOwned(chunk);
     while (this.buffer.byteLength >= FRAME_HEADER_BYTES) {
       const length = readFrameLength(this.buffer);
       if (length > MAX_FRAME_BYTES) {
+        this.buffer.clear();
         this.fail(new BrowserHostRpcError("malformed", "Browser host frame exceeds 12 MiB."));
         this.socket.destroy();
         return;
       }
       const frameLength = FRAME_HEADER_BYTES + length;
       if (this.buffer.byteLength < frameLength) return;
-      const payload = this.buffer.subarray(FRAME_HEADER_BYTES, frameLength).toString("utf8");
-      this.buffer = this.buffer.subarray(frameLength);
+      this.buffer.skip(FRAME_HEADER_BYTES);
+      const payload = Buffer.from(this.buffer.take(length)).toString("utf8");
       this.onMessage(payload);
     }
   }
@@ -261,7 +261,6 @@ export interface BrowserHostToolCall {
   readonly threadId: ThreadId;
   readonly name: BrowserToolName;
   readonly arguments: Record<string, unknown>;
-  /** Server-resolved authenticated thread workspace. Never sourced from MCP arguments. */
   readonly workspaceRoot?: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
@@ -302,9 +301,7 @@ export async function callBrowserHostTool(input: BrowserHostToolCall): Promise<u
     );
     assertCompatibleHostInfo(hostInfo, input.sessionKey);
     const executeBudget = Math.floor(remainingOrThrow(deadline, "executeTool"));
-    // The desktop validates the public timeout lower bound. If transport/auth
-    // overhead consumed all but a sub-action quantum, fail here instead of
-    // manufacturing a fresh desktop budget beyond the caller's deadline.
+    // The desktop validates the public timeout lower bound; fail here rather than invent a fresh budget past the caller's deadline.
     if (executeBudget < MIN_DESKTOP_TIMEOUT_MS) {
       throw new BrowserHostRpcError("timeout", "Browser host executeTool timed out.");
     }

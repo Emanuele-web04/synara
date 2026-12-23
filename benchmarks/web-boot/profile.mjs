@@ -1,8 +1,3 @@
-// Records a Chromium performance trace (timeline + V8 sampling profiler) of a cold boot
-// per variant, same isolation as measure.mjs, for attribute-trace.mjs.
-//
-//   node benchmarks/web-boot/profile.mjs --data <dir> --out-dir <dir> \
-//     --variant V1=<checkout>@<dist> ... [--rounds 3] [--cpu 4] [--port 3931]
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

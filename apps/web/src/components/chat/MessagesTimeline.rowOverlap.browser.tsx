@@ -1,11 +1,3 @@
-// FILE: MessagesTimeline.rowOverlap.browser.tsx
-// Purpose: Browser regression for virtualized row overlap — while a turn
-//          streams (tool calls landing one by one, narration growing, groups
-//          collapsing behind summaries, disclosures animating), LegendList's
-//          absolutely-positioned row containers must never draw on top of each
-//          other for more than a transient frame.
-// Layer: Vitest browser tests
-
 import "../../index.css";
 
 import { MessageId } from "@synara/contracts";
@@ -18,13 +10,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
 import type { TimelineEntry } from "../../session-logic";
 
 const VIEWPORT_HEIGHT_PX = 480;
-// Entry transforms (`chat-message-send-enter`) and sub-pixel rounding shift a
-// row's rect by a few pixels without any layout fault; only deeper intrusions
-// count as overlap.
 const OVERLAP_SLACK_PX = 4;
-// A stale measurement that self-corrects on the next layout pass is the
-// virtualizer working as designed. The user-visible bug is overlap that
-// persists across frames.
 const MAX_TOLERATED_OVERLAP_STREAK_FRAMES = 4;
 
 function messageEntry(
@@ -111,7 +97,6 @@ function RowOverlapTimeline({ handleRef }: { handleRef: { current: HarnessHandle
   const [tailAnchorMessageId, setTailAnchorMessageId] = useState<MessageId | null>(null);
   const [followLiveOutput, setFollowLiveOutput] = useState(false);
 
-  // Published after commit: a test drives the harness only once it has rendered.
   useLayoutEffect(() => {
     handleRef.current = {
       listRef,
@@ -174,12 +159,6 @@ type OverlapSample = {
   pair: string;
 };
 
-/**
- * Measures every timeline row's border box and returns the deepest intrusion of
- * one row into the next (sorted by top). Rows are absolutely positioned by
- * LegendList, so any intrusion beyond the slack means the container `top`s were
- * computed from stale sizes.
- */
 function deepestRowOverlap(): { overlapPx: number; pair: string } {
   const rows = [...document.querySelectorAll<HTMLElement>("[data-timeline-row-kind]")]
     .map((row) => ({ row, rect: row.getBoundingClientRect() }))
@@ -278,6 +257,113 @@ describe("MessagesTimeline row overlap under streaming", () => {
     }
   });
 
+  it("lays rows out in its own pixels inside a scaled container (a zoomed canvas)", async () => {
+    const handleRef: { current: HarnessHandle | null } = { current: null };
+    const host = createTimelineHost();
+    // Synara Infinity draws chats inside a CSS-scaled canvas; rows measured there must not
+    // shrink by the scale, or they overlap at that zoom and after it.
+    host.style.transform = "scale(0.5)";
+    host.style.transformOrigin = "top left";
+    const screen = await render(<RowOverlapTimeline handleRef={handleRef} />, { container: host });
+    try {
+      await expect.poll(() => handleRef.current?.listRef.current != null).toBe(true);
+      handleRef.current!.update((current) => [
+        ...current,
+        ...Array.from({ length: 8 }, (_, index) =>
+          messageEntry(
+            `scaled-${index}`,
+            "assistant",
+            "Measured while zoomed out. ".repeat(4 + index),
+          ),
+        ),
+      ]);
+      for (let frame = 0; frame < 20; frame += 1) await nextFrame();
+      expect(deepestRowOverlap().overlapPx, "while scaled").toBeLessThanOrEqual(1);
+      host.style.transform = "none";
+      for (let frame = 0; frame < 20; frame += 1) await nextFrame();
+      expect(deepestRowOverlap().overlapPx, "back at 100%").toBeLessThanOrEqual(1);
+    } finally {
+      await screen.unmount();
+      host.remove();
+    }
+  });
+
+  it("holds the text being read still when a row above it grows during a streamed reply", async () => {
+    const handleRef: { current: HarnessHandle | null } = { current: null };
+    const host = createTimelineHost();
+    const screen = await render(<RowOverlapTimeline handleRef={handleRef} />, { container: host });
+    const afterPaint = new MessageChannel();
+    try {
+      await expect.poll(() => handleRef.current?.listRef.current != null).toBe(true);
+      const handle = handleRef.current!;
+      let reply = "Streaming reply.";
+      const stream = () => {
+        reply += " More streamed words arrive.";
+        handle.update((current) => [
+          ...current.filter((entry) => entry.id !== "entry-live"),
+          messageEntry("live", "assistant", reply, true),
+        ]);
+      };
+      handle.update(() =>
+        Array.from({ length: 60 }, (_, index) =>
+          messageEntry(
+            `read-${index}`,
+            index % 2 === 0 ? "user" : "assistant",
+            `Message ${index}. ${"Settled response text. ".repeat(12)}`,
+          ),
+        ),
+      );
+      stream();
+      const node = () => handle.listRef.current!.getScrollableNode() as HTMLElement;
+      await handle.listRef.current!.scrollToIndex({ index: 30, animated: false });
+      for (let frame = 0; frame < 20; frame += 1) await nextFrame();
+
+      const rowsOnScreen = () => {
+        const view = node().getBoundingClientRect();
+        return new Map(
+          [...document.querySelectorAll<HTMLElement>("[data-message-id]")]
+            .map((row) => [row, row.getBoundingClientRect()] as const)
+            .filter(([, rect]) => rect.top >= view.top && rect.top < view.bottom)
+            .map(([row, rect]) => [row.dataset["messageId"]!, rect.top - view.top] as const),
+        );
+      };
+      const paintedFrame = () =>
+        new Promise<Map<string, number>>((resolve) => {
+          afterPaint.port1.onmessage = () => resolve(rowsOnScreen());
+          requestAnimationFrame(() => afterPaint.port2.postMessage(null));
+        });
+
+      for (const scrolledBy of [0, -400, -400]) {
+        stream();
+        await nextFrame();
+        node().scrollTop += scrolledBy;
+        await nextFrame();
+        await nextFrame();
+        const before = await paintedFrame();
+        expect(before.size).toBeGreaterThan(1);
+        const view = node().getBoundingClientRect();
+        const above = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].findLast(
+          (row) => row.getBoundingClientRect().bottom <= view.top,
+        )!;
+        stream();
+        above.style.paddingBottom = `${Number.parseFloat(above.style.paddingBottom || "0") + 160}px`;
+        for (let frame = 0; frame < 6; frame += 1) {
+          const painted = await paintedFrame();
+          for (const [id, top] of before) {
+            expect(painted.get(id), `${id}, frame ${frame}, scroll ${scrolledBy}`).toBeCloseTo(
+              top,
+              0,
+            );
+          }
+        }
+      }
+    } finally {
+      afterPaint.port1.close();
+      await screen.unmount();
+      host.remove();
+    }
+  });
+
   it("keeps virtualized rows from overlapping while tool calls stream, groups collapse, and disclosures animate", async () => {
     const handleRef: { current: HarnessHandle | null } = { current: null };
     const host = createTimelineHost();
@@ -298,10 +384,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
       void handle().listRef.current?.scrollToEnd?.({ animated: false });
       await nextFrame();
 
-      // A real turn: anchored send, then narration + tool calls streaming in.
-      // The user is reading rather than following the live tail, so once the
-      // anchor releases the list runs with maintainVisibleContentPosition on —
-      // the mode where anchor-locked size updates defer position recalcs.
       handle().send("overlap-sent-message");
       handle().setFollowLiveOutput(false);
 
@@ -312,14 +394,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
       let overlapStreakFrames = 0;
       let worstOverlapStreakFrames = 0;
 
-      // Painted-state sampler. Rendered frames are only observable between the
-      // frame's ResizeObserver phase and its paint: rAF-time sampling would see
-      // React's between-frames commit (row already grown) without the same
-      // frame's pre-paint corrections, a state that never reaches the screen.
-      // A ResizeObserver created after the timeline mounted is delivered after
-      // the timeline's own observers, and resizing the probe every rAF forces
-      // it to fire every frame — so its callback sees exactly what this frame
-      // paints.
       const probe = document.createElement("div");
       probe.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;";
       document.body.append(probe);
@@ -341,21 +415,16 @@ describe("MessagesTimeline row overlap under streaming", () => {
 
       const applyStreamStep = (frame: number) => {
         handle().update((current) => {
-          // Rebuild the live turn's entries from scratch each step, the way the
-          // store re-derives the timeline from projected events.
           const next = current.filter(
             (entry) =>
               !entry.id.startsWith("entry-narration-") && !entry.id.startsWith("entry-stream-"),
           );
-          // Narration text grows on a token cadence.
           if (frame % 3 === 0 && frame < 90) {
             narrationText += "Streaming narration text that keeps growing. ";
           }
           if (frame >= 90 && frame % 3 === 0 && frame < 150) {
             secondNarrationText += "Second narration block after the tools ran. ";
           }
-          // Tool calls land one at a time; the previous one completes as the
-          // next starts.
           if (frame % 8 === 4 && commandCount < STREAM_COMMANDS.length && frame < 90) {
             commandCount += 1;
           }
@@ -372,9 +441,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
           }
           const boundaryIndex = rebuilt.length;
           rebuilt.push(...commands);
-          // Mid-turn a thinking boundary splits the run, collapsing the settled
-          // commands behind a "Ran N commands" summary (the structural remap
-          // that swings two row heights in one commit).
           if (frame >= 56 && commandCount > 2) {
             rebuilt.splice(
               boundaryIndex + commandCount - 1,
@@ -393,29 +459,18 @@ describe("MessagesTimeline row overlap under streaming", () => {
 
       for (let frame = 0; frame < 170; frame += 1) {
         applyStreamStep(frame);
-        // Mid-stream the tail anchor releases (the real hand-off once the
-        // response grows past the reserve), turning maintainVisibleContentPosition
-        // back on while data keeps changing — the mode where LegendList's
-        // anchor lock defers size-driven position recalcs past the paint.
         if (frame === 40) {
           handle().clearAnchor();
         }
-        // The reader has scrolled to the live tail; the frame-100 disclosure
-        // now animates above the viewport, so MVCP keeps compensating scroll
-        // while sizes change — the anchor-locked mode that defers recalcs.
         if (frame === 95) {
           void handle().listRef.current?.scrollToEnd?.({ animated: false });
         }
-        // Toggle a summary disclosure while content still streams, so the
-        // 220ms height animation overlaps live growth.
         if (frame === 100) {
           findSummaryTrigger()?.click();
         }
         if (frame === 120) {
           findSummaryTrigger()?.click();
         }
-        // Alternate the probe's size so the sampler observer fires during this
-        // frame's pre-paint ResizeObserver phase and records the painted state.
         sampleFrame = frame;
         probe.style.height = `${1 + (frame % 2)}px`;
         await nextFrame();
@@ -424,7 +479,6 @@ describe("MessagesTimeline row overlap under streaming", () => {
       samplerObserver.disconnect();
       probe.remove();
 
-      // Let everything settle: stream over, animations done.
       handle().setFollowLiveOutput(false);
       for (let frame = 0; frame < 30; frame += 1) {
         await nextFrame();

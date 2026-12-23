@@ -300,7 +300,6 @@ layer("GitHubCliLive", (it) => {
       assert.strictEqual(result.summary.number, 42);
       assert.strictEqual(result.summary.state, "open");
       assert.strictEqual(result.headSha, "abc123");
-      // Fields gh did not report normalize to safe fallbacks, not fabricated values.
       assert.strictEqual(result.summary.isDraft, false);
       assert.strictEqual(result.summary.mergeability, "unknown");
       assert.strictEqual(result.summary.additions, null);
@@ -597,7 +596,6 @@ layer("GitHubCliLive", (it) => {
               ],
               pullRequestTotalCount: 120,
               issues: [fakeInboxIssueNode(12, { comments: { totalCount: 5 } })],
-              // Ignored by the lists decoder: the involvement document reads it.
               mine: [fakeInboxIssueNode(3)],
               reviewRequested: [9],
               reviewRequestedCount: 60,
@@ -700,7 +698,6 @@ layer("GitHubCliLive", (it) => {
         state: "closed",
       });
 
-      // #11 is malformed, so it has no row, but it still marks the viewer as involved.
       assert.deepStrictEqual(involvement.involvedNumbers, [3, 9, 11]);
       assert.deepStrictEqual(
         involvement.items.map((remote) => [remote.kind, remote.item.number, remote.item.title]),
@@ -735,7 +732,6 @@ layer("GitHubCliLive", (it) => {
       );
       mockedRunProcess.mockResolvedValue(processResult(fakeInboxGraphQlJson({})));
 
-      // A fresh layer: the shared one may already have turned the stack fields off.
       yield* Effect.gen(function* () {
         const gh = yield* GitHubCli;
         const input = { cwd: "/repo", repository: "acme/app", state: "open" } as const;
@@ -1136,8 +1132,6 @@ layer("GitHubCliLive", (it) => {
         detail.commits.map((commit) => commit.messageHeadline),
         ["", ""],
       );
-      // Avatars are derived from real user logins only: "platform" is a Team (slug), and a
-      // slug-derived URL could show an unrelated user who happens to share the name.
       assert.deepStrictEqual(detail.reviewers, [
         {
           login: "platform",
@@ -1208,8 +1202,6 @@ layer("GitHubCliLive", (it) => {
                   oid: "5a554f9e40043fba3184182c22f7f4bab617fc19",
                   messageHeadline: "fix(models): ignore inherited display-name tokens",
                   committedDate: "2026-09-08T13:18:37Z",
-                  // `gh` emits empty-string logins for local-git authors with no
-                  // GitHub account. This must not fail the whole detail payload.
                   authors: [{ id: "", login, name: "Emanuele Di Pietro" }],
                 },
               ],
@@ -1654,6 +1646,31 @@ layer("GitHubCliLive", (it) => {
     }),
   );
 
+  it.effect("approves a pull request with an approving review", () =>
+    Effect.gen(function* () {
+      mockedRunProcess.mockResolvedValueOnce(processResult(""));
+
+      const gh = yield* GitHubCli;
+      const result = yield* gh.runPullRequestAction({
+        cwd: "/repo",
+        repository: "acme/app",
+        number: 9,
+        action: "approve",
+      });
+
+      expect(result).toEqual({ mergeOutcome: null });
+      expect(mockedRunProcess).toHaveBeenCalledTimes(1);
+      expect(mockedRunProcess.mock.calls[0]?.[1]).toEqual([
+        "pr",
+        "review",
+        "9",
+        "--repo",
+        "github.com/acme/app",
+        "--approve",
+      ]);
+    }),
+  );
+
   it.effect("polls a pending stack merge until GitHub enqueues it", () =>
     Effect.gen(function* () {
       mockedRunProcess
@@ -1757,8 +1774,6 @@ layer("GitHubCliLive", (it) => {
         number: 357,
       });
       assert.equal(diff.patch, "diff --git a/a.ts b/a.ts\n");
-      // Git resolves the validated remote name itself, preserving its transport and credentials
-      // without putting a token-bearing remote URL in argv or process-runner errors.
       expect(mockedRunProcess.mock.calls[5]?.[1]).toEqual([
         "fetch",
         "--quiet",
@@ -1900,9 +1915,36 @@ layer("GitHubCliLive", (it) => {
         "--body-file",
         "-",
       ]);
-      // The body must never appear in argv — it travels over stdin.
       expect(mockedRunProcess.mock.calls[0]?.[2]).toEqual(
         expect.objectContaining({ stdin: "Looks good!\n\nShipping it." }),
+      );
+    }),
+  );
+
+  it.effect("renames pull requests through the REST API with the title on stdin", () =>
+    Effect.gen(function* () {
+      mockedRunProcess.mockResolvedValueOnce(processResult("{}"));
+      const gh = yield* GitHubCli;
+      yield* gh.editPullRequestTitle({
+        cwd: "/repo",
+        repository: "acme/app",
+        number: 9,
+        title: 'fix: keep the title "quoted" --repo other/app',
+      });
+      expect(mockedRunProcess.mock.calls[0]?.[1]).toEqual([
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        "PATCH",
+        "repos/acme/app/pulls/9",
+        "--input",
+        "-",
+      ]);
+      expect(mockedRunProcess.mock.calls[0]?.[2]).toEqual(
+        expect.objectContaining({
+          stdin: JSON.stringify({ title: 'fix: keep the title "quoted" --repo other/app' }),
+        }),
       );
     }),
   );
@@ -1944,7 +1986,6 @@ layer("GitHubCliLive", (it) => {
   );
 });
 
-// Own layer: the pause is wall-clock state that would leak into the shared layer's later tests.
 it.effect("pauses background lookups after a rate limit while mutations keep running", () =>
   Effect.gen(function* () {
     const gh = yield* GitHubCli;
@@ -1976,7 +2017,6 @@ it.effect("pauses background lookups after a rate limit while mutations keep run
   }).pipe(Effect.provide(GitHubCliLive)),
 );
 
-// Exercise the real cache and read gate together, with only the gh process stubbed.
 it.effect("serves cached background PR lookups while paused and gates only misses", () =>
   Effect.gen(function* () {
     const gh = yield* GitHubCli;
@@ -2001,7 +2041,6 @@ it.effect("serves cached background PR lookups while paused and gates only misse
     expect(miss._tag).toBe("Failure");
     if (miss._tag === "Failure") expect(miss.failure.reason).toBe("rate-limited");
     expect(mockedRunProcess).toHaveBeenCalledTimes(2);
-    // Mutation-required lookups retain their existing ungated path.
     yield* gh.getPullRequest({ cwd: "/paused-cache", reference: "#78" });
     expect(mockedRunProcess).toHaveBeenCalledTimes(3);
   }).pipe(Effect.provide(GitHubCliLive)),
@@ -2054,7 +2093,6 @@ it.effect("keeps mutation lookups independent of background gate admission", () 
     if (direct._tag === "Success") expect(direct.success.number).toBe(78);
     expect(polled._tag).toBe("Failure");
     if (polled._tag === "Failure") expect(polled.failure.reason).toBe("rate-limited");
-    // The result is shared across modes even though gate admission was not.
     expect((yield* gh.getPullRequest({ ...input, background: true })).number).toBe(78);
     expect(mockedRunProcess).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(GitHubCliLive)),

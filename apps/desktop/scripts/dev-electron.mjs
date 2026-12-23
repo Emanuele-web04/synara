@@ -89,9 +89,7 @@ function cleanupStaleDevApps() {
 }
 
 function listStaleComputerUsePids() {
-  // Only macOS exposes a verifiable Synara (Dev) executable path for these
-  // helpers. Linux process command lines do not currently carry a dev-owner
-  // marker, so reaping by the generic script name could kill another install.
+  // Only macOS has a verifiable Synara (Dev) executable path; reaping by script name on Linux could kill another install.
   if (process.platform !== "darwin") {
     return [];
   }
@@ -106,8 +104,6 @@ function listStaleComputerUsePids() {
     if (!/computerUseMcp\.mjs\s+mcp(?:\s|$)/.test(command)) {
       return false;
     }
-    // Leave the current worktree's helper alone and only reap stale runtimes
-    // from other worktrees or abandoned dev sessions.
     if (command.includes(desktopDir)) {
       return false;
     }
@@ -289,7 +285,6 @@ function killChildTree(signal) {
     return;
   }
 
-  // Kill direct children as a final fallback in case normal shutdown leaves stragglers.
   spawnSync("pkill", [`-${signal}`, "-P", String(process.pid)], { stdio: "ignore" });
 }
 

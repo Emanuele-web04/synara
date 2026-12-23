@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const native = vi.hoisted(() => ({
   canvas: {
     list: vi.fn(),
+    libraryItems: vi.fn(),
     update: vi.fn(),
     duplicate: vi.fn(),
     create: vi.fn(),
@@ -12,6 +13,15 @@ const native = vi.hoisted(() => ({
   },
 }));
 const navigate = vi.hoisted(() => vi.fn());
+const connection = vi.hoisted(() => ({
+  supported: true,
+  itemsSupported: false,
+  capabilitiesKnown: true,
+  negotiating: false,
+  locked: false,
+  disconnected: false,
+}));
+const handleNewChat = vi.hoisted(() => vi.fn());
 vi.mock("../../nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../nativeApi")>()),
   ensureNativeApi: () => native,
@@ -22,9 +32,10 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 vi.mock("./useCanvasLibrary", () => ({
-  useCanvasLibrary: () => ({ supported: true, negotiating: false, disconnected: false }),
+  useCanvasLibrary: () => connection,
 }));
-// The route chrome (window controls, sidebar toggles, computer picker) is not under test.
+vi.mock("~/hooks/useHandleNewChat", () => ({ useHandleNewChat: () => ({ handleNewChat }) }));
+vi.mock("../settings/BillingSettingsPanel", () => ({ useOpenSynaraPlan: () => vi.fn() }));
 vi.mock("../RouteSurface", () => ({
   RouteSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   RouteSurfaceHeader: ({ children }: { children: ReactNode }) => <header>{children}</header>,
@@ -34,16 +45,21 @@ vi.mock("../RouteInsetSurface", () => ({
 }));
 vi.mock("../hosts/ComputerPicker", () => ({ WorkspaceSurfaceComputerPicker: () => null }));
 
-import type {
-  CanvasFolder,
-  CanvasListInput,
-  CanvasResourceUpdateInput,
-  CanvasWorkSummary,
+import {
+  type CanvasFolder,
+  type CanvasLibraryItemsInput,
+  type CanvasListInput,
+  type CanvasMediaItem,
+  type CanvasResourceUpdateInput,
+  type CanvasWorkSummary,
+  ThreadId,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { toastManager } from "../ui/toast";
 import CanvasLibraryView from "./CanvasLibraryView";
 import { useCanvasActivityStore } from "./canvasStores";
@@ -84,7 +100,6 @@ const folder = (
 
 let works: CanvasWorkSummary[] = [];
 let folders: CanvasFolder[] = [];
-/** The store's listing rules: archive state, folder, title search, newest change first. */
 function serveList() {
   native.canvas.list.mockImplementation(async (input: CanvasListInput) => {
     const archived = input.archived ?? false;
@@ -120,8 +135,10 @@ function serveList() {
   });
 }
 
-async function mountLibrary() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function mountLibrary(
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  if (!client.getQueryData(["server", "config"])) client.setQueryData(["server", "config"], {});
   return render(
     <QueryClientProvider client={client}>
       <CanvasLibraryView />
@@ -140,7 +157,6 @@ const shownFolders = () =>
 const lastInput = () => native.canvas.list.mock.calls.at(-1)![0] as CanvasListInput;
 const workMarker = (id: string) =>
   document.querySelector(`[data-canvas-work="${id}"] [data-canvas-page-activity="work"]`);
-/** What CanvasEventBridge records from the stream with no editor open (or a turn's end). */
 const agentOn = (workId: string, ended: boolean) =>
   useCanvasActivityStore.getState().record({
     type: "activity",
@@ -151,11 +167,9 @@ const agentOn = (workId: string, ended: boolean) =>
     expiresAt: new Date(Date.now() + (ended ? 0 : 40_000)).toISOString(),
     ...(ended ? { ended: true } : {}),
   });
-/** How far in from a menu row's start its icon sits. */
 const inset = (row: Element) =>
   (row.querySelector("svg")?.getBoundingClientRect().left ?? 0) - row.getBoundingClientRect().left;
 
-/** A right-click inside an element, as the browser sends it. */
 const rightClick = (target: Element) => {
   const box = target.getBoundingClientRect();
   target.dispatchEvent(
@@ -172,7 +186,9 @@ const rightClick = (target: Element) => {
 describe("canvas library", () => {
   beforeEach(() => {
     localStorage.clear();
+    Object.assign(connection, { supported: true, itemsSupported: false, locked: false });
     navigate.mockReset();
+    handleNewChat.mockReset();
     for (const mock of Object.values(native.canvas)) mock.mockReset();
     works = [
       work("loose", null, 5),
@@ -191,7 +207,6 @@ describe("canvas library", () => {
   it("shows Recent across folders, Files one folder at a time and Archive apart", async () => {
     const screen = await mountLibrary();
     try {
-      // Recent: every work, the latest change first, no folders.
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed", "loose", "deep"]));
       expect(shownFolders()).toEqual([]);
       expect(lastInput()).not.toHaveProperty("folderId");
@@ -206,7 +221,6 @@ describe("canvas library", () => {
       expect(shownFolders()).toEqual(["inner"]);
       await page.getByRole("button", { name: "Folder inner", exact: true }).click();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["deep"]));
-      // The trail leads back up: Files / Folder outer / Folder inner.
       const trail = page.getByRole("navigation");
       await expect
         .element(trail.getByRole("button", { name: "Folder inner", exact: true }))
@@ -228,12 +242,16 @@ describe("canvas library", () => {
     try {
       await page.getByRole("radio", { name: "Files" }).click();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["loose"]));
+      await page.getByRole("button", { name: "Search works" }).click();
       await userEvent.fill(page.getByRole("textbox", { name: "Search works" }), "dee");
       await vi.waitFor(() => expect(shownWorks()).toEqual(["deep"]));
       expect(lastInput()).toMatchObject({ search: "dee" });
       expect(lastInput()).not.toHaveProperty("folderId");
       await userEvent.fill(page.getByRole("textbox", { name: "Search works" }), "zzz");
       await expect.element(page.getByText("Nothing matches “zzz”")).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("button", { name: "Search works" })).toBeVisible();
+      await vi.waitFor(() => expect(shownWorks()).toEqual(["loose"]));
     } finally {
       await screen.unmount();
     }
@@ -243,15 +261,9 @@ describe("canvas library", () => {
     const first = await mountLibrary();
     await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
     expect(document.querySelector("article[data-canvas-work]")).toBeTruthy();
-    // The layout is the app's neutral segmented control (a radio group).
-    await page.getByRole("radio", { name: "List" }).click();
+    await page.getByRole("button", { name: "List" }).click();
     await vi.waitFor(() => expect(document.querySelector("li[data-canvas-work]")).toBeTruthy());
-    await expect
-      .element(page.getByRole("radio", { name: "List" }))
-      .toHaveAttribute("aria-checked", "true");
-    await expect
-      .element(page.getByRole("radio", { name: "Grid" }))
-      .toHaveAttribute("aria-checked", "false");
+    await expect.element(page.getByRole("button", { name: "Grid" })).toBeVisible();
     await first.unmount();
     const second = await mountLibrary();
     try {
@@ -268,11 +280,9 @@ describe("canvas library", () => {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
       await page.getByRole("button", { name: "Actions for LOOSE" }).click();
       await page.getByRole("menuitem", { name: "Move to" }).click();
-      // A work cannot move to where it already is.
       await expect
         .element(page.getByRole("menuitem", { name: "Files" }))
         .toHaveAttribute("aria-disabled", "true");
-      // Folders read as their tree: the subfolder follows its parent, one level in.
       const outerRow = page.getByRole("menuitem", { name: "Folder outer" }).element();
       const innerRow = page.getByRole("menuitem", { name: "Folder inner" }).element();
       expect(outerRow.compareDocumentPosition(innerRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
@@ -298,7 +308,6 @@ describe("canvas library", () => {
         ),
       );
 
-      // A folder cannot move into itself or anything inside it.
       await page.getByRole("radio", { name: "Files" }).click();
       await page.getByRole("button", { name: "Actions for Folder outer" }).click();
       await page.getByRole("menuitem", { name: "Move to" }).click();
@@ -344,7 +353,6 @@ describe("canvas library", () => {
       await vi.waitFor(() =>
         expect(errors().at(-1)).toMatchObject({ title: "Could not archive LOOSE" }),
       );
-      // A failed rename keeps its dialog open, so Save can try again.
       native.canvas.update.mockRejectedValueOnce(new Error("Name taken."));
       await page.getByRole("button", { name: "Actions for LOOSE" }).click();
       await page.getByRole("menuitem", { name: "Rename" }).click();
@@ -358,7 +366,6 @@ describe("canvas library", () => {
       );
       await expect.element(page.getByRole("textbox", { name: "Rename canvas" })).toBeVisible();
       await page.getByRole("button", { name: "Cancel" }).click();
-      // No action failure stays behind on the page.
       expect(document.querySelector('[role="alert"]')).toBeNull();
       expect(errors()).toHaveLength(4);
     } finally {
@@ -392,17 +399,15 @@ describe("canvas library", () => {
       expect(marker("loose")!.getAttribute("aria-label")).toBe(
         "An agent is working on this canvas",
       );
-      // After the title, on the card's title row.
       expect(marker("loose")!.previousElementSibling?.textContent).toBe("LOOSE");
       expect(marker("filed")).toBeNull();
       expect(marker("deep")).toBeNull();
 
-      await page.getByRole("radio", { name: "List" }).click();
+      await page.getByRole("button", { name: "List" }).click();
       await vi.waitFor(() => expect(document.querySelector("li[data-canvas-work]")).toBeTruthy());
       await vi.waitFor(() => expect(marker("loose")).toBeTruthy());
       expect(marker("filed")).toBeNull();
 
-      // The turn ends: it fades and goes.
       agent(true);
       await vi.waitFor(() => expect(marker("loose")).toBeNull());
     } finally {
@@ -411,7 +416,6 @@ describe("canvas library", () => {
   });
 
   it("shows placeholders on the first load and keeps the works shown while a search loads", async () => {
-    // The first list waits until released: placeholder cards meanwhile, no empty state.
     const serve = native.canvas.list.getMockImplementation()!;
     let release!: () => void;
     native.canvas.list.mockImplementationOnce(
@@ -430,11 +434,11 @@ describe("canvas library", () => {
       release();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed", "loose", "deep"]));
       expect(document.querySelector("[data-canvas-library-loading]")).toBeNull();
-      // A search that takes a while: the works stay until its list arrives.
       native.canvas.list.mockImplementationOnce(
         (input: CanvasListInput) =>
           new Promise((resolve) => (release = () => resolve(serve(input)))),
       );
+      await page.getByRole("button", { name: "Search works" }).click();
       await userEvent.fill(page.getByRole("textbox", { name: "Search works" }), "dee");
       await vi.waitFor(() => expect(lastInput()).toMatchObject({ search: "dee" }));
       expect(shownWorks()).toEqual(["filed", "loose", "deep"]);
@@ -469,7 +473,6 @@ describe("canvas library", () => {
       await expect(toast.data!.archiveUndo!.onUndo()).resolves.toBe(true);
       expect(native.canvas.update).toHaveBeenLastCalledWith({ id: "loose", archived: false });
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed", "loose", "deep"]));
-      // Restoring from the archive is not undone: no toast for it.
       add.mockClear();
       await page.getByRole("radio", { name: "Archive" }).click();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["old"]));
@@ -488,8 +491,6 @@ describe("canvas library", () => {
     const screen = await mountLibrary();
     try {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
-      // A click on the title, not only on the thumbnail, opens the work: the point is the
-      // title's centre, and what takes it there is the card's button (hence `force`).
       const title = page.getByRole("heading", { name: "LOOSE" });
       const box = title.element().getBoundingClientRect();
       expect(
@@ -517,7 +518,6 @@ describe("canvas library", () => {
     const screen = await mountLibrary();
     try {
       await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
-      // The … button names itself in the app's tooltip.
       await userEvent.hover(page.getByRole("button", { name: "Actions for LOOSE" }));
       await vi.waitFor(() =>
         expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(
@@ -541,7 +541,7 @@ describe("canvas library", () => {
       await page.getByRole("menuitem", { name: "Open" }).click();
       await vi.waitFor(() => expect(shownWorks()).toEqual(["filed"]));
 
-      await page.getByRole("radio", { name: "List" }).click();
+      await page.getByRole("button", { name: "List" }).click();
       await vi.waitFor(() => expect(document.querySelector("li[data-canvas-work]")).toBeTruthy());
       rightClick(document.querySelector('li[data-canvas-work="filed"]')!);
       await page.getByRole("menuitem", { name: "Archive" }).click();
@@ -551,5 +551,221 @@ describe("canvas library", () => {
     } finally {
       await screen.unmount();
     }
+  });
+
+  describe("with chat media", () => {
+    const threadId = ThreadId.makeUnsafe("chat-media");
+    const source = { threadId, threadTitle: "Launch chat" };
+    const artifactId = "a".repeat(32);
+    const media: CanvasMediaItem[] = [
+      {
+        ...source,
+        kind: "artifact",
+        id: artifactId,
+        updatedAt: time(8),
+        visual: {
+          visualId: `vis_${"1".repeat(32)}`,
+          format: "website",
+          artifactId,
+          title: "Landing",
+          height: 320,
+          byteLength: 10,
+          sha256: "b".repeat(64),
+        },
+      },
+      { ...source, kind: "image", id: "hero", title: "hero.png", updatedAt: time(7) },
+      { ...source, kind: "image", id: "logo", title: "logo.png", updatedAt: time(4) },
+      { ...source, kind: "pdf", id: "brief", title: "brief.pdf", updatedAt: time(3) },
+    ];
+    const shownEntries = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-canvas-work], [data-canvas-media]")].map(
+        (item) => item.dataset.canvasWork ?? item.dataset.canvasMedia,
+      );
+    const lastItemsInput = () =>
+      native.canvas.libraryItems.mock.calls.at(-1)![0] as CanvasLibraryItemsInput;
+
+    beforeEach(() => {
+      connection.itemsSupported = true;
+      useRightDockStore.setState(useRightDockStore.getInitialState(), true);
+      native.canvas.libraryItems.mockImplementation(async (input: CanvasLibraryItemsInput) => {
+        const designs = input.kind ? [] : works.filter((item) => item.archivedAt === null);
+        const items = [
+          ...designs,
+          ...media.filter((item) => !input.kind || item.kind === input.kind),
+        ]
+          .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(input.offset, (input.offset ?? 0) + input.limit!);
+        return { items, total: items.length, unavailableIds: [] };
+      });
+    });
+    afterEach(() => {
+      useRightDockStore.setState(useRightDockStore.getInitialState(), true);
+      useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+      vi.restoreAllMocks();
+    });
+
+    it("drops managed entries immediately when ownership changes, even during a refetch", async () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const ownerScope = "b".repeat(64);
+      client.setQueryData(["server", "config"], { artifacts: { ownerScope } });
+      const item = media[0]!;
+      if (item.kind !== "artifact") throw new Error("Missing fixture");
+      native.canvas.libraryItems.mockResolvedValueOnce({
+        items: [
+          {
+            ...item,
+            visual: { ...item.visual, format: "artifact", artifactOwnerScope: ownerScope },
+          },
+        ],
+        total: 1,
+        unavailableIds: [],
+      });
+      await mountLibrary(client);
+      await vi.waitFor(() => expect(shownEntries()).toContain(artifactId));
+      native.canvas.libraryItems.mockImplementationOnce(() => new Promise(() => {}));
+      client.setQueryData(["server", "config"], { artifacts: { ownerScope: "c".repeat(64) } });
+      await vi.waitFor(() => expect(shownEntries()).not.toContain(artifactId));
+      expect(native.canvas.libraryItems).toHaveBeenCalledTimes(2);
+      client.clear();
+    });
+
+    it("opens on every type by date and filters to one, keeping the choice", async () => {
+      const first = await mountLibrary();
+      await vi.waitFor(() =>
+        expect(shownEntries()).toEqual([
+          "filed",
+          artifactId,
+          "hero",
+          "loose",
+          "logo",
+          "deep",
+          "brief",
+        ]),
+      );
+      expect(document.querySelector('[data-canvas-media="hero"]')?.textContent).toContain(
+        "Image · Launch chat",
+      );
+
+      await page.getByRole("radio", { name: "Images" }).click();
+      await vi.waitFor(() => expect(shownEntries()).toEqual(["hero", "logo"]));
+      expect(lastItemsInput().kind).toBe("image");
+      expect(page.getByRole("radio", { name: "Archive" }).query()).toBeNull();
+      await first.unmount();
+
+      await mountLibrary();
+      await vi.waitFor(() => expect(shownEntries()).toEqual(["hero", "logo"]));
+    });
+
+    it("keeps Recent, Files and Archive under Designs", async () => {
+      await mountLibrary();
+      await page.getByRole("radio", { name: "Designs" }).click();
+      await page.getByRole("radio", { name: "Files" }).click();
+      await vi.waitFor(() => expect(shownFolders()).toEqual(["outer"]));
+      expect(shownEntries()).toEqual(["loose"]);
+      await page.getByRole("radio", { name: "All", exact: true }).click();
+      await vi.waitFor(() => expect(shownEntries()).toContain("brief"));
+      expect(shownFolders()).toEqual([]);
+    });
+
+    it("opens an artifact beside its chat, and images and PDFs in place", async () => {
+      await mountLibrary();
+      await page.getByRole("button", { name: "Open hero.png" }).click();
+      await expect.element(page.getByRole("dialog")).toHaveTextContent("hero.png");
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(page.getByRole("dialog")).toHaveTextContent("logo.png");
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+      await page.getByRole("button", { name: "Open brief.pdf" }).click();
+      await expect.element(page.getByRole("dialog", { name: "Open brief.pdf" })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      expect(navigate).not.toHaveBeenCalled();
+
+      await page.getByRole("button", { name: "Open Landing" }).click();
+      expect(navigate).toHaveBeenCalledWith({ to: "/$threadId", params: { threadId } });
+      expect(selectRightDockState(threadId)(useRightDockStore.getState()).panes[0]).toMatchObject({
+        kind: "artifact",
+        artifactId,
+      });
+    });
+
+    it("offers the source chat from the menu and names an empty type", async () => {
+      await mountLibrary();
+      await vi.waitFor(() => expect(shownEntries()).toContain("brief"));
+      rightClick(document.querySelector('[data-canvas-media="brief"]')!);
+      await page.getByRole("menuitem", { name: "Open chat" }).click();
+      expect(navigate).toHaveBeenCalledWith({ to: "/$threadId", params: { threadId } });
+
+      native.canvas.libraryItems.mockResolvedValue({ items: [], total: 0, unavailableIds: [] });
+      await page.getByRole("radio", { name: "PDFs" }).click();
+      await expect.element(page.getByText("No PDFs yet")).toBeVisible();
+    });
+
+    it("starts a chat with the request typed in from a tile, and a design from its own", async () => {
+      const draftThread = ThreadId.makeUnsafe("new-chat");
+      handleNewChat.mockResolvedValue({ ok: true, threadId: draftThread });
+      const add = vi.spyOn(toastManager, "add");
+      await mountLibrary();
+      const tiles = page.getByRole("region", { name: "Make something new" });
+      expect(
+        [...tiles.element().querySelectorAll("button")].map((tile) => tile.textContent),
+      ).toEqual(["Design", "Artifact"]);
+      await tiles.getByRole("button", { name: "Artifact" }).click();
+      expect(handleNewChat).toHaveBeenCalledWith({ fresh: true });
+      await vi.waitFor(() =>
+        expect(useComposerDraftStore.getState().draftsByThreadId[draftThread]?.prompt).toBe(
+          "Make an artifact: ",
+        ),
+      );
+
+      handleNewChat.mockResolvedValue({ ok: false, error: "No home folder" });
+      await tiles.getByRole("button", { name: "Artifact" }).click();
+      await vi.waitFor(() =>
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ type: "error", description: "No home folder" }),
+        ),
+      );
+
+      handleNewChat.mockClear();
+      await page.getByRole("button", { name: "Design", exact: true }).click();
+      await expect.element(page.getByRole("dialog", { name: "New canvas" })).toBeVisible();
+      expect(handleNewChat).not.toHaveBeenCalled();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("offers on each tab only what can be made there", async () => {
+      handleNewChat.mockResolvedValue({ ok: false, error: "No home folder" });
+      await mountLibrary();
+      await page.getByRole("radio", { name: "Artifacts" }).click();
+      await page.getByRole("button", { name: "New artifact" }).click();
+      expect(handleNewChat).toHaveBeenCalledWith({ fresh: true });
+
+      const newButtons = page.getByRole("button", { name: /^(New |Make something new)/ });
+      await page.getByRole("radio", { name: "Images" }).click();
+      await expect.element(newButtons).not.toBeInTheDocument();
+      await page.getByRole("radio", { name: "PDFs" }).click();
+      await expect.element(newButtons).not.toBeInTheDocument();
+    });
+
+    it("keeps chat media open without Alto and locks only Designs", async () => {
+      Object.assign(connection, { supported: false, locked: true });
+      works = [];
+      await mountLibrary();
+      await vi.waitFor(() => expect(shownEntries()).toEqual([artifactId, "hero", "logo", "brief"]));
+      expect(document.querySelector("[data-canvas-pro-locked]")).toBeNull();
+
+      await page.getByRole("button", { name: "Design", exact: true }).click();
+      await vi.waitFor(() =>
+        expect(document.querySelector("[data-canvas-pro-locked]")).toBeTruthy(),
+      );
+      expect(shownEntries()).toEqual([]);
+      expect(page.getByRole("radio", { name: "Archive" }).query()).toBeNull();
+      expect(native.canvas.list).not.toHaveBeenCalled();
+
+      await page.getByRole("radio", { name: "PDFs" }).click();
+      await vi.waitFor(() => expect(shownEntries()).toEqual(["brief"]));
+    });
   });
 });

@@ -1,5 +1,3 @@
-// Purpose: Protect workspace namespace boundaries when a Windows host launches a WSL process.
-// Layer: Shared platform runtime tests; paths must remain usable by the selected backend.
 import { describe, expect, it } from "vitest";
 
 import { resolveExecutionWorkspacePath } from "./wslBridge";

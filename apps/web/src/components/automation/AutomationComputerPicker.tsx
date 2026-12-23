@@ -8,12 +8,9 @@ import { readWorkspaceFrame, workspaceRoute } from "~/lib/hosts/workspaceFrame";
 import { readWorkspaceSessions } from "~/lib/hosts/workspaceSessions";
 import { ComputerPicker, useWorkspaceComputers } from "../hosts/ComputerPicker";
 import { toastManager } from "../ui/toast";
+import { t } from "~/i18n";
 
-/**
- * Resolves the route that recreates the automation draft on computer `id`.
- * Throws a user-facing message when that computer cannot take it. Module-level
- * so the component's try/catch holds no `throw` (React Compiler cannot lower one).
- */
+/** Module-level so the component's try/catch holds no throw, which React Compiler cannot lower. */
 function resolveAutomationPath(
   form: AutomationFormState,
   id: string,
@@ -50,7 +47,7 @@ export function AutomationComputerPicker({
   const { computers, currentId, localId, navigate } = useWorkspaceComputers();
   const context = readExecutionContext();
   if (context?.controller.capabilities.remoteConnections !== true)
-    return <span>{context?.execution.label ?? "This computer"}</span>;
+    return <span>{context?.execution.label ?? t("automation:thisComputer")}</span>;
   const select = (id: string) => {
     if (disabled || id === currentId) return;
     const frame = readWorkspaceFrame();

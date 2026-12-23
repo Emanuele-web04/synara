@@ -1,4 +1,3 @@
-// Keep previously shared profile links usable after the account migration.
 export default {
   fetch(request: Request, env: { PROFILES_PUBLIC_ORIGIN: string }) {
     const target = new URL(env.PROFILES_PUBLIC_ORIGIN);

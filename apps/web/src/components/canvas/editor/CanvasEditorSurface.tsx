@@ -3,25 +3,15 @@ import { useCanvasEditorStore } from "../canvasStores";
 import { CanvasInspector } from "../inspector/CanvasInspector";
 import { CanvasViewport } from "./CanvasViewport";
 
-/**
- * The editor body from the side panel rightwards: the canvas, with the floating toolbar over it,
- * and the inspector column when there is room. The zoom menu sits in the header above (the app's
- * top bar on the canvas route, the pane header in the side pane); `zoomInHeader` off puts it in
- * the toolbar instead. `"slim"` is the narrower column the right-dock pane uses next to the chat;
- * it names the selection at its top, since the pane has no layers panel. The inspector sits on
- * the surrounding surface and meets the canvas at a 1px border.
- */
 export function CanvasEditorSurface({
   inspector,
   zoomInHeader = false,
   className,
 }: {
   inspector: boolean | "slim";
-  /** The header above shows the zoom control, so the toolbar does not. */
   zoomInHeader?: boolean;
   className?: string;
 }) {
-  // `.` / ⌘\: the canvas alone.
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const showInspector = inspector !== false && !uiHidden;
   return (

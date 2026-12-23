@@ -1,9 +1,3 @@
-// FILE: KeyboardShortcutsSettingsPanel.tsx
-// Purpose: Settings → Keybindings: every built-in command with its shortcuts, each one
-//          changed, added, or removed in place, plus the reset back to what ships.
-// Layer: Settings UI components
-// Depends on: the shortcut editor model, the recorder dialog, server keybindings config, and the Kbd pill.
-
 import type {
   ResolvedKeybindingsConfig,
   ServerConfig,
@@ -12,6 +6,7 @@ import type {
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { IconButton } from "~/components/ui/icon-button";
 import { SearchInput } from "~/components/ui/search-input";
@@ -39,12 +34,11 @@ import {
 } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsEmptyState } from "./SettingsPanelPrimitives";
 import { ShortcutRecorderDialog, type ShortcutRecorderTarget } from "./ShortcutRecorderDialog";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
-// Stable empty reference while the server config query is still loading.
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 
-/** The live bindings as editor rows, and the one call that changes them. */
 function useShortcutEditor() {
   const { t } = useTranslation();
 
@@ -60,15 +54,11 @@ function useShortcutEditor() {
     if (edits.length === 0) return true;
     try {
       const result = await ensureNativeApi().server.editKeybindings({ edits });
-      // Issues arrive with the config update that follows the write; the edit reply
-      // does not carry them.
       queryClient.setQueryData(serverQueryKeys.config(), (current: ServerConfig | undefined) =>
         current ? { ...current, keybindings: result.keybindings } : current,
       );
       return true;
     } catch (error) {
-      // The server refuses edits made from bindings that changed in the meantime; load
-      // the current ones so the list and an open dialog show what is really there.
       void queryClient.invalidateQueries({ queryKey: serverQueryKeys.config() });
       toastManager.add({
         type: "error",
@@ -87,7 +77,6 @@ function useShortcutEditor() {
   };
 }
 
-/** Header action for the Keybindings section: puts every built-in shortcut back. */
 export function KeyboardShortcutsResetButton() {
   return readWorkspaceFrame() ? null : <LocalKeyboardShortcutsResetButton />;
 }
@@ -110,14 +99,16 @@ function LocalKeyboardShortcutsResetButton() {
       : await showConfirmDialogFallback(message);
     if (!confirmed) return;
     setIsResetting(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      if (await applyEdits([{ type: "reset" }])) {
-        toastManager.add({ type: "success", title: t("settings:shortcutsResetToDefaults") });
-      }
-    })().finally(() => {
-      setIsResetting(false);
-    });
+    await settleAfter(
+      async () => {
+        if (await applyEdits([{ type: "reset" }])) {
+          toastManager.add({ type: "success", title: t("settings:shortcutsResetToDefaults") });
+        }
+      },
+      () => {
+        setIsResetting(false);
+      },
+    );
   };
 
   return (
@@ -141,9 +132,9 @@ export function KeyboardShortcutsSettingsPanel() {
   }, [frame]);
   return frame ? (
     <SettingsEmptyState>
-      <p className="mb-3">App shortcuts are managed on this computer.</p>
+      <p className="mb-3">{t("settings:appShortcutsAreManagedOnThisComputer")}</p>
       <Button onClick={() => frame.controller.navigate("/settings?section=shortcuts")}>
-        Edit keybindings on this computer
+        {t("settings:editKeybindingsOnThisComputer")}
       </Button>
     </SettingsEmptyState>
   ) : (
@@ -170,12 +161,14 @@ function LocalKeyboardShortcutsSettingsPanel() {
   const remove = async (binding: ShortcutEditorBinding) => {
     if (isRemoving) return;
     setIsRemoving(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      await applyEdits(shortcutRemoveEdits(binding));
-    })().finally(() => {
-      setIsRemoving(false);
-    });
+    await settleAfter(
+      async () => {
+        await applyEdits(shortcutRemoveEdits(binding));
+      },
+      () => {
+        setIsRemoving(false);
+      },
+    );
   };
 
   return (
@@ -249,13 +242,24 @@ function ShortcutRow({
     <div
       className={cn(
         SETTINGS_CARD_ROW_CLASS_NAME,
-        // Tighter than a regular settings row: this list runs to dozens of commands. The
-        // density setting still scales it.
         "group/shortcut flex flex-wrap items-center gap-x-3 gap-y-1.5 py-[calc(var(--app-density-settings-row-padding-y,0.625rem)*0.6)]",
       )}
     >
       <div className="min-w-0 flex-1 basis-48">
-        <div className={cn(SETTINGS_CARD_ROW_TITLE_CLASS_NAME, "leading-snug")}>{row.label}</div>
+        <div
+          className={cn(
+            SETTINGS_CARD_ROW_TITLE_CLASS_NAME,
+            "inline-flex items-center gap-2 leading-snug",
+          )}
+        >
+          {row.label}
+          {/* Quick chat ships in Stable while still in beta. */}
+          {row.commands.includes("quickChat.toggle") ? (
+            <Badge variant="secondary" size="sm">
+              {t("workspace:beta")}
+            </Badge>
+          ) : null}
+        </div>
         <div className={cn(SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME, "text-ui-sm leading-snug")}>
           {row.description}
         </div>

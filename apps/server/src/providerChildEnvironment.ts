@@ -1,7 +1,3 @@
-// FILE: providerChildEnvironment.ts
-// Purpose: Builds provider child environments without Synara control-plane authority.
-// Layer: Server provider process security
-
 export type ProviderChildKind =
   | "acp"
   | "antigravity"
@@ -46,7 +42,6 @@ export function isProviderCredentialKey(key: string): boolean {
   return PROVIDER_CREDENTIAL_KEYS.has(key.trim().toUpperCase());
 }
 
-/** Removes ambient provider credentials while retaining ordinary process state. */
 export function withoutProviderCredentialEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !isProviderCredentialKey(key)));
 }
@@ -66,7 +61,6 @@ const PROVIDER_CREDENTIAL_GRANTS: Record<ProviderChildKind, "all" | ReadonlySet<
   devin: new Set(["DEVIN_API_KEY", "WINDSURF_API_KEY"]),
   droid: new Set(["FACTORY_API_KEY"]),
   grok: new Set(["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"]),
-  // These profiles deliberately support arbitrary upstream model providers.
   acp: "all",
   codex: "all",
   opencode: "all",
@@ -87,12 +81,6 @@ const INHERITED_NATIVE_CAPABILITY_KEYS = new Set([
   "NODE_REPL_SANDBOX_ALLOWED_UNIX_SOCKETS",
 ]);
 
-/**
- * Ordinary user environment for a program Synara launches on the user's behalf (a
- * debuggee or its adapter): no Synara control-plane keys or inherited injection hooks.
- * Keys are compared case-insensitively because Windows environments are. Environment
- * hygiene, not a sandbox; pair with `withoutProviderCredentialEnvironment`.
- */
 export function stripSynaraControlPlaneEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(env).filter(([key]) => {

@@ -1,4 +1,3 @@
-// Component smoke on a disposable Xvfb desktop, never a user's session.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";

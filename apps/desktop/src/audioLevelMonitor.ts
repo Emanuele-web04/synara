@@ -9,13 +9,10 @@ import type {
 
 const MAX_HELPER_STDERR_CHARS = 4_000;
 const LIST_INPUTS_TIMEOUT_MS = 5_000;
-/** Core Audio UIDs are short; anything longer is not a device the helper listed. */
 export const MAX_MICROPHONE_ID_LENGTH = 512;
 
-/** What one renderer asked for: a source and, for the microphone, which device. */
 export interface AudioLevelSubscription {
   source: DesktopAudioLevelSource;
-  /** Core Audio UID; `null` follows the Mac's default input. */
   microphoneId: string | null;
 }
 
@@ -51,7 +48,6 @@ export function parseAudioLevelMessage(line: string): AudioLevelHelperMessage | 
   return null;
 }
 
-/** Combines what every subscriber asked for: mixed requests listen to both. */
 export function combineAudioLevelSources(
   sources: Iterable<DesktopAudioLevelSource>,
 ): DesktopAudioLevelSource | null {
@@ -67,12 +63,6 @@ export function combineAudioLevelSources(
   return null;
 }
 
-/**
- * Combines every subscription. Sources merge as in `combineAudioLevelSources`;
- * every renderer reads the same setting, so the newest microphone choice wins.
- * The last entry is the newest one, so callers hand over subscriptions in
- * recency order: re-subscribing a renderer must move it to the end.
- */
 export function combineAudioLevelSubscriptions(
   subscriptions: Iterable<AudioLevelSubscription>,
 ): AudioLevelSubscription | null {
@@ -139,7 +129,6 @@ export function parseAudioInputsMessage(output: string): DesktopAudioInputDevice
   return [];
 }
 
-/** Asks the helper for the Mac's input devices. Opens no device; fails closed to an empty list. */
 export function listAudioInputDevices(
   helperPath: string,
   execFile: typeof ChildProcess.execFile = ChildProcess.execFile,
@@ -158,22 +147,11 @@ export function listAudioInputDevices(
 
 export interface AudioLevelMonitorOptions {
   helperPath: string;
-  /** Every level the helper reports, in 0..1, while at least one subscriber is on. */
   onLevel: (level: number) => void;
   onError?: (message: string) => void;
-  /** Injectable for tests. */
   spawn?: typeof ChildProcess.spawn;
 }
 
-/**
- * Owns the `--audio-level` helper process for the desktop.
- *
- * The helper only runs while some renderer has asked for levels: the first
- * subscriber spawns it, a change of source or microphone restarts it,
- * and the last one leaving terminates it, so an idle app holds no audio tap or
- * microphone and shows no recording indicator. A helper that fails (old macOS,
- * missing grant) is not respawned; the next subscription change tries again.
- */
 export class AudioLevelMonitor {
   #options: AudioLevelMonitorOptions;
   #spawn: typeof ChildProcess.spawn;
@@ -195,14 +173,11 @@ export class AudioLevelMonitor {
     return this.#child !== null;
   }
 
-  /** `null` drops the subscriber; a source subscribes or switches it. */
   setSubscription(
     subscriberId: number,
     source: DesktopAudioLevelSource | null,
     microphoneId: string | null = null,
   ): DesktopAudioLevelStatus {
-    // Re-inserting keeps the map in recency order, so the mixer's last entry
-    // is the newest microphone choice even when a renderer already had a slot.
     this.#subscribers.delete(subscriberId);
     if (source) this.#subscribers.set(subscriberId, { source, microphoneId });
 
@@ -264,7 +239,6 @@ export class AudioLevelMonitor {
       this.#child = null;
       this.#childSubscription = null;
       this.#status = "unavailable";
-      // A dead reader leaves the trail at rest instead of frozen mid-swing.
       this.#options.onLevel(0);
       const diagnostic = stderr.trim();
       if (code !== 0 && diagnostic.length > 0) {
@@ -280,8 +254,6 @@ export class AudioLevelMonitor {
     if (!child) return;
     try {
       child.kill("SIGTERM");
-    } catch {
-      // Best effort; the helper also exits itself once its parent is gone.
-    }
+    } catch {}
   }
 }

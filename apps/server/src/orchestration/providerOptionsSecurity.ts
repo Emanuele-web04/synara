@@ -1,8 +1,3 @@
-// FILE: providerOptionsSecurity.ts
-// Purpose: Prevent provider launch credentials from entering durable orchestration events.
-// Layer: Server orchestration security boundary.
-// Exports: persistence patches and event-level defensive sanitization.
-
 import type { ProviderStartOptions } from "@synara/contracts";
 
 const PROVIDER_OPTION_KEYS = [
@@ -44,8 +39,6 @@ function sanitizeProviderOptionsUnknown(value: unknown): unknown {
     let sanitizedOptions: Record<string, unknown> | undefined;
     const mutableOptions = () => (sanitizedOptions ??= { ...rawOptions });
     if (Object.prototype.hasOwnProperty.call(rawOptions, "environment")) {
-      // Preserve an explicit empty environment as an isolation marker. Dropping
-      // the field entirely makes replay inherit the server's ambient account.
       mutableOptions().environment = {};
     }
     if (
@@ -62,21 +55,13 @@ function sanitizeProviderOptionsUnknown(value: unknown): unknown {
   return sanitized ?? value;
 }
 
-/**
- * Provider environment values and server passwords are runtime-only credentials.
- * Keep the empty environment boundary and non-secret routing fields so legacy
- * queued turns still decode and cannot fall back to ambient credentials.
- */
+/** Provider env values and server passwords are runtime-only; the empty env boundary stops legacy queued turns using ambient credentials. */
 export function sanitizeProviderStartOptionsForPersistence(
   providerOptions: ProviderStartOptions | undefined,
 ): ProviderStartOptions | undefined {
   return sanitizeProviderOptionsUnknown(providerOptions) as ProviderStartOptions | undefined;
 }
 
-/**
- * Defense-in-depth for events loaded from pre-migration databases or returned
- * by replay APIs. The generic shape also accepts append inputs without sequence.
- */
 export function sanitizeOrchestrationEventProviderOptions<
   Event extends { readonly type: string; readonly payload: unknown },
 >(event: Event): Event {
@@ -95,10 +80,6 @@ export function sanitizeOrchestrationEventProviderOptions<
   return { ...event, payload } as Event;
 }
 
-/**
- * Reattaches launch options only to the just-committed in-memory event. All
- * other fields come from the decoded durable row so schema defaults survive.
- */
 export function restoreTransientOrchestrationEventProviderOptions<
   Event extends { readonly type: string; readonly payload: unknown },
   OriginalEvent extends { readonly type: string; readonly payload: unknown },

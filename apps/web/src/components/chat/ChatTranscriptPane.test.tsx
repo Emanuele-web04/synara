@@ -85,7 +85,6 @@ describe("ChatTranscriptPane", () => {
     expect(markup).toContain("Back");
     expect(markup).toContain("Checked the sidebar issue.");
     expect(markup).not.toContain("Scroll to bottom");
-    // The timeline is hidden and inert rather than unmounted, so Back does not rebuild it.
     expect(markup).toContain('aria-hidden="true" inert=""');
     expect(markup).not.toContain('inert=""><div data-agent-activity-detail');
   });
@@ -93,8 +92,6 @@ describe("ChatTranscriptPane", () => {
     expect(renderTranscriptPaneMarkup({})).not.toContain("inert");
   });
   it("makes the pane inert, not aria-hidden, behind the terminal workspace tab", () => {
-    // aria-hidden over a still-focused descendant is blocked by the browser; inert also
-    // releases that focus.
     const markup = renderTranscriptPaneMarkup({ terminalWorkspaceTerminalTabActive: true });
     expect(markup).toMatch(/^<div data-chat-transcript-pane="true" inert=""/);
     expect(markup).not.toMatch(/^<div[^>]*aria-hidden/);
@@ -107,8 +104,6 @@ describe("ChatTranscriptPane", () => {
 
     expect(markup).toContain("Provider adapter request failed (grok): connect ETIMEDOUT");
     expect(markup).toContain('role="alert"');
-    // In flow above the transcript — an absolute overlay would cover whatever
-    // message happens to sit at the top of the scroll region.
     expect(markup).not.toContain("pointer-events-none absolute inset-x-0 top-2");
     expect(markup).not.toContain("Unblock thread");
   });

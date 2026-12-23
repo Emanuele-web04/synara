@@ -4,6 +4,28 @@ Synara does not host models or sell a separate model subscription. It operates s
 coding-agent runtimes installed and authenticated on your machine, then presents them through one
 consistent workspace.
 
+## Background compaction
+
+Turn on **Settings → Chats → Conversation → Background compaction** to reduce
+the pause when a long chat fills its context window. It's off by default because
+preparing a summary costs tokens even if you never use it. Existing chats pick
+up changes when they can resume safely, after tasks and approvals finish.
+
+- **Codex 0.169.0+** handles timing and summaries itself. Synara passes
+  `features.async_compaction=true` unless the account or active profile already
+  sets it. This leaves `config.toml` unchanged.
+- **Claude Code** runs `/compact` on a copy between turns, using the same account
+  and model with tools, hooks and MCP servers disabled. Auto-compact must be on.
+  If you send a message before the summary is ready, the chat continues on the
+  original session. Synara also skips the copy if either transcript changes.
+
+Claude uses the CLI's auto-compact threshold, which can be lower than the model's
+context window.
+Synara excludes the previous summary when measuring the available space. It
+starts at 95% full, or as early as 65% if another turn like the last one would
+hit the threshold. A long sequence of tool calls can still fill the window
+within a single turn and pause for native compaction.
+
 ## Turn inactivity
 
 Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
@@ -86,11 +108,11 @@ whole number of milliseconds. Unset or invalid values use the 30-minute default.
 Set it to `0` to disable the sweep.
 
 The separate runtime idle timer still uses `SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS`
-and defaults to 90 seconds. To turn off both idle cleanup mechanisms, set both
+and defaults to 5 minutes. To turn off both idle cleanup mechanisms, set both
 environment variables to `0` before starting the server. Idle provider processes
 can then continue to hold memory until they stop for another reason.
 
-At most one idle provider process stays warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
+At most two idle provider processes stay warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
 the oldest idle one stops when another becomes idle. A process that has just
 started and has not run a turn yet is exempt for 30 seconds, so a batch of new
 threads is not restarted while each waits for its first turn. When that grace
@@ -191,6 +213,13 @@ When an interrupted send's claim expires and no active runtime or projected turn
 Synara can clear the block without replaying the message. The provider may have accepted
 the original send. Check the conversation before resending.
 
+If Claude Code settings disable **Full access**, Claude can refuse the permission
+change before a message enters its queue. Switch to **Ask for approval** and resend
+the message. This refusal leaves the thread available. On restart, Synara also
+clears older blocks on idle threads when the recorded failure shows that this
+refusal alone prevented a turn from starting. Synara never resends the original
+message or skipped follow-ups during recovery.
+
 A Claude steer can wait for permission-mode control or attachment preparation before entering
 the native prompt queue. If its original turn ends or the runtime is replaced during that wait,
 Synara rejects the unsent steer and preserves the newer session state. The final ownership check
@@ -228,9 +257,10 @@ remain visible when the provider supplies no turn ID. Routine approved Guardian 
 quiet, and credential values in warning messages and details are redacted before storage.
 These warnings do not fail the session or create operational diagnostic incidents.
 
-Runtime events are journaled before live subscribers receive them. Codex and Claude can combine
-contiguous assistant-text deltas into one durable event, with a 25 ms admission window, at most
-32 KiB of UTF-8 text and 256 source events. A different thread, turn, item, stream kind, or
+Runtime events are journaled before live subscribers receive them. All built-in adapters can combine
+contiguous assistant-text deltas into one durable event. The first batch uses only text already
+available from the adapter. Later batches can wait up to 40 ms for more text. Each batch
+is limited to 32 KiB of UTF-8 text and 256 source events. A different thread, turn, item, stream kind, or
 metadata ends the batch. Tools, reasoning, terminal events and errors flush preceding text
 immediately. Native interruption and session teardown begin before waiting for text persistence.
 Session teardown and the text drain run concurrently under the old lifecycle generation;
@@ -244,16 +274,23 @@ retryable or explicitly uncertain rather than being acknowledged as a successful
 If the initial target cannot be saved, Stop is rejected before any adapter call; a new explicit
 Stop may observe the current target. Interrupt-only controls for steer and goal fences preserve
 queued messages and transcript bootstrap when finishing the same receipt after a retry.
-Unknown metadata or nonempty raw payloads retain their original events.
+ACP, OpenCode and Pi omit the duplicate native payload for mapped, turn-scoped assistant
+text after native logging. The source tags and canonical routing fields remain intact.
+Unknown canonical metadata and any raw payload still present at the pump prevent batching.
 
-This optimization requires the adapter's explicit `fresh-ids-once` delivery guarantee: each
-canonical event gets a fresh local ID and comes from an owned destructive queue. Reconnection
-and resubscription never redeliver consumed canonical IDs. Codex mints those IDs around native
-notifications; Claude mints them with each event stamp. Other adapters keep each original ID.
+Batching requires the adapter's explicit `fresh-ids-once` guarantee. Each canonical event
+gets a fresh local ID. Neither the live ACP subscriptions nor the other adapters’ queues
+redeliver consumed IDs after reconnection. Adapters without this guarantee keep every event.
 A batch retains its first canonical ID and timestamp, and retries exactly the same content
 after an uncertain commit. Recovery reads the accepted journal rows with the existing ordered
 consumer cursor; a batch is never published before acceptance. Abrupt process death can lose
 text still inside the admission window, as it can lose other events not yet accepted.
+
+Conversation rollbacks and checkpoint reverts record removed turn IDs in the thread history.
+Queued or replayed assistant text and completions for those turns cannot recreate a reply.
+The journal cursor still advances, and recovery drops the removed turns from open-turn replay.
+Late output for retained turns continues to follow the normal finalization rules. Older history
+without recorded turn IDs and output without a turn ID cannot be matched by this check.
 
 Checkpoint capture and undo remain ordered for tasks sharing the same physical workspace.
 Slow Git work in one workspace leaves other workspaces free to progress. Recovery preserves
@@ -306,7 +343,7 @@ third-party use.
 | Provider | Credential Synara reads                                                                      | Requests Synara makes                                                                                                                                                                                        | Token refresh                                                                                                                                                                                                                                                         |
 | -------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex    | `auth.json` or the macOS keychain, only to check that a login exists and which account it is | None. The installed Codex CLI answers through `codex app-server` (`account/read`, `account/rateLimits/read`).                                                                                                | Left to the Codex CLI. Synara never sends, refreshes or rewrites Codex tokens.                                                                                                                                                                                        |
-| Claude   | The Claude Code OAuth token in `.credentials.json` or the macOS keychain, read-only          | `GET https://api.anthropic.com/api/oauth/usage`, the internal endpoint Claude Code uses for its own usage display. The request identifies itself as Claude Code (`User-Agent: claude-code/…`).               | Left to the Claude CLI: Synara runs `claude auth status`, which renews a token close to expiry. Synara never redeems Claude refresh tokens.                                                                                                                           |
+| Claude   | The Claude Code OAuth token in `.credentials.json` or the macOS keychain, read-only          | `GET https://api.anthropic.com/api/oauth/usage`, the internal endpoint Claude Code uses for its own usage display. The request identifies itself as Claude Code (`User-Agent: claude-code/…`).               | Left to Claude sessions. Synara never redeems Claude refresh tokens; when the stored token is expired or rejected, it asks a short Claude session for usage instead.                                                                                                  |
 | Grok     | The SuperGrok session in `$GROK_HOME/auth.json` (default `~/.grok/auth.json`)                | `https://cli-chat-proxy.grok.com/v1/billing` and `/v1/settings`, the Grok CLI's billing API, with the Grok CLI's `x-xai-token-auth` header. An xAI API key is checked against `https://api.x.ai/v1/api-key`. | **Synara refreshes the session itself.** When the access token is within five minutes of expiry, Synara redeems the stored refresh token at `https://auth.x.ai/oauth2/token` and writes the rotated tokens back to the same `auth.json`, preserving its other fields. |
 
 Unlike Codex and Claude, Grok session renewal is not delegated to its CLI. Refreshes run under a
@@ -448,7 +485,17 @@ resolves it to the model Claude Code reports for that alias in discovery (`resol
 model picker names and sends the model that runs, including a release newer than Synara's catalog.
 Before discovery answers, and on other surfaces such as hover cards, the alias reads through
 Synara's alias table, which follows the CLI's aliases at release time: `fable` is Fable 5.2,
-`opus` is Opus 5.5, `sonnet` is Sonnet 5.5 and `haiku` is Haiku 5.5.
+`opus` is Opus 5.6, `sonnet` is Sonnet 5.6 and `haiku` is Haiku 5.5.
+
+Synara also reads a small remote model catalog, [`catalog/models.json`](../catalog/models.json) on
+`main`, so a new Claude release becomes selectable before an app release or a CLI update lists it.
+The server downloads it at startup and every six hours, keeps the last valid copy in its state
+directory and falls back to it offline. The catalog can only add Claude model IDs and names; it
+cannot remove models, move aliases, change the default or set capabilities, which come from the
+newest known model of the same family. A model the runtime already reports keeps its discovered
+entry. Auto permission mode still requires the model in Claude Code's own discovery. **Refresh
+models** in Settings → Claude re-runs discovery for every enabled Claude account and re-downloads
+the catalog, so a newly rolled-out model shows up without signing out and back in.
 
 Claude model discovery caches catalogs by the detected CLI version as well as the executable
 path. A detected CLI update refreshes the picker even when the path stays the same, including
@@ -579,7 +626,12 @@ Capabilities vary. Do not assume a control available for one provider exists for
 
 Antigravity runs Google's official `agy acp` and uses the sign-in saved by the CLI.
 Use **Approval required** to review native permission requests in the conversation.
-**Full access** can grant a request once. Native Plan mode keeps its tool restrictions.
+**Full access** can grant a request once. Synara selects native Plan mode when offered
+and preserves an independently selected native Plan. In Plan mode, file reads, searches,
+supported Synara gateway reads and simple inspection commands like `pwd` and `ls -la`
+can request one-time permission. Pre-authorized coordinators can perform supported
+Synara reads directly. Edits and arbitrary shell commands remain blocked. An explicit
+`exit_plan_mode` permission requires a decision before Synara leaves Plan mode.
 Google documents personal Google sign-in for interactive, single-user development
 with eligible Gemini models. For automated Gemini workflows, use a Gemini API key
 or Gemini Enterprise. [Google ACP guidance](https://antigravity.google/docs/ide/extensions/acp/)
@@ -679,7 +731,7 @@ the rejection of stale tool requests. It still reloads the native conversation a
 If additional native threads remain loaded, native unloading or resume cannot be verified, or
 a turn was interrupted, failed, or aborted for inactivity, Synara uses the full process-restart
 recovery path. You can continue in the same task. Idle provider processes still shut down after
-90 seconds by default.
+5 minutes by default.
 
 Codex runtime preparation preserves an unchanged private configuration file so repeated
 session starts do not generate unnecessary config-change notifications. Changed content,
@@ -921,16 +973,13 @@ Synara state directory and does not inherit ambient provider credentials, like P
 directory** (or the profile directory) sets `PI_CODING_AGENT_DIR`. Sessions, forks, model and command
 discovery, imported history, and the instance's terminal command all use that account.
 
-With `SYNARA_CLAUDE_KEEPALIVE=1` on macOS, the Claude OAuth keepalive runs `claude auth status` for
-every enabled Claude account in that account's own environment, so each account's Keychain token
-stays fresh.
-
-Without the keepalive, a Claude turn can still meet an expired login: the API answers HTTP 401, for
-example when another process sharing the account redeemed the single-use refresh token first. Synara
-then runs `claude auth status` in that session's account environment, under the same lock, and
-re-prompts the turn once in place. A second 401 fails the turn and restarts the Claude process as
-before. Sessions that authenticate with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or
-`CLAUDE_CODE_OAUTH_TOKEN` are not retried, because `claude auth status` cannot renew those.
+Synara does not renew Claude logins in the background. A Claude turn can still meet an expired
+login: the API answers HTTP 401, for example when another process sharing the account redeemed the
+single-use refresh token first. Synara then runs `claude auth status` in that session's account
+environment, one run at a time, and re-prompts the turn once in place. This is the only place Synara
+runs that command. A second 401 fails the turn and restarts the Claude process as before. Sessions
+that authenticate with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or `CLAUDE_CODE_OAUTH_TOKEN` are
+not retried, because `claude auth status` cannot renew those.
 
 Sensitive environment values are never serialized into terminal shim files. Directory-backed
 authentication works directly. A profile that depends only on a secret environment credential
@@ -1013,11 +1062,16 @@ report in the background with the selected account, using the sign-in already ma
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;
-login, chats, health checks, and usage use the same resolved account directories. Explicit home
-overrides remain supported, but a private home can select a different macOS Keychain. Prefer the
-system home with separate config and secure-storage directories. Existing credential files are
-left in place. If an older sign-in saved credentials under `unknown` or in a private Keychain,
-sign in again from the account settings; Synara does not copy or delete Keychain entries.
+login, chats, health checks, and usage use the same resolved account directories. A Claude home
+path, including the default account's, keeps the system home on macOS and uses `<home>/.claude` as
+both directories, so that account has a Keychain sign-in of its own instead of sharing the `claude`
+login used in a terminal. Its sessions stay in `<home>/.claude`, and a sign-in previously saved
+there as a file keeps working; Claude reads that account's `.claude.json` from the same directory.
+A `HOME` set in an account's environment variables still replaces the home and can select a
+different macOS Keychain. Prefer a home path or separate config and secure-storage directories.
+Existing credential files are left in place. If an older sign-in saved credentials under `unknown`
+or in a private Keychain, sign in again from the account settings; Synara does not copy or
+delete Keychain entries.
 
 Claude's account status says **Signed in locally** when the CLI reports stored authentication.
 This is not a guarantee that Anthropic will accept the next request. Usage authentication errors
@@ -1266,6 +1320,13 @@ providers without native steering so the message runs next. Hub and mate follow-
 provider steers natively and keep the worker's slot, so adding context never takes another slot,
 even when every slot is busy. A message a thread sends itself always waits for its next turn.
 The result's `dispatched` reports the mode used.
+
+A message from another thread on the same computer ends with a line naming that thread (title
+and ID), saying that an agent and not the user sent it, that it grants no extra permissions, and
+whether the receiving thread can reply. A reply is refused when the sender runs with more access,
+or in the local checkout while the receiver is in a worktree. Provider commands such as
+`/compact`, Hub work, messages a thread sends itself and messages from another computer are
+delivered without that line. Nothing caps how many messages two threads exchange.
 
 Delivery survives restart and duplicate events. An archived or deleted creator
 is not reopened; the result remains in the child and delivery is recorded as

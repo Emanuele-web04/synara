@@ -1,19 +1,24 @@
 import type { LegendListRef } from "@legendapp/list/react";
 
+import type { RefObject } from "react";
+
+export function readLegendListState(
+  listRef: RefObject<LegendListRef | null>,
+): ReturnType<NonNullable<LegendListRef["getState"]>> | undefined {
+  return listRef.current?.getState?.();
+}
+
 export type TranscriptScrollTarget = Pick<LegendListRef, "scrollToEnd">;
 export type TranscriptScrollCancellationTarget = Pick<
   LegendListRef,
   "getScrollableNode" | "scrollToOffset"
 >;
 
-/** Stop an in-flight native smooth scroll without changing the visible offset. */
 export function stopTranscriptScrollAtCurrentOffset(
   target: TranscriptScrollCancellationTarget,
 ): Promise<void> {
   const scrollNode = target.getScrollableNode();
   const offset = scrollNode.scrollTop;
-  // Cancel the browser's native smooth animation immediately. The LegendList
-  // call below then clears its imperative-scroll bookkeeping at the same spot.
   scrollNode.scrollTo({ top: offset, behavior: "auto" });
   return target.scrollToOffset({
     offset,
@@ -21,22 +26,8 @@ export function stopTranscriptScrollAtCurrentOffset(
   });
 }
 
-/** How long the just-sent message takes to glide up to its anchored position. */
 export const ANCHOR_SLIDE_DURATION_MS = 320;
 
-/**
- * Where the anchored message sits, measured from the viewport top, this far into
- * its slide. The animation is expressed in the message's own visible offset —
- * not in scrollTop — because that is the thing the reader watches move, and it
- * stays correct while the transcript's scroll geometry changes underneath it
- * (the list reserving end space, rows above settling from estimated to measured
- * heights). The caller converts the offset back into a scroll position against
- * freshly measured layout each frame.
- *
- * Cubic ease-out: quick departure, soft arrival, and — unlike an exponential
- * approach — it lands exactly at `toPx` at a known time instead of trailing off
- * asymptotically.
- */
 export function anchorSlideOffsetPx(input: {
   readonly fromPx: number;
   readonly toPx: number;
@@ -52,13 +43,7 @@ export function anchorSlideOffsetPx(input: {
   return input.fromPx + (input.toPx - input.fromPx) * eased;
 }
 
-/**
- * A smooth virtual-list jump can finish using estimated row sizes, before the
- * newly mounted tail rows have reported their real height. Re-issuing the jump
- * without animation after that first request settles uses those measurements
- * and lands on the actual end. The current-target guard prevents a completed
- * request from moving a replacement list after a thread switch or user scroll.
- */
+/** A smooth jump can finish on estimated row sizes; re-issuing it without animation after measurement lands on the real end. */
 export async function scrollTranscriptToSettledEnd(input: {
   readonly target: TranscriptScrollTarget;
   readonly isCurrent: () => boolean;
@@ -72,4 +57,24 @@ export async function scrollTranscriptToSettledEnd(input: {
   input.beforeFinalScroll?.();
   await input.target.scrollToEnd({ animated: false });
   return input.isCurrent();
+}
+
+export function getElementLayoutScale(
+  element: HTMLElement,
+  rect = element.getBoundingClientRect(),
+): number {
+  const layoutWidth = element.offsetWidth;
+  const scale = rect.width / layoutWidth;
+  // Match LegendList's tolerance for fractional widths rounded by offsetWidth.
+  return Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > 0.01 ? scale : 1;
+}
+
+export function unscaledElementHeight(element: HTMLElement): number {
+  const rect = element.getBoundingClientRect();
+  return rect.height / getElementLayoutScale(element, rect);
+}
+
+export function transcriptAnchorOffset(container: HTMLElement, anchor: HTMLElement): number {
+  const rect = container.getBoundingClientRect();
+  return (anchor.getBoundingClientRect().top - rect.top) / getElementLayoutScale(container, rect);
 }

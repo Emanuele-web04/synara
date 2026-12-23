@@ -1,12 +1,6 @@
-// FILE: ExportSection.tsx
-// Purpose: The inspector's Export section: rows saved on each selected node (size, format,
-//          suffix, PDF quality), the copy menu, Export, and Export combined PDF.
-// Layer: Canvas editor UI
-// Exports: ExportSection
-
 import type { CanvasExportEntry, CanvasExportFormat } from "@synara/contracts";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { canEncodeAvif } from "~/lib/canvasExport";
 import {
   EXPORT_SCALE_PRESETS,
@@ -50,6 +44,7 @@ import { canvasShortcutLabelFor } from "../editor/canvasShortcuts";
 import { selectionName, type InspectorModel } from "./useInspectorModel";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
 import { settleAfter } from "~/lib/settle";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 const FORMAT_LABELS: Record<CanvasExportFormat, string> = {
   png: "PNG",
@@ -69,7 +64,6 @@ export function ExportSection({ model }: { model: InspectorModel }) {
   const [pending, setPending] = useState<"files" | "pdf" | null>(null);
   const avif = useAvifSupport();
 
-  /** Writes each node's rows; an empty list removes them, and the section dims. */
   const save = (next: (current: readonly CanvasExportEntry[]) => readonly CanvasExportEntry[]) =>
     void editor.run({
       kind: "exports",
@@ -78,7 +72,6 @@ export function ExportSection({ model }: { model: InspectorModel }) {
         return { key: selectionKey(item), entries: entries.length > 0 ? entries : null };
       }),
     });
-  // Editing a row rewrites the whole list on every selected node.
   const shared = state.kind === "rows" ? state.entries : [];
   const replaceRow = (index: number, entry: CanvasExportEntry) =>
     save(() => shared.map((row, at) => (at === index ? entry : row)));
@@ -164,7 +157,6 @@ export function ExportSection({ model }: { model: InspectorModel }) {
           />
         ) : (
           shared.map((entry, index) => (
-            // Rows are positional; two rows may hold the same values.
             // oxlint-disable-next-line no-array-index-key
             <div key={index} className="flex h-6 min-w-0 items-center gap-1">
               <ExportSizeField
@@ -251,7 +243,6 @@ function useAvifSupport() {
   return supported;
 }
 
-/** The Size field: free text with x, w, h and p units, arrow steps and a preset menu. */
 function ExportSizeField({
   scale,
   disabled,
@@ -333,7 +324,6 @@ function ExportSizeField({
 
 const QUALITIES: readonly CanvasExportQuality[] = ["high", "medium", "low"];
 
-/** A row's settings: file suffix, colour space (display only) and PDF quality. */
 function ExportRowSettings({
   entry,
   disabled,
@@ -387,9 +377,7 @@ function ExportRowSettings({
                   if (suffix !== null) commitSuffix(event.target.value);
                 }}
                 onKeyDown={(event) => {
-                  // An IME composing text owns its keys, Enter included.
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === "Enter" && event.keyCode !== 229)
+                  if (event.key === "Enter" && !isImeComposingKeyEvent(event.nativeEvent))
                     commitSuffix(event.currentTarget.value);
                 }}
               />
@@ -397,7 +385,7 @@ function ExportRowSettings({
           </InspectorRow>
           <InspectorRow label={t("workspace:canvasExportColorSpace")} columns={1}>
             <span className={INSPECTOR_FIELD_CLASS_NAME} data-disabled="">
-              {entry.format === "pdf" ? "sRGB" : "Display P3"}
+              {entry.format === "pdf" ? t("workspace:srgb") : t("workspace:displayP3")}
             </span>
           </InspectorRow>
           {entry.format === "pdf" ? (

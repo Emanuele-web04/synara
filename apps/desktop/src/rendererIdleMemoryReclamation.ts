@@ -1,8 +1,3 @@
-// FILE: rendererIdleMemoryReclamation.ts
-// Purpose: Event-driven idle memory reclamation for the desktop renderer (V8 + Oilpan + Blink WebCache).
-// Layer: Desktop preload memory controller
-// Exports: Pure decision state machine and timer-free-at-rest reclamation controller.
-
 const MB = 1024 * 1024;
 
 export const DEFAULT_VISIBLE_QUIET_DELAY_MS = 20_000;
@@ -70,8 +65,6 @@ export function evaluateRendererIdleReclamation(
   const minReclaimableWebCacheBytes =
     options.minReclaimableWebCacheBytes ?? MIN_RECLAIMABLE_WEBCACHE_BYTES;
 
-  // Lower baselines opportunistically if natural GC already shrank the heap so
-  // subsequent growth is measured from the true quiet floor.
   const nextState: RendererIdleReclamationState = {
     baselineJsHeapTotalBytes:
       state.baselineJsHeapTotalBytes === 0
@@ -185,7 +178,6 @@ export function createRendererIdleMemoryReclamation(
   let busy = false;
   let hidden = false;
   let candidatePending = false;
-  // A hidden pass that met a running turn cleared the cache only; the collection is owed.
   let hiddenCollectionDeferred = false;
   let lastInputAtMs = Number.NEGATIVE_INFINITY;
   let visibleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -216,7 +208,6 @@ export function createRendererIdleMemoryReclamation(
   const runReclamationPass = (forceHidden: boolean) => {
     if (disposed) return;
     if (!forceHidden && busy) {
-      // Keep candidatePending=true so reclamation arms immediately once work settles.
       return;
     }
 
@@ -258,12 +249,8 @@ export function createRendererIdleMemoryReclamation(
       const startMs = now();
       try {
         options.clearCache();
-      } catch {
-        // Best-effort Blink cache purge.
-      }
+      } catch {}
       if (forceHidden && busy) {
-        // A hidden window keeps the cache purge it always had, but a turn streaming in
-        // the background is not paused for a full collection. That runs once it settles.
         hiddenCollectionDeferred = true;
         candidatePending = true;
         return;
@@ -271,9 +258,7 @@ export function createRendererIdleMemoryReclamation(
       hiddenCollectionDeferred = false;
       try {
         options.collectGarbage?.();
-      } catch {
-        // Best-effort V8/Oilpan collection.
-      }
+      } catch {}
       const endMs = now();
       const after = options.sampleMemory();
       state = recordRendererIdleReclamation(state, {
@@ -307,12 +292,9 @@ export function createRendererIdleMemoryReclamation(
         if (options.enabled) {
           runReclamationPass(true);
         } else {
-          // Preserve the baseline hidden Blink WebCache purge even if idle GC is disabled.
           try {
             options.clearCache();
-          } catch {
-            // ignore
-          }
+          } catch {}
         }
       }
     }, hiddenQuietDelayMs);
@@ -336,7 +318,6 @@ export function createRendererIdleMemoryReclamation(
         return;
       }
       if (wasBusy) {
-        // Work just finished (e.g., streaming turns settled): schedule one quiet check.
         candidatePending = true;
       }
       if (candidatePending && !hidden) {
@@ -348,7 +329,6 @@ export function createRendererIdleMemoryReclamation(
     recordUserInput() {
       if (disposed || !options.enabled) return;
       lastInputAtMs = now();
-      // Only postpone an already-armed timer; never arm a fresh timer from bare typing.
       if (visibleTimer !== null) {
         armVisibleTimer(visibleQuietDelayMs);
       }
@@ -358,8 +338,7 @@ export function createRendererIdleMemoryReclamation(
       const returningToVisible = hidden && !nextHidden;
       hidden = nextHidden;
       clearHiddenTimer();
-      // A scheduled hidden pass bypasses the foreground quiet and memory checks.
-      // Keep the candidate so it is sampled again under the foreground policy.
+      // A scheduled hidden pass bypasses the foreground quiet and memory checks; keep the candidate to be sampled under foreground policy.
       if (returningToVisible && cancelPendingIdle !== null) {
         clearIdleCallback();
         candidatePending = true;

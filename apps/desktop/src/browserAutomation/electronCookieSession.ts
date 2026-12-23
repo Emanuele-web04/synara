@@ -1,12 +1,6 @@
-// Runs cookie protocol commands in a private view of Synara's browser partition.
 import { session as electronSession, WebContentsView, type WebContents } from "electron";
 import type { CookieSessionBackend } from "./browserSessionRestore";
 
-/**
- * Close the hidden view this long after its last cookie read/restore.
- * A short grace coalesces nearby imports without keeping a renderer process
- * alive between profile checkpoints.
- */
 export const COOKIE_SESSION_VIEW_IDLE_CLOSE_MS = 5_000;
 
 type CookieViewContents = Pick<WebContents, "loadURL" | "isDestroyed" | "close"> & {
@@ -15,7 +9,6 @@ type CookieViewContents = Pick<WebContents, "loadURL" | "isDestroyed" | "close">
 
 type CookieChangeListener = (event: Electron.Event, cookie: Electron.Cookie) => void;
 
-/** The Electron surface this backend needs; injectable so tests can fake it. */
 export interface CookieSessionElectronSurface {
   createView(partition: string): { readonly webContents: CookieViewContents };
   cookies(partition: string): {
@@ -26,7 +19,6 @@ export interface CookieSessionElectronSurface {
 
 const electronSurface: CookieSessionElectronSurface = {
   createView: (partition) =>
-    // This never navigates to a website, joins the UI, or accepts agent commands.
     new WebContentsView({
       webPreferences: {
         partition,
@@ -75,7 +67,6 @@ export function createCookieSessionBackend(
       return created;
     })();
     ready = opening;
-    // A failed open must not pin a broken view: the next call starts fresh.
     opening.catch(() => {
       if (ready === opening) closeView();
     });
@@ -117,7 +108,6 @@ export function createCookieSessionBackend(
       });
     },
     onChange(listener) {
-      // The partition's cookie store reports changes without any view alive.
       const onChange: CookieChangeListener = (_event, cookie) => {
         if (cookie.session) listener();
       };
@@ -127,8 +117,6 @@ export function createCookieSessionBackend(
     dispose() {
       if (disposed) return;
       disposed = true;
-      // The partition session outlives this backend; a stale listener would
-      // fire the restore path against a closed backend.
       const cookies = surface.cookies(partition);
       for (const listener of changedListeners) cookies.removeListener("changed", listener);
       changedListeners.clear();

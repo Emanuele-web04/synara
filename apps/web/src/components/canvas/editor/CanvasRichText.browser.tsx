@@ -48,7 +48,6 @@ const modKey = isMac ? "Meta" : "Control";
 const chord = (key: string) => `{${modKey}>}${key}{/${modKey}}`;
 const mod = { metaKey: isMac, ctrlKey: !isMac };
 
-// "Hello world" as plain text, "Build faster today" with "faster" bold, and a box beside them.
 const f1 = frameOf(
   "f1",
   [
@@ -85,7 +84,6 @@ const storedRuns = (frame: DesignFrame, id: string) =>
 const operationsOf = (call: number) =>
   native.canvas.editLayers.mock.calls[call]![0].edit.operations;
 
-/** Starts editing a text layer from the keyboard (Enter on the selected layer). */
 async function edit(root: HTMLElement, layer: (id: string) => HTMLElement | null, id: string) {
   select([{ kind: "layer", frameId: "f1", layerId: id }]);
   root.focus();
@@ -95,7 +93,6 @@ async function edit(root: HTMLElement, layer: (id: string) => HTMLElement | null
   return layer(id)!;
 }
 
-/** Selects characters [start, end) of an element, through its text nodes. */
 function selectText(target: HTMLElement, start: number, end: number) {
   const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
   const texts: Text[] = [];
@@ -150,7 +147,6 @@ describe("rich text: styled ranges in a text block", () => {
       const span = block.querySelector("span")!;
       expect(span.textContent).toBe("world");
       expect(getComputedStyle(span).fontWeight).toBe("700");
-      // ⌘Z inside the edit takes the bold back; nothing was saved.
       await userEvent.keyboard(chord("z"));
       expect(block.querySelector("span")).toBeNull();
       expect(block.textContent).toBe("Hello world");
@@ -185,7 +181,6 @@ describe("rich text: styled ranges in a text block", () => {
         { text: "Hello ", style: "" },
         { text: "world", style: "font-weight:700" },
       ]);
-      // Rendered as one text layer: the range is a span without a layer ID of its own.
       await vi.waitFor(() =>
         expect(layer("plain")!.querySelector("span")?.textContent).toBe("world"),
       );
@@ -241,7 +236,6 @@ describe("rich text: styled ranges in a text block", () => {
         { text: "wo", style: "font-weight:700;font-style:italic" },
         { text: "rld", style: "font-style:italic" },
       ]);
-      // ⌘U with only a caret underlines the whole block, and that is one step too.
       const again = await edit(root, layer, "plain");
       selectText(again, 3, 3);
       await userEvent.keyboard(chord("u"));
@@ -260,11 +254,9 @@ describe("rich text: styled ranges in a text block", () => {
     const { screen, root, layer } = await mountCanvas(work(), { inspector: true });
     try {
       const block = await edit(root, layer, "rich");
-      // "ld fas": plain and bold characters, so the style reads as mixed.
       selectText(block, 3, 9);
       const style = page.getByRole("combobox", { name: "Style", exact: true });
       await vi.waitFor(() => expect(style.element().textContent).toContain("–"));
-      // A caret reads the block again.
       selectText(block, 1, 1);
       await vi.waitFor(() => expect(style.element().textContent).not.toContain("–"));
       selectText(block, 3, 9);
@@ -276,7 +268,6 @@ describe("rich text: styled ranges in a text block", () => {
         .dispatchEvent(
           new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
         );
-      // The edit stays open while the inspector has focus; the range shows the colour now.
       await vi.waitFor(() =>
         expect([...block.querySelectorAll("span")].map((span) => span.style.color)).toEqual([
           "rgb(255, 0, 0)",
@@ -286,7 +277,6 @@ describe("rich text: styled ranges in a text block", () => {
       );
       expect(mounted.editor!.editingText?.layerId).toBe("rich");
       expect(native.canvas.editLayers).not.toHaveBeenCalled();
-      // A click on empty canvas ends the edit and saves typing and styling together.
       click(root, root, 500, 350);
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(1));
       expect(storedRuns(server.frame("f1"), "rich")).toEqual([
@@ -296,7 +286,6 @@ describe("rich text: styled ranges in a text block", () => {
         { text: "ter", style: "font-weight:700" },
         { text: " today", style: "" },
       ]);
-      // The span the edit only restyled kept its layer ID.
       expect(operationsOf(0)).toContainEqual({
         type: "set_attributes",
         nodeId: "rs",
@@ -323,7 +312,6 @@ describe("rich text: styled ranges in a text block", () => {
       selectText(block, 9, 9);
       await userEvent.keyboard("XY");
       expect(block.querySelector("span")!.textContent).toBe("fasXYter");
-      // Foreign markup on the clipboard: only its plain text goes in, here inside the range.
       const data = new DataTransfer();
       data.setData("text/html", '<b style="color:red">Bold</b><img src="x">');
       data.setData("text/plain", "!");
@@ -407,17 +395,14 @@ describe("rich text: styled ranges in a text block", () => {
       await nextFrame();
       click(root, host("f1"), x, y, mod);
       await vi.waitFor(() => expect(selection()).toEqual(["rich"]));
-      // Enter on the block edits it rather than selecting a child.
       root.focus();
       await userEvent.keyboard("{Enter}");
       await vi.waitFor(() => expect(mounted.editor!.editingText?.layerId).toBe("rich"));
       await userEvent.keyboard("{Escape}");
       await vi.waitFor(() => expect(mounted.editor!.editingText).toBeNull());
-      // One row for the block, labelled with all of its text; none for the span.
       const row = document.querySelector('[data-layer-row="layer:f1:rich"]');
       expect(row?.textContent).toContain("Build faster today");
       expect(document.querySelector('[data-layer-row="layer:f1:rs"]')).toBeNull();
-      // A plain text block still renders its text directly, with its own layer ID.
       expect(layer("plain")!.children).toHaveLength(0);
       expect(layer("plain")!.textContent).toBe("Hello world");
     } finally {
@@ -444,7 +429,6 @@ describe("rich text: styled ranges in a text block", () => {
         { type: "delete", nodeId: "r2" },
         { type: "set_text", nodeId: "r1", text: "Build faster today" },
       ]);
-      // Every character is bold now: ⌘B again takes it off.
       await userEvent.keyboard(chord("b"));
       await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(2));
       expect(operationsOf(1)).toEqual([

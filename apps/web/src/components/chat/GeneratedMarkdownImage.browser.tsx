@@ -6,10 +6,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { cdp } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { downloadUrlAsBlob } from "~/lib/browserDownload";
+import { clearRememberedImageSizes } from "~/lib/imageSizeMemory";
 import { projectLocalPreviewGrantQueryOptions } from "~/lib/projectReactQuery";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
@@ -34,7 +36,6 @@ vi.mock("~/lib/browserDownload", async (importOriginal) => ({
   }),
 }));
 
-// Use screenshot-sized bytes so the owner tests exercise actual preview geometry.
 const canvas = new OffscreenCanvas(1024, 256);
 canvas.getContext("2d")!.fillRect(0, 0, 1024, 256);
 const png = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
@@ -68,6 +69,7 @@ beforeAll(async () => {
 });
 afterAll(() => worker.stop());
 beforeEach(() => {
+  clearRememberedImageSizes();
   vi.mocked(readExecutionContext).mockReset();
   vi.mocked(readWorkspaceFrame).mockReset();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -100,7 +102,6 @@ function image(src: string, onImageExpand = vi.fn()) {
   );
 }
 
-// Keep the real viewport/image hook; only the parent capability and remote HTTP receiver are fixtures.
 function configureDesktopResourceFixture() {
   const scope = {
     environmentId: EnvironmentId.makeUnsafe("preview-host"),
@@ -135,7 +136,6 @@ function configureDesktopResourceFixture() {
         });
       }) satisfies WorkspaceResourceRequester,
     },
-    // This mock supplies only the resource boundary; no unrelated controller API is invoked.
   } as unknown as NonNullable<ReturnType<typeof readWorkspaceFrame>>);
 }
 
@@ -225,7 +225,6 @@ it.each(["expired", "host-restarted"] as const)(
           /^data:image\/svg\+xml,/,
         ),
       );
-      // Exercise actual elapsed expiry; a restart also invalidates an otherwise unexpired token.
       if (reason === "expired") elapsed = 121_000;
       else grants.clear();
       scroll.scrollTop = 0;
@@ -482,7 +481,6 @@ it("keeps a missing relative image in the error card after bounded recovery", as
   expect(createLocalFilePreviewGrant).toHaveBeenCalledOnce();
 });
 
-// Recover in the same message: neither new markdown nor a remount by the caller is needed.
 it("retries the same relative image after the file becomes available", async () => {
   let available = false;
   worker.use(
@@ -509,7 +507,6 @@ it("renews a grant lost between issuance and the preview request when Retry is p
       const url = new URL(request.url);
       const grant = url.searchParams.get("grant");
       if (losesGrant && grant && grants.has(grant)) {
-        // The host restarted (or the grant expired) before these image bytes were read.
         losesGrant = false;
         grants.clear();
         return new HttpResponse(null, { status: 404 });
@@ -671,7 +668,6 @@ it.each([
   let cancelledBeforeNavigation: boolean | undefined;
   const observeClick = (event: MouseEvent) => {
     cancelledBeforeNavigation = event.defaultPrevented;
-    // Observe browser activation without opening an external test tab.
     event.preventDefault();
   };
   document.addEventListener("click", observeClick, { once: true });
@@ -696,5 +692,69 @@ it.each([
     expect(createLocalFilePreviewGrant).toHaveBeenCalledOnce();
   } else {
     expect(createLocalFilePreviewGrant).not.toHaveBeenCalled();
+  }
+});
+
+it.each([
+  ["local", "./workspace.png"],
+  ["remote", "https://images.example/remote.png"],
+])("gives a %s image its loaded size on remount before the bytes arrive", async (_kind, src) => {
+  let release!: () => void;
+  let pending = Promise.resolve();
+  const serve = async () => {
+    await pending;
+    return new HttpResponse(png.slice(), {
+      headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+    });
+  };
+  worker.use(
+    http.get("*/api/local-image", serve),
+    http.get("https://images.example/remote.png", serve),
+  );
+  const row = (visit: number) => (
+    <QueryClientProvider client={client}>
+      <div key={visit} data-row style={{ width: 400 }}>
+        <ChatMarkdown text={`![shot](${src})`} cwd="/Users/tester/project" />
+      </div>
+    </QueryClientProvider>
+  );
+  const box = () => {
+    const { width, height } = document.querySelector("[data-row] img")!.getBoundingClientRect();
+    return { width, height, row: document.querySelector("[data-row]")!.clientHeight };
+  };
+  const setCacheDisabled = (cacheDisabled: boolean) =>
+    (cdp() as unknown as { send: (method: string, params?: object) => Promise<unknown> }).send(
+      "Network.setCacheDisabled",
+      { cacheDisabled },
+    );
+  const screen = await render(row(0));
+  try {
+    await expect
+      .poll(() => document.querySelector<HTMLImageElement>("[data-row] img")?.naturalWidth)
+      .toBe(1024);
+    await twoFrames();
+    const loaded = box();
+    expect(loaded.height).toBeGreaterThan(20);
+
+    pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    // Chromium would otherwise hand the new element the decoded image it still holds in memory.
+    await setCacheDisabled(true);
+    await screen.rerender(row(1));
+    expect(document.querySelector<HTMLImageElement>("[data-row] img")!.naturalWidth).toBe(0);
+    expect(box()).toEqual(loaded);
+    expect(document.querySelector(".chat-generated-image__skeleton")).toBeNull();
+
+    release();
+    await expect
+      .poll(() => document.querySelector<HTMLImageElement>("[data-row] img")?.naturalWidth)
+      .toBe(1024);
+    await twoFrames();
+    expect(box()).toEqual(loaded);
+  } finally {
+    release?.();
+    await setCacheDisabled(false);
+    await screen.unmount();
   }
 });

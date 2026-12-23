@@ -50,7 +50,6 @@ export function ExecutionFolderPicker({
   const pathRevision = useRef(0);
   const [requested, setRequested] = useState<FilesystemBrowseInput>({ partialPath: "~/" });
   const [listing, setListing] = useState<FilesystemBrowseResult | null>(null);
-  // A failed folder returns to the last readable one so Up and its folders stay usable.
   const lastListing = useRef<FilesystemBrowseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -61,7 +60,6 @@ export function ExecutionFolderPicker({
         if (cancelled) return;
         lastListing.current = result;
         setListing(result);
-        // A slow listing must not overwrite a path the user has started typing.
         if (pathRevision.current === revision) setPath(result.parentPath);
       },
       (cause: unknown) => {
@@ -95,8 +93,6 @@ export function ExecutionFolderPicker({
         : absolutePath + preferredPathSeparator(absolutePath),
     });
   const cwd = listing?.parentPath ?? requested.cwd ?? "~/";
-  // A final slash requests the directory itself, not a list of prefix matches. The host
-  // interprets the typed path (including any backslashes) using its own path rules.
   const openTypedFolder = () =>
     requestFolder(folderBrowseInput(path.endsWith("/") ? path : path + "/", cwd));
   return (
@@ -108,7 +104,7 @@ export function ExecutionFolderPicker({
     >
       <DialogPopup showCloseButton={!creating}>
         <DialogHeader>
-          <DialogTitle>Choose a folder on {label}</DialogTitle>
+          <DialogTitle>{t("workspace:chooseAFolderOn", { host: label })}</DialogTitle>
           <DialogDescription>
             {createFolder
               ? t("workspace:folderPickerDescription")
@@ -125,7 +121,7 @@ export function ExecutionFolderPicker({
           >
             <div className="min-w-0 flex-1 space-y-1.5">
               <label htmlFor={pathId} className="text-ui-sm text-muted-foreground">
-                Folder path
+                {t("workspace:folderPath")}
               </label>
               <FolderPathInput
                 browse={browse}
@@ -145,7 +141,7 @@ export function ExecutionFolderPicker({
               />
             </div>
             <Button type="submit" variant="outline" disabled={creating || !path.trim()}>
-              Go
+              {t("workspace:go")}
             </Button>
           </form>
           <div className="flex items-center justify-between gap-2">
@@ -153,7 +149,10 @@ export function ExecutionFolderPicker({
               className="min-w-0 truncate text-ui-sm text-muted-foreground"
               title={listing?.parentPath}
             >
-              {listing?.parentPath ?? (error ? "Folder unavailable" : "Loading folders…")}
+              {listing?.parentPath ??
+                (error
+                  ? t("workspace:folderUnavailable")
+                  : t("workspace:projectPicker_loadingFolders"))}
             </p>
             {createFolder && (
               <Button
@@ -176,7 +175,7 @@ export function ExecutionFolderPicker({
               }
               onClick={() => listing && openFolder(`${listing.parentPath}/..`)}
             >
-              Up
+              {t("workspace:up")}
             </Button>
           </div>
           {folderName !== null && listing && createFolder && (
@@ -224,7 +223,7 @@ export function ExecutionFolderPicker({
           ) : null}
           <div
             className="h-64 overflow-y-auto rounded-xl border border-border"
-            aria-label={`Folders on ${label}`}
+            aria-label={t("workspace:foldersOnLabel", { label })}
             aria-busy={!listing && !error}
           >
             {listing?.entries.map((entry) => (
@@ -241,20 +240,20 @@ export function ExecutionFolderPicker({
             ))}
             {listing?.entries.length === 0 ? (
               <p className="px-3 py-4 text-ui text-muted-foreground">
-                No subfolders. You can select this folder.
+                {t("workspace:noSubfoldersYouCanSelectThisFolder")}
               </p>
             ) : null}
           </div>
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={creating} onClick={() => onClose(null)}>
-            Cancel
+            {t("workspace:cancel")}
           </Button>
           <Button
             disabled={creating || !listing || path !== listing.parentPath}
             onClick={() => listing && onClose(listing.parentPath)}
           >
-            Use folder
+            {t("workspace:useFolder")}
           </Button>
         </DialogFooter>
       </DialogPopup>

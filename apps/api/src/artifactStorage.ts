@@ -22,7 +22,6 @@ async function readHtml(response: Response, signal: AbortSignal): Promise<string
   }
   if (!response.body) return "";
   const reader = response.body.getReader();
-  // The digest covers all bytes, including a leading UTF-8 BOM if present.
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const parts: string[] = [];
   let bytes = 0;
@@ -82,7 +81,6 @@ export function createArtifactStorage(
         signal,
       });
     } catch {
-      // Transport failures may include the destination, credentials, or object key.
       throw new Error(
         `artifact storage ${method} ${signal.aborted ? "timed out" : "request failed"}`,
       );

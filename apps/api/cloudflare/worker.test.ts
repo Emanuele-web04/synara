@@ -266,6 +266,8 @@ function billingBindings(environment: "sandbox" | "production") {
   return {
     POLAR_BILLING_ENABLED: "true",
     POLAR_ENVIRONMENT: environment,
+    POLAR_PLAN_SWITCH_ENABLED: "false",
+    POLAR_PLAN_SWITCH_USER_ID: "user_test",
     POLAR_PRODUCTION_PAYMENTS_ENABLED: environment === "production" ? "true" : "false",
     POLAR_REMOTE_ACCESS_ENFORCED: "true",
     POLAR_RETURN_ORIGINS: "https://billing.example.com",
@@ -363,6 +365,7 @@ describe("Cloudflare account API container configuration", () => {
     expect(container.envVars).toMatchObject({
       NODE_ENV: "production",
       ARTIFACT_PUBLIC_ORIGIN: "https://artifacts.trysynara.com",
+      POLAR_PLAN_SWITCH_ENABLED: "false",
       IDENTITY_PROVIDER: "workos",
       CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
       CLOUDFLARE_ZONE_ID: "b".repeat(32),
@@ -392,6 +395,7 @@ describe("Cloudflare account API container configuration", () => {
         remoteBillingEnforced: true,
         polarBilling: {
           environment,
+          planSwitchUserId: bindings.POLAR_PLAN_SWITCH_USER_ID,
           accessToken: bindings.POLAR_ACCESS_TOKEN,
           webhookSecret: bindings.POLAR_WEBHOOK_SECRET,
           expectedCatalog: {
@@ -451,6 +455,22 @@ describe("Cloudflare account API container configuration", () => {
     expect(() => loadApiConfig(invalid.envVars)).toThrow("POLAR_REMOTE_ACCESS_ENFORCED");
   });
 
+  it("restarts the warm API when only the plan switch account changes", async () => {
+    const { env } = setup();
+    const state = runtime();
+    const bindings = billingBindings("production");
+    await new AccountApi(state.context, { ...env, ...bindings }).fetch(instance());
+    await new AccountApi(state.context, {
+      ...env,
+      ...bindings,
+      POLAR_PLAN_SWITCH_USER_ID: "user_next",
+    }).fetch(instance());
+    expect(state.stop).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    expect(state.start.mock.calls[1]![0]).toMatchObject({
+      POLAR_PLAN_SWITCH_USER_ID: "user_next",
+      POLAR_PLAN_SWITCH_ENABLED: "false",
+    });
+  });
   it("starts once and replaces a warm old policy before forwarding, persisting only its hash", async () => {
     const { env } = setup();
     const state = runtime();
@@ -683,7 +703,6 @@ describe("Cloudflare account API container configuration", () => {
       expect(state.forward).not.toHaveBeenCalled();
     });
 
-    // Once forwarded, the API may have spent the token: that outcome is unknown.
     it.each([
       [
         "throws a transient error",
@@ -742,7 +761,6 @@ describe("Cloudflare account API container configuration", () => {
       expect(state.forward).toHaveBeenCalledTimes(1);
       expect(state.start).toHaveBeenCalledTimes(1);
       expect(renew).toHaveBeenCalledTimes(2);
-      // Other routes and methods still reach the API process.
       await container.fetch(instance("HEAD"));
       await container.fetch(new Request("https://api.example/api/v1/instance/"));
       await container.fetch(new Request("https://api.example/api/v1/me"));
@@ -769,7 +787,6 @@ describe("Cloudflare account API container configuration", () => {
       await expectInstance(await container.fetch(instance()));
       expect(state.start).toHaveBeenCalledTimes(2);
       expect(state.forward).toHaveBeenCalledTimes(2);
-      // An SDK-driven restart also drops the cached answer.
       container.onStart();
       await expectInstance(await container.fetch(instance()));
       expect(state.forward).toHaveBeenCalledTimes(3);

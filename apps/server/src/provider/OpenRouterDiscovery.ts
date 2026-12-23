@@ -1,4 +1,3 @@
-// OpenRouter's public catalog is metadata only; credentials stay with the SDK.
 import type { Model } from "@earendil-works/pi-ai";
 import { outboundHttp, decodeOutboundJson } from "@synara/shared/outboundHttp";
 
@@ -60,7 +59,6 @@ export async function fetchOpenRouterModels(): Promise<ReadonlyArray<Model<"open
       const pricing = record(dto.pricing);
       const input = price(pricing?.prompt);
       const output = price(pricing?.completion);
-      // Pi is a text/tool agent. Do not advertise unsupported or incomplete models.
       if (
         !Array.isArray(inputs) ||
         !inputs.includes("text") ||

@@ -1,11 +1,8 @@
-// FILE: Menu.tsx
-// Purpose: HoloBot's popover menu (ported from packages/ui Menu.tsx) on Synara's ui/menu:
-//          anchored to its trigger (the top bar's More, the composer's "+"), items in sections,
-//          a check on the chosen one. It opens over everything, dialogs included, and flips or
-//          shrinks to stay on screen. Closes on a pick, Escape or a click outside; arrow keys
-//          and typing move between items. Right-click menus use Synara's own context menu.
-// Layer: SynMate kit
-// Exports: MenuEntry, Menu
+// HoloBot's popover menu (ported from packages/ui Menu.tsx) on Synara's ui/menu:
+// anchored to its trigger (the top bar's More, the composer's "+"), items in sections,
+// a check on the chosen one. It opens over everything, dialogs included, and flips or
+// shrinks to stay on screen. Closes on a pick, Escape or a click outside; arrow keys
+// and typing move between items. Right-click menus use Synara's own context menu.
 
 import type { ReactElement, ReactNode } from "react";
 
@@ -25,24 +22,19 @@ export type MenuEntry =
   | {
       readonly id: string;
       readonly label: string;
-      /** A glyph before the label (a provider logo, a project's icon). */
       readonly glyph?: ReactNode;
       readonly detail?: string;
       readonly checked?: boolean;
       readonly disabled?: boolean;
-      /** A checklist item (one of several that can be picked together): picking it leaves the
-       * menu open, and it is announced as a checkbox, not a single choice. */
       readonly keepOpen?: boolean;
       readonly onSelect: () => void;
     };
 
-/** Where the panel opens, as ui/menu's side and alignment. */
 const PLACES = {
   "below-end": { side: "bottom", align: "end" },
   "below-start": { side: "bottom", align: "start" },
 } as const;
 
-/** The gap between the trigger and the panel (`--hb-gap-sm`). */
 const PANEL_OFFSET = 6;
 
 function Items({ items }: { readonly items: readonly MenuEntry[] }) {
@@ -89,11 +81,9 @@ export function Menu({
   place = "below-end",
   onOpenChange,
 }: {
-  /** The button that opens it (a kit button or a plain <button>; it takes the menu's props). */
   readonly trigger: ReactElement;
   readonly items: readonly MenuEntry[];
   readonly label: string;
-  /** Where the panel opens. */
   readonly place?: keyof typeof PLACES;
   readonly onOpenChange?: (open: boolean) => void;
 }) {

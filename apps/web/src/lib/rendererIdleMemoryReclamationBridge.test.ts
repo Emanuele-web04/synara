@@ -39,7 +39,6 @@ describe("rendererIdleMemoryReclamationBridge", () => {
     expect(bridge.setBusy).toHaveBeenCalledTimes(1);
     expect(bridge.setBusy).toHaveBeenLastCalledWith(false);
 
-    // Transitioning a thread into running marks the renderer busy.
     const threadId = ThreadId.makeUnsafe("thread-busy-1");
     useStore.setState((state) => ({
       ...state,
@@ -61,7 +60,6 @@ describe("rendererIdleMemoryReclamationBridge", () => {
     expect(bridge.setBusy).toHaveBeenCalledTimes(2);
     expect(bridge.setBusy).toHaveBeenLastCalledWith(true);
 
-    // Completing the turn leaves a ready session whose active turn is absent.
     useStore.setState((state) => ({
       ...state,
       threadSessionById: {
@@ -97,7 +95,6 @@ describe("rendererIdleMemoryReclamationBridge", () => {
     expect(bridge.setBusy).toHaveBeenCalledTimes(3);
     expect(bridge.setBusy).toHaveBeenLastCalledWith(false);
 
-    // Route resolutions signal reclamation candidates.
     expect(onResolvedListener).not.toBeNull();
     onResolvedListener!();
     expect(bridge.notifyCandidate).toHaveBeenCalledTimes(1);

@@ -3,7 +3,13 @@
 // Depends on: git React Query helpers, native API mutations, and toolbar selection rules.
 // Note: the "Create branch" footer row uses raw <button> because it is a
 // menu-item-style affordance inside a ComboboxPopup, not a generic action.
-import type { GitBranch, GitStashInfoResult, GitStatusResult, NativeApi } from "@synara/contracts";
+import type {
+  GitBranch,
+  GitStashInfoResult,
+  GitStatusResult,
+  NativeApi,
+  ProjectId,
+} from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -27,6 +33,7 @@ import {
   refreshGitQueriesScoped,
 } from "../lib/gitReactQuery";
 import { readNativeApi } from "../nativeApi";
+import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
 import { parsePullRequestReference } from "../pullRequestReference";
 import {
   dedupeRemoteBranchesWithLocalMatches,
@@ -34,6 +41,7 @@ import {
   EnvMode,
   resolveBranchSelectionTarget,
   resolveBranchToolbarValue,
+  resolveDefaultWorktreeBaseBranch,
   shouldSyncLocalThreadBranch,
 } from "./BranchToolbar.logic";
 import { Button } from "./ui/button";
@@ -69,14 +77,10 @@ import { ELEVATED_HOVER_SURFACE_CLASS_NAME } from "../surfaceStyles";
 import type { ThreadWorkspacePatch } from "../types";
 import { t, useTranslation } from "~/i18n";
 
-/**
- * Where the selector is rendered. `toolbar` keeps the compact composer-footer pill;
- * `panel` makes the trigger a full-width Environment panel row and drops its menu
- * downward instead of upward.
- */
 export type BranchSelectorVariant = "toolbar" | "panel";
 
 interface BranchToolbarBranchSelectorProps {
+  projectId: ProjectId;
   activeProjectCwd: string;
   activeThreadBranch: string | null;
   activeWorktreePath: string | null;
@@ -193,9 +197,7 @@ function handleCheckoutError(
     onRequestDiscardStash: (input: { cwd: string }) => void;
   },
 ): void {
-  // Recovery always acts on input.cwd, which can differ from the selector's own checkout
-  // (e.g. "Stash & Switch" from a dedicated worktree back to the project root), so every
-  // retry passes it as the awaited refresh scope instead of relying on the default.
+  // Recovery acts on input.cwd, which can differ from the selector's checkout (e.g. Stash & Switch), so pass it as refresh scope.
   const retryRefreshOptions = { refreshCwds: [input.cwd] } as const;
   const retryStashAndCheckout = async (): Promise<void> => {
     await input.api.git.stashAndCheckout({ cwd: input.cwd, branch: input.branch });
@@ -379,6 +381,7 @@ function getCurrentBranchChangeSummary(
 }
 
 export function BranchToolbarBranchSelector({
+  projectId,
   activeProjectCwd,
   activeThreadBranch,
   activeWorktreePath,
@@ -414,11 +417,23 @@ export function BranchToolbarBranchSelector({
     branchStatusQuery.data !== undefined
       ? branchStatusQuery.data.branch
       : (branches.find((branch) => branch.current)?.name ?? null);
+  const rememberedWorktreeBaseBranch = useProjectEnvironmentStore(
+    (state) => state.worktreeBaseBranchByProjectId[projectId],
+  );
+  const defaultWorktreeBaseBranch = resolveDefaultWorktreeBaseBranch({
+    rememberedBranch: rememberedWorktreeBaseBranch,
+    branches: branchesQuery.data?.branches,
+    fallbackBranch: currentGitBranch,
+  });
+  // Save the remembered base on the draft only once the branch list confirms it exists.
+  const isDefaultWorktreeBaseConfirmed =
+    rememberedWorktreeBaseBranch === undefined || branchesQuery.data !== undefined;
   const canonicalActiveBranch = resolveBranchToolbarValue({
     envMode: effectiveEnvMode,
     activeWorktreePath,
     activeThreadBranch,
     currentGitBranch,
+    defaultWorktreeBaseBranch,
     gitStatusResolved: branchStatusQuery.data !== undefined,
   });
   const branchNames = useMemo(() => branches.map((branch) => branch.name), [branches]);
@@ -496,9 +511,7 @@ export function BranchToolbarBranchSelector({
   ) => {
     startBranchActionTransition(async () => {
       await action().catch(() => undefined);
-      // Only the acted-on checkout gates re-enabling the selector; the remaining cached
-      // repos (checked-out markers in sibling worktrees) refresh in the background so a
-      // slow unrelated worktree cannot hold the selector disabled.
+      // Only the acted-on checkout gates re-enabling; other cached repos refresh in the background so a slow worktree cannot block.
       const awaitedCwds = options?.refreshCwds ?? (branchCwd ? [branchCwd] : []);
       await refreshGitQueriesScoped(queryClient, awaitedCwds).catch(() => undefined);
     });
@@ -540,8 +553,6 @@ export function BranchToolbarBranchSelector({
     );
   }, []);
 
-  // Plain function: `runBranchAction` is a new closure every render, so a useCallback here
-  // never kept a stable identity anyway.
   const discardStashFromDialog = () => {
     const dialog = stashDiscardDialog;
     const api = readNativeApi();
@@ -565,8 +576,8 @@ export function BranchToolbarBranchSelector({
     const api = readNativeApi();
     if (!api || !branchCwd || isBranchActionPending) return;
 
-    // In new-worktree mode, selecting a branch sets the base branch.
     if (isSelectingWorktreeBase) {
+      useProjectEnvironmentStore.getState().setProjectWorktreeBaseBranch(projectId, branch.name);
       onSetThreadWorkspace({ branch: branch.name, worktreePath: null });
       setIsBranchMenuOpen(false);
       onComposerFocusRequest?.();
@@ -579,7 +590,6 @@ export function BranchToolbarBranchSelector({
       branch,
     });
 
-    // If the branch already lives in a worktree, point the thread there.
     if (selectionTarget.reuseExistingWorktree) {
       onSetThreadWorkspace({
         branch: branch.name,
@@ -698,16 +708,18 @@ export function BranchToolbarBranchSelector({
       effectiveEnvMode !== "worktree" ||
       activeWorktreePath ||
       activeThreadBranch ||
-      !currentGitBranch
+      !isDefaultWorktreeBaseConfirmed ||
+      !defaultWorktreeBaseBranch
     ) {
       return;
     }
-    onSetThreadWorkspace({ branch: currentGitBranch, worktreePath: null });
+    onSetThreadWorkspace({ branch: defaultWorktreeBaseBranch, worktreePath: null });
   }, [
     activeThreadBranch,
     activeWorktreePath,
-    currentGitBranch,
+    defaultWorktreeBaseBranch,
     effectiveEnvMode,
+    isDefaultWorktreeBaseConfirmed,
     onSetThreadWorkspace,
   ]);
 

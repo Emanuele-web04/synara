@@ -1,10 +1,3 @@
-// FILE: chatHeaderControls.browser.tsx
-// Purpose: Browser regressions for interactive versus static shared surface-tab chips, the
-//          trailing close treatment used by open-thread tabs,
-//          the strip revealing its active tab, and the surface-panel toggle's accessible
-//          name — the needs-you dot is announced as "needs attention", not only shown.
-// Layer: Chat header controls test
-
 import "../../index.css";
 
 import { page, userEvent } from "vitest/browser";
@@ -95,12 +88,10 @@ describe("SurfaceTabStrip", () => {
     );
     const strip = page.getByTestId("strip").element() as HTMLElement;
 
-    // Native input exercises the browser's scrolling, rather than implementing it in a mock.
     await userEvent.wheel(strip, { delta: { x: 120, y: 0 } });
     await vi.waitFor(() => expect(strip.scrollLeft).toBe(120));
 
-    // A trackpad can briefly report no horizontal movement while the fingers stay down.
-    // These samples must not become programmatic scrolls in the opposite direction.
+    // A trackpad can briefly report no horizontal movement while fingers stay down; those samples must not scroll the opposite way.
     for (const deltaY of [-24, 16, -8]) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       strip.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true }));
@@ -110,7 +101,6 @@ describe("SurfaceTabStrip", () => {
     await userEvent.wheel(strip, { delta: { x: -60, y: 0 } });
     await vi.waitFor(() => expect(strip.scrollLeft).toBe(60));
 
-    // After the gesture is quiet, an ordinary vertical mouse wheel still scrolls tabs.
     await new Promise((resolve) => setTimeout(resolve, 350));
     await userEvent.wheel(strip, { delta: { x: 0, y: 40 } });
     await vi.waitFor(() => expect(strip.scrollLeft).toBe(100));

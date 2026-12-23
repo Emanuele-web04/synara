@@ -24,6 +24,7 @@ import { makePiAdapterLive } from "./Layers/PiAdapter";
 import { makeOmpAdapterLive } from "./Layers/OmpAdapter";
 import { ProviderAdapterRegistryLive } from "./Layers/ProviderAdapterRegistry";
 import { ProviderDiscoveryServiceLive } from "./Layers/ProviderDiscoveryService";
+import { makeRemoteModelCatalog, RemoteModelCatalog } from "./remoteModelCatalog";
 import { ProviderHealthLive } from "./Layers/ProviderHealth";
 import { makeDurableProviderServiceLive } from "./Layers/ProviderService";
 import { ProviderSessionDirectoryLive } from "./Layers/ProviderSessionDirectory";
@@ -66,9 +67,6 @@ export function makeServerProviderLayer(
     const providerSessionDirectoryLayer = ProviderSessionDirectoryLive.pipe(
       Layer.provide(ProviderSessionRuntimeRepositoryLive),
     );
-    // Gives gateway-capable sessions their thread-scoped synara_* credentials.
-    // OpenCode isolates managed servers before installing MCP; Pi projects
-    // the same MCP catalog/dispatcher through its native custom-tool API.
     const agentGatewayCredentialsLayer =
       options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
     const settingsLayer = Layer.succeed(ServerSettingsService, serverSettings);
@@ -107,14 +105,20 @@ export function makeServerProviderLayer(
           adapterRegistryLayer,
           providerSessionDirectoryLayer,
           ProviderRuntimeEventRepositoryLive,
-          // Provider sessions resolve persisted provider-instance settings before launch.
           settingsLayer,
           ServerSecretStoreLive,
         ),
       ),
     );
     const providerDiscoveryLayer = ProviderDiscoveryServiceLive.pipe(
-      Layer.provide(Layer.mergeAll(adapterRegistryLayer, providerHealthLayer, settingsLayer)),
+      Layer.provide(
+        Layer.mergeAll(
+          adapterRegistryLayer,
+          providerHealthLayer,
+          settingsLayer,
+          Layer.succeed(RemoteModelCatalog, makeRemoteModelCatalog({ stateDir })),
+        ),
+      ),
     );
     return Layer.mergeAll(
       providerServiceLayer,

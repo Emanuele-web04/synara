@@ -13,6 +13,8 @@ Cards show the app's icon when recognized, its name and connection status. A **C
 
 ## Start a connected session
 
+In 2.5.0 and later, agents using the same local stdio connector share one server process. Each connection has its own logical session. The underlying tool can still share state across sessions. Changing the command, arguments, working directory or environment replaces the existing process.
+
 After connecting, start a new provider session to receive the connector's tools. Existing sessions keep the set they started with. Mention a connected service in the composer to point the agent toward it; the provider still decides how to use its available tools. Third-party tool calls retain the provider's normal approval flow.
 
 | Provider                                   | Availability                                                |

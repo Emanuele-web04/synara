@@ -40,7 +40,6 @@ async function readConfigFile(file: string): Promise<string | undefined> {
   }
 }
 
-/** OpenSSH resolves relative `Include` paths against ~/.ssh and expands `*`/`?` globs. */
 async function expandInclude(token: string): Promise<readonly string[]> {
   const unquoted = token.replace(/^"(.*)"$/, "$1");
   const path = unquoted.startsWith("~/")
@@ -64,7 +63,6 @@ async function expandInclude(token: string): Promise<readonly string[]> {
     .map((entry) => join(dirname(path), entry));
 }
 
-/** Concrete `Host` aliases from ~/.ssh/config and the files it includes, in config order. */
 export async function listSshAliases(): Promise<readonly string[]> {
   const aliases = new Set<string>();
   const seen = new Set<string>();
@@ -77,7 +75,7 @@ export async function listSshAliases(): Promise<readonly string[]> {
       if (aliases.size >= SSH_ALIAS_LIMIT) return;
       const directive = /^\s*(host|include)(?:\s*=\s*|\s+)([^#]*)/i.exec(line);
       if (!directive?.[2]) continue;
-      const tokens = directive[2].trim().split(/\s+/);
+      const tokens = directive[2].match(/"[^"]*"|\S+/g) ?? [];
       if (directive[1]!.toLowerCase() === "include") {
         for (const token of tokens)
           for (const included of await expandInclude(token)) await visit(included, depth + 1);
@@ -94,7 +92,6 @@ export async function listSshAliases(): Promise<readonly string[]> {
   return [...aliases];
 }
 
-/** Run a local or remote OpenSSH command and collect bounded output. Never forwards stderr. */
 export function collectSsh(
   alias: string,
   args: readonly string[],
@@ -132,7 +129,6 @@ export function collectSsh(
   });
 }
 
-/** `ssh -G` evaluates the user's whole configuration without connecting. */
 async function resolveSshHost(alias: string, signal: AbortSignal): Promise<SshHostEntry> {
   const result = await collectSsh(alias, ["-G"], undefined, { signal, timeoutMs: 3_000 }).catch(
     () => undefined,
@@ -203,7 +199,6 @@ export function spawnSsh(alias: string, args: readonly string[], command?: strin
   });
 }
 
-/** OpenSSH carries a single connection to the authenticated Remote v2 ingress. */
 export function openSshStream(route: SshRoute): Duplex {
   const child = spawnSsh(route.alias, ["-W", `127.0.0.1:${route.port}`]);
   // OpenSSH diagnostics can contain local paths. Never forward them to the renderer or logs.

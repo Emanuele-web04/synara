@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { cdp } from "vitest/browser";
 
 import "../index.css";
 
@@ -28,7 +29,7 @@ vi.mock("../appSettings", async (importOriginal) => ({
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { useStore } from "../store";
 import { initialState } from "../storeState";
-import { makeReadModel, makeReadModelThread } from "../storeTestFixtures";
+import { makeActivity, makeReadModel, makeReadModelThread } from "../storeTestFixtures";
 import { ToastProvider, toastManager } from "./ui/toast";
 
 const reminderAt = "2026-02-27T09:00:00.000Z";
@@ -111,11 +112,31 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   window.localStorage.removeItem(receiptKey());
-  useStore.setState(initialState);
+  useStore.setState(useStore.getInitialState(), true);
   vi.restoreAllMocks();
 });
 
 describe("snooze reminder notifications", () => {
+  it("releases evicted tool output while the reminder stays unchanged", async () => {
+    useStore.getState().syncServerReadModel(
+      makeReadModel(
+        makeReadModelThread({
+          id: threadId,
+          activities: [makeActivity({ id: "tool", payload: { output: "result" } })],
+        }),
+      ),
+    );
+    const activity = new WeakRef(useStore.getState().activityByThreadId![threadId]!.tool!);
+    renderRuntime();
+    flushSync(() => useStore.getState().evictThreadDetail(threadId));
+    // Both React fibers must advance past the original snapshot.
+    flushSync(() => useStore.setState({ activityByThreadId: {} }));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const protocol = cdp() as { send(method: "HeapProfiler.collectGarbage"): Promise<void> };
+    await protocol.send("HeapProfiler.collectGarbage");
+    expect(activity.deref()).toBeUndefined();
+  });
+
   it("renders an initial overdue reminder once in StrictMode and opens its thread", async () => {
     syncReminder();
     renderRuntime();
@@ -160,7 +181,6 @@ describe("snooze reminder notifications", () => {
 
     closeToasts();
     flushSync(() => root.unmount());
-    // Reset normalized state as a reload does, keeping the real localStorage receipt.
     useStore.setState(initialState);
     syncReminder();
     root = createRoot(host);

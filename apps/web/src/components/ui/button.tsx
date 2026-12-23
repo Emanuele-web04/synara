@@ -8,34 +8,9 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { extendButtonIconChildSelectors } from "~/lib/central-icons";
 
-/** Slightly softer outline border for header chrome buttons in dark mode. */
 const headerButtonDarkBorderClassName =
   "dark:border-[color:color-mix(in_srgb,var(--color-border)_80%,transparent)]";
 
-// Variant taxonomy (visual treatment) × size axis × content (icon / text / icon+text).
-//
-//   filled      → default (primary) | secondary | destructive | prominent | circle
-//   outlined    → outline | primary-outline | secondary-outline | destructive-outline | chrome-outline
-//   ghostly     → ghost | chrome | subtle | link
-//
-// Sizes pair text variants (chip/xs/sm/default/lg/xl) with their square
-// icon-only counterparts (icon-chip/icon-xs/icon-sm/icon/icon-lg/icon-xl) at
-// matching heights, so a text button and an icon-only button sit on the same
-// baseline in a toolbar row. `chip`/`icon-chip` are for inline action pills
-// inside queued-message rows, badges, etc.
-//
-// Visual style is intentionally flat — no drop shadows, no inset highlights, no
-// pseudo-element edge glints. Buttons are solid color + border + hover-bg only.
-// If you need depth, add a single new variant rather than reintroducing shadows
-// piecewise; the flat look is the project default and what most surfaces expect.
-//
-// Adding a new variant? Mirror an existing one's border/focus treatment so the
-// family stays visually coherent. Prefer adding a variant over passing a
-// className override at the call site.
-//
-// The `shape` axis is orthogonal to variant × size: `capsule` turns any
-// variant into a fully rounded pill (dialog footers detect the `rounded-full`
-// class and skip their radius/sizing override for capsules).
 const buttonVariants = cva(
   extendButtonIconChildSelectors(
     "[&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border font-medium text-ui outline-none pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)] focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 sm:text-ui [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
@@ -98,8 +73,6 @@ const buttonVariants = cva(
           "border-[color:var(--color-border)] bg-[var(--color-background-elevated-primary-opaque)] text-primary [:hover,[data-pressed]]:border-primary/32 [:hover,[data-pressed]]:bg-primary/4",
         prominent:
           "rounded-full border-transparent bg-[var(--color-text-foreground)] text-[var(--color-background-surface)] transition-[transform,opacity] duration-150 hover:scale-105 disabled:opacity-20 disabled:hover:scale-100",
-        // Neutral filled circle for an icon action beside a `prominent` one (composer +, mic):
-        // Synara iOS's circle badges, so every composer action reads as one set.
         circle:
           "rounded-full border-transparent bg-[var(--color-background-button-secondary)] text-[var(--color-text-foreground)] transition-colors focus-visible:ring-[color:var(--color-border-focus)] focus-visible:ring-offset-0 [:hover,[data-pressed]]:bg-[var(--color-background-button-secondary-hover)]",
         secondary:
@@ -134,10 +107,7 @@ interface ButtonProps extends useRender.ComponentProps<"button"> {
   shape?: VariantProps<typeof buttonVariants>["shape"];
 }
 
-// `ref` rides along in `...props` instead of going through `forwardRef`: React 19 passes it as a
-// plain prop, and `mergeProps` forwards it to the rendered element either way. Pulling it out into
-// a local made React Compiler read the whole component as a ref access during render and skip it —
-// which costs every button on screen its auto-memoization.
+// ref rides in ...props: pulling it into a local makes React Compiler treat it as a ref read in render and skip the component.
 function Button({ className, variant, size, shape, render, ...props }: ButtonProps) {
   const typeValue: React.ButtonHTMLAttributes<HTMLButtonElement>["type"] = render
     ? undefined
@@ -156,7 +126,6 @@ function Button({ className, variant, size, shape, render, ...props }: ButtonPro
   });
 }
 
-/** Dialog footers and inline error actions share this sizing override. */
 const dialogActionButtonClassName =
   "!h-auto !min-h-8 !rounded-md !px-3 !py-1 !font-normal sm:!min-h-7";
 

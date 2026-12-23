@@ -1,5 +1,3 @@
-// Conversation and bounded Git artifact transfer through a verified controller.
-// Peer requests refer only to scoped operations and portable artifact metadata.
 import { Schema } from "effect";
 import {
   EnvironmentId,
@@ -15,7 +13,6 @@ import { ProviderInstanceId } from "./providerInstance";
 
 export const REMOTE_THREAD_HANDOFF_CAPABILITY = "orchestration.remote-thread-handoff-v2";
 export const REMOTE_THREAD_HANDOFF_MAX_MESSAGES = 1_000;
-// This includes JSON escapes and leaves room inside the bridge's 2 MiB request cap.
 export const REMOTE_THREAD_HANDOFF_MAX_BYTES = 512 * 1024;
 export const REMOTE_THREAD_HANDOFF_COMMAND_PREFIX = "server:remote-thread-handoff:";
 export const REMOTE_THREAD_HANDOFF_VALIDATION_ERROR_CODE = "REMOTE_THREAD_HANDOFF_VALIDATION";
@@ -39,7 +36,6 @@ const RemoteThreadHandoffIntent = Schema.Struct({
   destination: Schema.Struct({
     environmentId: EnvironmentKey,
     projectId: ProjectKey,
-    // Omit to use the destination project's configured model selection.
     model: Schema.optional(
       Schema.Struct({
         provider: ProviderKind,
@@ -91,7 +87,6 @@ export type RemoteThreadHandoffTranscript = typeof RemoteThreadHandoffTranscript
 
 export const RemoteThreadHandoffReceiveInput = Schema.Struct({
   handoff: RemoteThreadHandoffIntent,
-  // A receipt-only check can recover a committed result without contacting the source again.
   transcript: Schema.optional(RemoteThreadHandoffTranscript),
 });
 export type RemoteThreadHandoffReceiveInput = typeof RemoteThreadHandoffReceiveInput.Type;

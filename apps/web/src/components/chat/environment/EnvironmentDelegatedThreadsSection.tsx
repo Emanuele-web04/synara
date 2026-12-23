@@ -1,15 +1,10 @@
-// FILE: EnvironmentDelegatedThreadsSection.tsx
-// Purpose: Environment panel list of the threads this chat created with
-//          synara_create_threads: provider logo, title, live status mark and elapsed time,
-//          the ones still at work first. A row opens its thread.
-// Layer: Environment panel UI
-
 import type { ThreadId } from "@synara/contracts";
 import { useMemo } from "react";
 
 import { useTranslation } from "~/i18n";
 import { useNowMs } from "~/hooks/useNowMs";
 import {
+  countDelegatedThreadStatuses,
   createDelegatedThreadsSelector,
   delegatedThreadElapsedMs,
   DELEGATED_THREAD_STATUS_ORDER,
@@ -20,12 +15,16 @@ import { formatClockDuration } from "~/session-logic";
 import { useStore } from "~/store";
 
 import { ProviderIcon } from "../../ProviderIcon";
-import { DelegatedThreadStatusMark } from "../DelegatedThreads";
+import {
+  DELEGATED_THREAD_STATUS_FILL_CLASS_NAME,
+  DelegatedThreadStatusMark,
+} from "../DelegatedThreads";
 import {
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
+  EnvironmentCollapsibleSection,
+  EnvironmentCount,
   EnvironmentRow,
   EnvironmentSectionDivider,
-  EnvironmentSectionLabel,
 } from "./EnvironmentRow";
 
 const statusRank = (status: ReturnType<typeof resolveDelegatedThreadStatus>) =>
@@ -46,43 +45,60 @@ export function EnvironmentDelegatedThreadsSection({
   );
   const threads = summaries
     .map((summary) => ({ summary, status: resolveDelegatedThreadStatus(summary) }))
-    // Stable sort: within a status, the oldest thread first.
     .toSorted((a, b) => statusRank(a.status) - statusRank(b.status));
   const nowMs = useNowMs(threads.some((thread) => isDelegatedThreadActive(thread.status)));
 
-  // No created threads: hide the whole section instead of an empty header row.
   if (threads.length === 0) {
     return null;
   }
   return (
     <>
       <EnvironmentSectionDivider />
-      <div className="flex flex-col gap-0.5" data-testid="environment-delegated-threads-section">
-        <EnvironmentSectionLabel>{t("chat:delegatedThreads_title")}</EnvironmentSectionLabel>
-        {threads.map((thread) => {
-          const elapsedMs = delegatedThreadElapsedMs(thread, nowMs);
-          return (
-            <EnvironmentRow
-              key={thread.summary.id}
-              icon={
-                <ProviderIcon
-                  provider={thread.summary.modelSelection.provider}
-                  className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
-                />
-              }
-              label={<span className="truncate">{thread.summary.title}</span>}
-              trailing={
-                <>
-                  {elapsedMs !== null ? (
-                    <span className="text-muted-foreground">{formatClockDuration(elapsedMs)}</span>
-                  ) : null}
-                  <DelegatedThreadStatusMark status={thread.status} size="sm" />
-                </>
-              }
-              onClick={() => onOpenThread(thread.summary.id)}
+      <div data-testid="environment-delegated-threads-section">
+        <EnvironmentCollapsibleSection
+          label={t("chat:delegatedThreads_title")}
+          trailing={
+            <EnvironmentCount
+              count={threads.length}
+              dots={countDelegatedThreadStatuses(threads.map((thread) => thread.status)).map(
+                ({ status }) => ({
+                  className: DELEGATED_THREAD_STATUS_FILL_CLASS_NAME[status],
+                  label: t(`chat:delegatedThreadStatus_${status}`),
+                  pulse: status === "running",
+                }),
+              )}
             />
-          );
-        })}
+          }
+        >
+          <div className="flex flex-col gap-0.5">
+            {threads.map((thread) => {
+              const elapsedMs = delegatedThreadElapsedMs(thread, nowMs);
+              return (
+                <EnvironmentRow
+                  key={thread.summary.id}
+                  icon={
+                    <ProviderIcon
+                      provider={thread.summary.modelSelection.provider}
+                      className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
+                    />
+                  }
+                  label={<span className="truncate">{thread.summary.title}</span>}
+                  trailing={
+                    <>
+                      {elapsedMs !== null ? (
+                        <span className="text-muted-foreground">
+                          {formatClockDuration(elapsedMs)}
+                        </span>
+                      ) : null}
+                      <DelegatedThreadStatusMark status={thread.status} size="sm" />
+                    </>
+                  }
+                  onClick={() => onOpenThread(thread.summary.id)}
+                />
+              );
+            })}
+          </div>
+        </EnvironmentCollapsibleSection>
       </div>
     </>
   );

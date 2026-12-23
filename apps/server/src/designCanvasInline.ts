@@ -3,12 +3,6 @@ import { parse as parseSelector, type Selector } from "css-what";
 import postcss, { type AtRule, type ChildNode, type Declaration, type Rule } from "postcss";
 import type { DesignLayerTree } from "@synara/contracts";
 
-/**
- * Storage keeps one inline style per element. Agent stylesheets are resolved
- * once, on import, into those inline declarations. Rules that only make sense in a live
- * browser (hover, focus, pseudo-elements, unknown media) are dropped and reported back.
- */
-
 type ElementNode = {
   kind: "element";
   tag: string;
@@ -62,7 +56,6 @@ const DYNAMIC_PSEUDOS = new Set([
   "host-context",
   "state",
 ]);
-// `app-region` turns an area into an Electron window-drag handle that swallows pointer input.
 const BLOCKED_PROPERTIES = new Set([
   "behavior",
   "-moz-binding",
@@ -142,7 +135,6 @@ function unsupportedReason(selector: readonly Selector[]): string | null {
   return null;
 }
 
-/** Media queries are evaluated against the frame, which has a fixed width and height. */
 function evaluateMedia(params: string, width: number, height: number): boolean | null {
   const length = (value: string) => {
     const match = /^(-?\d*\.?\d+)(px|em|rem)?$/.exec(value.trim());
@@ -208,7 +200,6 @@ export function parseDeclarations(source: string): Declaration[] {
   return rule.nodes.filter((node): node is Declaration => node.type === "decl");
 }
 
-/** Values are kept faithful except where a host-rendered frame would reach outside itself. */
 export function sanitizeDeclarationValue(
   property: string,
   value: string,
@@ -246,7 +237,6 @@ function serialize(declarations: readonly CascadedDeclaration[]): string {
     .join(";");
 }
 
-/** rem follows the root element's font-size, which html or :root rules may change. */
 function rootFontSize(nodes: readonly ChildNode[], width: number, height: number): number | null {
   let size: number | null = null;
   for (const node of nodes) {
@@ -270,24 +260,15 @@ function rootFontSize(nodes: readonly ChildNode[], width: number, height: number
 
 export type InlinedDesign = {
   layers: DesignLayerTree;
-  /** Declarations matched by html, body and :root, applied to the frame itself. */
   frameDeclarations: string;
   dropped: string[];
 };
 
-/**
- * Resolve the cascade for the given forest. Normal inline declarations beat stylesheet rules,
- * important rules beat normal inline declarations, and important inline declarations win.
- */
 export function inlineDesignStyles(input: {
   layers: DesignLayerTree;
   css: string;
   width: number;
   height: number;
-  /**
-   * The tag the HTML used for layers stored under a neutral tag (`time` stored as `span`):
-   * selectors match that tag, as they would in the HTML the design was written in.
-   */
   sourceTags?: ReadonlyMap<string, string>;
 }): InlinedDesign {
   const dropped: string[] = [];
@@ -444,7 +425,6 @@ export function inlineDesignStyles(input: {
       ...fromRules.filter((item) => item.important),
       ...own.filter((item) => item.important),
     ];
-    // Later declarations of the same property win; keep only the effective one.
     const last = new Map<string, CascadedDeclaration>();
     for (const item of ordered) {
       const key = item.property.startsWith("--") ? item.property : item.property.toLowerCase();

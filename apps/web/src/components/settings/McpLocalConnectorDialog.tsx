@@ -14,6 +14,7 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { ensureNativeApi } from "~/nativeApi";
+import { t } from "~/i18n";
 
 export function McpLocalConnectorDialog(props: {
   open: boolean;
@@ -98,29 +99,28 @@ export function McpLocalConnectorDialog(props: {
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add local server</DialogTitle>
+          <DialogTitle>{t("settings:addLocalServer")}</DialogTitle>
           <DialogDescription>
-            Connect an app on this computer by loopback URL, or approve a command to run as an MCP
-            server.
+            {t("settings:connectAnAppOnThisComputerByLoopback")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <form id={formId} className="space-y-3 text-ui" onSubmit={(event) => void submit(event)}>
             <label className="block">
-              Transport
+              {t("settings:transport")}
               <select
-                aria-label="Local server transport"
+                aria-label={t("settings:localServerTransport")}
                 value={mode}
                 className="ml-2 rounded border bg-background p-1 text-ui"
                 onChange={(event) => setMode(event.target.value as "url" | "stdio")}
               >
-                <option value="url">Local HTTP URL</option>
-                <option value="stdio">Command (stdio)</option>
+                <option value="url">{t("settings:localHttpUrl")}</option>
+                <option value="stdio">{t("settings:commandStdio")}</option>
               </select>
             </label>
             {mode === "url" ? (
               <Input
-                aria-label="Local MCP URL"
+                aria-label={t("settings:localMcpUrl")}
                 placeholder="http://127.0.0.1:29979/mcp"
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
@@ -129,7 +129,7 @@ export function McpLocalConnectorDialog(props: {
             ) : (
               <>
                 <label className="block">
-                  Name
+                  {t("settings:name")}
                   <Input
                     value={name}
                     onChange={(event) => setName(event.target.value)}
@@ -138,7 +138,7 @@ export function McpLocalConnectorDialog(props: {
                   />
                 </label>
                 <label className="block">
-                  Command
+                  {t("settings:command2")}
                   <Input
                     value={command}
                     placeholder="~/.paper/bin/paper"
@@ -147,35 +147,34 @@ export function McpLocalConnectorDialog(props: {
                   />
                 </label>
                 <label className="block">
-                  Arguments (JSON array)
+                  {t("settings:argumentsJsonArray")}
                   <Input
                     value={args}
-                    placeholder={'["mcp"]'}
+                    placeholder={t("settings:mcp")}
                     onChange={(event) => setArgs(event.target.value)}
                     required
                   />
                 </label>
                 <label className="block">
-                  Working directory
+                  {t("settings:workingDirectory")}
                   <Input
                     value={cwd}
-                    placeholder="Home directory"
+                    placeholder={t("settings:homeDirectory")}
                     onChange={(event) => setCwd(event.target.value)}
                   />
                 </label>
                 <label className="block">
-                  Environment (JSON object, values hidden)
+                  {t("settings:environmentJsonObjectValuesHidden")}
                   <Input
                     type="password"
                     autoComplete="off"
                     value={env}
-                    placeholder={'{"API_KEY":"…"}'}
+                    placeholder={t("settings:apiKey")}
                     onChange={(event) => setEnv(event.target.value)}
                   />
                 </label>
                 <p className="text-ui-sm text-muted-foreground">
-                  Adding this server runs the exact command and arguments above. Environment values
-                  are saved in Synara’s secrets store.
+                  {t("settings:addingThisServerRunsTheExactCommandAnd")}
                 </p>
               </>
             )}
@@ -195,10 +194,10 @@ export function McpLocalConnectorDialog(props: {
               props.onOpenChange(false);
             }}
           >
-            Cancel
+            {t("settings:cancel")}
           </Button>
           <Button type="submit" form={formId} disabled={mutation.isPending}>
-            {mode === "stdio" ? "Add and run server" : "Continue"}
+            {mode === "stdio" ? t("settings:addAndRunServer") : t("settings:continue")}
           </Button>
         </DialogFooter>
       </DialogPopup>

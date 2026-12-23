@@ -15,13 +15,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => navigate,
 }));
-// The host offers the canvas library; access alone decides.
 vi.mock("~/wsNativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/wsNativeApi")>()),
   readWsServerCapabilities: () => ["canvas.library"],
   onWsServerCapabilitiesChange: () => () => {},
 }));
-// The route chrome (window controls, sidebar toggles, computer picker) is not under test.
 vi.mock("../RouteSurface", () => ({
   RouteSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   RouteSurfaceHeader: ({ children }: { children: ReactNode }) => <header>{children}</header>,
@@ -46,7 +44,6 @@ import { CanvasEventBridge } from "./useCanvasLibrary";
 
 type Access = "granted" | "locked" | "pending";
 
-/** A host config as `server.getConfig` answers it; "pending" leaves the config unloaded. */
 function clientFor(access: Access) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, enabled: false } },
@@ -79,7 +76,7 @@ describe("design canvas without Synara Pro", () => {
     useRightDockStore.getState().clearThreadDockState(thread);
   });
 
-  it("shows the locked view on /canvas and deep links, with Upgrade to Alto (Pro) opening the plan in Settings", async () => {
+  it("shows the locked view on a design deep link, with Upgrade to Alto (Pro) opening the plan in Settings", async () => {
     const library = vi.fn(() => <p>library</p>);
     const { screen } = await renderWith(
       "locked",
@@ -88,11 +85,8 @@ describe("design canvas without Synara Pro", () => {
       </CanvasRouteGate>,
     );
     try {
-      await expect
-        .element(page.getByText("Synara Design is part of Synara Alto (Pro)"))
-        .toBeVisible();
+      await expect.element(page.getByText("Designs are part of Synara Alto (Pro)")).toBeVisible();
       expect(document.querySelector("[data-canvas-pro-locked]")).toBeTruthy();
-      // Nothing of the canvas mounts or asks the host for data.
       expect(library).not.toHaveBeenCalled();
       expect(native.canvas.list).not.toHaveBeenCalled();
       await userEvent.click(page.getByRole("button", { name: "Upgrade to Alto (Pro)" }));
@@ -165,9 +159,7 @@ describe("design canvas without Synara Pro", () => {
       <CanvasDockPaneLocked hostThreadId={thread} paneId={pane.id} pending={false} />,
     );
     try {
-      await expect
-        .element(page.getByText("Synara Design is part of Synara Alto (Pro)"))
-        .toBeVisible();
+      await expect.element(page.getByText("Designs are part of Synara Alto (Pro)")).toBeVisible();
       await userEvent.click(page.getByRole("button", { name: "Close panel" }));
       expect(
         selectRightDockState(thread)(useRightDockStore.getState()).panes.some(
@@ -200,7 +192,6 @@ describe("design canvas without Synara Pro", () => {
   });
 });
 
-/** Stands in for the library or a work: records whether the gate mounted it. */
 function Library({ render: renderLibrary }: { render: () => ReactNode }) {
   return <>{renderLibrary()}</>;
 }

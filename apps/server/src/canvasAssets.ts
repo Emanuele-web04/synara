@@ -6,7 +6,6 @@ import { jpegDimensions } from "./jpegHeader";
 import { webpDimensions } from "./webpHeader";
 import { readAuthorizedFileBytes } from "./workspace/readAuthorizedFileBytes";
 
-/** Work-owned assets have no chat retention lease, external URL, or startup credential. */
 export async function importCanvasAsset(
   workspaceRoot: string,
   sourcePath: string,
@@ -52,7 +51,6 @@ function gifDimensions(bytes: Buffer) {
   return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
 }
 
-/** Pasted and dropped images: the declared type must match the bytes. */
 export function canvasImageAsset(input: CanvasImportImageInput): CanvasAssetUpload {
   const bytes = Buffer.from(input.data, "base64");
   if (bytes.length === 0 || bytes.length > 2_097_152)

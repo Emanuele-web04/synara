@@ -60,10 +60,6 @@ export interface HubWorkSubmitInput {
   readonly callerTurnId?: TurnId;
   readonly requestId: string;
   readonly sourceMessages: readonly HubWorkSourceMessage[];
-  /**
-   * SynMate: message ids the server resolved through a delegation from another mate's chat.
-   * Those sources may live in that chat instead of this coordinator's (never model-supplied).
-   */
   readonly delegatedSourceMessageIds?: ReadonlySet<string>;
   readonly tasks: readonly {
     readonly spec: HubWorkRecord["creationSpec"];
@@ -82,10 +78,6 @@ export interface HubWorkService {
     projectId: ProjectId,
   ) => Effect.Effect<HubWorkRecord | null, ProjectAgentServiceError>;
   readonly reconcile: (projectId: ProjectId) => Effect.Effect<void, ProjectAgentServiceError>;
-  /**
-   * Reserves the worker's slot until a follow-up is safe to reconcile.
-   * Only threads outside Hub work return without an admission.
-   */
   readonly admitFollowup: (input: {
     readonly threadId: ThreadId;
     readonly commandId: string;
@@ -255,17 +247,12 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         const sourceById = new Map<string, HubWorkSourceMessage>(
           input.sourceMessages.map((source) => [source.messageId, source]),
         );
-        // The scope is the frozen set of original human messages this request was
-        // decided from. Task keys address individual tasks inside it, so a retry
-        // replays the same workers instead of forking new ones.
         const frozen = yield* repository
           .listByScope(principal.projectId, scopeKey)
           .pipe(Effect.mapError(serviceError));
         const frozenByKey = new Map(
           frozen.map((record) => [hubWorkLogicalTaskKey(record), record]),
         );
-        // Records persisted before keyed routing carry the whole-plan digest of the
-        // time. Replays of those still compare against that frozen plan.
         const legacyPlanFingerprint = frozen.some((record) => record.taskFingerprint === undefined)
           ? stableGatewayDigest({ sourceMessages: input.sourceMessages, tasks: input.tasks }, 64)
           : null;
@@ -317,9 +304,7 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
               fail(`Task key '${taskKey}' appears twice in one hub work plan.`, "invalid"),
             );
           claimedKeys.add(taskKey);
-          // The frozen key belongs to the plan, so a retry that proposes the same key
-          // differently still addresses the same decision. The routing reason
-          // annotates that decision and is not part of its identity.
+          // The frozen key belongs to the plan; the routing reason only annotates the decision and is not part of its identity.
           const frozenSpec = { ...task.spec, taskKey };
           const { routingReason, ...decisionSpec } = frozenSpec;
           const fingerprint = hubWorkTaskFingerprint({
@@ -352,8 +337,6 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
           });
         }
         const fresh = decisions.filter((decision) => !frozenByKey.has(decision.taskKey));
-        // Replay is settled above, so a per-turn cap only ever refuses work that is
-        // genuinely new instead of failing an already persisted request.
         if (
           fresh.length >
           Math.min(
@@ -494,7 +477,6 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
             current.admissionCommandId !== null &&
             current.workerThreadId === input.threadId
           ) {
-            // Every in-flight send holds the same slot even after the preceding turn settles.
             const commandId = CommandId.makeUnsafe(input.commandId);
             const admittedAt = new Date().toISOString();
             const saved = yield* save(current, {
@@ -771,7 +753,6 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         if (principal.kind !== "user" && principal.kind !== "coordinator")
           return yield* Effect.fail(fail("Only the user or coordinator can cancel queued work."));
         if (record.state === "cancelled") return record;
-        // SynMate Stop preserves a worker that finished while the stop was being processed.
         if (input.queuedOnly && record.state !== "queued")
           return yield* Effect.fail(fail("This task is no longer queued.", "conflict"));
         if (record.state !== "queued" && record.state !== "idle")

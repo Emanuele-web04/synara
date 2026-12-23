@@ -1,19 +1,3 @@
-/**
- * Provider-facing config builders for the Synara agent gateway.
- *
- * One shared module shapes the same MCP connection (endpoint URL + per-thread
- * bearer token) into every provider's native MCP configuration format so the
- * injection rules cannot drift between adapters:
- *
- * - Codex: a shared endpoint-only TOML block plus per-thread HTTP authorization,
- *   or the legacy `bearer_token_env_var` transport for environment-based callers.
- * - Claude Agent SDK: `mcpServers` record with an HTTP entry.
- * - ACP agents (cursor/grok/droid/antigravity): `mcpServers` session entries; HTTP when
- *   the agent advertises `mcpCapabilities.http`, otherwise a stdio proxy that
- *   forwards to the HTTP endpoint.
- *
- * @module agentGateway/mcpInjection
- */
 import type * as Acp from "@agentclientprotocol/sdk";
 import { SYNARA_MCP_SERVER_NAME } from "@synara/shared/mcpConnectors";
 export { SYNARA_MCP_SERVER_NAME } from "@synara/shared/mcpConnectors";
@@ -31,23 +15,8 @@ function authorizationHeader(connection: AgentGatewayMcpConnection): string {
   return `Bearer ${connection.bearerToken}`;
 }
 
-/**
- * Codex reads MCP servers from `config.toml`; the config file is shared by all
- * sessions of one Codex home, so the token is never written into it. Instead
- * the block references an env var for environment-based callers, or omits it
- * when the manager supplies authorization in per-thread protocol configuration.
- *
- * The shell_environment_policy table keeps that env var out of exec tool
- * subprocesses: codex defaults to `ignore_default_excludes = true`, so the
- * built-in *TOKEN* filter is inactive and workspace commands would otherwise
- * inherit the gateway bearer token. Appended per-table, so a user-defined
- * policy table is never duplicated (their policy then governs).
- */
-/**
- * Codex cancels an MCP tool call after 60s by default. Synara tools that wait on
- * the user (secret requests, approval cards) need longer and bound themselves,
- * the longest at one hour.
- */
+/** Codex defaults to ignore_default_excludes = true, so its *TOKEN* filter is off; this table keeps the bearer out of exec subprocesses. */
+/** Codex cancels MCP tool calls after 60s by default; Synara tools that wait on the user need longer (the longest bounds itself at one hour). */
 export const SYNARA_CODEX_MCP_TOOL_TIMEOUT_SEC = 3_700;
 
 export function buildCodexMcpConfigToml(
@@ -67,7 +36,6 @@ export function buildCodexMcpConfigToml(
   ].join("\n");
 }
 
-/** Sent only over the owned app-server pipe, never written to the shared home. */
 export function buildCodexMcpThreadConfig(connection: AgentGatewayMcpConnection) {
   const headers = { Authorization: authorizationHeader(connection) };
   const mcpServers: Record<
@@ -106,12 +74,7 @@ export interface OpenCodeMcpRemoteServerConfig {
   readonly oauth: false;
 }
 
-/**
- * OpenCode's dynamic `mcp.add` endpoint is server/directory scoped rather
- * than session scoped. Callers must install this config through either a
- * provider process dedicated to the owning Synara thread or an exclusive
- * external-server/directory lock held for the full agent turn.
- */
+/** OpenCode's mcp.add is server/directory scoped, not session scoped; install under a dedicated process or exclusive directory lock. */
 export function buildOpenCodeMcpServer(
   connection: AgentGatewayMcpConnection,
 ): OpenCodeMcpRemoteServerConfig {
@@ -124,7 +87,6 @@ export function buildOpenCodeMcpServer(
   };
 }
 
-/** Connector proxies in OpenCode's `mcp.add` shape; same scoping rules as above. */
 export function buildOpenCodeConnectorMcpServers(
   connection: AgentGatewayMcpConnection,
 ): Array<{ readonly name: string; readonly config: OpenCodeMcpRemoteServerConfig }> {
@@ -196,7 +158,6 @@ async function postAgentGatewayJsonRpc(input: {
   return payload.result;
 }
 
-/** Load the canonical gateway tool descriptors for native-tool providers. */
 export async function listAgentGatewayMcpTools(input: {
   readonly connection: AgentGatewayMcpConnection;
   readonly fetch?: AgentGatewayMcpFetch;
@@ -226,7 +187,6 @@ export async function listAgentGatewayMcpTools(input: {
   });
 }
 
-/** Invoke the canonical gateway dispatcher through its authenticated MCP route. */
 export function callAgentGatewayMcpTool(input: {
   readonly connection: AgentGatewayMcpConnection;
   readonly name: string;
@@ -258,8 +218,6 @@ export function buildClaudeMcpServers(
 
 export type AcpStdioProxySpawn = AgentGatewayStdioProxySpawn;
 
-// Structural view of an ACP initialize response so callers with untyped
-// (raw JSON) responses can reuse the same transport negotiation.
 export interface AcpInitializeCapabilitiesView {
   readonly agentCapabilities?: {
     readonly mcpCapabilities?: {
@@ -268,12 +226,6 @@ export interface AcpInitializeCapabilitiesView {
   } | null;
 }
 
-/**
- * Build the `mcpServers` entries for an ACP `session/new` / `session/load`
- * payload. Prefers the HTTP transport when the agent advertises support and
- * falls back to the stdio->HTTP proxy script otherwise (stdio is the ACP
- * baseline every agent must accept).
- */
 export function buildAcpSynaraMcpServers(input: {
   readonly connection: AgentGatewayMcpConnection;
   readonly initializeResult: AcpInitializeCapabilitiesView;

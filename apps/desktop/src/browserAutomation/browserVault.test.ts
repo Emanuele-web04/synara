@@ -9,8 +9,6 @@ import { VaultKeyProtection } from "./vaultKeyProtection";
 
 const homes: string[] = [];
 const master = "synthetic-master-password-only";
-// These tests intentionally exercise the production-strength password KDF, often
-// more than once, so they need headroom while the workspace suite competes for CPU.
 const VAULT_TEST_TIMEOUT_MS = 30_000;
 afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
@@ -25,9 +23,20 @@ async function fixture() {
 const origin = "https://login.example.test";
 const page = (url = origin) => ({ getURL: () => url, isDestroyed: () => false });
 
-// These integration tests repeat production scrypt derivations and durable writes.
-// Allow for CPU contention when release preflight runs all workspace suites together.
 describe("browser vault", { timeout: VAULT_TEST_TIMEOUT_MS }, () => {
+  it("enforces redaction capacity even before the first vault operation", async () => {
+    const home = await mkdtemp(join(tmpdir(), "synara-empty-vault-"));
+    homes.push(home);
+    const vault = new BrowserVault(home);
+    try {
+      for (let i = 0; i < 256; i++) vault.trackSecret(`synthetic-${i}`);
+      expect(() => vault.trackSecret("one-too-many")).toThrow(/redaction capacity/i);
+      expect(vault.redact("synthetic-255")).toBe("[REDACTED_PASSWORD]");
+    } finally {
+      vault.dispose();
+    }
+  });
+
   it("defers OS key access for an empty vault until password saving is enabled", async () => {
     const home = await mkdtemp(join(tmpdir(), "synara-empty-vault-"));
     homes.push(home);
@@ -103,9 +112,6 @@ describe("browser vault", { timeout: VAULT_TEST_TIMEOUT_MS }, () => {
         if (update) expect(id).toBe(originalId);
         expect((await vault.reveal({ id, password: master })).password).toBe("new-synthetic");
 
-        // Restore the last successfully written preferences, as after a
-        // transient filesystem failure. The encrypted record survives restart
-        // even if its first provenance write never reached disk.
         await rm(preferencesPath, { recursive: true });
         await writeFile(preferencesPath, preferences);
         restored = new BrowserVault(home);
@@ -175,7 +181,6 @@ describe("browser vault", { timeout: VAULT_TEST_TIMEOUT_MS }, () => {
     await vault.configure({ agentUse: true, offerSave: true, autosave: false });
     await vault.saveCaptured(origin, { username: "human", password: "synthetic-human" }, "user");
     await vault.saveCaptured(origin, { username: "agent", password: "synthetic-agent" }, "agent");
-    // A pending record created by an older release must remain owner-recoverable.
     const keys = new VaultKeyProtection(join(home, "vault"));
     await keys.authenticate(master);
     const legacyVault = createLocalCredentialVault({ home, keyProvider: () => keys.provide() });

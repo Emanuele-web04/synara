@@ -1,5 +1,3 @@
-// Verifies the disk offset that lets a replacement controller connection
-// continue a partially transferred artifact without duplicating bytes.
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";

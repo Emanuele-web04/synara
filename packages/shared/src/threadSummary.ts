@@ -31,11 +31,15 @@ export function pendingRequestInstanceKey(requestId: string, lifecycleGeneration
   return `${requestId}\u0000${lifecycleGeneration ?? "legacy"}`;
 }
 
-function maxIso(left: string | null, right: string): string {
-  if (left === null) {
-    return right;
+export function maxIso(left: string | null, right: string): string {
+  if (left === null || left === right) return right;
+  if (left.endsWith("Z") && right.endsWith("Z")) {
+    if (left.length === right.length) return left > right ? left : right;
+    // At mixed precision the trailing Z sorts after both the decimal point and the digits.
+    return left.slice(0, -1) > right.slice(0, -1) ? left : right;
   }
-  return left > right ? left : right;
+  const leftTime = Date.parse(left);
+  return Number.isNaN(leftTime) || Date.parse(right) > leftTime ? right : left;
 }
 
 function compareActivitiesByOrder(
@@ -67,9 +71,7 @@ function isActivityOrderStable(activities: ReadonlyArray<OrderableActivity>): bo
   return true;
 }
 
-// Store activity arrays are immutable and appended in order, so the common case is already
-// sorted; a linear pre-check plus a per-array cache avoids re-copying and re-sorting the full
-// list on every summary recomputation (this runs per store flush while a thread streams).
+// Store arrays are append-ordered so usually sorted: a linear pre-check plus per-array cache avoids re-sorting on every flush while streaming.
 function orderedActivities<TActivity extends OrderableActivity>(
   activities: ReadonlyArray<TActivity>,
 ): ReadonlyArray<TActivity> {
@@ -105,10 +107,7 @@ export function approvalRequestKindFromRequestType(
       return "permissions";
     case "tool_approval":
       return "tool";
-    // Adapters historically classified generic/MCP tool approvals by item type
-    // instead of the canonical "tool_approval". A request.opened is always an
-    // approval, and an approval without a kind is unrenderable — the turn hangs
-    // with no way to respond — so map the legacy value rather than dropping it.
+    // Adapters classified generic/MCP tool approvals by item type; an approval without a kind is unrenderable and hangs the turn, so map it.
     case "dynamic_tool_call":
       return "tool";
     default:
@@ -227,7 +226,6 @@ function resolveLatestProposedPlan(input: {
   );
 }
 
-// Tracks the open human-request lifecycles from timeline activities.
 export function derivePendingThreadRequestIds(input: {
   readonly activities: ReadonlyArray<
     Pick<OrchestrationThreadActivity, "createdAt" | "id" | "kind" | "payload" | "sequence">
@@ -239,10 +237,7 @@ export function derivePendingThreadRequestIds(input: {
     >
   >;
 }): PendingThreadRequestIds {
-  // A present settlement projection is authoritative for every interaction
-  // kind, including an empty array and terminal-but-unconfirmed rows such as
-  // `uncertain`. Only snapshots that omit the projection entirely fall back to
-  // activity replay for legacy/imported compatibility.
+  // A present settlement projection is authoritative, even empty; only snapshots that omit it fall back to activity replay (legacy/imported).
   const projectedOpenApprovals = new Map<string, string>();
   const projectedOpenUserInputs = new Map<string, string>();
   for (const interaction of input.pendingInteractions ?? []) {
@@ -334,7 +329,6 @@ export function derivePendingThreadRequestIds(input: {
 type ThreadSummaryMessage = Pick<OrchestrationMessage, "role" | "createdAt" | "dispatchOrigin"> &
   Partial<Pick<OrchestrationMessage, "updatedAt">>;
 
-/** User-message updates preserve the send time on turn binding and advance it on resend. */
 export function resolveHumanMessageAt(message: ThreadSummaryMessage): string | null {
   if (
     message.role !== "user" ||

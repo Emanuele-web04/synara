@@ -136,7 +136,6 @@ describe("createSidechatThread", () => {
     await expect(create("a".repeat(MAX_WEBSOCKET_MESSAGE_BYTES))).rejects.toThrow(
       "Update the Synara host",
     );
-    // The command alone fits, but the RPC envelope adds more than the remaining 32 bytes.
     const shortCommandBytes = new TextEncoder().encode(JSON.stringify(inlineCommand)).byteLength;
     const nearLimitTextBytes =
       MAX_WEBSOCKET_MESSAGE_BYTES - shortCommandBytes + shortText.length - 32;

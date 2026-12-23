@@ -17,8 +17,6 @@ describe("Betterwright input provenance", () => {
   });
 
   it("registers the takeover signal for every accepted key representation", () => {
-    // Multi-character keys must be lower-cased so the browser manager's
-    // normalizeAutomationKey matches the expected signal.
     expect(
       betterwrightExpectedInputs("Input.dispatchKeyEvent", {
         type: "rawKeyDown",

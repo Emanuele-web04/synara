@@ -1,7 +1,3 @@
-// FILE: recapStats.test.ts
-// Purpose: Focused coverage for the Inbox recap SQL against the migrated SQLite schema.
-// Layer: Server stats tests
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -116,7 +112,6 @@ const seedDay = Effect.gen(function* () {
       ('thread-auto', 'turn-auto', 'm-auto', 'completed', '2026-09-30T14:00:00.000Z',
         '2026-09-30T14:00:00.000Z', '2026-09-30T14:05:00.000Z', '[]')
   `;
-  // thread-a's counter reached 50k yesterday; today's first delta must be 30k.
   yield* sql`
     INSERT INTO projection_thread_activities (
       activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
@@ -229,7 +224,6 @@ describe("RecapStatsQuery", () => {
         agentWorkMs: 35 * 60_000,
         tokens: { user: 10_000, automation: 7_000, agent: 0 },
       },
-      // The running turn counts up to "now" (19:00).
       {
         prompts: 1,
         chats: 1,
@@ -239,7 +233,6 @@ describe("RecapStatsQuery", () => {
         tokens: { user: 0, automation: 0, agent: 0 },
       },
     ]);
-    // The per-chat container project never ranks.
     expect(recap.projects).toEqual([
       { projectId: "project-app", title: "App", prompts: 3, chats: 1, tokens: 47_000 },
     ]);
@@ -344,8 +337,6 @@ describe("RecapStatsQuery", () => {
       }),
     );
 
-    // turn-long runs from 04:00 to now (19:00); the errored turn adds 5 s and the
-    // Claude turn 10 min. The subagent's turn adds neither time nor a turn.
     expect(recap.totals).toMatchObject({
       turns: 2,
       failedTurns: 1,
@@ -360,7 +351,6 @@ describe("RecapStatsQuery", () => {
       { provider: "claudeAgent", model: "claude-sonnet-5", turns: 1, tokens: 150 },
       { provider: "opencode", model: "kimi-k2", turns: 1, tokens: 0 },
     ]);
-    // A turn that failed before reporting usage does not mark its provider as silent.
     expect(recap.unavailableProviders).toEqual([]);
   });
 
@@ -394,8 +384,6 @@ describe("RecapStatsQuery", () => {
               'full-access', 'default', 'local',
               '2026-09-30T05:00:00.000Z', '2026-09-30T09:00:00.000Z', NULL)
         `;
-        // Subagents of thread-claude. Their source turn ids name their own
-        // turns, so only time places them inside a parent result.
         yield* sql`
           INSERT INTO projection_threads (
             thread_id, project_id, title, model_selection_json, runtime_mode,
@@ -474,7 +462,6 @@ describe("RecapStatsQuery", () => {
             at,
           ]);
         };
-        // Process one serves two turns; process two resumes the same session.
         pushRequest("t1", "gen-1", "2026-09-30T05:01:00.000Z", {
           input: 10,
           cacheRead: 60,
@@ -493,8 +480,6 @@ describe("RecapStatsQuery", () => {
           mainLoopTokens: 200,
           modelUsage: { "claude-opus-5": { totalTokens: 200, cacheReadInputTokens: 150 } },
         });
-        // Provider-switch rollback deliberately restores its ownership generation.
-        // The native SessionStart observation still identifies the new process.
         const resumedGeneration = evidence === "new generation" ? "gen-2" : "gen-1";
         if (
           [
@@ -518,7 +503,6 @@ describe("RecapStatsQuery", () => {
             },
           });
           rows.push(["restart", null, "context-window.updated", payload, rows.length, at]);
-          // Repeated observations of the same hook are one process, not a restart.
           const repeatedPayload =
             evidence === "repeated startup hooks"
               ? JSON.stringify({
@@ -537,16 +521,13 @@ describe("RecapStatsQuery", () => {
             at,
           ]);
         }
-        // Claude Code restored t1 + t2 into this first result of the new process.
         if (evidence !== "synthetic completion") {
           pushRequest("turn-three", resumedGeneration, "2026-09-30T07:01:00.000Z", {
             input: 10,
             cacheRead: 240,
-            cacheCreation: 40, // The remaining 10 tokens are output, never cache reads.
+            cacheCreation: 40,
           });
         }
-        // A child-only synthetic turn has no new parent request or SDK result.
-        // Its child is included by the next actual result, not counted twice.
         pushCompleted("turn-three", "2026-09-30T07:02:00.000Z", {
           mainLoopTokens: evidence === "synthetic completion" ? 0 : 300,
           ...(evidence === "unversioned result" ? { tokenAccountingVersion: undefined } : {}),
@@ -560,7 +541,6 @@ describe("RecapStatsQuery", () => {
                 modelUsage: { "claude-opus-5": { totalTokens: 600, cacheReadInputTokens: 450 } },
               }),
         });
-        // t4's result also settles child-settled's 20 tokens (380 + 20).
         pushRequest("t4", resumedGeneration, "2026-09-30T08:01:00.000Z", {
           input: 10,
           cacheRead: 290,
@@ -602,12 +582,6 @@ describe("RecapStatsQuery", () => {
       }),
     );
 
-    // Claude: 100 + 200 + 300 (turn-three's main loop, not its restored 600) + 400, plus
-    // child-withheld's 50, which only turn-three's withheld result had settled.
-    // child-settled is already inside t4. Cache: 60 + 150 + 240 (turn-three's recorded
-    // requests, excluding output) + 300; the children report none; Codex adds 1000.
-    // Without a persisted restart boundary these same values could represent
-    // legitimate process usage. Do not guess a restart and discard that usage.
     const missingEvidence = [
       "missing restart evidence",
       "repeated startup hooks",
@@ -617,8 +591,6 @@ describe("RecapStatsQuery", () => {
     ].includes(evidence);
     const newNativeSession = evidence === "new native session";
     const noParentUsage = evidence === "unversioned result" || evidence === "synthetic completion";
-    // A child completed before the native identity changed is not included
-    // in the new session's first result, even when ownership generation matches.
     expect(recap.totals.tokens).toEqual({
       user: noParentUsage ? 2_250 : newNativeSession ? 2_850 : missingEvidence ? 2_800 : 2_550,
       automation: 0,

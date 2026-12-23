@@ -1,8 +1,3 @@
-// FILE: SkillSubagentProgress.tsx
-// Purpose: Show live tool progress for the child a running Claude Skill forked.
-// Layer: Chat transcript presentation
-// Depends on: Native child ownership in ProviderRuntimeIngestion and thread detail retention.
-
 import { ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -21,7 +16,6 @@ const NO_CHILD = {
   activities: [] as ReturnType<typeof selectThreadActivities>,
 };
 
-// Only a running Skill row needs to listen to the streaming store.
 export function SkillSubagentProgress({
   workEntry,
   threadId,
@@ -53,8 +47,6 @@ function RunningSkillSubagentProgress({
   const { childThreadId, activities } = useStore(
     useShallow((state) => {
       const launcher = state.threadShellById?.[threadId];
-      // Native descendants share the provider's root namespace. Other child
-      // chats, such as Hub workers, own their provider runtime.
       const rootThreadId =
         launcher?.creationSource === "provider_native" || threadId.startsWith("subagent:")
           ? launcher?.parentThreadId
@@ -65,7 +57,6 @@ function RunningSkillSubagentProgress({
       const child = state.threadShellById?.[childThreadId];
       if (!child || child.parentThreadId !== rootThreadId) return NO_CHILD;
 
-      // Ingestion can fall back to the root before it learns a nested launcher.
       if (
         child.sourceThreadId &&
         child.sourceThreadId !== rootThreadId &&
@@ -77,7 +68,6 @@ function RunningSkillSubagentProgress({
     }),
   );
 
-  // Inline Skills never materialize a child and do not need a detail lease.
   useEffect(() => {
     if (!childThreadId) return;
     return retainThreadDetailSubscription(childThreadId);

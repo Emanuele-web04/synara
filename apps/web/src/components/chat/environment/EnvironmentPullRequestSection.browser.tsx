@@ -1,9 +1,3 @@
-// FILE: EnvironmentPullRequestSection.browser.tsx
-// Purpose: Browser regression tests for the PR row menu in the Environment panel — Repair
-//          attaches composer context cards, the comment list scrolls, and link actions close
-//          the panel.
-// Layer: Vitest browser tests
-
 import "../../../index.css";
 
 import {
@@ -50,7 +44,6 @@ const {
 }));
 
 vi.mock("~/nativeApi", () => ({
-  // The section reads thread links from the app store, whose module graph also imports this.
   readNativeApi: () => undefined,
   ensureNativeApi: () => ({
     orchestration: { dispatchCommand },
@@ -85,7 +78,6 @@ const pullRequest = {
   changedFiles: 1,
 } satisfies GitResolvedPullRequest;
 
-// Seeds both cached queries so the component renders without calling the native API.
 function createQueryClient(commentsOverride?: GitPullRequestSnapshotResult["comments"]) {
   const queryClient = new QueryClient();
   queryClients.add(queryClient);
@@ -150,7 +142,6 @@ function section(
         gitCwd={cwd}
         enabled={options.enabled ?? true}
         activeThreadId={threadId}
-        // Link-only tests omit a project; status tests exercise the real mutation.
         projectId={options.projectId ?? null}
         configuredRepositories={[{ nameWithOwner: "example/synara" }]}
         onOpenUrl={vi.fn()}
@@ -237,7 +228,6 @@ describe("EnvironmentPullRequestSection", () => {
       getPullRequestSnapshot.mockResolvedValue(
         queryClient.getQueryData<GitPullRequestSnapshotResult>(snapshotKey)!,
       );
-      // Status changes do not depend on the separate merge-capability read finishing.
       getPullRequestDetail.mockReturnValue(new Promise(() => {}));
       const request = deferred<Awaited<ReturnType<NativeApi["pullRequests"]["action"]>>>();
       runPullRequestAction.mockReturnValue(request.promise);
@@ -399,7 +389,6 @@ describe("EnvironmentPullRequestSection", () => {
     await renderSection(queryClient, onClose);
 
     await openRepairSubmenu();
-    // Repair's badge counts comments + failing checks + conflicts.
     expect(document.body.textContent).toContain("Repair");
     await page.getByText("Failing checks", { exact: true }).click();
 
@@ -411,11 +400,9 @@ describe("EnvironmentPullRequestSection", () => {
       subtitle: "Test, lint, build, and smoke",
     });
     expect(draftCards()[0]?.text).toContain("Fix the failing CI checks on PR #321");
-    // The prompt itself never lands in the editor.
     expect(useComposerDraftStore.getState().draftsByThreadId[threadId]?.prompt ?? "").toBe("");
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // A second scope adds a second card; re-picking the same scope replaces, not stacks.
     await openRepairSubmenu();
     await page.getByText("Everything", { exact: true }).click();
     await expect.poll(() => draftCards().length).toBe(2);
@@ -470,10 +457,8 @@ describe("EnvironmentPullRequestSection", () => {
       .poll(() => document.body.textContent?.includes("Finding 0"), { timeout: 5000 })
       .toBe(true);
 
-    // Bot metadata markers are display noise and must never reach the popup.
     expect(document.body.textContent).not.toContain("DESCRIPTION START");
 
-    // Reviewer avatar renders for each comment row.
     const avatars = document.querySelectorAll('img[src*="avatars.githubusercontent.com"]');
     expect(avatars.length).toBe(comments.length);
   });
@@ -505,7 +490,6 @@ describe("EnvironmentPullRequestSection thread links", () => {
     }));
   }
 
-  // The checkout sits on a branch without a PR; only the thread's links can name one.
   function createLinkedQueryClient() {
     const queryClient = new QueryClient();
     queryClients.add(queryClient);
@@ -562,7 +546,12 @@ describe("EnvironmentPullRequestSection thread links", () => {
     await expect
       .element(page.getByText("#321 Keep PR context visible", { exact: true }))
       .toBeVisible();
-    await expect.element(page.getByText("Pull requests", { exact: true })).toBeVisible();
+    const header = page.getByRole("button", { name: "Pull requests 2", exact: true });
+    await expect.element(header).toHaveAttribute("aria-expanded", "true");
+    await header.click();
+    await expect.element(header).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByTestId("pr-linked-row")).not.toBeInTheDocument();
+    await header.click();
     const earlierRow = page.getByTestId("pr-linked-row");
     await expect.element(earlierRow).toHaveTextContent("#300 Earlier work");
 
@@ -599,6 +588,7 @@ describe("EnvironmentPullRequestSection thread links", () => {
     await renderSection(createQueryClient());
 
     await expect.element(page.getByTestId("pr-link-row")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Pull requests 0" })).toBeVisible();
     await expect
       .element(page.getByText("#321 Keep PR context visible", { exact: true }))
       .not.toBeInTheDocument();

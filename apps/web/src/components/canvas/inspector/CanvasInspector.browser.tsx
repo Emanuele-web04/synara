@@ -141,8 +141,6 @@ describe("CanvasInspector", () => {
   it("shows the Page section without a selection and saves the page's canvas colour", async () => {
     await mount();
     await expect.element(page.getByRole("heading", { name: "Page", exact: true })).toBeVisible();
-    // Unset, the field shows the theme's canvas colour: the backdrop, a shade off the app's
-    // background so white frames keep their edges.
     const color = page.getByRole("textbox", { name: "Page color", exact: true });
     const backdrop = themeCanvasColor();
     expect(backdrop).toMatch(/^#[0-9a-f]{6}$/);
@@ -175,7 +173,6 @@ describe("CanvasInspector", () => {
     expect(canvas.editLayers.mock.calls[0]![0].edit.operations).toEqual([
       { type: "set_styles", nodeId: "title", styles: { color: "#00FF00" } },
     ]);
-    // Declarations without a dedicated control are listed under Other styles.
     await expect.element(page.getByText("margin:")).toBeVisible();
   });
 
@@ -192,7 +189,6 @@ describe("CanvasInspector", () => {
       const row = document.querySelector<HTMLElement>(`[data-color-channels="${name}"]`)!;
       expect(row.scrollWidth, name).toBeLessThanOrEqual(row.clientWidth);
     }
-    // The longest HSL text the picker writes: a hue and two percentages with one decimal each.
     hsl.textContent = "359.9 99.9% 99.9%";
     expect(hsl.scrollWidth).toBeLessThanOrEqual(hsl.clientWidth);
   });
@@ -222,7 +218,6 @@ describe("CanvasInspector", () => {
     await expect
       .element(page.getByRole("textbox", { name: "Horizontal padding" }))
       .toHaveValue("12");
-    // The Flex label row: Remove flex beside the options menu.
     await expect.element(page.getByRole("button", { name: "Remove flex" })).toBeVisible();
     await page.getByRole("button", { name: "More flex options" }).click();
     await expect

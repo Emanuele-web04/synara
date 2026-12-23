@@ -1,12 +1,3 @@
-// FILE: ProviderSignInDialog.tsx
-// Purpose: Guided provider sign-in. The provider's own login runs in the shared isolated
-//          terminal, but the window reads its output and shows what is going on in plain
-//          steps: the browser tab it opened, the wait for approval, a code field when the
-//          login asks for one, and a clear connected / nothing-came-back ending. The raw
-//          terminal stays one click away under "technical details", and is open from the
-//          start for logins that ask their questions in the terminal.
-// Layer: Settings UI
-
 import { ThreadId, type ProviderKind } from "@synara/contracts";
 import { PROVIDER_AUTHENTICATION } from "@synara/shared/providerCliProfiles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -43,16 +34,13 @@ import type { TerminalRuntimeStatus } from "../../terminal/terminalRuntimeTypes"
 import { disposeAndCloseTerminalSession } from "../../terminal/terminalSession";
 import { Button } from "../../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../../ui/dialog";
+import { settleAfter } from "~/lib/settle";
 
 const ignoreMetadata = () => {};
 
-/** A browser login that has not come back after this long is treated as stuck. */
 const STALLED_AFTER_SECONDS = 120;
-/** Safety net beside the login's own exit: some logins stay open after approval. */
 const STATUS_POLL_MS = 6_000;
-/** How long the connected state stays up before a guided flow closes itself. */
 const CONNECTED_CLOSE_MS = 2_500;
-/** Login output is a few lines; the cap only bounds a login that repaints forever. */
 const OUTPUT_BUFFER_CHARACTERS = 64 * 1024;
 
 const NO_OUTPUT: ProviderSignInOutput = { url: null, asksForCode: false };
@@ -64,9 +52,9 @@ interface ProviderSignInDialogProps {
   provider: ProviderKind;
   instanceId: string;
   accountLabel: string;
-  /** Close as soon as the account is confirmed signed in (guided flows outside Settings). */
   closeWhenAuthenticated?: boolean;
-  onClose: () => void;
+  savedLoginExpired?: boolean;
+  onClose: (signedIn: boolean) => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -74,7 +62,6 @@ function formatElapsed(seconds: number): string {
 }
 
 export default function ProviderSignInDialog(props: ProviderSignInDialogProps) {
-  // Each attempt owns one login session; "Try again" swaps in a fresh one.
   const [attempt, setAttempt] = useState(0);
   const closeRef = useRef<(() => Promise<void>) | null>(null);
   const interactive = PROVIDER_AUTHENTICATION[props.provider].flow === "interactive";
@@ -87,7 +74,6 @@ export default function ProviderSignInDialog(props: ProviderSignInDialogProps) {
       }}
     >
       <DialogPopup
-        // A login that asks its questions in the terminal needs room to show them.
         className={cn("gap-0 overflow-hidden p-0", interactive ? "max-w-2xl" : "max-w-[440px]")}
         showCloseButton={false}
       >
@@ -109,7 +95,7 @@ function ProviderSignInAttempt(
   },
 ) {
   const { t } = useTranslation();
-  const { provider, instanceId, accountLabel, closeWhenAuthenticated } = props;
+  const { provider, instanceId, accountLabel, closeWhenAuthenticated, savedLoginExpired } = props;
 
   const [session] = useState(() => ({
     threadId: ThreadId.makeUnsafe(`provider-auth-${crypto.randomUUID()}`),
@@ -126,14 +112,13 @@ function ProviderSignInAttempt(
   const method = PROVIDER_AUTHENTICATION[provider];
   const interactive = method.flow === "interactive";
   const interactiveCommand = "interactiveCommand" in method ? method.interactiveCommand : null;
-  // The login always ends with a code pasted here, so the browser alone never finishes it.
   const pastesCode = "pastesCode" in method && method.pastesCode === true;
 
   const [runtimeStatus, setRuntimeStatus] = useState<TerminalRuntimeStatus>("connecting");
   const [output, setOutput] = useState<ProviderSignInOutput>(NO_OUTPUT);
-  // Set by the server when the CLI only prints its link, so this window opens it.
   const [opensLink, setOpensLink] = useState(false);
   const linkOpened = useRef(false);
+  const exitCode = useRef<number | null>(null);
   const [authCheck, setAuthCheck] = useState<AuthCheck>("unchecked");
   const [account, setAccount] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -150,7 +135,6 @@ function ProviderSignInAttempt(
   const checkInFlight = useRef<Promise<void> | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
-  // Read the login's output as it streams, independently of the terminal that draws it.
   useEffect(() => {
     const api = readNativeApi();
     if (!api) return;
@@ -158,7 +142,6 @@ function ProviderSignInAttempt(
     const read = (chunk: string) => {
       buffer = (buffer + chunk).slice(-OUTPUT_BUFFER_CHARACTERS);
       const next = parseProviderSignInOutput(buffer, provider);
-      // Keep the first link through repaints, but extend it when another PTY chunk completes it.
       setOutput((previous) => {
         const url =
           previous.url === null || next.url?.startsWith(previous.url) ? next.url : previous.url;
@@ -171,6 +154,7 @@ function ProviderSignInAttempt(
     return api.terminal.onEvent((event) => {
       if (event.threadId !== session.threadId || event.terminalId !== session.terminalId) return;
       if (event.type === "output") read(event.data);
+      else if (event.type === "exited") exitCode.current = event.exitCode;
       else if (event.type === "started" || event.type === "restarted") {
         setOpensLink(event.snapshot.clientOpensSignInLink === true);
         read(event.snapshot.history);
@@ -178,7 +162,6 @@ function ProviderSignInAttempt(
     });
   }, [provider, session]);
 
-  // Open the link once the code prompt follows it: by then the link line is complete.
   useEffect(() => {
     const url = output.url;
     if (!opensLink || !url || !output.asksForCode || linkOpened.current) return;
@@ -191,35 +174,41 @@ function ProviderSignInAttempt(
   const checkStatus = useCallback(() => {
     if (checkInFlight.current) return checkInFlight.current;
     setChecking(true);
-    const check = (async () => {
-      const statuses = await refreshRef.current({ silent: true });
-      if (!alive.current) return;
-      const status = statuses?.find((entry) => (entry.instanceId ?? entry.provider) === instanceId);
-      // An account can be signed in and still have no usable models.
-      if (status?.authStatus === "authenticated" && !status.available) {
-        setAuthCheck("unavailable");
-        setStatusProblem(status.unavailableReason ?? status.message ?? null);
-      } else {
-        setAuthCheck(status?.authStatus ?? "unknown");
-        setStatusProblem(null);
-        if (status?.authStatus === "authenticated") setAccount(status.accountEmail ?? null);
-      }
-      // Native account preparation can save its isolated roots server-side.
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
-    })().finally(() => {
-      checkInFlight.current = null;
-      if (alive.current) setChecking(false);
-    });
+    const check = settleAfter(
+      async () => {
+        const statuses = await refreshRef.current({ silent: true });
+        if (!alive.current) return;
+        const status = statuses?.find(
+          (entry) => (entry.instanceId ?? entry.provider) === instanceId,
+        );
+        if (status?.authStatus === "authenticated" && !status.available) {
+          setAuthCheck("unavailable");
+          setStatusProblem(status.unavailableReason ?? status.message ?? null);
+        } else {
+          setAuthCheck(status?.authStatus ?? "unknown");
+          setStatusProblem(null);
+          if (status?.authStatus === "authenticated") setAccount(status.accountEmail ?? null);
+        }
+        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
+        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
+      },
+      () => {
+        checkInFlight.current = null;
+        if (alive.current) setChecking(false);
+      },
+    );
     checkInFlight.current = check;
     return check;
   }, [instanceId, queryClient]);
 
   const finishSignIn = async () => {
-    // A request started before the CLI exited may have read the old credentials.
     await checkInFlight.current;
     if (!alive.current || closingRef.current) return;
-    await checkStatus();
+    if (savedLoginExpired && exitCode.current !== 0) {
+      setAuthCheck(exitCode.current === null ? "unknown" : "unauthenticated");
+    } else {
+      await checkStatus();
+    }
     if (alive.current) setExited(true);
   };
 
@@ -227,8 +216,7 @@ function ProviderSignInAttempt(
     alive.current = true;
     return () => {
       alive.current = false;
-      // Strict Mode replays setup/cleanup without closing the window. Allow
-      // that synchronous setup to reclaim ownership before disposing the PTY.
+      // Strict Mode replays setup/cleanup without closing the window; let that setup reclaim ownership before disposing the PTY.
       queueMicrotask(() => {
         if (alive.current) return;
         void disposeAndCloseTerminalSession({
@@ -261,20 +249,19 @@ function ProviderSignInAttempt(
           ? "stalled"
           : "waiting";
 
-  // The clock and the safety-net check only run while the login is live.
   useEffect(() => {
     if (!running) return;
     const clock = window.setInterval(() => setElapsed((seconds) => seconds + 1), 1_000);
-    const poll = window.setInterval(() => void checkStatus(), STATUS_POLL_MS);
+    // An expired login still counts as authenticated while its token is stored, so only the finished command proves a new one.
+    const poll = savedLoginExpired
+      ? undefined
+      : window.setInterval(() => void checkStatus(), STATUS_POLL_MS);
     return () => {
       window.clearInterval(clock);
       window.clearInterval(poll);
     };
-  }, [checkStatus, running]);
+  }, [checkStatus, running, savedLoginExpired]);
 
-  // Anything that did not end in a connected account owes the user the raw output.
-  // Adjusted during render rather than in an effect, so the output shows in the
-  // same paint as the phase that calls for it.
   const [detailsPhase, setDetailsPhase] = useState<SignInPhase | null>(null);
   if (detailsPhase !== phase) {
     setDetailsPhase(phase);
@@ -286,36 +273,37 @@ function ProviderSignInAttempt(
     if (closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
-    // `.finally` instead of try/finally: React Compiler skips components that use it.
-    await (async () => {
-      try {
-        await disposeAndCloseTerminalSession({
-          api: readNativeApi(),
-          ...session,
-          requireStructuredClose: true,
-        });
-        await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
-        if (alive.current) {
-          if (retry) props.onRetry();
-          else onClose();
+    await settleAfter(
+      async () => {
+        try {
+          await disposeAndCloseTerminalSession({
+            api: readNativeApi(),
+            ...session,
+            requireStructuredClose: true,
+          });
+          await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
+          if (alive.current) {
+            if (retry) props.onRetry();
+            else onClose(authenticated);
+          }
+        } catch (error) {
+          if (alive.current) {
+            setProblem(
+              error instanceof Error ? error.message : t("settings:signInFlow_unableToClose"),
+            );
+          }
         }
-      } catch (error) {
-        if (alive.current) {
-          setProblem(
-            error instanceof Error ? error.message : t("settings:signInFlow_unableToClose"),
-          );
-        }
-      }
-    })().finally(() => {
-      closingRef.current = false;
-      if (alive.current) setClosing(false);
-    });
+      },
+      () => {
+        closingRef.current = false;
+        if (alive.current) setClosing(false);
+      },
+    );
   };
   const closeLatest = useRef(close);
   useLayoutEffect(() => {
     closeLatest.current = close;
   });
-  // The dialog shell closes through whichever attempt is mounted.
   const { closeRef } = props;
   useEffect(() => {
     closeRef.current = () => closeLatest.current();
@@ -353,7 +341,7 @@ function ProviderSignInAttempt(
     setProblem(null);
     setCode("");
     void sendToLogin(`${value}\r`).then((sent) => {
-      if (sent) void checkStatus();
+      if (sent && !savedLoginExpired) void checkStatus();
     });
   };
 
@@ -573,7 +561,6 @@ function ProviderSignInAttempt(
         </p>
       ) : null}
 
-      {/* The terminal is the login itself, so it stays mounted while collapsed. */}
       <div
         className={cn(
           "flex items-center justify-between gap-3 border-t border-border px-8 py-3",
@@ -653,10 +640,8 @@ const LINK_TILE_CLASS_NAME =
 const STEP_LINK_CLASS_NAME =
   "shrink-0 cursor-pointer text-ui-sm text-info-foreground transition-opacity hover:opacity-75 motion-reduce:transition-none";
 
-/** One row of the sign-in checklist: its state mark, then the row's own content. */
 function SignInStep(props: {
   readonly state: "done" | "current" | "warning" | "upcoming";
-  /** Shown in the mark while the step is still ahead. */
   readonly index?: number;
   readonly children: ReactNode;
 }) {

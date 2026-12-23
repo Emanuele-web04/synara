@@ -1,9 +1,3 @@
-// FILE: ThreadArchiveActionButton.tsx
-// Purpose: Hover-revealed archive action shared by classic thread rows and
-//          Activity rows — one icon, label, sizing, and row-activation guard.
-// Layer: Sidebar UI primitive
-// Exports: ThreadArchiveActionButton, THREAD_ARCHIVE_ICON
-
 import { HiOutlineArchiveBox } from "react-icons/hi2";
 
 import type { ThreadId } from "@synara/contracts";
@@ -36,7 +30,6 @@ export function ThreadArchiveActionButton({
       disabled={disabled}
       data-testid={`thread-archive-${threadId}`}
       size="md"
-      // Match the pin and the right-side meta chips (shared trailing-icon size).
       iconClassName={SIDEBAR_TRAILING_ICON_CLASS}
       className={cn("hover:text-foreground", toneClassName)}
       onMouseDown={(event) => {

@@ -1,9 +1,3 @@
-// FILE: McpConnectorGlyph.tsx
-// Purpose: A connector's icon framed in the catalog tile, plus the brand artwork lookup the
-//   connect dialog uses for its glow.
-// Layer: Settings UI components
-// Exports: mcpConnectorArtwork, McpConnectorGlyph
-
 import { ConnectorIcon } from "~/components/ConnectorIcon";
 import {
   BRAND_GLYPH_TILE_CLASS_NAME,

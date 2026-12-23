@@ -6,17 +6,11 @@ import type { CuaDriverHost } from "../cuaDriverHost";
 import type { CuaComputerBackend } from "../../../server/src/computer/CuaComputerBackend";
 import { withDesktopDeliveryMode } from "../../../server/src/computer/DesktopOperationQueue";
 
-/** Application-owned event counts establish release; a transport reply alone
- * cannot prove that the target consumed the matching mouse/key up. */
 export async function runCancellationFixture(
   backend: CuaComputerBackend,
   host: CuaDriverHost | undefined,
   approveCapture: (windowId: string) => void,
 ) {
-  // With an embedded host, stop() tears the driver down at the broker level.
-  // With an external trusted host (SYNARA_CUA_FIXTURE_ENDPOINT) there is no
-  // local broker — backend.stopInput() sends the same `stop` method over the
-  // socket, exercising the identical cancellation wire path.
   const stop = () => (host ? host.stop() : backend.stopInput());
   const title = `Synara Cua Fixture ${process.pid} C`;
   const channel = `fixture-cancel-${randomUUID()}`;
@@ -172,13 +166,7 @@ export async function runCancellationFixture(
       outcome: keyOutcome,
     });
 
-    // Key-vocabulary probe: three names admitted only through Synara-side
-    // spelling aliases (page_up/pagedown→driver pageup/pagedown, shift_l→the
-    // generic shift code) must still produce real balanced key transitions in
-    // the owned window. caps_lock is deliberately absent — macOS reports the
-    // keyup only when Caps disengages, so a paired down/up count cannot prove
-    // it; names without a driver keycode (kp_*, f13+, menu) are absent until
-    // the extended native keymap lands.
+    // caps_lock is absent: macOS reports its keyup only when Caps disengages, so a paired down/up count cannot prove it.
     await observe();
     await window.webContents.executeJavaScript(
       "document.querySelector('#text').focus();document.querySelector('#text').select()",

@@ -1,4 +1,3 @@
-// Prepare and observe one owned native app. Only the system under test drives its controls.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -144,7 +143,6 @@ if (prepare) {
     assert.equal(pids().length, 0, "Fixture did not stop.");
   } else if (command === "start") {
     assert.equal(pids().length, 0, "Stop the previous fixture before setting up a new task.");
-    // Fixture setup never drives a control. Behind the lock it enables refusal trials.
     execute("/usr/bin/open", ["-g", "-a", bundle]);
     for (let n = 0; n < 100 && !pids().length; n++) await delay(50);
   }
@@ -160,7 +158,6 @@ if (prepare) {
     );
   } else {
     assert.equal(running.length, 1, "Ambiguous fixture process.");
-    // Nonces bind each read to a new observation inside the exact process.
     let state;
     for (let attempt = 0; attempt < 10 && !state; attempt++) {
       const sampleId = execute(executable, ["--sample", running[0], bundle]);

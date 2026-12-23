@@ -49,8 +49,6 @@ export function usePendingUserInputDrafts(
     [threadId],
   );
 
-  // Only a provider resolution proves delivery. Terminal stale rows must keep
-  // their undelivered drafts, even after the invalidation activity is pruned.
   useEffect(() => {
     if (Object.keys(drafts).length === 0) return;
     const resolvedInstances = new Set<string>();

@@ -1,8 +1,3 @@
-// FILE: opencodeRuntime.test.ts
-// Purpose: Covers OpenCode runtime parsing and local server startup diagnostics.
-// Layer: Provider runtime tests
-// Exports: Vitest suites for opencodeRuntime.ts
-
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -206,7 +201,6 @@ function openCodeRuntimePoolTestLayer(
           state.killUrls.push(url);
           observeTeardown?.(url);
         }
-        // A pool close tears down a running root, so its snapshot came first.
         return { escalated: false, signalErrors: [], capturedBeforeRootExit: true };
       },
     }).pipe(Layer.provide(mockPooledOpenCodeServerSpawnerLayer({ ...state, processUrls }))),
@@ -1374,8 +1368,6 @@ describe("OpenCodeRuntime local server pool", () => {
               .startOpenCodeServerProcess({ binaryPath: "opencode", port: 59_000 })
               .pipe(Effect.scoped, Effect.forkChild);
             yield* Deferred.await(prepared);
-            // Preparation now precedes spawn; keep this original case at its
-            // post-spawn cancellation boundary and preserve both cleanup assertions.
             yield* Deferred.await(spawned);
             yield* Fiber.interrupt(starting);
             expect(teardownProcessTree).toHaveBeenCalledTimes(1);
@@ -1532,7 +1524,6 @@ describe("OpenCodeRuntime local server pool", () => {
           yield* Scope.close(secondScope, Exit.void);
           yield* advanceOpenCodePoolIdleClock;
           expect(state.killUrls).toEqual(["http://127.0.0.1:59000"]);
-          // The idle close proved the tree exited; released callers can see it.
           expect(yield* first.poolEntryState!).toBe("stopped");
 
           const thirdScope = yield* Scope.make();
@@ -1541,7 +1532,6 @@ describe("OpenCodeRuntime local server pool", () => {
             .pipe(Effect.provideService(Scope.Scope, thirdScope));
           expect(third.url).toBe("http://127.0.0.1:59001");
           expect(state.spawnUrls).toEqual(["http://127.0.0.1:59000", "http://127.0.0.1:59001"]);
-          // The same key now maps to a new entry; the retired one keeps its proof.
           expect(yield* third.poolEntryState!).toBe("serving");
           expect(yield* first.poolEntryState!).toBe("stopped");
           yield* Scope.close(thirdScope, Exit.void);
@@ -1630,13 +1620,10 @@ describe("OpenCodeRuntime local server pool", () => {
             })
             .pipe(Effect.provideService(Scope.Scope, firstScope));
 
-          // The unproven teardown still surfaces to the caller.
           const closeExit = yield* Effect.exit(Scope.close(firstScope, Exit.void));
           expect(Exit.isFailure(closeExit)).toBe(true);
           expect(yield* first.poolEntryState!).toBe("stop-unproven");
 
-          // It must not stay registered: a closed, half-released entry would make
-          // every later session start fail on the same unprovable tree.
           const secondScope = yield* Scope.make();
           const second = yield* runtime
             .connectToOpenCodeServer({
@@ -1708,8 +1695,6 @@ describe("OpenCodeRuntime local server pool", () => {
             })
             .pipe(Effect.provideService(Scope.Scope, firstScope));
 
-          // The server process exits on its own. The watcher cannot prove the tree
-          // stopped, so it must still drop the entry instead of keeping a dead one.
           yield* Deferred.succeed(serverExit, ChildProcessSpawner.ExitCode(0));
           yield* Effect.forEach([1, 2, 3], () => Effect.yieldNow, { discard: true });
           expect(yield* first.poolEntryState!).toBe("stop-unproven");
@@ -1724,7 +1709,6 @@ describe("OpenCodeRuntime local server pool", () => {
             .pipe(Effect.provideService(Scope.Scope, secondScope));
           expect(second.url).toBe("http://127.0.0.1:59001");
           expect(state.spawnUrls).toEqual(["http://127.0.0.1:59000", "http://127.0.0.1:59001"]);
-          // The exit watcher must not hide the failed proof from the owner.
           const firstClose = yield* Effect.exit(Scope.close(firstScope, Exit.void));
           expect(Exit.isFailure(firstClose)).toBe(true);
           if (Exit.isFailure(firstClose)) {
@@ -1793,7 +1777,6 @@ describe("OpenCodeRuntime local server pool", () => {
             yield* Deferred.succeed(serverExit, ChildProcessSpawner.ExitCode(0));
             yield* Effect.forEach([1, 2, 3], () => Effect.yieldNow, { discard: true });
 
-            // Only a snapshot taken before the root exited proves the whole tree.
             expect(yield* connection.poolEntryState!).toBe(expectedState);
             expect(state.killUrls).toEqual(["http://127.0.0.1:59000"]);
             yield* Scope.close(scope, Exit.void);

@@ -1,19 +1,16 @@
-// FILE: FeatureTourDialog.tsx
-// Purpose: Runs the app tour when the user replays it from Settings. It never starts on
-//          its own: first launch shows only onboarding. The tour itself is AppTour.
-// Layer: Root web overlay
-
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { AppTour } from "~/featureTour/AppTour";
+import { APP_TOURS, type AppTourId } from "~/featureTour/content";
 import { useFeatureTourStore } from "~/featureTour/store";
+import { useTranslation } from "~/i18n";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { useOnboardingDialogStore } from "~/onboarding/onboardingDialogStore";
 import { useProjectImportDialogStore } from "~/projectImport/projectImportDialogStore";
 import { useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
 
-/** Wait for other dialogs to leave the DOM, including their exit transitions. */
 function useOtherDialogOpen(enabled: boolean) {
   const [open, setOpen] = useState(true);
   useEffect(() => {
@@ -25,8 +22,7 @@ function useOtherDialogOpen(enabled: boolean) {
             '[role="dialog"]:not([data-feature-tour]), [role="alertdialog"]',
           ),
         ).some(
-          // Base UI toasts also have dialog/alertdialog roles. Waiting for those
-          // would delay the slot handoff until their timeout (or manual dismissal).
+          // Base UI toasts also have dialog/alertdialog roles; waiting for them would delay the slot handoff until their timeout.
           (dialog) =>
             !dialog.closest('[data-slot="toast-viewport"], [data-slot="toast-viewport-anchored"]'),
         ),
@@ -45,6 +41,8 @@ function useOtherDialogOpen(enabled: boolean) {
 }
 
 export function FeatureTourDialog() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
   const installation = useQuery({
     ...serverConfigQueryOptions(),
     select: (config) => config.worktreesDir,
@@ -54,21 +52,35 @@ export function FeatureTourDialog() {
   );
   const importing = useProjectImportDialogStore((state) => state.isOpen);
   const owner = useAnnouncementSheetSlotStore((state) => state.owner);
-  const replay = useFeatureTourStore((state) => state.replay);
-  const otherDialog = useOtherDialogOpen(replay);
+  const requested = useFeatureTourStore((state) => state.tour);
+  const [tour, setTour] = useState<AppTourId>("highlights");
+  if (requested !== null && requested !== tour) setTour(requested);
+  const wanted = requested !== null;
+  const otherDialog = useOtherDialogOpen(wanted);
   const [ready, setReady] = useState(false);
   const blocked = startupBlocking || importing || otherDialog;
-  // The quiet interval lets a closing dialog's exit animation settle first.
   useEffect(() => {
-    if (!replay || blocked || owner !== null || ready) return;
+    if (!wanted || blocked || owner !== null || ready) return;
     const timer = window.setTimeout(() => setReady(true), 350);
     return () => window.clearTimeout(timer);
-  }, [blocked, owner, ready, replay]);
+  }, [blocked, owner, ready, wanted]);
 
   const dismiss = () => {
     setReady(false);
     useFeatureTourStore.getState().close();
   };
-  const open = Boolean(installation && replay && ready && !blocked);
-  return <AppTour key="replay" open={open} replay onDismiss={dismiss} />;
+  const openInfinity = () => {
+    dismiss();
+    void navigate({ to: "/infinity" });
+  };
+  return (
+    <AppTour
+      open={Boolean(installation && wanted && ready && !blocked)}
+      steps={APP_TOURS[tour]}
+      onDismiss={dismiss}
+      {...(tour === "infinity"
+        ? { finish: { label: t("onboarding:infinityTourFinish"), run: openInfinity } }
+        : {})}
+    />
+  );
 }

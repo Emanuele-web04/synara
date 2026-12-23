@@ -1,13 +1,10 @@
 import type { PullRequestDetailInput } from "@synara/contracts";
 
-/** Whether a dock-triggered close should return keyboard focus to the selected list row. */
 export function isFocusInsideRightDock(activeElement: Element | null): boolean {
   return activeElement?.closest("[data-right-dock-content]") != null;
 }
 
-/** Find the row without embedding identities in a CSS selector. Prefer exact project context,
- * then fall back to remote identity because an aggregate row may reselect its local context after
- * the detail URL is cleared. */
+/** Prefer exact project context, then remote identity: an aggregate row may reselect its local context after the URL clears. */
 export function focusPullRequestRow(
   root: ParentNode,
   input: Pick<PullRequestDetailInput, "projectId" | "repository" | "number">,

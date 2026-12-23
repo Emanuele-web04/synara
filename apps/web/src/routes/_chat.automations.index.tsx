@@ -22,8 +22,6 @@ export const Route = createFileRoute("/_chat/automations/")({
   component: AutomationsRouteView,
 });
 
-// The Automations panel lists every automation, so this page is the "pick one or create
-// one" landing instead of a second copy of the list.
 function AutomationsRouteView() {
   const { t } = useTranslation();
 

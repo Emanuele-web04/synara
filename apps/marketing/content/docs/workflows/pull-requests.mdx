@@ -60,6 +60,8 @@ A partial refresh failure in one repository should not erase usable results from
 
 ## Keep PR context beside the task
 
+The chat dock uses the same **Summary**, **Changes** and **Timeline** tabs as Code review. Check the source and base branches in the header and the line counts on **Changes**. Open **Summary** to inspect reviews, checks and conflicts. The title pencil, approval and merge controls stay beside the conversation.
+
 A task's PR badge opens its pull request in the right dock. PR status stays visible after a merge or close and refreshes after GitHub operations. Verify the current remote head and checks when an action depends on freshness.
 
 Hover over a chat in the sidebar to see its linked PR number, title, and status alongside the folder, branch, worktree, and model. Click the PR link in the hover card to open it in your browser.
@@ -82,6 +84,12 @@ Before asking an agent to fix anything, verify:
 - Whether the local checkout contains the PR’s actual head
 
 Do not rely on a stale local branch or an old summary.
+
+## Approve or rename a pull request
+
+In **Code review**, open the pull request and inspect **Changes** and the expanded checks. Choose **Approve** to submit an approval with your authenticated GitHub account, or **Review on GitHub** for the full review form. Approval and merging are separate actions. GitHub permissions and branch rules still apply.
+
+Choose the pencil beside the title to edit it. Press Enter or leave the field to save, or Escape to cancel. Titles must contain text and fit within 256 characters. If GitHub declines the edit, Synara restores the original title.
 
 ## Read the pull request
 

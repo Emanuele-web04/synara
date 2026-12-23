@@ -1,13 +1,10 @@
-// FILE: useExpandedImagePreview.ts
-// Purpose: Shared state and keyboard handling for the fullscreen image preview overlay.
-// Layer: Chat and composer UI hook
-// Exports: useExpandedImagePreview
-
 import { useCallback, useEffect, useState } from "react";
 
+import { usePortalWindow } from "../ui/portalContainer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export function useExpandedImagePreview() {
+  const ownerWindow = usePortalWindow();
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
 
   const closeExpandedImage = useCallback(() => {
@@ -55,9 +52,9 @@ export function useExpandedImagePreview() {
     };
 
     // Consume Escape before a containing dialog handles it and discards its draft.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [closeExpandedImage, expandedImage, navigateExpandedImage]);
+    ownerWindow.addEventListener("keydown", onKeyDown, true);
+    return () => ownerWindow.removeEventListener("keydown", onKeyDown, true);
+  }, [closeExpandedImage, expandedImage, navigateExpandedImage, ownerWindow]);
 
   return { expandedImage, setExpandedImage, closeExpandedImage, navigateExpandedImage };
 }

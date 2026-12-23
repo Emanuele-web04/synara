@@ -1,10 +1,3 @@
-// FILE: WorkflowRunCard.logic.test.ts
-// Purpose: Locks workflow run panel derivation to task-activity folding: workflow
-// identity, agent rows from progress descriptions and tagged member tasks, phase
-// rail grouping, pause/resume identifiers, and settled-card visibility.
-// Layer: Web chat composer tests
-// Depends on: deriveWorkflowRunState
-
 import { EventId, type OrchestrationThreadActivity } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -311,7 +304,6 @@ describe("deriveWorkflowRunState", () => {
       ["One", 2, 2, false],
       ["Two", 0, 1, true],
     ]);
-    // Progress rows are synthetic; only real task ids feed the dedupe list.
     expect(state?.taskIds).toEqual(["wf-1"]);
   });
 
@@ -467,7 +459,6 @@ describe("deriveWorkflowRunState", () => {
       ["gamma-agent", "One", "failed", undefined, null],
       ["epsilon-agent", "Two", "completed", "Haiku", "low"],
     ]);
-    // Everything settled: the last phase with agents is the current one.
     expect(state?.phases?.map((phase) => [phase.title, phase.isCurrent])).toEqual([
       ["One", false],
       ["Two", true],
@@ -525,7 +516,6 @@ describe("deriveWorkflowRunState", () => {
     });
 
     const gamma = state?.agents.find((agent) => agent.description === "gamma-agent");
-    // Live model and effort beat the planned script opts.
     expect(gamma?.model).toBe("claude-sonnet-4-6");
     expect(gamma?.effortLabel).toBe("high");
     expect(gamma?.totalTokens).toBe(17_325);
@@ -538,10 +528,8 @@ describe("deriveWorkflowRunState", () => {
 
     const beta = state?.agents.find((agent) => agent.description === "beta-agent");
     expect(beta?.statusKind).toBe("running");
-    // No live/planned effort for beta: the label stays empty.
     expect(beta?.effortLabel).toBeNull();
     expect(beta?.totalTokens).toBe(2_000);
-    // The synthetic snapshot event must not create a bogus "Workflow agents" row.
     expect(state?.agents.map((agent) => agent.description)).toEqual(["gamma-agent", "beta-agent"]);
   });
 
@@ -567,7 +555,6 @@ describe("deriveWorkflowRunState", () => {
 
     const gamma = state?.agents.find((agent) => agent.description === "gamma-agent");
     expect(gamma?.totalTokens).toBe(1_000);
-    // The second snapshot had no matching progress label: it gets its own row.
     const extra = state?.agents.find((agent) => agent.taskId === "wf-1:agent-id:agent-live-2");
     expect(extra?.totalTokens).toBe(500);
     expect(extra?.statusKind).toBe("running");

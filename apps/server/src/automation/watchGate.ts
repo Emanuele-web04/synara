@@ -1,14 +1,3 @@
-// FILE: watchGate.ts
-// Purpose: The heartbeat watch gate's pure rules (HoloBot's script-gated watches, with built-in
-//          checks instead of scripts): which definitions may carry a gate, the value each gate
-//          kind records, whether a tick wakes the model (only when the value changed, at most
-//          AUTOMATION_WATCH_GATE_WAKES_PER_DAY times a local day), and the line the woken run
-//          reads about what changed.
-// Layer: Pure domain logic (no I/O); the probes live in watchGateProbes.ts.
-// Exports: watchGateConfigError, prChecksGateValue, branchHeadGateValue, urlGateValue,
-//          decideWatchGate, describeWatchGate, describeWatchGateChange, watchGateWakeNote,
-//          localDayKey, WatchGateObservation
-
 import {
   AUTOMATION_WATCH_GATE_WAKES_PER_DAY,
   type AutomationDefinition,
@@ -21,7 +10,6 @@ import {
 
 import { summarizeChecks } from "../mates/mergeProof.ts";
 
-/** One check of a gate: the value it saw, or why it could not see one. */
 export type WatchGateObservation =
   | { readonly ok: true; readonly value: AutomationWatchGateValue }
   | { readonly ok: false; readonly error: string };
@@ -34,7 +22,6 @@ const GATED_SCHEDULE_TYPES = new Set<AutomationDefinition["schedule"]["type"]>([
   "cron",
 ]);
 
-/** Why a definition may not carry this gate; null when it may. */
 export function watchGateConfigError(input: {
   readonly mode: AutomationDefinition["mode"];
   readonly schedule: AutomationDefinition["schedule"];
@@ -62,7 +49,6 @@ export function watchGateConfigError(input: {
 const clipValue = (text: string, max = 200) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
-/** A PR's state, its checks in one word (with the failing names) and its merge state. */
 export function prChecksGateValue(detail: PullRequestDetail): AutomationWatchGateValue {
   const checks = summarizeChecks(detail.checks);
   const merge =
@@ -95,18 +81,11 @@ function sameValue(a: AutomationWatchGateValue, b: AutomationWatchGateValue): bo
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** The local calendar day ("YYYY-MM-DD") a wake counts against. */
 export function localDayKey(iso: string): string {
   const date = new Date(iso);
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/**
- * One tick's verdict. The first good value is the baseline and never wakes. Later, a value that
- * differs from the recorded one wakes the model and becomes the recorded value; once the day's
- * wakes are spent, the change is noted but the recorded value stays what the model last saw,
- * so the next day's wake still reports the whole change. A failed check never wakes.
- */
 export function decideWatchGate(input: {
   readonly state: AutomationWatchGateState | null | undefined;
   readonly observation: WatchGateObservation;
@@ -170,7 +149,6 @@ export function describeWatchGate(gate: AutomationWatchGate): string {
   }
 }
 
-/** "checks: pending → failing (lint); merge: clean" — changed fields first, then the rest. */
 export function describeWatchGateChange(
   from: AutomationWatchGateValue,
   to: AutomationWatchGateValue,
@@ -183,10 +161,6 @@ export function describeWatchGateChange(
   return [...changed, ...unchanged].join("; ");
 }
 
-/**
- * The line a gated run reads: Synara woke it because the gate changed. Only for the scheduled
- * run the change woke; a manual run or one from before the change gets none.
- */
 export function watchGateWakeNote(
   definition: Pick<AutomationDefinition, "watchGate" | "watchGateState">,
   run: Pick<AutomationRun, "trigger" | "scheduledFor">,

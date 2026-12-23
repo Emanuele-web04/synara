@@ -9,18 +9,15 @@ import { useStore } from "~/store";
 import { useProfileIdentity } from "../../profile/useProfileIdentity";
 import { ProviderIcon } from "../../ProviderIcon";
 
-/** Edge of the on-canvas pin, in screen pixels; its bottom-left corner is the anchor point. */
 export const COMMENT_PIN_SIZE = 26;
 
 type AgentAuthor = Extract<CanvasCommentAuthor, { kind: "agent" }>;
 
-/** First letter of the signed-in (or locally named) user, or null when no name is known. */
 export function useCommentUserInitial(): string | null {
   const { name } = useProfileIdentity({ name: "", handle: "" });
   return name.trim() ? accountInitial(name) : null;
 }
 
-/** The provider glyph of the chat that wrote an agent message, or a neutral robot. */
 export function CommentAgentGlyph({
   author,
   className,
@@ -46,11 +43,6 @@ export function CommentAgentGlyph({
   );
 }
 
-/**
- * Who wrote a comment: the user's initial on the primary fill, the agent's glyph on the
- * surface, or a check once the thread is resolved. `drop` is the pin's teardrop (square
- * bottom-left corner), `circle` the plain message avatar.
- */
 export function CommentAvatar({
   author,
   userInitial,
@@ -91,7 +83,6 @@ export function CommentAvatar({
   );
 }
 
-/** "You · 2m" / "Agent · 4m": the author in full weight, the time muted. */
 export function CommentMeta({
   author,
   createdAt,
@@ -112,7 +103,6 @@ export function CommentMeta({
   );
 }
 
-/** The agent's messages in a thread, oldest first. */
 export function agentReplies(thread: CanvasCommentThread) {
   return thread.messages.filter(
     (message): message is (typeof thread.messages)[number] & { author: AgentAuthor } =>
@@ -120,12 +110,6 @@ export function agentReplies(thread: CanvasCommentThread) {
   );
 }
 
-/**
- * The comment pin: a teardrop avatar whose square corner sits on the anchor point.
- * Hovering a closed pin expands it into a preview of the first message; a badge with the
- * agent's glyph shows once the agent has replied. Without `onClick` it is the static pin of
- * a comment still being written.
- */
 export function CommentPin({
   thread,
   author,
@@ -135,12 +119,10 @@ export function CommentPin({
   label,
   onClick,
 }: {
-  /** The pinned thread; omitted while the first message is being written. */
   thread?: CanvasCommentThread;
   author: CanvasCommentAuthor;
   userInitial: string | null;
   active?: boolean;
-  /** A reply the user has not read yet: a dot on the pin, and "unread" in its name. */
   unread?: boolean;
   label?: string;
   onClick?: () => void;
@@ -149,7 +131,6 @@ export function CommentPin({
   const [hovered, setHovered] = useState(false);
   const first = thread?.messages[0];
   const resolved = thread?.status === "resolved";
-  // The unread dot is visual; screen readers hear it in the pin's name.
   const unreadShown = unread && !resolved;
   const agentReply = thread ? agentReplies(thread).at(-1)?.author : undefined;
   const preview = hovered && !active && first;
@@ -175,8 +156,6 @@ export function CommentPin({
       className={cn(
         "relative flex size-6.5 rounded-full rounded-bl-sm bg-popover p-0.5",
         shadow,
-        // Below 50% zoom a closed pin shrinks with the canvas (to half size at 25%), so it does
-        // not cover the small frames it points at; it scales from its anchor corner.
         !active && "origin-bottom-left [scale:var(--canvas-pin-scale,1)]",
       )}
     >

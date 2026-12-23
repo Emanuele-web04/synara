@@ -39,6 +39,8 @@ const frameworkArguments = [
   "CoreVideo",
   "-framework",
   "ScreenCaptureKit",
+  "-framework",
+  "SwiftUI",
 ];
 
 export function swiftTargetsForArch(arch) {
@@ -100,8 +102,6 @@ export function buildAppSnapHelper({
   const resolvedOutputPath = resolve(outputPath);
   const metadataPath = `${resolvedOutputPath}.build.json`;
   const fingerprint = buildFingerprint({ arch, release, sources, targets });
-  // The release job supplies this only on an exact toolchain and source hit.
-  // Check the fingerprint and signature again before staging the binary alone.
   const cached = release && process.env.SYNARA_APPSNAP_RELEASE_HELPER;
   if (cached) {
     if (!isUsableCachedBuild(cached, `${cached}.build.json`, fingerprint)) {

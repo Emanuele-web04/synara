@@ -1,11 +1,3 @@
-// FILE: DevicePairing.tsx
-// Purpose: The pairing flow behind "Connect a device": one single-use code per opening,
-//          its countdown and replacement, and the requests that still need a manual
-//          approval. Shared by the Connections dialog and the first-run onboarding so
-//          both surfaces run the same state machine.
-// Layer: Settings UI hooks and components
-// Exports: useDevicePairing, PendingDeviceApprovalCard, PairingCode
-
 import { useEffect, useRef, useState } from "react";
 
 import { useAccount } from "~/hooks/useAccount";
@@ -20,10 +12,11 @@ import {
 import { pendingApprovals, remotePairingLink } from "@synara/shared/remotePairing";
 import { Button } from "../ui/button";
 import { RemoteDeviceIcon } from "./ConnectionsRows";
+import { settleAfter } from "~/lib/settle";
+import { t } from "~/i18n";
 
 export type PendingDeviceApproval = ReturnType<typeof pendingApprovals>[number];
 
-/** Requests first (a new code would withdraw them), then a fresh join, then the code. */
 export type DevicePairingView = "approval" | "joined" | "code" | "empty";
 
 export const DEVICE_PAIRING_CARD_CLASS_NAME = "rounded-[20px] border border-border bg-foreground/2";
@@ -34,7 +27,6 @@ export function useDevicePairing({
   loadError,
   onChanged,
 }: {
-  /** False when opened only to review pending requests. */
   createCode: boolean;
   state: RemoteHostState | null;
   loadError: string | null;
@@ -54,24 +46,25 @@ export function useDevicePairing({
     if (busy) return;
     setBusy(true);
     setError(null);
-    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-    await (async () => {
-      try {
-        await work();
-        await onChanged();
-      } catch (cause) {
-        if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
-      }
-    })().finally(() => {
-      if (mounted.current) setBusy(false);
-    });
+    await settleAfter(
+      async () => {
+        try {
+          await work();
+          await onChanged();
+        } catch (cause) {
+          if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
+        }
+      },
+      () => {
+        if (mounted.current) setBusy(false);
+      },
+    );
   };
 
   const pending = pendingApprovals(state, now);
   const joined = activeTrustedDevices(state).filter(
     (device) => Date.parse(device.approvedAt) >= openedAt,
   );
-  // A code someone already redeemed, or one withdrawn elsewhere, is spent.
   const shownStatus = invitation
     ? state?.invitations.find((entry) => entry.inviteId === invitation.inviteId)
     : undefined;
@@ -80,9 +73,7 @@ export function useDevicePairing({
   );
   const remaining = invitation && !used ? countdownLabel(invitation.expiresAt, now) : null;
 
-  // A live code being replaced is withdrawn first so only the one on screen
-  // stays redeemable; it leaves the screen before the new one is requested, so
-  // a failure cannot keep showing a dead code.
+  // A live code being replaced is withdrawn first so only the one on screen stays redeemable, and is cleared before the new request.
   const newCode = () => {
     if (state === null) return onChanged();
     return run(async () => {
@@ -112,16 +103,12 @@ export function useDevicePairing({
   useEffect(() => {
     mounted.current = true;
     const countdown = setInterval(() => setNow(Date.now()), 1_000);
-    // Leaving keeps the code: people close this to type it on the phone. It
-    // expires on its own and can be cancelled from Connections.
     return () => {
       mounted.current = false;
       clearInterval(countdown);
     };
   }, []);
 
-  // Creating a code withdraws pending requests. Wait for the first host state
-  // and let the owner review any waiting requests before creating a code.
   const hostStateLoaded = state !== null;
   const noPending = pending.length === 0;
   useEffect(() => {
@@ -130,7 +117,6 @@ export function useDevicePairing({
     initialCodeRequested.current = true;
     setCodeRequested(true);
     void newCode();
-    // `newCode` is recreated every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createCode, hostStateLoaded, noPending, busy]);
 
@@ -194,11 +180,15 @@ export function PendingDeviceApprovalCard({
           >
             {entry.pendingDevice.label}
           </p>
-          <p className="text-ui-sm text-muted-foreground">Wants to control this {computerNoun}</p>
+          <p className="text-ui-sm text-muted-foreground">
+            {t("settings:wantsToControlThis", { computerNoun })}
+          </p>
         </div>
       </div>
       <div className="space-y-1.5 border-t border-border pt-3">
-        <p className="text-ui-xs text-muted-foreground">The device should show this fingerprint</p>
+        <p className="text-ui-xs text-muted-foreground">
+          {t("settings:theDeviceShouldShowThisFingerprint")}
+        </p>
         <code className="block font-mono text-ui-xs break-all text-foreground">
           {entry.pendingDevice.deviceJkt}
         </code>
@@ -211,10 +201,10 @@ export function PendingDeviceApprovalCard({
           disabled={busy}
           onClick={onReject}
         >
-          Reject
+          {t("settings:reject")}
         </Button>
         <Button shape="capsule" className="flex-1" disabled={busy} onClick={onApprove}>
-          Approve
+          {t("settings:approve")}
         </Button>
       </div>
     </div>
@@ -224,7 +214,9 @@ export function PendingDeviceApprovalCard({
 export function PairingCode({ code }: { code: string }) {
   return (
     <div className="flex flex-col items-center gap-2.5">
-      <span className="text-ui-xs font-medium text-muted-foreground">Pairing code</span>
+      <span className="text-ui-xs font-medium text-muted-foreground">
+        {t("settings:pairingCode")}
+      </span>
       <span className="font-mono text-4xl font-medium tracking-[0.12em] text-foreground">
         {code}
       </span>

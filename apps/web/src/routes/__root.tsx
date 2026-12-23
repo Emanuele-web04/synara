@@ -45,16 +45,17 @@ import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { isBetaFeatureOn, MATES_ON } from "../betaFeatures";
+import { INFINITY_ON, isBetaFeatureOn, MATES_ON } from "../betaFeatures";
 import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
 import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
+import { InfinityAnnouncement } from "../components/infinity/InfinityAnnouncement";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
-import { FeatureTourDialog } from "../components/FeatureTourDialog";
+import { useFeatureTourStore } from "../featureTour/store";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
 import { AgentCursorDesktopSync } from "../components/settings/agentCursorDesktopSync";
@@ -95,7 +96,6 @@ import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { useFeatureFlags } from "../featureFlags";
 import { useFocusedChatContext } from "../focusedChatContext";
 import { useFeedbackDialogStore } from "../feedbackDialogStore";
-import type { FeedbackThreadContext } from "../feedback";
 import { invalidateAccountStatus } from "../lib/accountReactQuery";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
@@ -116,7 +116,6 @@ import {
 } from "../composerDraftStore";
 import { useStore, type AppState } from "../store";
 import { EMPTY_THREAD_IDS } from "../storeState";
-import { createThreadSelector } from "../storeSelectors";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { terminalActivityFromEvent } from "../terminalActivity";
 import { withWorkspaceKeybindings } from "../lib/hosts/workspaceKeybindings";
@@ -125,6 +124,7 @@ import {
   onServerProviderStatusesUpdated,
   onServerSettingsUpdated,
   onServerWelcome,
+  onExecutionGenerationChanged,
   onThreadStreamFailure,
   onShellStreamFailure,
   readLatestServerConfigSnapshot,
@@ -151,6 +151,9 @@ import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
 import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
 import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
+import { NotchIslandPublisher } from "../notchIsland/NotchIslandPublisher";
+import { MiniChatHost } from "../miniChat/MiniChatHost";
+import { isMiniChatAvailable } from "../miniChat/miniChatWindow";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   getRetainedThreadDetailIdsSnapshot,
@@ -188,7 +191,8 @@ import {
   ThreadSubscriptionRegistry,
   type ThreadCatchupBackoff,
 } from "./-threadSubscriptionRegistry";
-import { getThreadFromState, getThreadsFromState } from "../threadDerivation";
+import { canBatchBackgroundShell, createBackgroundShellBatch } from "./-backgroundShellBatch";
+import { getThreadFromState } from "../threadDerivation";
 import {
   coalesceOrchestrationUiEvents,
   isDeferrableBackgroundDomainEvent,
@@ -196,11 +200,13 @@ import {
 import {
   isLiveThreadStreamDelivering,
   isThreadDetailVerifiedInSync,
+  shouldDeferProjectionReconcileForActiveLiveStream,
 } from "../threadDetailCatchupPolicy";
 import { useAppDensity } from "../hooks/useAppDensity";
 import { useChatWidth } from "../hooks/useChatWidth";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { useDesktopAppIcon } from "../hooks/useDesktopAppIcon";
+import { useDesktopQuickChatShortcuts } from "../hooks/useDesktopQuickChatShortcuts";
 import { useDesktopMenuShortcuts } from "../hooks/useDesktopMenuShortcuts";
 import { useAppTypography } from "../hooks/useAppTypography";
 import { usePreloadRouteChunks } from "../hooks/usePreloadRouteChunks";
@@ -231,6 +237,9 @@ import { useProjectAgentSummariesStore } from "../components/chat/project/usePro
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { createArtifactPaneOpener } from "../components/artifacts/artifactPane";
+import { infinityLeasedThreadIds, infinityVisibleDockStates } from "../infinity.logic";
+import { useInfinityStore } from "../infinityStore";
+import { InfinityChildPlacement } from "../components/infinity/InfinityChildPlacement";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -273,26 +282,15 @@ import {
 import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecoveryAttempt";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
-import { runThenSettle } from "~/lib/settle";
+import { settleAfter, runThenSettle } from "~/lib/settle";
+import { createCanvasMotionHold } from "~/lib/canvasMotion";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
 const THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS = 4_500;
-/** First terminal-fence reconcile runs quickly so post-settle finals are not left hanging. */
 const THREAD_DETAIL_TERMINAL_FENCE_RECONCILE_DELAY_MS = 500;
 const THREAD_DETAIL_PROJECTION_RECONCILE_MAX_CONCURRENCY = 2;
-// Bounded backoff for the periodic catch-up polls while a healthy live stream
-// keeps delivering everything: consecutive empty replays stretch the 1.5s poll
-// toward 6s, and consecutive no-op projection reconciles stretch the 4.5s
-// reconcile toward 18s. Both reset on a new turn, any applied event, or any
-// repair signal (missing snapshot, pending dispatch, terminal fence, draft
-// promotion), so recovery paths always run at base cadence.
 const THREAD_DETAIL_REPLAY_MAX_NOOP_STREAK = 2;
-// Full projection reconciles are the belt-and-braces resync of a running thread. After
-// the turn's first authoritative resync, a thread the replay poll proves current (see
-// threadDetailCatchupPolicy) skips the fetch and stretches the cadence 4.5s -> 9s -> 18s
-// -> 36s -> 72s. Skips share a deadline measured from the last actual resync, so their
-// accumulated delays cannot postpone that resync beyond 72s.
 const THREAD_DETAIL_PROJECTION_RECONCILE_MAX_NOOP_STREAK = 4;
 const THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS = 72_000;
 const PENDING_SHELL_EVENT_BUFFER_LIMIT = 1_024;
@@ -397,22 +395,7 @@ function RootRouteView() {
     [],
   );
 
-  // Single mount point for the Windows caption buttons. The cluster is pinned to the
-  // window's top-right corner (frameless Windows/Linux shell; a GNOME button layout can
-  // move buttons to the top-left or drop some) and renders nothing on macOS
-  // or the web build, so it is safe to mount unconditionally here — including on
-  // the pre-backend "connecting" screen, so the window stays closable before the
-  // renderer connects. Top bars reserve space for it via
-  // useDesktopTopBarWindowControlsGutterClassName().
-  //
-  // MUST render LAST: Electron builds the OS drag region by walking elements with
-  // `-webkit-app-region` in DOM order, unioning `drag` rects and subtracting `no-drag`
-  // rects in sequence. The route headers are full-width `drag-region`s that extend under
-  // this cluster, so the cluster's `no-drag` rect has to be subtracted AFTER those drag
-  // rects are added — otherwise the OS reclaims the corner as title-bar caption and
-  // swallows the click as a window drag (the buttons render but do nothing). Rendering
-  // it last in document order guarantees that subtraction wins. (z above dialogs/toasts
-  // so it also stays clickable while a modal is open.)
+  // Must render LAST: Electron builds the drag region in DOM order, so the no-drag rect must be subtracted after the drag rects.
   const desktopWindowControls = <DesktopWindowControls className="fixed top-0 z-[250]" />;
   const desktopChrome = (
     <>
@@ -458,26 +441,24 @@ function RootRouteView() {
           <BrowserVaultDialog />
           <GlobalFeedbackDialog />
           <GlobalAccountDialogs />
-          {/* Mounted globally because the host it asks about registers itself
-              at sign-in, wherever the user happens to be in the app. */}
           {!readWorkspaceFrame() && <HostDiscoverabilityPrompt />}
           {!readWorkspaceFrame() && <GlobalWhatsNewSurface />}
           <TaskCompletionNotifications />
           {MATES_ON && !readWorkspaceFrame() ? <MatesDesktopBridge /> : null}
-          {/* Subscribes only while the host serves the canvas (Synara Pro). */}
           <CanvasEventBridge />
+          {!readWorkspaceFrame() && <NotchIslandPublisher />}
+          {!readWorkspaceFrame() && isMiniChatAvailable() ? <MiniChatHost /> : null}
+          {/* Synara Infinity: new orchestration children join their parent's desktop. */}
+          {INFINITY_ON ? <InfinityChildPlacement /> : null}
           <QueuedComposerDrainCoordinator />
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
             <>
-              {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
               <AgentCursorDesktopSync />
-              {/* First launch shows onboarding only. The tour and Safari setup open
-                  on request from Settings; feature launches do not pop sheets.
-                  Remote notices come only from the published announcement feed. */}
               <SafariAccessOnboarding />
-              <FeatureTourDialog />
+              <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
+              {INFINITY_ON ? <InfinityAnnouncement /> : null}
               <ProductAnalyticsAnnouncement />
               <RemoteAnnouncementDialog />
             </>
@@ -538,7 +519,6 @@ function TransportCompatibilityView({ issue }: { issue: WsCompatibilityError }) 
   );
 }
 
-/** Lets toasts for the Mates page's chat and open task show while that page is on screen. */
 function MatesPageToastThreads({ children }: { readonly children: ReactNode }) {
   const pageThreadIds = useMatesPageThreadIds();
   return <ToastPageThreadIdsProvider value={pageThreadIds}>{children}</ToastPageThreadIdsProvider>;
@@ -563,9 +543,7 @@ function ProviderStatusRefreshCoordinator() {
     setLiveVersionCheckCompleted(true);
   }, []);
 
-  // The update coordinator includes the same focus/visibility refresh. Keep the
-  // auth-only loop for the setting-off case so enabling update checks never
-  // launches duplicate provider probes on focus.
+  // The update coordinator already refreshes on focus; run the auth-only loop only when update checks are off to avoid duplicate probes.
   useProviderAuthRefreshOnFocus({ enabled: !providerUpdateChecksEnabled });
   useEffect(
     () =>
@@ -586,8 +564,6 @@ function ProviderStatusRefreshCoordinator() {
     setLiveVersionCheckCompleted(false);
   }
 
-  // Provider latest-version checks are slow/network-backed, so keep this cadence
-  // coarse while still honoring the automatic update-check setting.
   useProviderStatusRefresh({
     enabled: providerUpdateRefreshEnabled,
     initialDelayMs: PROVIDER_UPDATE_INITIAL_REFRESH_DELAY_MS,
@@ -597,8 +573,7 @@ function ProviderStatusRefreshCoordinator() {
     onRefreshSuccess: markLiveVersionCheckCompleted,
   });
 
-  // Keep the notifier mounted while the transport is interrupted. Dropping the
-  // gate makes it close any active prompt before a reconnect can reuse cached data.
+  // Keep the notifier mounted while the transport is interrupted; dropping the gate closes active prompts before reconnect reuses data.
   return (
     <ProviderUpdateNotifications
       liveVersionCheckCompleted={providerUpdateRefreshEnabled && liveVersionCheckCompleted}
@@ -607,13 +582,7 @@ function ProviderStatusRefreshCoordinator() {
 }
 
 function ProviderModelDiscoveryWarmer() {
-  // OMP is the only provider with no static model fallback whose catalog also
-  // takes ~3s to fetch (`omp models --json` cold-start), so it is the lone
-  // provider that doesn't render instantly when the model picker opens. Warm it
-  // at app startup — ahead of the picker opening — so the catalog is ready by
-  // the time the user browses to OMP. The server caches that catalog globally
-  // (keyed by account, binary path and agent dir), and the picker shares this
-  // account-global query across projects.
+  // OMP has no static model fallback and its catalog takes about 3s to fetch (omp models --json cold start), so warm it at startup.
   const { settings } = useAppSettings();
   const queryClient = useQueryClient();
   const threadsHydrated = useStore((store) => store.threadsHydrated);
@@ -625,9 +594,7 @@ function ProviderModelDiscoveryWarmer() {
     // Wait briefly after initial thread hydration so `omp models --json` does
     // not contend with startup snapshot queries on the server.
     const timeoutId = window.setTimeout(() => {
-      // Build options from the two primitive fields the omp query reads:
-      // `settings` is rebuilt every render, so depending on it would re-fire the
-      // query (and its retry chain against a failing binary) on every render.
+      // settings is rebuilt every render; depend on the two primitive fields or the query re-fires on every render.
       void queryClient.prefetchQuery(
         providerModelsQueryOptions({
           provider: "omp",
@@ -642,9 +609,7 @@ function ProviderModelDiscoveryWarmer() {
   return null;
 }
 
-// Extracted to module scope so its run-always cleanup can stay a try/finally: the
-// React Compiler does not compile module functions, so the finally block is fine
-// here even though it would bail out the component body.
+// Module scope so the cleanup can stay a try/finally, which React Compiler cannot lower inside a component.
 async function runProviderUpdateAll(params: {
   providers: ReadonlyArray<ServerProviderStatus>;
   queryClient: QueryClient;
@@ -756,7 +721,6 @@ async function runProviderUpdateAll(params: {
       });
     }
   } finally {
-    // Refresh is best-effort UI sync; it must not keep the progress toast alive.
     await queryClient
       .invalidateQueries({ queryKey: serverQueryKeys.config() })
       .catch(() => undefined);
@@ -770,9 +734,6 @@ async function runProviderUpdateAll(params: {
 
   if (failures.length > 0) {
     activeToastRef.current = null;
-    // Surface the exact manual commands so a user whose one-click update
-    // failed (EACCES on global npm, PATH/package-manager mismatch, etc.) can
-    // copy and run them in a terminal instead of being stuck.
     const manualCommands = Array.from(
       new Set(
         failures
@@ -883,8 +844,6 @@ function ProviderUpdateNotifications({
       return;
     }
 
-    // Key the prompt by the complete provider/version set so a partial refresh
-    // cannot stack a second "Update all" prompt on top of the first one.
     seenProviderUpdateNotificationKeys.add(notificationKey);
 
     const firstProvider = outdatedProviders[0]!;
@@ -948,6 +907,7 @@ function GlobalShortcutsDialog() {
   const { focusedThreadId, activeProject } = useFocusedChatContext();
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   useDesktopMenuShortcuts(serverConfigQuery.data?.keybindings);
+  useDesktopQuickChatShortcuts(serverConfigQuery.data?.keybindings);
   const keybindings = serverConfigQuery.data?.keybindings ?? [];
   const platform = getNavigatorPlatform();
   const activeThreadTerminalState = useTerminalStateStore((state) =>
@@ -1002,30 +962,9 @@ function GlobalShortcutsDialog() {
 }
 
 function GlobalFeedbackDialog() {
-  const { activeProject, focusedThreadId } = useFocusedChatContext();
   const isOpen = useFeedbackDialogStore((state) => state.isOpen);
-  // The report describes the live thread, transcript counts included; only follow it while
-  // the dialog is open so a closed dialog does not re-render for every streamed token.
-  const activeThread = useStore(
-    useMemo(() => createThreadSelector(isOpen ? focusedThreadId : null), [focusedThreadId, isOpen]),
-  );
-  const requestedContext = useFeedbackDialogStore((state) => state.context);
+  const initialCategory = useFeedbackDialogStore((state) => state.initialCategory);
   const setOpen = useFeedbackDialogStore((state) => state.setOpen);
-  const context: FeedbackThreadContext = requestedContext ?? {
-    provider: activeThread?.modelSelection.provider ?? null,
-    model: activeThread?.modelSelection.model ?? null,
-    projectKind: activeProject?.kind ?? null,
-    environmentMode: activeThread?.envMode ?? null,
-    runtimeMode: activeThread?.runtimeMode ?? null,
-    interactionMode: activeThread?.interactionMode ?? null,
-    sessionStatus: activeThread?.session?.status ?? null,
-    latestTurnState: activeThread?.latestTurn?.state ?? null,
-    messageCount: activeThread?.messages.length ?? 0,
-    activityCount: activeThread?.activities.length ?? 0,
-    hasPendingApproval: activeThread?.hasPendingApprovals === true,
-    hasPendingUserInput: activeThread?.hasPendingUserInput === true,
-    hasThreadError: Boolean(activeThread?.error),
-  };
 
   const [hasOpened, setHasOpened] = useState(false);
   if (isOpen && !hasOpened) setHasOpened(true);
@@ -1034,13 +973,12 @@ function GlobalFeedbackDialog() {
 
   return (
     <Suspense fallback={null}>
-      <FeedbackDialog open={isOpen} context={context} onOpenChange={setOpen} />
+      <FeedbackDialog open={isOpen} initialCategory={initialCategory} onOpenChange={setOpen} />
     </Suspense>
   );
 }
 
-// The dialog pulls in the provider sign-in terminal (xterm and addons), so it stays out
-// of the eager router graph and only loads the first time the tour actually opens.
+// The dialog pulls in the provider sign-in terminal (xterm), so it loads lazily on first open.
 const OnboardingDialog = lazy(() =>
   import("../onboarding/OnboardingDialog").then((module) => ({
     default: module.OnboardingDialog,
@@ -1049,8 +987,6 @@ const OnboardingDialog = lazy(() =>
 
 function GlobalOnboardingDialog() {
   const onboarding = useOnboarding();
-  // Stay mounted after the first open so the close animation can play and a replay
-  // from Settings does not re-suspend.
   const [hasOpened, setHasOpened] = useState(false);
   if (onboarding.isOpen && !hasOpened) setHasOpened(true);
   if (!hasOpened) return null;
@@ -1061,6 +997,24 @@ function GlobalOnboardingDialog() {
         onOpenChange={onboarding.onOpenChange}
         onComplete={onboarding.complete}
       />
+    </Suspense>
+  );
+}
+
+const FeatureTourDialog = lazy(() =>
+  import("../components/FeatureTourDialog").then((module) => ({
+    default: module.FeatureTourDialog,
+  })),
+);
+
+function GlobalFeatureTourDialog() {
+  const requested = useFeatureTourStore((state) => state.tour !== null);
+  const [hasOpened, setHasOpened] = useState(false);
+  if (requested && !hasOpened) setHasOpened(true);
+  if (!hasOpened) return null;
+  return (
+    <Suspense fallback={null}>
+      <FeatureTourDialog />
     </Suspense>
   );
 }
@@ -1084,9 +1038,6 @@ function GlobalProjectImportDialog() {
 }
 
 function GlobalWhatsNewSurface() {
-  // Single mount point per app session. The hook owns the "popout visible" and
-  // "dialog open" booleans and the seen-marker persistence; this component is
-  // just the plumbing that renders them together so they share one entry.
   const {
     currentEntry,
     allEntries,
@@ -1099,7 +1050,6 @@ function GlobalWhatsNewSurface() {
   } = useWhatsNew();
 
   if (!currentEntry) {
-    // Silent-bootstrap or noop — nothing to render on either surface.
     return null;
   }
 
@@ -1254,16 +1204,7 @@ function isThreadDetailEventForThread(event: OrchestrationEvent, threadId: Threa
   return isThreadDetailEventFor(event, threadId);
 }
 
-// Both catch-up predicates also honor the composer's pending-dispatch signal:
-// the store-derived checks describe what the client already believes, and the
-// exact failure being repaired is a lost `thread.session-set(running)` event
-// that leaves that belief stale. A turn dispatched with no observed echo must
-// force re-sync regardless of what the store says.
-//
-// A store-derived busy state may belong to an earlier queued turn, so it cannot
-// safely retire the marker for the new dispatch. The marker therefore remains
-// independent until its age cap expires or the dispatch site proves that no
-// server turn remains.
+// A dispatch with no observed echo must force re-sync: a lost session-set(running) event leaves store state stale.
 function shouldPollThreadDetailCatchup(threadId: ThreadId): boolean {
   const thread = getThreadFromState(useStore.getState(), threadId);
   return (
@@ -1354,11 +1295,6 @@ function shouldReconcileThreadProjection(threadId: ThreadId): boolean {
   );
 }
 
-/**
- * Frees the detail of threads whose stream lease just dropped and that nothing
- * else owns. Batched into one store write because every write re-runs the
- * retention reconcile.
- */
 function releaseOrphanedThreadDetail(input: {
   readonly releasedThreadIds: readonly ThreadId[];
   readonly keptThreadIds?: ReadonlySet<ThreadId> | undefined;
@@ -1371,8 +1307,6 @@ function releaseOrphanedThreadDetail(input: {
   if (orphanedThreadIds.length === 0) {
     return;
   }
-  // The store's detail-wipe transition also drops each thread's resume cursor,
-  // so a resubscribe after this release fetches a fresh snapshot.
   useStore.getState().evictThreadDetails(orphanedThreadIds);
 }
 
@@ -1384,6 +1318,7 @@ function EventRouter() {
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
   const syncServerThreadDetailHotPath = useStore((store) => store.syncServerThreadDetailHotPath);
   const applyShellEvent = useStore((store) => store.applyShellEvent);
+  const applyShellEvents = useStore((store) => store.applyShellEvents);
   const applyOrchestrationEventsHotPath = useStore(
     (store) => store.applyOrchestrationEventsHotPath,
   );
@@ -1406,23 +1341,26 @@ function EventRouter() {
   const activeSplitView = useSplitViewStore(
     useMemo(() => selectSplitView(routeSearch.splitViewId ?? null), [routeSearch.splitViewId]),
   );
+  // Synara Infinity mounts a ChatView per live pane on a thread-less route, so each needs
+  // a detail lease like a split-view pane, and so does the thread its open inspector shows
+  // (even with its pane off screen). Both are empty outside `/infinity`.
+  const infinityLiveThreadIds = useInfinityStore((store) => store.liveThreadIds);
+  const infinityInspectedThreadId = useInfinityStore((store) => store.inspectedThreadId);
+  const infinityThreadIds = useMemo(
+    () => infinityLeasedThreadIds(infinityLiveThreadIds, infinityInspectedThreadId),
+    [infinityInspectedThreadId, infinityLiveThreadIds],
+  );
   const hostThreadIds = useMemo(
     () =>
       activeSplitView
         ? resolveSplitViewThreadIds(activeSplitView)
         : routeThreadId
           ? [routeThreadId]
-          : [],
-    [activeSplitView, routeThreadId],
+          : infinityThreadIds,
+    [activeSplitView, infinityThreadIds, routeThreadId],
   );
-  // Right-dock sidechat panes render a full ChatView for their embedded thread,
-  // so they need a detail lease exactly like split-view panes: without one the
-  // sidechat's snapshot never syncs and its transcript stays on the loading state.
-  // The Inbox route (`/pull-requests`) hosts a thread-less dock for standalone side chats.
   const dockStateByThreadId = useRightDockStore((store) => store.dockStateByThreadId);
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
-  // The Mates page shows a mate's chat and a task beside it without a `$threadId` route, so it
-  // names them here: on screen, they lease ahead of retained threads like any chat route's.
   const isMatesRoute = isMatesPagePath(pathname);
   const matesSearchMate = useSearch({
     strict: false,
@@ -1432,13 +1370,23 @@ function EventRouter() {
     strict: false,
     select: (search) => (typeof search.task === "string" ? search.task : null),
   });
-  const matesData = useMatesStore((store) => store.data);
+  const matesData = useMatesStore((store) => (isMatesRoute ? store.data : null));
   const matesPageThreads = useMemo(
     () =>
-      isMatesRoute
+      isMatesRoute && matesData
         ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
         : EMPTY_THREAD_IDS,
     [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
+  );
+  // Whose dock is on screen: the chat's (or the split panes'), or on `/infinity` only the
+  // inspected thread's, shown open as the inspector shows it, not every live pane's saved
+  // side-chat tab.
+  const visibleDocks = useMemo(
+    () =>
+      activeSplitView || routeThreadId
+        ? { hostThreadIds, dockStateByThreadId }
+        : infinityVisibleDockStates(dockStateByThreadId, infinityInspectedThreadId),
+    [activeSplitView, dockStateByThreadId, hostThreadIds, infinityInspectedThreadId, routeThreadId],
   );
   const visibleThreadIds = useMemo(
     () => [
@@ -1446,33 +1394,32 @@ function EventRouter() {
       ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
-        dockStateByThreadId,
+        dockStateByThreadId: visibleDocks.dockStateByThreadId,
         hostThreadIds: isGitHubInboxRoute
-          ? [...hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
+          ? [...visibleDocks.hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
           : canvasWorkId
-            ? [...hostThreadIds, canvasDockHostId(canvasWorkId)]
-            : hostThreadIds,
+            ? [...visibleDocks.hostThreadIds, canvasDockHostId(canvasWorkId)]
+            : visibleDocks.hostThreadIds,
       }),
     ],
     [
       canvasWorkId,
-      dockStateByThreadId,
       hostThreadIds,
       isGitHubInboxRoute,
       matesPageThreads,
       routeSearch.view,
+      visibleDocks,
     ],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
   const threadsHydrated = useStore((store) => store.threadsHydrated);
   const serverThreadIdSet = useMemo(() => new Set(serverThreadIds), [serverThreadIds]);
-  // Pipeline the remembered landing thread's detail subscription alongside
-  // `subscribeShell` when cold-booting onto `/`. Keeping the speculative lease
-  // alive once hydrated (if the thread exists in the shell snapshot) avoids a
-  // drop/resubscribe flicker in the single tick before `RestoreOrCreateChatRoute`
-  // navigates to `/$threadId`.
+  const isSpaceLanding = useSearch({
+    strict: false,
+    select: (search) => typeof search.space === "string" && search.space.length > 0,
+  });
   const speculativeRestoredThreadId = useMemo(() => {
-    if (pathname !== "/" || hostThreadIds.length > 0) {
+    if (pathname !== "/" || isSpaceLanding || hostThreadIds.length > 0) {
       return null;
     }
     const rememberedThreadId = readSidebarUiState().lastThreadRoute?.threadId?.trim();
@@ -1484,7 +1431,7 @@ function EventRouter() {
       return null;
     }
     return threadId;
-  }, [hostThreadIds.length, pathname, serverThreadIdSet, threadsHydrated]);
+  }, [hostThreadIds.length, isSpaceLanding, pathname, serverThreadIdSet, threadsHydrated]);
   const effectiveVisibleThreadIds = useMemo(
     () =>
       speculativeRestoredThreadId
@@ -1496,13 +1443,12 @@ function EventRouter() {
   const sidechatThreadIdSet = useMemo(
     () =>
       new Set(
-        serverThreadIds.filter((threadId) =>
+        [...visibleThreadIds, ...retainedThreadIds].filter((threadId) =>
           isSidechatThread(sidebarThreadSummaryById[threadId] ?? {}),
         ),
       ),
-    [serverThreadIds, sidebarThreadSummaryById],
+    [visibleThreadIds, retainedThreadIds, sidebarThreadSummaryById],
   );
-  const sidechatThreadIdSetRef = useRef(sidechatThreadIdSet);
   const currentVisibleThreadIdsRef = useRef(visibleThreadIds);
   const nextRetainableVisibleThreadIds = useMemo(
     () =>
@@ -1524,9 +1470,7 @@ function EventRouter() {
   const retainableVisibleThreadIds = retainableVisibleThreadIdsChanged
     ? nextRetainableVisibleThreadIds
     : stableRetainableVisibleThreadIds;
-  // Stabilize the lease array by content: `serverThreads` re-emits on every
-  // streaming update, and an identity-changing lease list would enqueue a no-op
-  // subscription reconcile per render onto the serialized subscribe chain.
+  // serverThreads re-emits on every streaming update; an identity-changing lease list would enqueue a no-op reconcile per render.
   const nextSubscribedThreadIds = resolveThreadDetailSubscriptionLeaseIds({
     visibleThreadIds: effectiveVisibleThreadIds,
     retainedThreadIds,
@@ -1552,23 +1496,14 @@ function EventRouter() {
     ((threadIds: readonly ThreadId[]) => Promise<void>) | null
   >(null);
 
-  // Latest-value mirrors read by the subscription effect's post-commit async
-  // callbacks (welcome handler, scoped-subscription reconcile, terminal cleanup).
-  // The refs are seeded via useRef init, so mount reads stay correct before this
-  // runs; subsequent renders refresh them here instead of during render.
   useEffect(() => {
     pathnameRef.current = pathname;
     visibleThreadIdsRef.current = subscribedThreadIds;
     currentVisibleThreadIdsRef.current = visibleThreadIds;
-    sidechatThreadIdSetRef.current = sidechatThreadIdSet;
-    // Retention must know what is on screen: an evicted visible thread keeps its
-    // shell row and renders as an empty conversation until a snapshot lands.
+    // Retention must know what is on screen: an evicted visible thread keeps its shell row and renders empty.
     setVisibleThreadDetailIds(visibleThreadIds);
-  }, [pathname, sidechatThreadIdSet, subscribedThreadIds, visibleThreadIds]);
+  }, [pathname, subscribedThreadIds, visibleThreadIds]);
 
-  // Every viewed saved thread enters the bounded 15-minute LRU cache while
-  // visible so switching away releases its refCount to 0 without immediately
-  // wiping cached detail or interrupting-and-resubscribing its live stream.
   useLayoutEffect(() => {
     const releases = retainableVisibleThreadIds.map((threadId) =>
       retainThreadDetailSubscription(threadId),
@@ -1587,16 +1522,11 @@ function EventRouter() {
     let needsProviderInvalidation = false;
     let needsBroadGitInvalidation = false;
     let pendingGitInvalidationThreadIds = new Set<ThreadId>();
-    // Tool completions: local Git state only (no GitHub repository / pull-request reads).
     let pendingLocalGitInvalidationThreadIds = new Set<ThreadId>();
     let pendingProjectFileInvalidationThreadIds = new Set<ThreadId>();
     let pendingTurnDiffInvalidationThreadIds = new Set<ThreadId>();
     let pendingStudioOutputInvalidationThreadIds = new Set<ThreadId>();
     let pendingDomainEvents: OrchestrationEvent[] = [];
-    // Background threads' streaming deltas/activities coalesce at a lower cadence
-    // so offscreen agents keep running on the server without forcing 10Hz store
-    // commits in the renderer. Drained synchronously whenever a thread becomes
-    // visible or receives a non-deferrable lifecycle event.
     const pendingBackgroundDomainEventsByThread = new Map<ThreadId, OrchestrationEvent[]>();
     let backgroundDomainEventFlushTimer: number | null = null;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_VISIBLE_MS = 1_000;
@@ -1628,17 +1558,15 @@ function EventRouter() {
     let queueingThreadReplayBatch = false;
     let providerDiscoveryInvalidationFingerprint: string | null = null;
     let shellSnapshotSequence = -1;
+    let awaitingShellFence = true;
     let shellSubscriptionGeneration = 0;
     let shellSnapshotReceivedGeneration = -1;
     let pendingShellEvents: OrchestrationShellStreamEvent[] = [];
-    // Every per-thread subscription field lives here; see -threadSubscriptionRegistry.
     const threadStates = new ThreadSubscriptionRegistry();
     let nextThreadSubscriptionGeneration = 0;
     let reconcileThreadSubscriptionsChain = Promise.resolve();
 
     const armThreadProjectionTerminalFence = (threadId: ThreadId, sequence: number): void => {
-      // Keep the earliest arming sequence / clock: a later ready upsert must not
-      // raise the bar past finals that already landed after the first settle.
       threadStates.armTerminalFence(threadId, sequence, Date.now());
       threadStates.set(
         threadId,
@@ -1661,9 +1589,6 @@ function EventRouter() {
       );
     };
 
-    // Catch-up poll backoff (ThreadCatchupBackoff) is keyed by (threadId, turnId):
-    // a new turn resets the cadence so fresh activity repairs fast. Replay polls
-    // wait for a delivering live stream to go quiet (threadDetailCatchupPolicy).
     const resolveThreadCatchupBackoff = (threadId: ThreadId): ThreadCatchupBackoff => {
       const turnId = getThreadFromState(useStore.getState(), threadId)?.latestTurn?.turnId ?? null;
       let entry = threadStates.get(threadId, "catchupBackoff");
@@ -1676,6 +1601,7 @@ function EventRouter() {
           appliedEventSerial: 0,
           emptyReplayAtEventSerial: null,
           lastProjectionReconciledAt: null,
+          liveDeferralAnchorAt: null,
         };
         threadStates.set(threadId, "catchupBackoff", entry);
       }
@@ -1688,8 +1614,6 @@ function EventRouter() {
         entry.nextReplayAt = 0;
         return;
       }
-      // An empty replay is proof the client cursor sits at the server's detail head
-      // as of the last applied event.
       entry.emptyReplayAtEventSerial = entry.appliedEventSerial;
       entry.replayNoopStreak = Math.min(
         entry.replayNoopStreak + 1,
@@ -1707,10 +1631,7 @@ function EventRouter() {
           )
         : 0;
     };
-    // Repair paths never back off and never skip: they exist to fix a client that is
-    // known (or suspected) to be out of sync, and delaying them delays recovery.
-    // An unsent local draft without an active turn dispatch is not out of sync;
-    // let its projection poll back off instead of polling SQLite every 5s forever.
+    // An unsent local draft without an active dispatch is not out of sync; let its poll back off instead of polling SQLite every 5s.
     const hasThreadProjectionRepairPending = (threadId: ThreadId): boolean =>
       threadStates.get(threadId, "terminalFence") !== undefined || hasPendingTurnDispatch(threadId);
     const nextThreadProjectionReconcileDelayMs = (threadId: ThreadId): number => {
@@ -1723,12 +1644,15 @@ function EventRouter() {
       return THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS * 2 ** entry.reconcileNoopStreak;
     };
 
+    const backgroundShellUpdates = createBackgroundShellBatch((batch) => {
+      applyShellEvents(batch);
+      if (batch.some(({ thread }) => thread.archivedAt != null))
+        removeOrphanedTerminalsForCurrentState();
+    }, PENDING_SHELL_EVENT_BUFFER_LIMIT);
+
     const beginThreadSubscription = (threadId: ThreadId) => {
-      // Cursor resume delivers no snapshot: the stream replays only the gap on
-      // top of the cached detail. Seed the live cursor so gap/live events apply
-      // immediately instead of buffering while waiting for a snapshot — which
-      // is also what previously triggered the unsubscribe-resubscribe race that
-      // re-shipped full history.
+      backgroundShellUpdates.flush();
+      // Seed the live cursor on resume so events apply at once; buffering for a snapshot caused the resubscribe race that re-shipped history.
       const resumeCursor = getThreadDetailResumeCursor(threadId);
       nextThreadSubscriptionGeneration += 1;
       threadStates.beginSubscription(threadId, {
@@ -1741,13 +1665,7 @@ function EventRouter() {
 
     const threadOverflowToastId = (threadId: ThreadId) => `stream-overflow:thread:${threadId}`;
 
-    // Single choke point for handing a thread detail event to the reducer.
-    // The reducer silently ignores detail events for a thread the store no
-    // longer holds (pruned by a shell full sync, evicted, deleted), and domain
-    // events never create thread records, so advancing the fence and resume
-    // cursor first would vouch for events that never landed — a later cursor
-    // resume would then skip them forever. When the thread is missing, drop
-    // the resume bookkeeping and re-snapshot through the projection instead.
+    // The reducer ignores detail events for threads the store lacks; advancing the cursor first would vouch for events that never landed.
     const openLiveArtifact = createArtifactPaneOpener();
     const applyFencedThreadEvent = (
       threadId: ThreadId,
@@ -1782,8 +1700,6 @@ function EventRouter() {
         useStore.getState().clearThreadDetailSyncFailure(threadId);
         toastManager.close(threadOverflowToastId(threadId));
       }
-      // Any applied event — live or replayed — is fresh activity: drop the
-      // replay backoff so a subsequently lost event repairs at base cadence.
       const backoff = threadStates.get(threadId, "catchupBackoff");
       if (backoff !== undefined) {
         backoff.replayNoopStreak = 0;
@@ -1801,9 +1717,6 @@ function EventRouter() {
       );
       threadStates.clear(threadId, "pendingEvents");
       if (lostEvents) {
-        // Buffer overflow dropped events the applied snapshot does not cover.
-        // Applying the rest would leave a hole in streamed text, so keep the
-        // snapshot, buffer live events again, and resync from a fresh snapshot.
         threadStates.clear(threadId, "snapshotSequence");
         threadStates.set(threadId, "pendingEvents", createPreSnapshotThreadEventBuffer());
         void refreshThreadSnapshot(threadId);
@@ -1821,10 +1734,10 @@ function EventRouter() {
         .filter((event) => event.sequence > snapshotSequence)
         .toSorted((left, right) => left.sequence - right.sequence);
       pendingShellEvents = [];
-      for (const event of nextPending) {
-        shellSnapshotSequence = Math.max(shellSnapshotSequence, event.sequence);
-        applyShellEvent(event);
-      }
+      const last = nextPending.at(-1);
+      if (!last) return;
+      shellSnapshotSequence = Math.max(shellSnapshotSequence, last.sequence);
+      applyShellEvents(nextPending);
     };
 
     const reconcileThreadSubscriptions = async (threadIds: readonly ThreadId[]) => {
@@ -1839,19 +1752,13 @@ function EventRouter() {
         return;
       }
 
-      // Release dropped leases before subscribing additions when the server's
-      // per-client stream budget would otherwise be exceeded; when spare slots
-      // exist, issue subscriptions in parallel so switches do not wait on teardown.
       const mustReleaseBeforeSubscribing =
         removals.length > 0 &&
         activeCountBeforeRemovals + additions.length > WS_STREAM_LIMITS.threadPerClient;
       for (const threadId of removals) {
         threadStates.forget(threadId);
       }
-      // A retention eviction can refresh a thread whose lease is dropping in the
-      // same tick, so the refreshed snapshot may already have landed. Retention
-      // no longer owns the entry, and eviction only runs from retention entries,
-      // so without this the restored slices stay in the store forever.
+      // A retention eviction can refresh a thread whose lease is dropping, so its snapshot may land after; free it or it stays forever.
       releaseOrphanedThreadDetail({ releasedThreadIds: removals });
       const unsubscribePromise =
         removals.length > 0
@@ -1900,7 +1807,6 @@ function EventRouter() {
     const unregisterThreadDetailSyncRetry = registerThreadDetailSyncRetry((threadId) =>
       enqueueThreadSubscriptionOperation(async () => {
         if (disposed || !threadStates.isSubscribed(threadId)) return;
-        // Both retry surfaces use the owner's normal cursor/fence initialization.
         beginThreadSubscription(threadId);
         const generation = threadStates.get(threadId, "subscriptionGeneration");
         useStore.getState().clearThreadDetailSyncFailure(threadId);
@@ -1932,9 +1838,7 @@ function EventRouter() {
 
     const refreshThreadSnapshot = (threadId: ThreadId): Promise<void> => {
       if (threadStates.get(threadId, "snapshotRequestInFlight")) {
-        // The in-flight snapshot predates whatever triggered this call (a
-        // retention eviction wiped detail the running request cannot know about),
-        // so re-arm instead of dropping it and leaving the thread blank.
+        // The in-flight snapshot predates the trigger (e.g. an eviction), so re-arm instead of dropping it and leaving the thread blank.
         threadStates.set(threadId, "snapshotRefreshPending", true);
         return Promise.resolve();
       }
@@ -1947,9 +1851,6 @@ function EventRouter() {
         if (disposed || !threadStates.isSubscribed(threadId)) {
           return;
         }
-        // Every caller of this restart wants authoritative history (wiped or
-        // never-synced detail), so a cursor resume would skip exactly the
-        // snapshot being requested.
         clearThreadDetailResumeCursor(threadId);
         await api.orchestration.subscribeThread({ threadId }).catch(() => undefined);
       }).finally(() => {
@@ -2000,18 +1901,28 @@ function EventRouter() {
 
     const applyAuthoritativeShellSnapshot = (snapshot: OrchestrationShellSnapshot) => {
       if (disposed) return false;
-      // A query can resolve after the live shell stream has already moved
-      // forward. Never roll the store back behind the EventRouter fence.
-      if (shellSnapshotSequence >= 0 && snapshot.snapshotSequence < shellSnapshotSequence) {
+      backgroundShellUpdates.flush();
+      const state = useStore.getState();
+      const behindStore = snapshot.snapshotSequence < (state.shellSnapshotSequence ?? 0);
+      if (
+        snapshot.snapshotSequence < shellSnapshotSequence ||
+        (behindStore && !state.awaitingNewServerSnapshot)
+      ) {
         return false;
       }
-      const promotedDraftThreadIds = collectSubscribedDraftsInShell(snapshot.threads);
+      const reconcileIds = behindStore
+        ? threadStates.subscribedThreadIds()
+        : collectSubscribedDraftsInShell(snapshot.threads);
+      awaitingShellFence = false;
       shellSnapshotSequence = snapshot.snapshotSequence;
       syncServerShellSnapshot(snapshot);
+      if (behindStore) {
+        for (const threadId of reconcileIds) beginThreadSubscription(threadId);
+      }
       reconcilePromotedDraftsFromShellThreads(snapshot.threads);
       flushShellBuffer(snapshot.snapshotSequence);
       removeOrphanedTerminalsForCurrentState();
-      reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+      reconcileMissingSubscribedThreadProjections(reconcileIds);
       return true;
     };
 
@@ -2019,7 +1930,6 @@ function EventRouter() {
       if (shouldApplyBootstrapShellSnapshot(snapshot)) {
         return applyAuthoritativeShellSnapshot(snapshot);
       }
-      // A fresh empty-shell proof can settle route recovery without replacing hydrated state.
       return (
         !disposed &&
         shellSnapshotSequence >= 0 &&
@@ -2029,12 +1939,7 @@ function EventRouter() {
       );
     };
 
-    // The live shell stream normally delivers the bootstrap snapshot. Only
-    // fall back until either the stream or a query has returned one. Collection
-    // emptiness is valid user state, so it cannot indicate whether bootstrap
-    // succeeded. Every extra request recomputes and ships the whole sidebar
-    // (about 1 MB per 600 threads) and queues behind the thread-detail snapshot
-    // on the server's single SQLite connection.
+    // Each extra shell request ships the whole sidebar (about 1 MB per 600 threads) and queues behind the thread snapshot.
     const needsBootstrapShellSnapshot = (generation: number) =>
       shellSnapshotReceivedGeneration < generation;
 
@@ -2059,9 +1964,6 @@ function EventRouter() {
       }
     };
 
-    // Each subscription generation owns one fallback timer. Deferring it gives
-    // the shell stream's snapshot time to land first, while replacing an older
-    // generation's timer keeps reconnect recovery tied to the current stream.
     let shellSnapshotFallbackTimer: number | null = null;
     const scheduleShellSnapshotFallback = (generation: number) => {
       shellSnapshotFallbackTimer = window.setTimeout(() => {
@@ -2072,6 +1974,7 @@ function EventRouter() {
 
     const unregisterShellSnapshotRefresh = registerShellSnapshotRefresh(async (minSequence) => {
       if (disposed) return false;
+      backgroundShellUpdates.flush();
       if (shellSnapshotSequence >= minSequence) return true;
       const snapshot = await api.orchestration.getShellSnapshot();
       applyAuthoritativeShellSnapshot(snapshot);
@@ -2087,17 +1990,12 @@ function EventRouter() {
       }),
     );
 
-    // Counts successful socket opens so the first welcome can tell whether the
-    // mount-time bootstrap already subscribed on the connection that sent it.
-    // Requests issued while connecting land on the next open, hence `+ 1`.
     let transportOpenCount = 0;
     let transportOpen = false;
     const unsubTransportOpenCount = addWsTransportStateListener(
       (state) => {
         if (state === "open" && !transportOpen) {
           transportOpenCount += 1;
-          // Boot hydrates from subscribeConfig. A reconnect must replace any
-          // config left in React Query from the previous socket.
           if (transportOpenCount > 1) {
             void refreshServerConfigAfterTransportOpen(queryClient).catch(() => undefined);
           }
@@ -2124,38 +2022,36 @@ function EventRouter() {
         shellSnapshotFallbackTimer = null;
       }
       scheduleShellSnapshotFallback(generation);
-      const refresh = (async () => {
-        shellSnapshotSequence = -1;
-        pendingShellEvents = [];
-        // Pipeline shell and active-thread subscriptions concurrently so the
-        // initial transcript streams alongside the sidebar snapshot instead of
-        // waiting an extra round trip.
-        const subscribeShellPromise = api.orchestration
-          .subscribeShell()
-          .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
-        const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
-          const previousThreadIds = threadStates.resetForReconnect();
-          // Reconnect drops every lease at once, so the reconcile below sees no
-          // removals to clean up. Free detail for threads that retention does not
-          // own and the reconcile will not re-lease, while leaving the threads it
-          // does re-lease untouched so a reconnect never blanks the open chat.
-          releaseOrphanedThreadDetail({
-            releasedThreadIds: previousThreadIds,
-            keptThreadIds: new Set(visibleThreadIdsRef.current),
+      const refresh = settleAfter(
+        async () => {
+          backgroundShellUpdates.flush();
+          // Keep the applied shellSnapshotSequence so a same-server `replay` applies without the 1.5s snapshot fallback.
+          awaitingShellFence = true;
+          pendingShellEvents = [];
+          const subscribeShellPromise = api.orchestration
+            .subscribeShell()
+            .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
+          const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
+            const previousThreadIds = threadStates.resetForReconnect();
+            releaseOrphanedThreadDetail({
+              releasedThreadIds: previousThreadIds,
+              keptThreadIds: new Set(visibleThreadIdsRef.current),
+            });
+            await Promise.all(
+              previousThreadIds.map((threadId) =>
+                api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
+              ),
+            );
+            if (!disposed) await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
           });
-          await Promise.all(
-            previousThreadIds.map((threadId) =>
-              api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
-            ),
-          );
-          if (!disposed) await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
-        });
-        await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
-      })().finally(() => {
-        if (scopedSubscriptionRefresh === refresh) {
-          scopedSubscriptionRefresh = null;
-        }
-      });
+          await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
+        },
+        () => {
+          if (scopedSubscriptionRefresh === refresh) {
+            scopedSubscriptionRefresh = null;
+          }
+        },
+      );
       scopedSubscriptionRefresh = refresh;
       return refresh;
     };
@@ -2164,17 +2060,15 @@ function EventRouter() {
       const draftThreadIds = Object.keys(
         useComposerDraftStore.getState().draftThreadsByThreadId,
       ) as ThreadId[];
+      const { threadIds, threadShellById } = useStore.getState();
       const activeThreadIds = collectActiveTerminalThreadIds({
-        snapshotThreads: getThreadsFromState(useStore.getState()).map((thread) => ({
-          id: thread.id,
-          deletedAt: null,
-          archivedAt: thread.archivedAt ?? null,
-        })),
+        snapshotThreads: (threadIds ?? EMPTY_THREAD_IDS).flatMap((id) => {
+          const shell = threadShellById?.[id];
+          return shell ? [{ id, deletedAt: null, archivedAt: shell.archivedAt ?? null }] : [];
+        }),
         draftThreadIds,
       });
-      // Right-dock terminals live under a synthetic scope derived from each active
-      // thread; retain those scopes so docked terminals are not pruned mid-session.
-      // Snapshot first: we mutate the set while iterating its prior membership.
+      // Snapshot first: the set is mutated while iterating.
       for (const activeThreadId of Array.from(activeThreadIds)) {
         activeThreadIds.add(dockTerminalThreadId(activeThreadId));
       }
@@ -2208,9 +2102,7 @@ function EventRouter() {
       if (backgroundEvents.length === 0) {
         return;
       }
-      // Every event still in `pendingBackgroundDomainEventsByThread` arrived after
-      // any queued non-deferrable event for that thread in `pendingDomainEvents`,
-      // so drain `pendingDomainEvents` first to preserve strict per-thread order.
+      // Drain pendingDomainEvents first: background events arrived after queued non-deferrable ones, preserving per-thread order.
       if (pendingDomainEvents.length > 0) {
         const combined = [...pendingDomainEvents, ...backgroundEvents];
         pendingDomainEvents = [];
@@ -2231,7 +2123,6 @@ function EventRouter() {
         return;
       }
       const drained: OrchestrationEvent[] = [];
-      // Deleting the entry being visited is safe during Map iteration.
       for (const [threadId, events] of pendingBackgroundDomainEventsByThread) {
         if (!isThreadDetailVisible(threadId)) continue;
         pendingBackgroundDomainEventsByThread.delete(threadId);
@@ -2266,12 +2157,8 @@ function EventRouter() {
         pendingProjectFileInvalidationThreadIds = new Set();
         pendingTurnDiffInvalidationThreadIds = new Set();
         void queryClient.invalidateQueries({ queryKey: providerQueryKeys.all });
-        // Invalidate workspace entry queries so the @-mention file picker
-        // reflects files created, deleted, or restored during this turn.
         void queryClient.invalidateQueries({ queryKey: projectQueryKeys.all });
       } else if (pendingTurnDiffInvalidationThreadIds.size > 0) {
-        // Scoped to the finalized turns' threads; their file queries ride the
-        // file-change pass below unless every project cache was already dropped.
         const scoped = invalidateFinalizedTurnDiffQueries(
           queryClient,
           useStore.getState(),
@@ -2283,8 +2170,6 @@ function EventRouter() {
         }
       }
       if (pendingProjectFileInvalidationThreadIds.size > 0) {
-        // Mid-turn file-change activities: refresh the editor file tree and
-        // open file preview for just the affected workspaces.
         const currentState = useStore.getState();
         const fileChangeCwds = new Set<string>();
         for (const threadId of pendingProjectFileInvalidationThreadIds) {
@@ -2301,7 +2186,6 @@ function EventRouter() {
         }
       }
       if (pendingStudioOutputInvalidationThreadIds.size > 0) {
-        // File-change activities cover non-Git Studio chats; finalized checkpoints cover Git.
         for (const threadId of pendingStudioOutputInvalidationThreadIds) {
           void queryClient.invalidateQueries({
             queryKey: serverQueryKeys.studioThreadOutputs(threadId),
@@ -2341,7 +2225,6 @@ function EventRouter() {
           void invalidateGitQueries(queryClient);
         } else {
           refreshGitQueriesForCwdsAfterActivity(queryClient, scopedCwds);
-          // A full refresh for the same checkout already covers its local state.
           refreshLocalGitQueriesForCwdsAfterActivity(
             queryClient,
             [...localCwds].filter((cwd) => !scopedCwds.has(cwd)),
@@ -2402,10 +2285,7 @@ function EventRouter() {
       }
     };
 
-    // Every queued event already advanced its thread cursor, so any snapshot the
-    // router accepts (at or past that cursor) contains it. Apply the queue first:
-    // flushing it on top of the snapshot would re-append streamed deltas and
-    // regress newer session state.
+    // Queued events already advanced their cursor; flushing them after the snapshot would re-append deltas and regress session state.
     const flushQueuedDomainEventsBeforeSnapshot = () => {
       domainEventFlushThrottler.cancel();
       flushPendingDomainEvents({ includeBackground: true });
@@ -2428,8 +2308,6 @@ function EventRouter() {
           pendingBackgroundDomainEventsByThread.set(eventThreadId, [event]);
         }
       } else {
-        // Preserve per-thread event order: drain any buffered background deltas
-        // for this thread ahead of a non-deferrable lifecycle/settled event.
         if (eventThreadId !== null) {
           const buffered = pendingBackgroundDomainEventsByThread.get(eventThreadId);
           if (buffered && buffered.length > 0) {
@@ -2445,6 +2323,12 @@ function EventRouter() {
         pendingDomainEvents.push(event);
       }
 
+      if (
+        event.type === "thread.interaction-mode-set" &&
+        event.payload.reason === "plan-approved"
+      ) {
+        useComposerDraftStore.getState().leavePlanInteractionMode(event.payload.threadId);
+      }
       if (shouldInvalidateProviderQueriesForEvent(event)) {
         needsProviderInvalidation = true;
       }
@@ -2493,9 +2377,7 @@ function EventRouter() {
       domainEventFlushThrottler.maybeExecute();
     };
 
-    // Resolves the number of events actually applied, or null when the replay
-    // was skipped (already in flight, no cursor, or target already reached) —
-    // callers driving the poll backoff must not count a skip as an empty poll.
+    // Null means the replay was skipped; callers driving the poll backoff must not count a skip as an empty poll.
     const replayThreadEvents = async (
       threadId: ThreadId,
       targetSequence?: number,
@@ -2518,8 +2400,6 @@ function EventRouter() {
       const ownsReplay = () =>
         !disposed && threadStates.get(threadId, "subscriptionGeneration") === generation;
       threadStates.set(threadId, "replayRequestInFlight", true);
-      // Promise chain keeps the run-always cleanup (finally) and lets a replay
-      // rejection propagate to callers exactly as the try/finally did.
       return await api.orchestration
         .replayEvents(fromSequence, threadId)
         .then((replayedEvents) => {
@@ -2531,8 +2411,11 @@ function EventRouter() {
               (candidate) => targetSequence === undefined || candidate.sequence <= targetSequence,
             )
             .toSorted((left, right) => left.sequence - right.sequence)) {
-            const latestThreadSequence =
-              threadStates.get(threadId, "snapshotSequence") ?? fromSequence;
+            const latestThreadSequence = threadStates.get(threadId, "snapshotSequence");
+            // A fault or eviction can invalidate the replay base without releasing the lease.
+            if (latestThreadSequence === undefined || latestThreadSequence < fromSequence) {
+              return null;
+            }
             if (event.sequence <= latestThreadSequence) {
               continue;
             }
@@ -2542,13 +2425,8 @@ function EventRouter() {
             appliedEventCount += 1;
           }
           if (appliedEventCount === 0) {
-            // An empty replay is evidence of a quiet stream only if nothing
-            // else moved the cursor while it ran. A replay raced by live
-            // events (they applied first, so every replayed event was skipped)
-            // must not feed the no-op backoff.
-            const cursorAdvancedDuringReplay =
-              (threadStates.get(threadId, "snapshotSequence") ?? fromSequence) > fromSequence;
-            return cursorAdvancedDuringReplay ? null : 0;
+            // An empty replay raced by live events must not feed the no-op backoff.
+            return threadStates.get(threadId, "snapshotSequence") === fromSequence ? 0 : null;
           }
           return appliedEventCount;
         })
@@ -2595,10 +2473,7 @@ function EventRouter() {
           return;
         }
         const currentSequence = threadStates.get(threadId, "snapshotSequence") ?? -1;
-        // The RPC response can race a newer stream event. An older projection is
-        // authoritative only for its own fence; applying it after the live cursor
-        // advances would roll the thread back and the already-consumed event is no
-        // longer buffered to restore it.
+        // An older projection is authoritative only for its own fence; applying it after the cursor advanced would roll the thread back.
         if (snapshot.snapshotSequence < currentSequence) {
           return;
         }
@@ -2632,14 +2507,10 @@ function EventRouter() {
           Math.max(currentSequence, snapshot.snapshotSequence),
         );
         advanceThreadDetailResumeCursor(threadId, snapshot.snapshotSequence);
-        // Resolve the entry before applying: when this snapshot is what starts the next
-        // turn, the resync belongs to the turn that requested it, and the new turn must
-        // still get its own.
+        // Resolve before applying: if this snapshot starts the next turn, the resync belongs to the turn that requested it.
         const catchupEntryBeforeApply = resolveThreadCatchupBackoff(threadId);
         flushQueuedDomainEventsBeforeSnapshot();
-        // Apply even when the cursor did not advance. The projection is
-        // authoritative and can repair a client that advanced its cursor while
-        // dropping or failing to reduce one of the corresponding live events.
+        // Apply even without cursor advance: the projection can repair a client that dropped a live event.
         const stateBeforeProjectionApply = useStore.getState();
         syncServerThreadDetailHotPath(
           snapshot.thread,
@@ -2651,17 +2522,13 @@ function EventRouter() {
         flushThreadBuffer(threadId, snapshot.snapshotSequence);
         projectionConfirmed = true;
         catchupEntryBeforeApply.lastProjectionReconciledAt = Date.now();
-        // No-op: the live stream had already delivered everything the snapshot
-        // contains AND applying it changed nothing (no divergence repaired).
-        // Any real work — cursor advance or a store change — resets the streak.
+        catchupEntryBeforeApply.liveDeferralAnchorAt = null;
         noteThreadReconcileResult(
           threadId,
           snapshot.snapshotSequence <= currentSequence &&
             useStore.getState() === stateBeforeProjectionApply,
         );
         if (projectionSettlesCurrentTurn || projectionRepairsTerminalFence) {
-          // Mirror terminal-event invalidation when recovery came from the
-          // projection rather than the live stream.
           pendingTurnDiffInvalidationThreadIds.add(threadId);
           pendingProjectFileInvalidationThreadIds.add(threadId);
           pendingGitInvalidationThreadIds.add(threadId);
@@ -2681,9 +2548,7 @@ function EventRouter() {
             void reconcileThreadProjection(threadId).catch(() => undefined);
           } else {
             if (projectionAttemptFailed) {
-              // A failed reconcile is not evidence of a quiet healthy stream.
-              // Retry it at the base cadence, while preserving backoff when the
-              // snapshot was merely superseded by newer live events.
+              // A failed reconcile is not evidence of a quiet stream; retry at base cadence but keep backoff when merely superseded.
               resolveThreadCatchupBackoff(threadId).reconcileNoopStreak = 0;
             }
             // Never retire the fence on a still-running snapshot or one taken at
@@ -2727,7 +2592,9 @@ function EventRouter() {
       }
       flushPendingDomainEvents();
     };
-    const domainEventFlushThrottler = new Throttler(flushAfterInput, {
+    // Each flush re-renders every live chat: on the Infinity canvas that would stall a pan.
+    const canvasMotionHold = createCanvasMotionHold(flushAfterInput);
+    const domainEventFlushThrottler = new Throttler(canvasMotionHold.request, {
       wait: 100,
       leading: false,
       trailing: true,
@@ -2736,9 +2603,7 @@ function EventRouter() {
     reconcileThreadSubscriptionsRef.current = (threadIds) =>
       enqueueThreadSubscriptionReconcile(threadIds);
 
-    // Kick off the target thread's detail subscription as soon as navigation begins,
-    // overlapping snapshot IO with React rendering the chat surface instead of waiting
-    // 15–35 ms for the post-commit layout effect to send subscribeThread.
+    // Subscribe as soon as navigation begins so snapshot IO overlaps React rendering instead of waiting for the post-commit effect.
     const unsubRouterBeforeLoad = router.subscribe(
       "onBeforeLoad",
       ({ toLocation, pathChanged }) => {
@@ -2761,28 +2626,40 @@ function EventRouter() {
         }
         const nextIds = resolveThreadDetailSubscriptionLeaseIds({
           visibleThreadIds: [candidateId, ...currentVisibleThreadIdsRef.current],
-          retainedThreadIds: getRetainedThreadDetailIdsSnapshot(),
+          retainedThreadIds: getRetainedThreadDetailIdsSnapshot().filter(
+            (id) => !isSidechatThread(state.sidebarThreadSummaryById[id] ?? {}),
+          ),
           serverThreadIds: new Set(state.threadIds ?? EMPTY_THREAD_IDS),
-          retentionExcludedThreadIds: sidechatThreadIdSetRef.current,
         });
         void enqueueThreadSubscriptionReconcile(nextIds);
       },
     );
 
+    const unsubExecutionGeneration = onExecutionGenerationChanged(() => {
+      backgroundShellUpdates.flush();
+      shellSnapshotSequence = -1;
+      awaitingShellFence = true;
+      pendingShellEvents = [];
+      flushQueuedDomainEventsBeforeSnapshot();
+      for (const threadId of threadStates.subscribedThreadIds()) beginThreadSubscription(threadId);
+      useStore.setState({ awaitingNewServerSnapshot: true });
+    });
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
+      if (item.kind === "replay") backgroundShellUpdates.flush();
       if (item.kind === "snapshot") {
+        if (disposed) return;
         toastManager.close("stream-overflow:shell");
         shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
-        const promotedDraftThreadIds = collectSubscribedDraftsInShell(item.snapshot.threads);
-        shellSnapshotSequence = item.snapshot.snapshotSequence;
-        syncServerShellSnapshot(item.snapshot);
-        reconcilePromotedDraftsFromShellThreads(item.snapshot.threads);
-        flushShellBuffer(item.snapshot.snapshotSequence);
-        removeOrphanedTerminalsForCurrentState();
-        reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
-        // When cold-booting onto `/`, kick off the remembered-thread route
-        // transition in the same tick as shell+thread hydration so React mounts
-        // Sidebar and ChatView in one commit instead of rendering `/` first.
+        if (!applyAuthoritativeShellSnapshot(item.snapshot)) {
+          // A lagging stream snapshot still ends bootstrap. Resume live events at the newer fence.
+          awaitingShellFence = false;
+          shellSnapshotSequence = Math.max(
+            shellSnapshotSequence,
+            useStore.getState().shellSnapshotSequence ?? 0,
+          );
+          flushShellBuffer(shellSnapshotSequence);
+          return;
+        }
         if (pathnameRef.current === "/") {
           const rawSearch = window.location.hash.includes("?")
             ? window.location.hash.slice(window.location.hash.indexOf("?"))
@@ -2841,7 +2718,34 @@ function EventRouter() {
         return;
       }
 
-      if (shellSnapshotSequence < 0) {
+      if (item.kind === "replay") {
+        toastManager.close("stream-overflow:shell");
+        if (shellSnapshotSequence < 0) {
+          for (const event of item.events) {
+            appendBounded(pendingShellEvents, event, PENDING_SHELL_EVENT_BUFFER_LIMIT);
+          }
+          return;
+        }
+        awaitingShellFence = false;
+        shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
+        const replay: OrchestrationShellStreamEvent[] = [];
+        for (const event of item.events) {
+          if (event.sequence <= shellSnapshotSequence) {
+            continue;
+          }
+          shellSnapshotSequence = event.sequence;
+          replay.push(event);
+        }
+        applyShellEvents(replay);
+        if (item.highWaterSequence > shellSnapshotSequence) {
+          shellSnapshotSequence = item.highWaterSequence;
+        }
+        flushShellBuffer(shellSnapshotSequence);
+        removeOrphanedTerminalsForCurrentState();
+        return;
+      }
+
+      if (awaitingShellFence || shellSnapshotSequence < 0) {
         appendBounded(pendingShellEvents, item, PENDING_SHELL_EVENT_BUFFER_LIMIT);
         return;
       }
@@ -2850,6 +2754,18 @@ function EventRouter() {
       }
       shellSnapshotSequence = item.sequence;
       toastManager.close("stream-overflow:shell");
+      // A subscribed thread needs each session transition for its terminal fence. Draft promotion is also synchronous.
+      if (
+        item.kind === "thread-upserted" &&
+        !threadStates.isSubscribed(item.thread.id) &&
+        !isThreadDetailVisible(item.thread.id) &&
+        !useComposerDraftStore.getState().draftThreadsByThreadId[item.thread.id] &&
+        canBatchBackgroundShell(useStore.getState(), item.thread)
+      ) {
+        backgroundShellUpdates.push(item);
+        return;
+      }
+      backgroundShellUpdates.flush();
       const previousSessionStatus =
         item.kind === "thread-upserted"
           ? (useStore.getState().threadSessionById?.[item.thread.id]?.status ?? null)
@@ -2882,8 +2798,7 @@ function EventRouter() {
         threadStates.isSubscribed(item.thread.id) &&
         item.thread.session !== null
       ) {
-        // A new turn needs its own terminal fence and hold clock. Do not let an
-        // unresolved fence from the previous turn carry into the running one.
+        // A new turn needs its own fence and hold clock; an unresolved fence from the previous turn must not carry over.
         clearThreadProjectionTerminalFence(item.thread.id);
       }
       if (
@@ -2891,11 +2806,7 @@ function EventRouter() {
         threadStates.isSubscribed(item.thread.id) &&
         threadStates.get(item.thread.id, "snapshotSequence") === undefined
       ) {
-        // The draft's live stream may still be waiting on a snapshot request
-        // that started before the thread projection existed. Read the now-real
-        // projection directly instead of restarting that stream on every shell
-        // update; repeated ready/running/meta updates can otherwise keep
-        // cancelling hydration before a snapshot reaches the renderer.
+        // A draft's stream may wait on a snapshot started before the projection existed; read the projection directly, not restart the stream.
         void reconcileThreadProjection(item.thread.id).catch(() => undefined);
       }
       if (
@@ -2903,10 +2814,7 @@ function EventRouter() {
         threadStates.isSubscribed(item.thread.id) &&
         isPendingInteractionDetailMissing(item.thread.id)
       ) {
-        // A shell summary can expose an approval before its detail event reaches
-        // the client (notably for orchestrator-created threads with no projected
-        // session or turn yet). Fetch the authoritative detail immediately so
-        // the composer does not remain an empty, unactionable conversation.
+        // A shell summary can expose an approval before its detail event arrives (orchestrator-created threads); fetch detail at once.
         void reconcileThreadProjection(item.thread.id, { queueIfInFlight: true }).catch(
           () => undefined,
         );
@@ -2948,8 +2856,7 @@ function EventRouter() {
         event.type === "thread.session-set" &&
         isTerminalThreadSessionStatus(event.payload.session.status)
       ) {
-        // Arm after the generic post-event schedule so the fast first-reconcile
-        // delay is not overwritten back to the slower cadence.
+        // Arm after the generic post-event schedule so the fast first-reconcile delay is not overwritten.
         armThreadProjectionTerminalFence(threadId, event.sequence);
       } else {
         if (event.type === "thread.session-set") {
@@ -2966,9 +2873,6 @@ function EventRouter() {
       if (item.kind === "snapshot") {
         const threadId = item.snapshot.thread.id;
         threadStates.clear(threadId, "snapshotRequestInFlight");
-        // The lease can drop while its refreshed snapshot is in flight. Applying it
-        // then would restore detail slices that no retention entry owns, and since
-        // eviction only runs from retention entries nothing would ever free them.
         if (
           !canApplyThreadSnapshot({ threadId, leasedThreadIds: threadStates.leasedThreadIds() })
         ) {
@@ -2977,9 +2881,7 @@ function EventRouter() {
           clearThreadDetailResumeCursor(threadId);
           return;
         }
-        // A slower stream snapshot can land after a projection read or live
-        // events already moved the cursor past it. Applying it would roll the
-        // thread back and move the cursor behind consumed events.
+        // A slower stream snapshot can land after a projection read or live events moved the cursor; applying it would roll the thread back.
         if (
           !shouldApplyThreadStreamSnapshot({
             snapshotSequence: item.snapshot.snapshotSequence,
@@ -2995,11 +2897,7 @@ function EventRouter() {
           item.snapshot.snapshotSequence,
           item.snapshot.historyRevisionSequence,
         );
-        // The projection can discard a tombstoned snapshot (deleted thread or
-        // project) instead of applying it; committing the cursor or the stream
-        // fence first would leave resume bookkeeping vouching for detail that
-        // was never stored. `threadDetailSyncById` flips to "synced" only when
-        // the detail was actually applied.
+        // The projection can discard a tombstoned snapshot; committing the cursor first would vouch for detail that was never stored.
         if (useStore.getState().threadDetailSyncById?.[threadId] !== "synced") {
           threadStates.clear(threadId, "snapshotSequence");
           threadStates.clear(threadId, "pendingEvents");
@@ -3023,10 +2921,11 @@ function EventRouter() {
         return;
       }
 
+      if (item.kind === "preview") {
+        return;
+      }
       if (item.kind === "replay") {
-        // A cursor-resume gap delivered as one batch: queue every event through
-        // the per-event path, then commit them in a single store update so a
-        // stale cached turn does not flicker through its intermediate states.
+        // Commit a cursor-resume gap in one store update so a stale cached turn does not flicker through intermediate states.
         queueingThreadReplayBatch = true;
         runThenSettle(
           () => {
@@ -3058,8 +2957,7 @@ function EventRouter() {
           onClick: () => {
             toastManager.close(toastId);
             if (disposed) return;
-            // Reset only the shell snapshot fence. Thread subscriptions and
-            // their applied cursors stay on the existing connection.
+            backgroundShellUpdates.flush();
             shellSnapshotSequence = -1;
             pendingShellEvents = [];
             const generation = shellSubscriptionGeneration;
@@ -3124,15 +3022,8 @@ function EventRouter() {
         void refreshThreadSnapshot(threadId);
       }
     });
-    // Retention can evict a thread's detail slices while the thread still holds
-    // its stream lease. The wiped messages never refresh on their
-    // own, but an evicted background thread is about to lose its lease in the
-    // reconcile this eviction triggers: restarting its stream here would fetch
-    // a full snapshot only to discard it. Remember it instead, and restart the
-    // stream only if the thread is opened or retained again while still leased.
+    // Restart an evicted thread's stream only if it is opened or retained again while still leased; a background one is about to lose its lease.
     const refreshEvictedLeasesStillInUse = () => {
-      // Dropping a lease (forget / reconnect) clears the eviction flag, so only
-      // leased threads can carry it.
       for (const threadId of threadStates.subscribedThreadIds()) {
         if (
           threadStates.get(threadId, "evictedLease") &&
@@ -3144,8 +3035,6 @@ function EventRouter() {
       }
     };
     const unsubThreadDetailEviction = subscribeThreadDetailEvictions((threadId) => {
-      // Retention already dropped the resume cursor when it wiped the detail;
-      // here only the live-stream bookkeeping for leased threads remains.
       if (disposed || !threadStates.isSubscribed(threadId)) {
         return;
       }
@@ -3228,9 +3117,6 @@ function EventRouter() {
         agentState: activity.agentState,
       });
     });
-    // Dev servers are first-class server processes; mirror their lifecycle into the
-    // client store so the sidebar indicator survives reconnects and stays consistent
-    // across tabs without owning any thread/terminal state.
     const invalidateLocalServers = () => {
       void queryClient.invalidateQueries({ queryKey: serverQueryKeys.localServers() });
     };
@@ -3246,9 +3132,7 @@ function EventRouter() {
       invalidateLocalServers();
     });
     const seedDevServers = () => {
-      // The channel's initial snapshot may have arrived before this listener was
-      // registered, so seed from the authoritative registry once the primary
-      // orchestration subscriptions have been dispatched.
+      // The initial snapshot may arrive before this listener registers, so seed from the authoritative registry.
       void api.projects
         .listDevServers()
         .then(({ servers }) => {
@@ -3268,9 +3152,7 @@ function EventRouter() {
           studioWorkspaceRoot: payload.studioWorkspaceRoot,
           groupsWorkspaceRoot: payload.groupsWorkspaceRoot,
         });
-        // The first welcome of the connection the mount-time bootstrap already
-        // subscribed on carries nothing new. Resubscribing would interrupt the open
-        // chat's snapshot and load it twice; later welcomes still resynchronize.
+        // The first welcome on the connection the mount-time bootstrap subscribed carries nothing new; resubscribing would load the open chat twice.
         const coveredByBootstrap =
           awaitingInitialWelcome && scopedSubscriptionConnection === currentTransportConnection();
         awaitingInitialWelcome = false;
@@ -3302,9 +3184,7 @@ function EventRouter() {
         handledBootstrapThreadIdRef.current = payload.bootstrapThreadId;
       })().catch(() => undefined);
     });
-    // onServerConfigUpdated replays the latest cached value synchronously
-    // during subscribe. Skip the toast for that replay so effect re-runs
-    // don't produce duplicate toasts.
+    // onServerConfigUpdated replays the cached value synchronously on subscribe; skip that replay so effect re-runs do not toast twice.
     const unsubWorkspaceKeybindings = subscribeWorkspaceKeybindings(
       queryClient,
       serverQueryKeys.config(),
@@ -3373,8 +3253,6 @@ function EventRouter() {
 
       void reconcileServerProviderStatuses(queryClient, payload.providers).catch(() => undefined);
       if (shouldInvalidateProviderDiscovery) {
-        // Model and agent discovery can depend on auth, availability, and installed versions,
-        // but not on every provider-status timestamp replay.
         void queryClient.invalidateQueries({
           queryKey: ["provider-discovery", "models", "opencode"],
         });
@@ -3401,13 +3279,9 @@ function EventRouter() {
         void queryClient.invalidateQueries({ queryKey: providerDiscoveryQueryKeys.all });
         void invalidateProviderUsageQueries(queryClient);
       } else if (didProviderCommandDiscoverySettingsChange(previousSettings, payload.settings)) {
-        // Another window toggled it; the local patch path already invalidates its own.
         void queryClient.invalidateQueries({ queryKey: providerDiscoveryQueryKeys.all });
       }
-      // A composer pick only moves the shared new-chat defaults, which the push
-      // already carries whole; refetching on each one would only add load.
-      // Likewise, initial hydration (`previousSettings === undefined`) already
-      // placed the authoritative server snapshot in cache via `setQueryData`.
+      // A composer pick only moves new-chat defaults, which the push already carries whole; hydration already cached the snapshot.
       if (
         previousSettings !== undefined &&
         settingsChangedBeyondNewThreadDefaults(previousSettings, payload.settings)
@@ -3425,6 +3299,7 @@ function EventRouter() {
     });
     const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
       if (disposed) return;
+      backgroundShellUpdates.flush();
       flushPendingBackgroundDomainEvents(true);
       refreshEvictedLeasesStillInUse();
     });
@@ -3478,6 +3353,7 @@ function EventRouter() {
     const handleDocumentVisibilityChange = () => {
       if (disposed || document.visibilityState !== "visible") return;
       hiddenCatchupTickCount = 0;
+      backgroundShellUpdates.flush();
       flushPendingBackgroundDomainEvents(true);
       wakeThreadDetailCatchupIfIdle();
     };
@@ -3494,9 +3370,7 @@ function EventRouter() {
             break;
           }
         }
-        // When the window is hidden/unfocused, throttle non-urgent catchup ticks
-        // to every 5th tick (~7.5s instead of 1.5s). Agent work runs server-side
-        // and Remote/iOS clients connect directly to the server.
+        // Throttle non-urgent catch-up ticks while hidden: agent work runs server-side and Remote/iOS clients connect directly.
         if (!hasUrgentPendingDispatch && hiddenCatchupTickCount % 5 !== 0) {
           return;
         }
@@ -3513,13 +3387,9 @@ function EventRouter() {
         const draftThreadAwaitingProjection = isDraftThreadAwaitingProjection(threadId);
         if (shouldPollThreadDetailCatchup(threadId)) {
           if (threadStates.get(threadId, "snapshotSequence") === undefined) {
-            // Missing snapshot is a repair path — never backed off.
             void reconcileThreadProjection(threadId).catch(() => undefined);
           } else if (
-            // A pending dispatch is the exact lost-event failure this poll
-            // repairs, so it always polls at base cadence; otherwise honor the
-            // empty-replay backoff (reset on any applied event or a new turn)
-            // and wait for a delivering live stream to go quiet first.
+            // A pending dispatch is the lost-event failure this poll repairs, so it always polls at base cadence.
             hasPendingTurnDispatch(threadId) ||
             (now >= resolveThreadCatchupBackoff(threadId).nextReplayAt &&
               !isLiveThreadStreamDelivering(
@@ -3528,9 +3398,7 @@ function EventRouter() {
                 THREAD_DETAIL_CATCHUP_INTERVAL_MS,
               ))
           ) {
-            // A late replay result must not recreate backoff state for a thread
-            // whose lease was dropped (cleanup deleted it) or re-leased (a new
-            // generation starts fresh) while the request was in flight.
+            // A late replay result must not recreate backoff state for a thread whose lease was dropped or re-leased.
             const replaySubscriptionGeneration = threadStates.get(
               threadId,
               "subscriptionGeneration",
@@ -3570,11 +3438,6 @@ function EventRouter() {
           catchupBackoff.reconcileNoopStreak < THREAD_DETAIL_PROJECTION_RECONCILE_MAX_NOOP_STREAK &&
           isThreadDetailVerifiedInSync(catchupBackoff)
         ) {
-          // This turn already had one authoritative projection resync and the replay poll
-          // has since proved the thread current, so re-shipping the full projection would
-          // only repeat what the live stream delivered. Count it as a no-op reconcile and
-          // let the cadence back off within the deadline from the last actual resync.
-          // A skip must not restart that deadline; a new turn or repair bypasses it.
           noteThreadReconcileResult(threadId, true);
           threadStates.set(
             threadId,
@@ -3583,6 +3446,34 @@ function EventRouter() {
               now + nextThreadProjectionReconcileDelayMs(threadId),
               catchupBackoff.lastProjectionReconciledAt +
                 THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
+            ),
+          );
+          continue;
+        }
+        if (
+          now >= nextProjectionReconcileAt &&
+          threadStates.get(threadId, "projectionReconcileInFlight") === undefined &&
+          shouldDeferProjectionReconcileForActiveLiveStream({
+            hasSnapshot: threadStates.get(threadId, "snapshotSequence") !== undefined,
+            hasRepairPending: hasThreadProjectionRepairPending(threadId),
+            draftAwaitingProjection: draftThreadAwaitingProjection,
+            lastLiveEventAt: threadStates.get(threadId, "lastLiveEventAt") ?? null,
+            nowMs: now,
+            liveWindowMs: THREAD_DETAIL_CATCHUP_INTERVAL_MS,
+            lastProjectionReconciledAt: catchupBackoff.lastProjectionReconciledAt,
+            deferralAnchorAt: catchupBackoff.liveDeferralAnchorAt,
+            maxIntervalMs: THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
+          })
+        ) {
+          catchupBackoff.liveDeferralAnchorAt ??= now;
+          const deadlineAnchorAt =
+            catchupBackoff.lastProjectionReconciledAt ?? catchupBackoff.liveDeferralAnchorAt;
+          threadStates.set(
+            threadId,
+            "nextProjectionReconcileAt",
+            Math.min(
+              now + nextThreadProjectionReconcileDelayMs(threadId),
+              deadlineAnchorAt + THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
             ),
           );
           continue;
@@ -3600,6 +3491,7 @@ function EventRouter() {
     scheduleThreadDetailCatchupTick();
 
     return () => {
+      backgroundShellUpdates.flush();
       flushPendingDomainEvents({ includeBackground: true });
       disposed = true;
       clearBackgroundDomainEventFlushTimer();
@@ -3626,6 +3518,7 @@ function EventRouter() {
       pendingStudioOutputInvalidationThreadIds = new Set();
       threadStates.resetForDispose();
       domainEventFlushThrottler.cancel();
+      canvasMotionHold.cancel();
       queryInvalidationThrottler.cancel();
       if (inputYieldFlushTimer !== null) {
         window.clearTimeout(inputYieldFlushTimer);
@@ -3636,9 +3529,6 @@ function EventRouter() {
       unregisterShellSnapshotRefresh();
       unregisterThreadDetailSyncRetry();
       void api.orchestration.unsubscribeShell().catch(() => undefined);
-      // Same shape as reconnect: every lease drops at once, and a remount re-leases
-      // only the visible threads. Keeping those avoids blanking the open chat, and
-      // anything recently viewed is owned by retention, which evicts it on schedule.
       releaseOrphanedThreadDetail({
         releasedThreadIds: threadStates.subscribedThreadIds(),
         keptThreadIds: new Set(visibleThreadIdsRef.current),
@@ -3654,6 +3544,7 @@ function EventRouter() {
       unsubThreadEvent();
       unsubRouterBeforeLoad();
       unsubThreadStreamFailure();
+      unsubExecutionGeneration();
       unsubShellStreamFailure();
       unsubThreadDetailEviction();
       unsubRetainedThreadDetailIds();
@@ -3670,6 +3561,7 @@ function EventRouter() {
   }, [
     applyOrchestrationEventsHotPath,
     applyShellEvent,
+    applyShellEvents,
     navigate,
     queryClient,
     removeOrphanedTerminalStates,
@@ -3691,30 +3583,58 @@ function EventRouter() {
   return null;
 }
 
+let lastRecoveryHydrated = false;
+let lastRecoveryProjects: AppState["projects"] | undefined;
+let lastRecoveryThreadIds: AppState["threadIds"] | undefined;
+let lastRecoveryThreadShellById: AppState["threadShellById"] | undefined;
+let lastRecoveryResult = false;
+
 function selectNeedsDesktopProjectRecovery(state: AppState): boolean {
-  if (!state.threadsHydrated) return false;
-  if (state.projects.length === 0) return true;
+  if (!state.threadsHydrated) {
+    lastRecoveryHydrated = false;
+    lastRecoveryResult = false;
+    return false;
+  }
+  if (
+    lastRecoveryHydrated &&
+    state.projects === lastRecoveryProjects &&
+    state.threadIds === lastRecoveryThreadIds &&
+    state.threadShellById === lastRecoveryThreadShellById
+  ) {
+    return lastRecoveryResult;
+  }
+  lastRecoveryHydrated = true;
+  lastRecoveryProjects = state.projects;
+  lastRecoveryThreadIds = state.threadIds;
+  lastRecoveryThreadShellById = state.threadShellById;
+  if (state.projects.length === 0) {
+    lastRecoveryResult = true;
+    return true;
+  }
   const projectIds = new Set<string>();
   for (let i = 0; i < state.projects.length; i += 1) {
     projectIds.add(state.projects[i]!.id);
   }
   const threadIds = state.threadIds ?? [];
   const threadShellById = state.threadShellById;
-  if (!threadShellById) return false;
+  if (!threadShellById) {
+    lastRecoveryResult = false;
+    return false;
+  }
   for (let i = 0; i < threadIds.length; i += 1) {
     const shell = threadShellById[threadIds[i]!];
     if (shell && !projectIds.has(shell.projectId)) {
+      lastRecoveryResult = true;
       return true;
     }
   }
+  lastRecoveryResult = false;
   return false;
 }
 
 function DesktopProjectBootstrap() {
   const syncServerReadModel = useStore((store) => store.syncServerReadModel);
   const needsRecovery = useStore(selectNeedsDesktopProjectRecovery);
-  // Project inventory and thread membership can unblock a previously failed
-  // recovery without changing the missing-project predicate or rerunning for deltas.
   const projects = useStore((store) => (needsRecovery ? store.projects : null));
   const threadIds = useStore((store) => (needsRecovery ? store.threadIds : null));
   const [recoveryAttemptGate] = useState(createDesktopProjectRecoveryAttemptGate);
@@ -3730,8 +3650,6 @@ function DesktopProjectBootstrap() {
     if (!attempt) return;
     const ownsAttempt = () => !disposed && attempt.isCurrent();
 
-    // Shell subscriptions should normally hydrate the sidebar. If project rows
-    // are missing while live threads exist, repair before accepting the snapshot.
     void api.orchestration
       .getShellSnapshot()
       .then((snapshot) => {
@@ -3757,6 +3675,5 @@ function DesktopProjectBootstrap() {
     };
   }, [needsRecovery, projects, recoveryAttemptGate, syncServerReadModel, threadIds]);
 
-  // Desktop hydration normally runs through EventRouter project + orchestration sync.
   return null;
 }

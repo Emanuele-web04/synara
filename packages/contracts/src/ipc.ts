@@ -5,6 +5,8 @@ import type {
   CanvasDuplicateInput,
   CanvasFolder,
   CanvasListInput,
+  CanvasLibraryItemsInput,
+  CanvasLibraryItemsResult,
   CanvasListResult,
   CanvasPageChangeInput,
   CanvasPageLayoutInput,
@@ -38,6 +40,7 @@ import type {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import type { RemoteResourceReference } from "./remoteResources";
+import { UiLanguagePreference } from "./uiLocale";
 import type { DesktopProductAnalyticsBridge } from "./productAnalytics";
 import type {
   EditorDebugStartInput,
@@ -227,6 +230,13 @@ import type {
   MatesUpdateSettingsInput,
 } from "./mates";
 import type {
+  Swarm,
+  SwarmGetInput,
+  SwarmGetResult,
+  SwarmResolveInput,
+  SwarmStopInput,
+} from "./swarm";
+import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
   ChatRecapsListResult,
@@ -292,6 +302,7 @@ import type {
   PullRequestActionInput,
   PullRequestActionResult,
   PullRequestCommentInput,
+  PullRequestEditTitleInput,
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestDiffResult,
@@ -520,6 +531,13 @@ import type {
   StatsGetUsageAnalyticsInput,
   StatsGetUsageAnalyticsResult,
 } from "./stats";
+import type {
+  ServerCleanStorageInput,
+  ServerGetStorageUsageInput,
+  ServerGetWorktreeFoldersInput,
+  ServerStorageUsage,
+  ServerWorktreeFolders,
+} from "./storage";
 import type { BrowserAnnotationMethods } from "./browserAnnotations";
 import {
   type KeybindingCommand,
@@ -530,26 +548,14 @@ import {
 export interface ContextMenuItem<T extends string = string> {
   id: T;
   label: string;
-  /** Starts a new visual group before this actionable row. */
   separatorBefore?: boolean;
   destructive?: boolean;
-  /** Central icon basename from the reversed set (e.g. `"pencil"`) or inline `<svg>` markup. */
   icon?: string;
-  /**
-   * The key that runs the same action where the menu was opened, shown at the row's end and
-   * spelled for the platform (`modKey` is ⌘ on macOS, Ctrl elsewhere). Display only: the menu
-   * never registers or handles it. Ignored on a row with `children`.
-   */
+  /** Display only: the menu never registers or handles the shortcut; ignored on a row with children. */
   shortcut?: KeybindingShortcut;
-  /**
-   * Opens a submenu instead of resolving this row. Related actions (handoff targets, copy
-   * variants, fork targets) belong in one parent row rather than a flat run of siblings.
-   * Only leaf ids are ever returned; the parent `id` just identifies the group.
-   */
   children?: readonly ContextMenuItem<T>[];
 }
 
-/** Context menu row sent over the desktop bridge with its icon pre-rasterized by the renderer. */
 export interface DesktopContextMenuItem<T extends string = string> extends ContextMenuItem<T> {
   /** `data:image/png;base64,` template image rendered at 2x for a 16pt menu icon. */
   iconDataUrl?: string;
@@ -568,26 +574,18 @@ export type DesktopUpdateStatus =
 
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
+export const DesktopLanguagePreference = UiLanguagePreference;
+export type DesktopLanguagePreference = typeof DesktopLanguagePreference.Type;
 
-/** Largest desktop blur radius the translucent window shell accepts, in points. */
 export const DESKTOP_WINDOW_BLUR_RADIUS_MAX = 64;
-/** Smallest one: an unblurred desktop behind a clear window reads as a hole, not as glass. */
 export const DESKTOP_WINDOW_BLUR_RADIUS_MIN = 1;
 
-/**
- * Window backing the renderer asks for. `translucent` removes macOS vibrancy and sets the
- * desktop blur to `blurRadius`; `opaque` restores vibrancy and ignores `blurRadius`.
- */
 export interface DesktopWindowMaterial {
   material: "opaque" | "translucent";
   blurRadius: number;
 }
 
-/**
- * How the desktop window backs the translucent shell. `native`: macOS vibrancy with the
- * adjustable desktop blur (`setWindowMaterial`). `compositor`: a transparent window that the
- * Linux compositor (Hyprland) blurs with its own settings, so the radius is not ours to set.
- */
+/** compositor: a transparent window that the Linux compositor (Hyprland) blurs with its own settings, so the radius is not ours to set. */
 export type DesktopWindowTranslucency = "native" | "compositor";
 
 export interface DesktopRuntimeInfo {
@@ -611,12 +609,7 @@ export interface DesktopUpdateState {
   errorContext: "check" | "download" | "install" | null;
   canRetry: boolean;
   installFailureCount: number;
-  // Packaged app identity used by update controls and flavor-specific branding.
   flavor: "production" | "canary" | "cua" | "remote";
-  // Public URL where the user can manually download the release when the
-  // in-app updater cannot apply it (silent installer failure, unsigned build,
-  // read-only install location, unsupported platform). Null when no GitHub
-  // update source is configured.
   releaseUrl: string | null;
 }
 
@@ -627,15 +620,13 @@ export interface DesktopUpdateActionResult {
 }
 
 export interface BrowserTabState {
-  /** Live popup relationship; not restored as an OAuth session after restart. */
   openerTabId?: string;
   id: string;
   url: string;
   title: string;
   /**
-   * Agent-owned tabs use a main-process WebContentsView so the exact page can
-   * stay alive while its chat route is not mounted. Older snapshots omit this
-   * field and are treated as renderer-owned by the web app.
+   * Agent-owned tabs use a main-process WebContentsView so the page stays alive while its chat route is unmounted;
+   * older snapshots omit this field.
    */
   runtimeSurface?: "native" | "renderer";
   status: "live" | "suspended";
@@ -695,11 +686,8 @@ export interface BrowserSetPanelBoundsInput {
   threadId: ThreadId;
   bounds: BrowserPanelBounds | null;
   surface?: "native" | "renderer";
-  /** A DOM overlay temporarily covers a still-mounted browser panel. */
   occluded?: boolean;
-  /** Keep the live native page offscreen and show a non-interactive thumbnail. */
   preview?: boolean;
-  /** Guest page zoom for a presentation surface; omitted/1 keeps the normal 100% viewport. */
   pageZoomFactor?: number;
 }
 
@@ -738,7 +726,6 @@ export type DesktopAppSnapShortcutModifier = "command" | "control" | "option" | 
 export interface DesktopAppSnapKeyChord {
   kind: "key-chord";
   modifier: DesktopAppSnapShortcutModifier;
-  /** A physical DOM KeyboardEvent.code, such as `KeyS` or `Space`. */
   key: string;
 }
 
@@ -756,7 +743,6 @@ export interface DesktopAppSnapShortcutUpdateResult {
 
 export type DesktopAppSnapSettingsPane = "accessibility" | "input-monitoring" | "screen-recording";
 
-/** A macOS privacy grant the AppSnap helper can check or request. */
 export type DesktopAppSnapPermissionKind = "accessibility" | "inputMonitoring" | "screenRecording";
 
 export type DesktopAppSnapPermissionGuideState = "closed" | "granted";
@@ -767,20 +753,15 @@ export interface DesktopAppSnapState {
   enabled: boolean;
   status: DesktopAppSnapStatus;
   shortcut: DesktopAppSnapShortcut | null;
-  /**
-   * Only present once a caller asked about Accessibility; the helper reports
-   * just the grants it was queried for, so an absent field means "not asked".
-   */
+  /** The helper reports only the grants it was queried for, so an absent field means not asked. */
   accessibilityPermission?: DesktopAppSnapPermission;
   inputMonitoringPermission: DesktopAppSnapPermission;
   screenRecordingPermission: DesktopAppSnapPermission;
   message: string | null;
-  /** Explicit setup failure; unrelated AppSnap capture errors do not set this. */
   permissionSetupErrorCode?:
     | "permission_setup_bundle_unavailable"
     | "permission_setup_registration_unresolved"
     | "permission_setup_identity_mismatch";
-  /** Name macOS shows for this build in System Settings permission lists. */
   appDisplayName: string;
 }
 
@@ -811,16 +792,13 @@ export interface DesktopAppSnapWindowEntry {
   appIconDataUrl: string | null;
 }
 
-// Pushed from the desktop main process when the in-app browser copy-link chord fires
-// while the native page (not the React chrome) holds keyboard focus.
+// Pushed when the copy-link chord fires while the native page, not the React chrome, holds keyboard focus.
 export interface BrowserCopyLinkEvent {
   threadId: ThreadId;
   url: string;
 }
 
-// Pushed after the desktop browser host has accepted an agent request. Keeping
-// the requested thread in the event prevents whichever chat happens to be
-// visible from stealing the browser session.
+// Carries the thread so whichever chat is visible cannot steal the browser session.
 export interface BrowserUseOpenPanelRequest {
   threadId: ThreadId;
 }
@@ -855,29 +833,22 @@ export interface DesktopNotificationInput {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: ThreadId;
-  /**
-   * The sender's picture as a `data:image/png;base64,` URL (a mate's mascot). It replaces the
-   * app's notification icon on Windows and Linux; macOS shows it as the notification's image
-   * attachment, next to the app icon.
-   */
+  /** Replaces the app's notification icon on Windows and Linux; macOS shows it as the image attachment next to the app icon. */
   icon?: string;
 }
+
+/** A sideways three-finger swipe on the desktop window (macOS). */
+export type DesktopWindowSwipeDirection = "left" | "right";
 
 export interface DesktopWindowState {
   isMaximized: boolean;
   isFullscreen: boolean;
 }
 
-/** A reference to one open quit question. */
 export interface DesktopQuitConfirmationReference {
   readonly requestId: string;
 }
 
-/**
- * Renderer → main: first ack that the page is showing the question, then the
- * user's Stay / Quit decision. The question itself is Synara's own dialog; there
- * is no native presentation to choose between.
- */
 export type DesktopQuitConfirmationResponse =
   | {
       readonly requestId: string;
@@ -889,7 +860,6 @@ export type DesktopQuitConfirmationResponse =
       readonly allow: boolean;
     };
 
-/** Windows/Linux frameless title bar preference vs the live BrowserWindow frame. */
 export interface DesktopCustomTitleBarState {
   supported: boolean;
   preference: boolean;
@@ -898,32 +868,181 @@ export interface DesktopCustomTitleBarState {
   roundedCornersPreference: boolean;
   roundedCornersActive: boolean;
   restartRequired: boolean;
-  /**
-   * Linux only: the desktop's window button layout (GNOME `button-layout`), read by
-   * the main process. Absent or `null` when it cannot be read; the renderer then keeps
-   * minimize, maximize, and close on the right.
-   */
   windowButtonLayout?: DesktopWindowButtonLayout | null;
 }
 
 export type DesktopWindowButton = "minimize" | "maximize" | "close";
 
-/** Caption buttons per side of the title bar, each list in left-to-right order. */
 export interface DesktopWindowButtonLayout {
   readonly left: ReadonlyArray<DesktopWindowButton>;
   readonly right: ReadonlyArray<DesktopWindowButton>;
 }
 
-/**
- * "Keep this computer awake" for remote access. `enabled` is the persisted
- * preference; `active` says whether the sleep blocker is held right now, which
- * also needs remote access allowed and (where the OS reports it) AC power.
- */
 export interface DesktopKeepAwakeState {
   enabled: boolean;
   active: boolean;
   onBattery: boolean;
 }
+
+/**
+ * Notch island (macOS, Synara Beta): agent status at the notch. `supported`
+ * is false on Stable and other platforms; `enabled` is the saved choice.
+ */
+export interface DesktopNotchIslandState {
+  supported: boolean;
+  enabled: boolean;
+  /**
+   * Whether this account may use the island (Synara Alto, or a build without
+   * billing). False until the app reports it, so the island stays off meanwhile.
+   */
+  entitled: boolean;
+}
+
+/** The status a chat shows on the notch island, matching the sidebar's status pills. */
+export type DesktopNotchIslandRowState =
+  | "approval"
+  | "input"
+  | "plan"
+  | "working"
+  | "done"
+  | "failed";
+
+export interface DesktopNotchIslandRow {
+  readonly threadId: string;
+  readonly title: string;
+  readonly project: string | null;
+  /** Provider key, matching a key of `icons` when its glyph is known. */
+  readonly provider: string | null;
+  readonly state: DesktopNotchIslandRowState;
+}
+
+/**
+ * Renderer → main: what the notch island should show, built from the same grouping
+ * the Inbox uses. Counts cover every chat; `rows` is the short list shown on hover.
+ * `icons` maps provider keys to SVG markup of the glyphs the app already draws.
+ */
+export interface DesktopNotchIslandSnapshot {
+  readonly needsYou: number;
+  readonly working: number;
+  readonly done: number;
+  readonly failed: number;
+  readonly rows: ReadonlyArray<DesktopNotchIslandRow>;
+  readonly icons: Readonly<Record<string, string>>;
+}
+
+/** One line of the chat the island has open: a message, or a line of work. */
+export type DesktopNotchIslandChatItemKind =
+  | "user"
+  | "assistant"
+  | "narration"
+  | "tool"
+  | "group"
+  | "turn"
+  | "more"
+  | "note"
+  | "working"
+  | "detail";
+
+/** How to draw a `detail` line, whose `text` is the content of one block of an opened tool call. */
+export interface DesktopNotchIslandChatDetail {
+  /** `fields` holds one `label<tab>value` per line; `files` one path per line. */
+  readonly format: "code" | "diff" | "fields" | "files" | "text";
+  readonly title?: string;
+  readonly header?: string;
+  readonly tone?: "error" | "added" | "removed";
+  readonly badge?: string;
+  readonly warning?: string;
+}
+
+export interface DesktopNotchIslandChatItem {
+  readonly id: string;
+  readonly kind: DesktopNotchIslandChatItemKind;
+  readonly text: string;
+  /** A line of work's leading glyph, as a key into the chat's `icons`. */
+  readonly icon?: string;
+  readonly failure?: string;
+  readonly running?: string;
+  readonly added?: number;
+  readonly removed?: number;
+  /** Present on lines the user can open or close; the page holds the state. */
+  readonly open?: boolean;
+  readonly nested?: true;
+  /** Epoch milliseconds; the island ticks the elapsed time itself. */
+  readonly startedAt?: number;
+  readonly rule?: true;
+  readonly shimmer?: true;
+  readonly detail?: DesktopNotchIslandChatDetail;
+}
+
+/**
+ * What one transcript may carry. The page trims to it because it knows which fold headers to
+ * keep; main enforces it. The total keeps one line well under the helper's 256 KB stdin limit.
+ */
+export const NOTCH_ISLAND_CHAT_LIMITS = {
+  items: 120,
+  messageLength: 4_000,
+  detailLength: 8_000,
+  totalLength: 48_000,
+} as const;
+
+/** What the agent is waiting on in that chat, answered from the island with Allow or Deny. */
+export interface DesktopNotchIslandChatApproval {
+  readonly requestId: string;
+  readonly summary: string;
+  readonly detail: string | null;
+}
+
+/**
+ * Renderer → main: the live transcript of the one chat the island has open (a
+ * right-click on the island opens it). Main validates and caps it like the snapshot.
+ */
+export interface DesktopNotchIslandChat {
+  readonly threadId: string;
+  readonly title: string;
+  readonly project: string | null;
+  readonly provider: string | null;
+  readonly state: DesktopNotchIslandRowState | null;
+  /** A turn is running: the island shows it working and offers Stop. */
+  readonly working: boolean;
+  readonly items: ReadonlyArray<DesktopNotchIslandChatItem>;
+  /** The glyphs its lines of work use, as SVG markup by key: the ones the chat itself draws. */
+  readonly icons: Readonly<Record<string, string>>;
+  readonly approval: DesktopNotchIslandChatApproval | null;
+}
+
+/** Main → renderer: what the user did in the island's chat. The app carries it out. */
+export type DesktopNotchIslandChatCommand =
+  | { readonly type: "open"; readonly threadId: string }
+  | { readonly type: "close" }
+  | { readonly type: "send"; readonly threadId: string; readonly text: string }
+  | {
+      readonly type: "approval";
+      readonly threadId: string;
+      readonly requestId: string;
+      readonly decision: "accept" | "decline";
+    }
+  | { readonly type: "stop"; readonly threadId: string }
+  | {
+      readonly type: "toggle";
+      readonly threadId: string;
+      readonly itemId: string;
+      readonly open: boolean;
+    }
+  /** Pop out: the island's chat moves into the mini chat window the page opens. */
+  | { readonly type: "popout"; readonly threadId: string };
+
+/**
+ * `window.open` name of the mini chat window. Desktop main allows only this blank
+ * window, and gives it a native title bar; the page renders its own chat into it.
+ */
+export const DESKTOP_MINI_CHAT_WINDOW_NAME = "synara-mini-chat";
+
+/** What desktop main asks the page to draw in the mini chat window. */
+export type DesktopMiniChatOpenRequest =
+  /** An existing chat (the notch island's "Pop out"). */
+  | { readonly kind: "thread"; readonly threadId: string }
+  /** A new chat (the quick chat shortcut): the app's own new-chat composer. */
+  | { readonly kind: "new" };
 
 /**
  * "beta" is retired: no build offers it, and readers fall back to the default
@@ -932,7 +1051,6 @@ export interface DesktopKeepAwakeState {
 export const DesktopAppIcon = Schema.Literals(["default", "icon", "dark", "beta"]);
 export type DesktopAppIcon = typeof DesktopAppIcon.Type;
 
-/** Keybinding commands whose effective shortcut is mirrored onto a native application menu item. */
 export const DESKTOP_MENU_SHORTCUT_COMMANDS = [
   "terminal.new",
   "sidebar.toggle",
@@ -950,7 +1068,6 @@ const DesktopMenuShortcut = Schema.Struct({
   modKey: Schema.Boolean,
 });
 
-/** The user's shortcut for each menu command; null leaves that menu item without an accelerator. */
 export const DesktopMenuShortcuts = Schema.Struct({
   "terminal.new": Schema.NullOr(DesktopMenuShortcut),
   "sidebar.toggle": Schema.NullOr(DesktopMenuShortcut),
@@ -958,16 +1075,35 @@ export const DesktopMenuShortcuts = Schema.Struct({
 });
 export type DesktopMenuShortcuts = typeof DesktopMenuShortcuts.Type;
 
+/** Every shortcut of the `quickChat.toggle` command; the desktop registers them system-wide. */
+export const DesktopQuickChatShortcuts = Schema.Array(DesktopMenuShortcut).check(
+  Schema.isMaxLength(16),
+);
+export type DesktopQuickChatShortcuts = typeof DesktopQuickChatShortcuts.Type;
+
+/**
+ * How the desktop took one quick chat shortcut: `taken` means another app already holds
+ * it; `refused` means it would break typing or a universal action in other apps.
+ */
+export interface DesktopQuickChatShortcutStatus {
+  readonly shortcut: DesktopQuickChatShortcuts[number];
+  readonly status: "registered" | "taken" | "refused";
+  readonly reason?: string;
+}
+
+export interface DesktopQuickChatState {
+  /** False where the quick chat shortcut cannot run (off macOS). */
+  readonly available: boolean;
+  readonly shortcuts: readonly DesktopQuickChatShortcutStatus[];
+}
+
 export interface SynaraStorageSnapshot {
   readonly version: 1;
   readonly exportedAt: string;
   readonly entries: Readonly<Record<string, string>>;
 }
 
-/**
- * Full Disk Access as observed by the desktop main process when the info was
- * requested. "unknown" means there was no Safari data to prove it either way.
- */
+/** Full Disk Access as seen by the main process; unknown means there was no Safari data to prove it either way. */
 export type DesktopSafariFullDiskAccess = "granted" | "denied" | "unknown";
 
 export type DesktopSafariAccessInfo =
@@ -976,15 +1112,12 @@ export type DesktopSafariAccessInfo =
       supported: true;
       appName: string;
       appPath: string | null;
-      /** Absent from desktop builds that predate the access probe. */
       fullDiskAccess?: DesktopSafariFullDiskAccess;
     };
 
 /**
- * One frame of the desktop app's native computer preview tap: a complete JPEG
- * of the driven window. `seq` is monotonic per host process; the first frame
- * marks stream start and frames simply stop when the tap ends or dies. Sent
- * over the desktop bridge only, never through the computer WebSocket path.
+ * seq is monotonic per host process and frames stop when the tap ends or dies;
+ * sent over the desktop bridge only, never the computer WebSocket.
  */
 export interface DesktopComputerPreviewFrame {
   readonly windowId: number;
@@ -992,10 +1125,8 @@ export interface DesktopComputerPreviewFrame {
   readonly jpeg: Uint8Array;
 }
 
-/** Sound the message trail follows: the Mac's audio output, the microphone, or both. */
 export type DesktopAudioLevelSource = "system" | "microphone" | "both";
 
-/** A Mac input device the message trail can listen to. `id` is the Core Audio UID. */
 export interface DesktopAudioInputDevice {
   readonly id: string;
   readonly name: string;
@@ -1004,18 +1135,11 @@ export interface DesktopAudioInputDevice {
 }
 
 /**
- * Whether the desktop is reading audio levels. "unsupported" means this host
- * can never provide them (not macOS); "unavailable" means
- * the reader failed, for example on macOS before 14.2 or without microphone
- * access.
+ * unsupported means this host can never provide levels (not macOS);
+ * unavailable means the reader failed, e.g. macOS before 14.2 or no microphone access.
  */
 export type DesktopAudioLevelStatus = "active" | "off" | "unsupported" | "unavailable";
 
-/**
- * Agent cursor colors mirrored from the renderer to the desktop main process.
- * Each channel is a `#rrggbb` string; an omitted channel keeps the driver's
- * stock treatment for it, and `null` is the stock monochrome cursor.
- */
 export interface DesktopAgentCursorStyle {
   readonly fill?: string;
   readonly rim?: string;
@@ -1025,7 +1149,6 @@ export interface DesktopAgentCursorStyle {
 export const DESKTOP_RENDERER_ERROR_MESSAGE_MAX_LENGTH = 1024;
 export const DESKTOP_RENDERER_ERROR_STACK_MAX_LENGTH = 8 * 1024;
 
-/** Fixed, bounded exception fields accepted by Remote's diagnostics IPC. */
 export interface DesktopRendererError {
   readonly message: string;
   readonly stack?: string | undefined;
@@ -1058,7 +1181,6 @@ export const DesktopDiagnosticBreadcrumb = Schema.Struct({
 });
 export type DesktopDiagnosticBreadcrumb = typeof DesktopDiagnosticBreadcrumb.Type;
 
-/** Updater failure categories shared by the local queue and diagnostics ingest. */
 export const DesktopUpdateFailureReason = Schema.Literals([
   "timeout",
   "network",
@@ -1072,7 +1194,6 @@ export const DesktopUpdateFailureReason = Schema.Literals([
 ]);
 export type DesktopUpdateFailureReason = typeof DesktopUpdateFailureReason.Type;
 
-/** Handled failures carry fixed categories, never exception text or operation arguments. */
 export const DesktopDiagnosticIssue = Schema.Struct({
   code: Schema.Literals([
     "server.event-loop.stall",
@@ -1114,10 +1235,11 @@ export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
-  /**
-   * Present only when the desktop main process enables Remote's baked-in
-   * diagnostics. The historical name is kept for the existing IPC surface.
-   */
+  /** Mirrors the renderer language onto native menus and startup dialogs; absent on older builds. */
+  setLanguagePreference?: (preference: DesktopLanguagePreference) => Promise<void>;
+  /** Current OS preference order; synchronous so bootstrap copy and native menus agree. */
+  getSystemLanguages?: () => readonly string[];
+  /** Present only when the main process enables Remote's baked-in diagnostics; the historical name is kept for the IPC surface. */
   betaDiagnostics?: {
     rendererReady: () => void;
     reportError: (error: DesktopRendererError) => void;
@@ -1125,10 +1247,6 @@ export interface DesktopBridge {
     reportIssue?: (issue: DesktopDiagnosticIssue) => Promise<string | null>;
     getReportStatus?: (id: string) => Promise<DesktopDiagnosticReportStatus>;
   };
-  /**
-   * Coordinates event-driven idle memory reclamation (V8/Oilpan GC + Blink WebCache)
-   * on the desktop renderer without polling while idle or interrupting active work.
-   */
   memoryReclamation?: {
     notifyCandidate: () => void;
     setBusy: (busy: boolean) => void;
@@ -1139,13 +1257,9 @@ export interface DesktopBridge {
     revealApp: () => Promise<boolean>;
   };
   getWsUrl: () => string | null;
-  /** Resolves once the desktop has seen its backend become ready, or stop trying. */
   whenBackendReady?: () => Promise<void>;
   remoteResourceUrl?: (hostId: string, reference: RemoteResourceReference) => string | null;
-  /**
-   * Absolute filesystem path for a File from drag/drop or file inputs.
-   * Electron only (`webUtils.getPathForFile`). Returns null when unavailable.
-   */
+  /** Absolute path of a dropped or picked File; Electron only (webUtils.getPathForFile), null when unavailable. */
   getPathForFile?: (file: File) => string | null;
   pickFolder: () => Promise<string | null>;
   saveFile?: (input: {
@@ -1155,12 +1269,7 @@ export interface DesktopBridge {
   }) => Promise<string | null>;
   confirm: (message: string) => Promise<boolean>;
   setTheme: (theme: DesktopTheme) => Promise<void>;
-  /** macOS only; resolves false when the adjustable blur is unavailable. */
   setWindowMaterial?: (input: DesktopWindowMaterial) => Promise<boolean>;
-  /**
-   * Set when the desktop window was created see-through. Absent on opaque windows
-   * (Windows, Linux without a blurring compositor) and in browsers.
-   */
   windowTranslucency?: DesktopWindowTranslucency;
   getAppIcon?: () => Promise<DesktopAppIcon>;
   setAppIcon: (icon: DesktopAppIcon) => Promise<void>;
@@ -1183,25 +1292,60 @@ export interface DesktopBridge {
     getState: () => Promise<DesktopWindowState>;
     onState: (listener: (state: DesktopWindowState) => void) => () => void;
   };
-  /**
-   * Windows/Linux only. `frame` is fixed at BrowserWindow creation, so changing
-   * the preference requires a relaunch before `active` catches up.
-   */
+  /** frame is fixed at BrowserWindow creation, so changing the preference needs a relaunch before active catches up. */
   customTitleBar?: {
     getState: () => Promise<DesktopCustomTitleBarState>;
     setPreference: (enabled: boolean) => Promise<DesktopCustomTitleBarState>;
     setRoundedCorners: (enabled: boolean) => Promise<DesktopCustomTitleBarState>;
     relaunch: () => Promise<void>;
   };
-  /**
-   * Keep the computer awake while remote access is allowed and it runs on AC
-   * power. The renderer reports the owner's "Allow connections" switch; the
-   * main process persists both and owns the sleep blocker.
-   */
   keepAwake?: {
     getState: () => Promise<DesktopKeepAwakeState>;
     setEnabled: (enabled: boolean) => Promise<DesktopKeepAwakeState>;
     setRemoteAccessAllowed: (allowed: boolean) => Promise<DesktopKeepAwakeState>;
+  };
+  /**
+   * Notch island (macOS, Synara Beta). The main process is the gate: it
+   * reports `supported: false` and ignores changes everywhere else.
+   */
+  notchIsland?: {
+    getState: () => Promise<DesktopNotchIslandState>;
+    setEnabled: (enabled: boolean) => Promise<DesktopNotchIslandState>;
+    /** Reports the account's Synara Alto access; the island only runs while it is true. */
+    setEntitled: (entitled: boolean) => Promise<DesktopNotchIslandState>;
+    /** Fire-and-forget; main validates, caps and forwards it to the island. */
+    publishSnapshot: (snapshot: DesktopNotchIslandSnapshot) => void;
+    /** Fire-and-forget; the transcript of the chat the island has open. */
+    publishChat: (chat: DesktopNotchIslandChat) => void;
+    /** Opening, closing, replying, answering and stopping from the island's chat. */
+    onChatCommand: (listener: (command: DesktopNotchIslandChatCommand) => void) => () => void;
+  };
+  /**
+   * The mini chat window (macOS): one chat in a small native window that floats above
+   * other apps. The quick chat shortcut opens a new chat in it, and the notch island pops
+   * a chat out into it. Older desktops lack it.
+   */
+  miniChat?: {
+    /**
+     * Main → renderer: draw a chat in the mini chat window, opening it if needed: an
+     * existing chat, or (the quick chat shortcut) a new one.
+     */
+    onOpen: (listener: (request: DesktopMiniChatOpenRequest) => void) => () => void;
+    /**
+     * Fire-and-forget; tells main whether the window shows a new chat that has no
+     * message yet. It stays the size of the composer until the chat starts.
+     */
+    setCompact: (compact: boolean) => void;
+    /**
+     * Fire-and-forget; while the window is compact, the height its composer needs, in
+     * CSS pixels. The window follows it, so a composer that grows (more lines, an
+     * attachment) is never cut off.
+     */
+    setCompactHeight: (height: number) => void;
+    /** Fire-and-forget; opens this chat inside the notch island ("Dock in notch"). */
+    dockChat: (threadId: string) => void;
+    /** Fire-and-forget; brings the app forward on this chat ("Open in app"). */
+    openThreadInApp: (threadId: string) => void;
   };
   /**
    * Live desktop frames from the native computer frame tap, desktop app only.
@@ -1211,24 +1355,9 @@ export interface DesktopBridge {
   computerPreview?: {
     onFrame: (listener: (frame: DesktopComputerPreviewFrame) => void) => () => void;
   };
-  /**
-   * Desktop-owned computer preferences. `setCursorStyle` mirrors the agent
-   * cursor colors to the main process, which persists them for the next Cua
-   * driver session and live-pushes them when a session is already open.
-   * `null` restores the stock cursor. Plain browser clients never see this
-   * member; their settings stay local and the driver is not running there.
-   */
   computer?: {
     setCursorStyle: (style: DesktopAgentCursorStyle | null) => Promise<void>;
   };
-  /**
-   * Loudness of the Mac's audio output and/or the microphone, in 0..1, for the
-   * message trail. Desktop on macOS only; the main process
-   * refuses it elsewhere. Levels stream only while this window has a source set
-   * (`null` stops), and silence arrives once as 0. `microphoneId` picks the
-   * input device by `DesktopAudioInputDevice.id`; omitted or `null` follows
-   * the Mac's default input.
-   */
   audioLevel?: {
     setSource: (
       source: DesktopAudioLevelSource | null,
@@ -1239,38 +1368,37 @@ export interface DesktopBridge {
   };
   onMenuAction: (listener: (action: string) => void) => () => void;
   /**
+   * A three-finger swipe sideways on the window: macOS desktop app only (Electron's `swipe`),
+   * and only when Trackpad › "Swipe between pages" uses two or three fingers and full-screen
+   * apps use four. Absent on Windows, Linux, the browser and builds that predate it.
+   */
+  onWindowSwipe?: (listener: (direction: DesktopWindowSwipeDirection) => void) => () => void;
+  /**
    * Mirrors the user's keybindings onto the native menu accelerators. Absent on
    * builds that predate it; until a window reports, the menu keeps its defaults.
    */
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
-  /**
-   * Items waiting on the user outside notifications (SynMate's mates that need the user, Beta
-   * only), added to the Dock badge's count of unread background notifications. Absent on
-   * builds that predate it.
-   */
   setAttentionBadgeCount?: (count: number) => void;
+  /**
+   * The quick chat shortcut (macOS): a system-wide chord that opens a new chat in the
+   * mini chat window. Older desktops lack it.
+   */
+  quickChat?: {
+    /** Main window: reports the `quickChat.toggle` shortcuts to register system-wide. */
+    setShortcuts: (shortcuts: DesktopQuickChatShortcuts) => Promise<DesktopQuickChatState>;
+  };
   /** Main → renderer: ask whether quit should proceed while chats are running. */
   onQuitConfirmationRequest: (
     listener: (request: DesktopQuitConfirmationReference) => void,
   ) => () => void;
   replyQuitConfirmation: (response: DesktopQuitConfirmationResponse) => void;
-  /**
-   * Accepts the quit before the page stops any chat; false means the question
-   * expired or was withdrawn.
-   */
   beginQuitConfirmation: (reference: DesktopQuitConfirmationReference) => Promise<boolean>;
-  /** Calls `listener` when a repeated quit asks the page to answer its open question. */
   onQuitConfirmationRepeat: (
     listener: (reference: DesktopQuitConfirmationReference) => void,
   ) => () => void;
-  /**
-   * Calls `listener` when the app withdrew a quit question it stopped waiting on,
-   * so the page takes it down.
-   */
   onQuitConfirmationWithdrawn: (
     listener: (reference: DesktopQuitConfirmationReference) => void,
   ) => () => void;
-  /** Current `webContents` page zoom (1 = 100%). Used to keep macOS traffic-light gutter aligned. */
   getZoomFactor: () => number;
   onZoomFactorChange: (listener: (zoomFactor: number) => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
@@ -1296,12 +1424,7 @@ export interface DesktopBridge {
     requestPermissions: (
       permissions?: readonly DesktopAppSnapPermissionKind[],
     ) => Promise<DesktopAppSnapState>;
-    /**
-     * Reads current grants without prompting, then walks the floating permission
-     * coach through each pane still missing a grant — opening its System
-     * Settings page and raising that pane's prompt as each step begins, so macOS
-     * never shows several permission dialogs at once.
-     */
+    /** Walks the permission coach one pane at a time so macOS never shows several permission dialogs at once. */
     startPermissionSetup: (
       permissions: readonly DesktopAppSnapPermissionKind[],
     ) => Promise<DesktopAppSnapState>;
@@ -1358,7 +1481,6 @@ export interface NativeApi {
     close: (input: TerminalCloseInput) => Promise<void>;
     onEvent: (callback: (event: TerminalEvent) => void) => () => void;
   };
-  /** Absent on older servers. Core editing remains available without language services. */
   editor?: {
     debugStart?: (
       input: EditorDebugStartInput,
@@ -1377,8 +1499,12 @@ export interface NativeApi {
     searchEntries: (input: ProjectSearchEntriesInput) => Promise<ProjectSearchEntriesResult>;
     searchLocalEntries: (
       input: ProjectSearchLocalEntriesInput,
+      options?: { readonly signal?: AbortSignal },
     ) => Promise<ProjectSearchLocalEntriesResult>;
-    searchContent: (input: ProjectSearchContentInput) => Promise<ProjectSearchContentResult>;
+    searchContent: (
+      input: ProjectSearchContentInput,
+      options?: { readonly signal?: AbortSignal },
+    ) => Promise<ProjectSearchContentResult>;
     prewarmSearchIndex: (
       input: ProjectPrewarmSearchIndexInput,
     ) => Promise<ProjectPrewarmSearchIndexResult>;
@@ -1428,7 +1554,6 @@ export interface NativeApi {
     showInFolder: (path: string) => Promise<void>;
   };
   git: {
-    // Existing branch/worktree API
     githubRepository: (input: GitHubRepositoryInput) => Promise<GitHubRepositoryResult>;
     listBranches: (input: GitListBranchesInput) => Promise<GitListBranchesResult>;
     listRecentCommits: (input: GitListRecentCommitsInput) => Promise<GitListRecentCommitsResult>;
@@ -1454,7 +1579,6 @@ export interface NativeApi {
     preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
     ) => Promise<GitPreparePullRequestThreadResult>;
-    // Stacked action API
     pull: (input: GitPullInput) => Promise<GitPullResult>;
     status: (input: GitStatusInput) => Promise<GitStatusResult>;
     readWorkingTreeDiff: (
@@ -1482,6 +1606,7 @@ export interface NativeApi {
     diff: (input: PullRequestDetailInput) => Promise<PullRequestDiffResult>;
     action: (input: PullRequestActionInput) => Promise<PullRequestActionResult>;
     comment: (input: PullRequestCommentInput) => Promise<PullRequestActionResult>;
+    editTitle: (input: PullRequestEditTitleInput) => Promise<PullRequestActionResult>;
     setPinned: (input: PullRequestSetPinnedInput) => Promise<PullRequestSetPinnedResult>;
     getAutoFix: (input: PullRequestAutoFixGetInput) => Promise<PullRequestAutoFixListResult>;
     setAutoFix: (input: PullRequestAutoFixSetInput) => Promise<PullRequestAutoFixResult>;
@@ -1533,6 +1658,9 @@ export interface NativeApi {
     refreshProviders: () => Promise<ServerRefreshProvidersResult>;
     updateProvider: (input: ServerProviderUpdateInput) => Promise<ServerProviderUpdateResult>;
     listWorktrees: () => Promise<ServerListWorktreesResult>;
+    getStorageUsage: (input: ServerGetStorageUsageInput) => Promise<ServerStorageUsage>;
+    getWorktreeFolders: (input: ServerGetWorktreeFoldersInput) => Promise<ServerWorktreeFolders>;
+    cleanStorage: (input: ServerCleanStorageInput) => Promise<ServerStorageUsage>;
     listLocalServers: () => Promise<ServerListLocalServersResult>;
     stopLocalServer: (input: ServerStopLocalServerInput) => Promise<ServerStopLocalServerResult>;
     getProviderUsageSnapshot: (
@@ -1650,75 +1778,32 @@ export interface NativeApi {
     onShellEvent: (callback: (event: OrchestrationShellStreamItem) => void) => () => void;
     onThreadEvent: (callback: (event: OrchestrationThreadStreamItem) => void) => () => void;
   };
-  /**
-   * The Synara account session for this machine. The server owns the stored
-   * credentials and every WorkOS round trip; the app only ever sees the state.
-   */
   account: {
-    /**
-     * The current session, refreshing the access token if it has expired. A
-     * refresh token that can no longer be redeemed reports `signed-out` rather
-     * than failing — an expired session is a state, not an error.
-     */
     status: () => Promise<AccountStatus>;
     recordOpening: () => Promise<void>;
     billingStatus: () => Promise<AccountBillingStatus>;
     billingCheckout: (input: AccountBillingCheckoutRequest) => Promise<AccountBillingRedirect>;
     billingPortal: () => Promise<AccountBillingRedirect>;
-    /**
-     * Asks WorkOS to email a 6-digit sign-in code to `email`. Answers the
-     * same shape whether or not the address has an account — signing up and
-     * signing in are one path, decided when the code is redeemed.
-     */
+    /** Answers the same shape whether or not the address has an account: sign-up and sign-in are one path. */
     sendOtp: (input: AccountSendOtpInput) => Promise<AccountSendOtpResult>;
-    /**
-     * Email OTP sign-in, entirely in-app: redeems the emailed 6-digit code.
-     * The code is a credential forwarded to WorkOS through the server and
-     * account service and stored nowhere along the way — do not log the
-     * input, and do not retain it in component state longer than the form
-     * lives.
-     */
+    /** The emailed code is a credential: do not log the input or keep it in component state longer than the form lives. */
     authenticateOtp: (input: AccountAuthenticateOtpInput) => Promise<AccountStatus>;
-    /**
-     * Starts the desktop SSO path for one provider: authorization code +
-     * PKCE with a loopback redirect, so "Continue with Google/GitHub"
-     * genuinely deep-links to that provider. The server owns the loopback
-     * listener, the PKCE verifier, and the state; the app only receives the
-     * attempt id and the URL to open.
-     */
     beginSso: (input: AccountBeginSsoInput) => Promise<AccountBeginSsoResult>;
-    /**
-     * Waits for the browser callback, exchanges the code server-side, and
-     * persists the session. Issued without an RPC timeout; a dropped socket
-     * loses nothing.
-     */
+    /** Issued without an RPC timeout; a dropped socket loses nothing. */
     completeSso: (
       input: AccountCompleteSsoInput,
       options?: { readonly signal?: AbortSignal },
     ) => Promise<AccountStatus>;
-    /** Abandons a pending SSO attempt, closing its loopback listener. */
     cancelSso: (input: AccountCompleteSsoInput) => Promise<void>;
-    /**
-     * The account-wide usage summary — the "Account" side of the usage
-     * tab's device/account toggle. Server-brokered like every account call.
-     */
     usageSummary: (input: AccountUsageSummaryInput) => Promise<UsageSummary>;
     saveInboxRecap: (input: AccountSaveInboxRecapInput) => Promise<SavedInboxRecap>;
     listInboxRecaps: (input: ListSavedInboxRecapsInput) => Promise<ListSavedInboxRecapsResponse>;
     deleteInboxRecap: (input: SavedInboxRecapIdInput) => Promise<void>;
-    /** Writes the profile, and renames the workspace when `workspaceName` differs. */
     updateProfile: (input: AccountUpdateProfileInput) => Promise<AccountMe>;
-    /**
-     * Uploads a compressed avatar image (base64 over the WS JSON protocol)
-     * and switches the avatar source to "uploaded". Answers the refreshed
-     * `/me`, exactly like updateProfile.
-     */
     uploadAvatar: (input: AccountUploadAvatarInput) => Promise<AccountMe>;
-    /** Removes the uploaded avatar; the source reverts to "sso" server-side. */
     deleteAvatar: () => Promise<AccountMe>;
     deleteAccount: (input: AccountDeleteInput) => Promise<void>;
     signOut: () => Promise<void>;
-    /** Opens an SSO authorize page this server issued in the system browser. */
     openVerificationUrl: (input: AccountOpenVerificationUrlInput) => Promise<void>;
   };
   projectAgent: {
@@ -1779,7 +1864,6 @@ export interface NativeApi {
     unsubscribe: (input: { projectId: string }) => Promise<void>;
     onEvent: (callback: (event: ProjectAgentStreamEvent) => void) => () => void;
   };
-  /** Mates (Beta). Every call fails with "unavailable" on hosts without it. */
   mates: {
     list: () => Promise<MatesSnapshot>;
     ensureMain: (input: MatesEnsureMainInput) => Promise<Mate>;
@@ -1804,7 +1888,11 @@ export interface NativeApi {
       onAccessError?: (error: unknown) => void,
     ) => () => void;
   };
-  /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
+  swarms: {
+    get: (input: SwarmGetInput) => Promise<SwarmGetResult>;
+    resolve: (input: SwarmResolveInput) => Promise<Swarm>;
+    stop: (input: SwarmStopInput) => Promise<Swarm>;
+  };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
     markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
@@ -1832,6 +1920,7 @@ export interface NativeApi {
   canvas: {
     onEvent: (listener: (event: CanvasStreamEvent) => void) => () => void;
     list: (input: CanvasListInput) => Promise<CanvasListResult>;
+    libraryItems: (input: CanvasLibraryItemsInput) => Promise<CanvasLibraryItemsResult>;
     get: (input: CanvasWorkInput) => Promise<CanvasWork>;
     getAsset: (input: CanvasAssetInput) => Promise<CanvasAssetData>;
     copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;
@@ -1861,16 +1950,13 @@ export interface NativeApi {
     onEvent: (callback: (event: TodoStreamEvent) => void) => () => void;
   };
   secretRequest: {
-    /** Sends a secret (or a decline) for one pending agent request. */
     answer: (input: SecretRequestAnswerInput) => Promise<void>;
   };
   browser: BrowserControlMethods & {
     annotations: BrowserAnnotationMethods;
     onCopyLink: (callback: (event: BrowserCopyLinkEvent) => void) => () => void;
   };
-  // macOS-only in practice: off darwin the server answers `list`/`getThreadState`
-  // with an `unsupported-platform` availability and refuses the rest, so the pane
-  // renders its blocked state rather than the client guessing at capabilities.
+  // Off darwin the server answers list and getThreadState with unsupported-platform and refuses the rest, so the pane shows its blocked state.
   device: {
     list: (input: DeviceListInput) => Promise<DeviceListResult>;
     boot: (input: DeviceBootInput) => Promise<DeviceBootResult>;
@@ -1894,7 +1980,6 @@ export interface NativeApi {
     onEvent: (callback: (event: DeviceEvent) => void) => () => void;
   };
   computer: {
-    /** Thread-independent backend status for surfaces outside any conversation. */
     getStatus: (input: ComputerGetStatusInput) => Promise<ComputerStatusResult>;
     getAuditHistory: (
       input: ComputerGetAuditHistoryInput,
@@ -1905,7 +1990,6 @@ export interface NativeApi {
     ) => Promise<ComputerControlEnabledResult>;
     getThreadState: (input: ComputerThreadInput) => Promise<ThreadComputerState>;
     getState: (input: ComputerGetStateInput) => Promise<ComputerState>;
-    /** User input from the computer dock pane; needs no agent turn in flight. */
     inputClick: (input: ComputerInputClickInput) => Promise<ComputerActionResult>;
     inputScroll: (input: ComputerInputScrollInput) => Promise<ComputerActionResult>;
     inputKey: (input: ComputerInputKeyInput) => Promise<ComputerActionResult>;

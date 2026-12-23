@@ -212,8 +212,6 @@ describe("ChatMarkdown", () => {
       { onOpenThread: () => {} },
     );
 
-    // Both links take the thread-button branch instead of rendering as raw
-    // anchors or unparseable text.
     expect(markup).toContain("<button");
     expect(markup).toContain("Mars public opinion research");
     expect(markup).toContain("raw id");
@@ -384,7 +382,6 @@ $$
     expect(markup).toContain(
       '<p>Retry:\n<span class="chat-markdown-image-row"><img src="https://example.com/a.png" alt="a" loading="lazy"/>\n<img src="https://example.com/b.png" alt="b" loading="lazy"/></span>After.</p>',
     );
-    // Image-only paragraphs already stand alone and keep their inline flow.
     expect(markup).toContain(
       '<p><img src="https://example.com/solo.png" alt="solo" loading="lazy"/> <img src="https://example.com/pair.png" alt="pair" loading="lazy"/></p>',
     );
@@ -469,9 +466,6 @@ $$
   });
 
   it("renders a table whose delimiter row is missing cells", () => {
-    // Models regularly emit a delimiter row with fewer cells than the header;
-    // GFM rejects the whole block on the mismatch and the table degrades into
-    // one run-on paragraph of pipes. The repair pass pads the delimiter row.
     const markup = renderMarkdown(
       [
         "Studio vs. normal mode:",
@@ -606,8 +600,6 @@ describe("ChatMarkdown user variant", () => {
   });
 
   it("keeps Object.prototype member names as literal inline code", () => {
-    // `inlineCodeFilePath` strips wrapping quotes, so the quoted forms reach the icon
-    // tables as the bare keys `constructor` / `__proto__`.
     for (const token of ["constructor", "__proto__", '"constructor"', '"__proto__"']) {
       const markup = renderMarkdown(`what if a key is \`${token}\``, { variant: "user" });
 
@@ -661,16 +653,13 @@ it("shares a settled parse only between opted-in renders with the same parse inp
   expect(first).toContain('href="/vault/My%20note.md"');
   expect(otherRoot).toContain('href="/other/My%20note.md"');
   expect(otherRoot).not.toContain("/vault/");
-  // User messages parse with their own plugins (no wiki links), never the shared tree.
   expect(user).not.toContain('href="/vault/My%20note.md"');
 });
 
 it("keeps previews, huge messages and streaming text out of the shared parse cache", () => {
   const before = getSharedParseCacheSizeForTests();
-  // Not opted in: file previews, PR bodies and dialogs change or can be huge.
   renderWithQueryClient(<ChatMarkdown text={"# Preview\n\nbody v1"} cwd="/repo" parseHtml />);
   renderWithQueryClient(<ChatMarkdown text={"# Preview\n\nbody v2"} cwd="/repo" />);
-  // Opted in, but one entry may not outweigh the rest of the cache.
   renderWithQueryClient(
     <ChatMarkdown text={`huge ${"word ".repeat(40_000)}`} cwd="/repo" shareParse />,
   );
@@ -773,8 +762,6 @@ it("keeps dollar filenames separate from math and rejects escaped delimiters", (
 });
 
 describe("ChatMarkdown streaming block split", () => {
-  // Each sample renders block by block while streaming (split path) and as a
-  // single parse once complete; both must produce identical markup.
   const PARITY_CORPUS: Readonly<Record<string, string>> = {
     prose: [
       "# Plan",
@@ -873,7 +860,6 @@ describe("ChatMarkdown streaming block split", () => {
     (_name, text) => {
       const { streaming, complete } = renderStreamingAndComplete(text);
       expect(streaming).toBe(complete);
-      // A find query exposes every text node's source offset in the markup.
       const found = renderStreamingAndComplete(text, { findQuery: "e" });
       expect(found.streaming).toBe(found.complete);
       expect(found.streaming).toContain("data-chat-find-start");
@@ -883,7 +869,6 @@ describe("ChatMarkdown streaming block split", () => {
   it("splits the streaming samples into several blocks", () => {
     for (const [name, text] of Object.entries(PARITY_CORPUS)) {
       const blockCount = splitStreamingMarkdownBlocks(text).blocks.length;
-      // Definitions and comment blocks spanning blank lines are never split.
       if (name === "references" || name === "htmlComment") expect(blockCount, name).toBe(1);
       else expect(blockCount, name).toBeGreaterThan(1);
     }
@@ -901,5 +886,22 @@ describe("ChatMarkdown streaming block split", () => {
     expect(streaming).toContain(`data-chat-find-start="${String(startOffset)}"`);
     expect(streaming).toContain('data-chat-find-match="active"');
     expect(streaming).toContain('<h2 dir="ltr">');
+  });
+});
+
+describe("defaultWrapCode", () => {
+  it("defaults fenced code blocks to unwrapped and wraps when defaultWrapCode is true", async () => {
+    const { default: ChatMarkdown } = await import("./ChatMarkdown");
+    const sample = "```ts\nconst longUrl = 'https://example.com/' + 'a'.repeat(120);\n```";
+
+    const unwrapped = renderWithQueryClient(
+      <ChatMarkdown text={sample} cwd={undefined} isStreaming={false} />,
+    );
+    expect(unwrapped).toContain('data-wrap="false"');
+
+    const wrapped = renderWithQueryClient(
+      <ChatMarkdown text={sample} cwd={undefined} isStreaming={false} defaultWrapCode />,
+    );
+    expect(wrapped).toContain('data-wrap="true"');
   });
 });

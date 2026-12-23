@@ -1,19 +1,16 @@
-// FILE: composerMentions.ts
-// Purpose: Share parsing/formatting helpers for `@...` composer mentions, including quoted paths.
-// Layer: Web composer helper
-// Exports: mention token formatters plus regex helpers used by composer parsing and prompt sync.
-
 import type { ProviderMentionReference, ProviderSkillReference } from "@synara/contracts";
 import { isMcpConnectorMentionPath } from "@synara/shared/mcpConnectors";
-import { isThreadMentionPath, threadIdFromThreadMentionPath } from "@synara/shared/threadMentions";
+import {
+  isMateMentionPath,
+  isThreadMentionPath,
+  threadIdFromThreadMentionPath,
+} from "@synara/shared/threadMentions";
 
 export function skillMentionPrefix(provider: string): string {
   return provider === "pi" ? "/skill:" : "/";
 }
 
-// The alternation must be unambiguous — a backslash may only match the escape
-// branch — or unclosed `@"` + a backslash run backtracks exponentially on the
-// per-keystroke composer parse (ReDoS).
+// The alternation must be unambiguous (a backslash only matches the escape branch) or an unclosed @" backtracks exponentially.
 const QUOTED_MENTION_PATH_SOURCE = String.raw`((?:\\.|[^"\\])*)`;
 
 export function createComposerMentionTokenRegex(options: {
@@ -54,11 +51,6 @@ function encodeComposerMentionQuotedPath(path: string): string {
   return path.replace(/["\\]/g, "\\$&");
 }
 
-/**
- * Paths that need quoting so spaces, parentheses, and shell-ish characters
- * stay a single mention token (#351). Prefer quoting over relying on the
- * unquoted `[^()\s@]+` trigger form.
- */
 export function composerMentionPathNeedsQuoting(path: string): boolean {
   return /[\s()@"'`$\\]/.test(path);
 }
@@ -148,7 +140,7 @@ export function providerMentionMatchesToken(
   );
 }
 
-export type MentionChipKind = "path" | "plugin" | "thread" | "connector";
+export type MentionChipKind = "path" | "plugin" | "thread" | "connector" | "mate";
 
 export function isPluginProviderMentionReference(mention: ProviderMentionReference): boolean {
   return mention.path.startsWith("plugin://");
@@ -188,6 +180,15 @@ export function findThreadProviderMentionReferenceForToken(
   );
 }
 
+export function findMateMentionReferenceForToken(
+  token: string,
+  mentions: ReadonlyArray<ProviderMentionReference> | undefined,
+): ProviderMentionReference | undefined {
+  return mentions?.find(
+    (mention) => isMateMentionPath(mention.path) && providerMentionMatchesToken(mention, token),
+  );
+}
+
 export function resolveMentionChipKind(
   path: string,
   options?: {
@@ -195,6 +196,13 @@ export function resolveMentionChipKind(
     mentionReferences?: ReadonlyArray<ProviderMentionReference>;
   },
 ): MentionChipKind {
+  if (
+    options?.kind === "mate" ||
+    isMateMentionPath(path) ||
+    findMateMentionReferenceForToken(path, options?.mentionReferences)
+  ) {
+    return "mate";
+  }
   if (options?.kind === "thread" || isThreadMentionPath(path)) {
     return "thread";
   }

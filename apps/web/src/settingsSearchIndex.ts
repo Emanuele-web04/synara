@@ -1,11 +1,6 @@
-// FILE: settingsSearchIndex.ts
-// Purpose: Declarative, searchable index of settings rows/sections so the sidebar can
-//          surface matches by title/description the same way the editor file search does.
-// Layer: Route/UI support
-// Exports: entry type, the index, section label lookup, and the ranking helper
-
 import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
+import { isNotchIslandAvailable } from "~/hooks/useDesktopNotchIsland";
 import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import { getNavigatorPlatform, isLinuxPlatform, isWindowsPlatform } from "~/lib/utils";
@@ -22,34 +17,17 @@ import {
   type SettingsSectionId,
 } from "./settingsNavigation";
 
-/**
- * One searchable settings result. `title` is a stable catalog key; `target` is an explicit DOM anchor,
- * independent of the translated heading; `target: null` marks panel-only or conditional rows.
- */
 export interface SettingsSearchEntry {
   id: string;
   section: SettingsSectionId;
   title: string;
-  /** Catalog keys (or, for literal entries, plain words) the query is also matched against. */
   keywords: readonly string[];
-  /** The row's own description key, shown under the title where results have room. */
   description?: string;
   target?: string | null;
-  /**
-   * Whether this row exists on the machine the user is actually looking at.
-   * Omitted means "always". A search result for a row the panel does not render
-   * is a dead end: it scrolls to an anchor that is not there, and it tells the
-   * user Synara has a setting it does not.
-   */
   applies?: (context: SettingsSearchContext) => boolean;
-  /**
-   * Title and keywords are user data (an account's name and email), shown and matched
-   * as written instead of being looked up as catalog keys.
-   */
   literal?: boolean;
 }
 
-/** One configured agent account, so search can find it by name, email, or agent. */
 export interface SettingsSearchAccount {
   readonly instanceId: string;
   readonly label: string;
@@ -57,37 +35,27 @@ export interface SettingsSearchAccount {
   readonly identity: string | null;
 }
 
-/**
- * What the index needs to know about this server to decide which rows exist.
- * Deliberately a handful of booleans rather than the status objects themselves —
- * the index answers "does this row render", not "what does it say".
- */
 export interface SettingsSearchContext {
-  /** Configured accounts; each becomes a result that opens its row on Accounts. */
   readonly accounts?: ReadonlyArray<SettingsSearchAccount> | undefined;
   readonly keepAwakeAvailable?: boolean;
 }
 
 const DEFAULT_SETTINGS_SEARCH_CONTEXT: SettingsSearchContext = {};
 
-/** DOM id a result deep-links to, or null for panel-level entries with no anchored row. */
 export function settingsSearchEntryTarget(entry: SettingsSearchEntry): string | null {
   return entry.target ?? null;
 }
 
-/** Text of a catalog key (or a literal entry's own words) in the given language. */
 function entryText(entry: SettingsSearchEntry, value: string, lng?: string): string {
   if (entry.literal) return value;
   return lng ? i18n.t(value, { lng }) : t(value);
 }
 
-/** One line about a result: the row's description, else its search words. */
 export function settingsSearchEntryDescription(entry: SettingsSearchEntry): string {
   if (entry.literal) return entry.keywords.join(" ");
   return t(entry.description ?? entry.keywords.at(-1) ?? "");
 }
 
-/** The title a result shows: a catalog title translated, an account name as written. */
 export function settingsSearchEntryTitle(entry: SettingsSearchEntry): string {
   return entryText(entry, entry.title);
 }
@@ -105,17 +73,13 @@ function accountSearchEntries(
   }));
 }
 
-/**
- * Words people search with that a row's own copy does not say (synonyms, older names),
- * keyed by the row's anchor. The row itself — title, description, page — comes from
- * {@link GENERATED_SETTINGS_SEARCH_ROWS}, read from the settings source.
- */
 export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "setting-default-provider": [
     "settings:chooseTheProviderUsedForNewChatsAgentCodex",
     "default provider default agent default account",
   ],
   "setting-new-threads": ["settings:pickTheDefaultWorkspaceModeForNewlyCreatedDraft2"],
+  "setting-fetch-before-creating-worktree": ["pull update sync origin main base branch upstream"],
   "setting-delete-worktree-on-archive": ["settings:afterArchiveSUndoPeriodRemoveACleanWorktree2"],
   "setting-move-sent-messages-to-top": ["settings:moveEachSentMessageToTheTopOfThe2"],
   "setting-thread-tabs": ["settings:showOpenThreadsAsTabsInTheChatHeader3"],
@@ -148,6 +112,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "setting-activity-toasts": ["settings:showAnInAppToastWhenAChatOr2"],
   "setting-desktop-notifications": ["settings:showAnOSNotificationWhenAChatOrManaged2"],
   "setting-wait-for-subagents": ["settings:alertOnceTheAgentAndAllOfItsBackground2"],
+  "setting-notch-island": ["settings:notchIslandKeywords", "settings:notchIslandDescription"],
   "setting-enable-appsnap": ["settings:captureTheFrontmostMacOSAppWindowWithAConfigurable"],
   "setting-shortcut": ["settings:pressTheLeftAndRightOptionKeysAtThe"],
   "setting-destination": ["settings:snapsJoinTheTaskYouInteractedWithInThe"],
@@ -194,21 +159,19 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** Rows that exist only on some machines; omitted rows are offered everywhere. */
 export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContext) => boolean>> = {
   "setting-app-icon": () => isElectron,
+  "setting-notch-island": () => isNotchIslandAvailable(),
   "setting-use-custom-title-bar": () => {
     const platform = getNavigatorPlatform();
     return isElectron && (isWindowsPlatform(platform) || isLinuxPlatform(platform));
   },
   "setting-keep-computer-awake": ({ keepAwakeAvailable }) => keepAwakeAvailable === true,
-  // The quit question only exists in the desktop app.
   "setting-ask-before-quitting": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge),
   // Only the desktop app can keep the machine awake for remote access.
   "setting-stay-awake-for-remote-access": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge?.keepAwake),
-  // Inbox chat recaps: off on hosts without them; Stable without Synara Alto hides them too.
   "setting-inbox-chat-recaps": () => inboxChatOpens(),
 };
 
@@ -227,10 +190,7 @@ function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry
   };
 }
 
-// Results that are a page or a group rather than one row (no row to read them from), plus
-// the theme picker, which sits on the page instead of in a row. Everything else is generated.
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
-  // ── Accounts (first, so they win ties with other "account" rows) ─────────────
   {
     id: "accounts:accounts",
     section: "accounts",
@@ -246,10 +206,8 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
 
-  // ── Every anchored settings row, read from the settings source ──────────────
   ...GENERATED_SETTINGS_SEARCH_ROWS.map(generatedRowEntry),
 
-  // ── Pages and groups ─────────────────────────────────────────────────────────
   {
     id: "shortcuts:shortcuts",
     section: "shortcuts",
@@ -263,7 +221,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: "providers",
     title: "settings:providers_agentsList",
     description: "settings:chooseVisibleCodingAgentsAndManageTheirInstalledCLI",
-    // The one list that replaced Enabled providers, Available CLIs, and Installed CLIs.
     keywords: [
       "settings:allowBackgroundChecksAndNewTurnsEnablingAProvider",
       "settings:showOrHideInstalledProvidersInThePickerAnd",
@@ -274,7 +231,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "privacy:share-product-analytics",
     section: "privacy",
-    title: "Share product analytics",
+    title: "settings:productAnalyticsShareTitle",
     keywords: ["Privacy consent anonymous statistics collection tracking performance Cloudflare"],
   },
   {
@@ -289,7 +246,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: "appsnap",
     title: "settings:permissionStatus",
     keywords: ["settings:inputMonitoringAndScreenRecordingPermissionsForAppSnapIn"],
-    // Renders only in the macOS desktop app, so no stable anchor on other platforms.
     target: null,
   },
   {
@@ -297,9 +253,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: "computer",
     title: "settings:computerStatus",
     keywords: ["settings:whetherAgentsCanSeeAndControlThisComputerS"],
-    // The status row is conditional and its title is dynamic (Ready /
-    // Reconnecting / Unavailable), so link to the section rather than an
-    // anchored row.
     target: null,
   },
   {
@@ -317,8 +270,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
   {
-    id: "worktrees:managed-worktrees",
-    section: "worktrees",
+    id: "storage:disk-space",
+    section: "storage",
+    title: "settings:storage_diskSpace",
+    keywords: ["settings:storage_diskSpaceKeywords"],
+    target: null,
+  },
+  {
+    id: "storage:managed-worktrees",
+    section: "storage",
     title: "onboarding:managedWorktrees",
     keywords: ["settings:reviewAndCleanUpTheWorktreesCreatedBySynara"],
     target: null,
@@ -337,7 +297,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: ["settings:everySkillFoundAcrossProvidersWithTogglesToControl"],
     target: null,
   },
-  // ── Mates (Beta) ─────────────────────────────────────────────────────────────
   {
     target: SETTINGS_TARGETS.matesRecap,
     id: "mates:recap",
@@ -403,7 +362,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "connections:this-computer",
     section: "connections",
-    title: "Control this computer",
+    title: "settings:controlThisComputer",
     keywords: [
       "Devices that can control this Mac or computer. allow connections add iphone ipad qr code pairing approve revoke access trusted devices",
     ],
@@ -412,7 +371,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "connections:other-computers",
     section: "connections",
-    title: "Control other devices",
+    title: "settings:controlOtherDevices",
     keywords: [
       "Computers you can control from this one. host server laptop connect open remote relay back to this computer disconnect forget pairing code share workspace discoverable",
     ],
@@ -430,7 +389,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: "connections:advanced",
     section: "connections",
-    title: "Account devices and sessions",
+    title: "settings:accountDevicesAndSessions",
     keywords: [
       "Advanced: devices signed in to your account, active sessions, and unlinking this machine. revoke sign out lost stolen last used end session unlink",
     ],
@@ -447,7 +406,6 @@ export function settingsSectionLabel(section: SettingsSectionId): string {
   return label === undefined ? section : t(label);
 }
 
-/** Fuzzy-rank settings rows for the sidebar search and the command palette. */
 export function rankSettingsSearchEntries(
   query: string,
   limit: number,
@@ -470,16 +428,8 @@ export function rankSettingsSearchEntries(
 
 type SearchHaystack = ReadonlyArray<{ readonly value: string; readonly weight?: number }>;
 
-// English copy is bundled, so an entry's match text never changes; build it once per entry
-// rather than on every keystroke. Account entries are rebuilt per query and fall out of the
-// map with them.
 const HAYSTACK_BY_ENTRY = new WeakMap<SettingsSearchEntry, SearchHaystack>();
 
-/**
- * Title carries the strongest intent; the description/synonym keywords and the owning
- * section label match more loosely so a query like "appearance" or "wrap" still surfaces
- * the right rows.
- */
 function searchHaystack(entry: SettingsSearchEntry): SearchHaystack {
   const cached = HAYSTACK_BY_ENTRY.get(entry);
   if (cached) return cached;

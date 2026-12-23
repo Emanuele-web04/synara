@@ -79,10 +79,6 @@ export function useChatPendingInteractions({
   const [pendingUserInputQuestionIndexByRequestId, setPendingUserInputQuestionIndexByRequestId] =
     useState<Record<string, number>>({});
 
-  // A closed or errored session has no live provider callback, so its requests
-  // can never be answered. Gate them exactly like the sidebar pill, Kanban and
-  // Tasks so a dead approval cannot keep the composer locked; the server settles
-  // the rows once the runtime reports the turn or session gone.
   const canAnswerPendingRequests = canSessionAnswerPendingRequests(activeThread?.session);
   const pendingApprovals = useMemo(
     () =>
@@ -186,9 +182,7 @@ export function useChatPendingInteractions({
         : null,
     [activePendingDraftAnswers, activePendingQuestionIndex, activePendingUserInput],
   );
-  // Read once here for the same reason as `activeLatestTurnId`: an `activePendingProgress?.x`
-  // read inside a memo body makes React Compiler infer `activePendingProgress` as the
-  // dependency, which no longer matches the hand-written property-path dep.
+  // Read once here: `activePendingProgress?.x` in a memo makes React Compiler infer a different dependency than the hand-written one.
   const activePendingQuestion = activePendingProgress?.activeQuestion ?? null;
   const activePendingResolvedAnswers = useMemo(
     () =>
@@ -313,8 +307,7 @@ export function useChatPendingInteractions({
             ...(lifecycleGeneration !== undefined ? { lifecycleGeneration } : {}),
             createdAt: new Date().toISOString(),
           });
-          // Refresh identities and settlement after command acceptance; acceptance
-          // alone does not mean Claude received the answer.
+          // Command acceptance does not mean Claude received the answer, so refresh identities and settlement.
           clearThreadDetailResumeCursor(activeThreadId);
           await api.orchestration.subscribeThread(buildThreadSubscribeInput(activeThreadId));
         })

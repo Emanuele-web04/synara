@@ -1,10 +1,10 @@
-// FILE: ProjectSidebarIcon.tsx
-// Purpose: Render a project's glyph: its chosen emoji or icon, its local favicon (logo), or the
-//          standard folder, which opens and closes with the project row.
-// Layer: Sidebar UI component
-// Exports: ProjectSidebarIcon, ProjectEmojiGlyph, ProjectDisclosureChevron
-
-import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { CentralIcon } from "~/lib/central-icons";
 import {
@@ -18,33 +18,35 @@ import { resolveExecutionResource } from "~/lib/wsHttpUrl";
 import { FolderIcon, FolderOpenIcon } from "~/lib/icons";
 import { DisclosureChevron } from "./ui/DisclosureChevron";
 
-// Whether each favicon URL loads, shared so every glyph of a project (row, rail, hover card, …)
-// switches together, and a logo that fails to display falls back everywhere at once.
 const faviconLoads = new Map<string, boolean>();
 const faviconProbes = new Set<string>();
-const faviconListeners = new Set<() => void>();
+const faviconListeners = new Map<string, Set<() => void>>();
 
-function subscribeToFaviconLoads(listener: () => void) {
-  faviconListeners.add(listener);
+function subscribeToFaviconLoads(src: string, listener: () => void) {
+  const listeners = faviconListeners.get(src) ?? new Set<() => void>();
+  listeners.add(listener);
+  faviconListeners.set(src, listeners);
   return () => {
-    faviconListeners.delete(listener);
+    listeners.delete(listener);
+    if (!listeners.size) faviconListeners.delete(src);
   };
 }
 
 function recordFaviconLoad(src: string, loads: boolean) {
   if (faviconLoads.get(src) === loads) return;
   faviconLoads.set(src, loads);
-  for (const listener of faviconListeners) listener();
+  faviconListeners.get(src)?.forEach((listener) => listener());
 }
 
-/** The project's favicon URL once it has loaded; null while probing or when there is none. */
 function useProjectFavicon(cwd: string): string | null {
   const src = resolveExecutionResource({ kind: "project-favicon", cwd });
-  const loads = useSyncExternalStore(subscribeToFaviconLoads, () => faviconLoads.get(src) === true);
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToFaviconLoads(src, listener),
+    [src],
+  );
+  const loads = useSyncExternalStore(subscribe, () => faviconLoads.get(src) === true);
 
-  // Probe with Image() so Electron/file-origin behaves like the visible <img>. Probing again on
-  // each mount is cheap (the server's answer is cached for an hour) and picks up a favicon
-  // added or removed after that.
+  // Probe with Image() so Electron/file-origin behaves like the visible <img>; re-probing per mount is cheap (server caches the answer an hour).
   useEffect(() => {
     if (faviconProbes.has(src)) return;
     faviconProbes.add(src);
@@ -65,14 +67,8 @@ function colorStyle(color: ProjectColor | null): CSSProperties | undefined {
   return color ? { color: projectColorValue(color) } : undefined;
 }
 
-// A plain hairline border frames the logo, so a black logo stays visible on the dark theme and
-// a white one on the light theme. The ring sits outside the box, so the logo keeps its size.
 const LOGO_FRAME_CLASS_NAME = "rounded-[3px] ring-1 ring-foreground/15";
 
-/**
- * An emoji drawn as SVG text, so it scales with the same `size-*` box as the line icons
- * instead of following the UI font size.
- */
 export function ProjectEmojiGlyph({ emoji, className }: { emoji: string; className?: string }) {
   return (
     <svg viewBox="0 0 20 20" aria-hidden className={cn("shrink-0 overflow-visible", className)}>
@@ -89,13 +85,13 @@ type ProjectGlyphProps = {
   appearance?: ProjectAppearance | null | undefined;
 };
 
-/** An emoji, icon, or folder color chosen in Edit project wins over the detected favicon. */
 export function ProjectSidebarIcon({
   cwd,
   expanded,
   appearance,
-  glyphClassName = "size-4",
+  glyphClassName: glyphClassNameProp,
 }: ProjectGlyphProps & { glyphClassName?: string }) {
+  const glyphClassName = glyphClassNameProp ?? "size-4";
   if (appearance?.kind === "emoji") {
     return <ProjectEmojiGlyph emoji={appearance.emoji} className={glyphClassName} />;
   }
@@ -141,10 +137,6 @@ function ProjectLogo({
   );
 }
 
-/**
- * The open/closed chevron for a project row whose glyph cannot show that state: an emoji, an
- * icon, or a logo. The folder already opens and closes with the row.
- */
 export function ProjectDisclosureChevron({
   cwd,
   expanded,

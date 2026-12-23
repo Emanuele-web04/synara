@@ -75,7 +75,6 @@ const found: ListProjectImportsResult = {
       sharedWith: [],
       truncated: false,
       error: null,
-      // Another account could continue these copies; onboarding keeps the default.
       destinations: [
         { providerInstanceId: codex },
         { providerInstanceId: ProviderInstanceId.makeUnsafe("codex_work"), accountLabel: "Work" },
@@ -85,7 +84,6 @@ const found: ListProjectImportsResult = {
   projects: [project("synara", true), project("habit-tracker", true), project("old-tool", false)],
 };
 
-/** The slice of the onboarding flow around the import step. */
 function ImportStepHarness(props: { readonly onBusyChange: (busy: boolean) => void }) {
   const scan = useOnboardingImportScan(["codex"]);
   const offered = resolveOnboardingImportOffer({ importProviderConnected: true, scan: scan.scan });
@@ -152,7 +150,6 @@ it("offers the recent projects found on this Mac and imports them with progress 
   ).toBe(true);
   expect(onBusyChange).toHaveBeenCalledWith(true);
   expect(onBusyChange).toHaveBeenLastCalledWith(false);
-  // The step stays put after the batch rescans, even though fewer projects are left.
   await vi.waitFor(() => expect(api.listProjectImports).toHaveBeenCalledTimes(2));
 });
 

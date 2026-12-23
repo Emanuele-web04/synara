@@ -1,11 +1,5 @@
 "use client";
 
-// Minimal charts for the public profile, drawn as inline SVG/HTML: a thin-line daily area
-// chart (tokens), slim daily bars (prompts), the model-share ring, the hour-of-day arc and
-// the weekly capsules. Hovering (or tapping) a point reads it out. Every mark uses the
-// owner's accent (`--info`). A client component only for the hover state; the data is
-// computed on the server.
-
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityHeatmap, type HeatmapCell } from "@synara/profile-ui/heatmap";
 import { formatCompact, formatHourLabel } from "@synara/profile-ui/formatting";
@@ -20,7 +14,6 @@ function heatmapLabel(cell: HeatmapCell): string {
   return `${count} ${cell.count === 1 ? "token" : "tokens"} on ${dayLabel(cell.day)}`;
 }
 
-/** Reuses the shared grid and chart tooltip for pointer, touch and keyboard input. */
 export function ProfileHeatmap({ cells, today }: { cells: readonly HeatmapCell[]; today: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -98,8 +91,6 @@ export function ProfileHeatmap({ cells, today }: { cells: readonly HeatmapCell[]
   );
 }
 
-// Fixed English, UTC: the page copy is English, and the server render and the visitor's
-// browser must print the same label (a locale-default formatter would differ by visitor).
 const DAY_LABEL = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -115,12 +106,10 @@ function plural(count: number, noun: string): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/** Tokens per day as a faint accent area under a thin line. */
 export function DailyAreaChart({ points }: { points: readonly DailyPoint[] }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const max = Math.max(1, ...points.map((point) => point.tokens));
   const step = points.length > 1 ? AREA_WIDTH / (points.length - 1) : 0;
-  // Headroom so the peak never touches the label above.
   const y = (value: number) => AREA_HEIGHT - (value / max) * (AREA_HEIGHT * 0.92);
   const line = points
     .map(
@@ -197,7 +186,6 @@ export function DailyAreaChart({ points }: { points: readonly DailyPoint[] }) {
   );
 }
 
-/** Prompts per day as slim accent bars; empty days keep a faint stub. */
 export function DailyBarChart({ points }: { points: readonly DailyPoint[] }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const max = Math.max(1, ...points.map((point) => point.prompts));
@@ -233,24 +221,20 @@ export function DailyBarChart({ points }: { points: readonly DailyPoint[] }) {
   );
 }
 
-/** One slice of the model ring; `rest` marks the "Other models" slice, drawn muted. */
 export type ModelShare = { key: string; label: string; tokens: number; rest?: boolean };
 
 const RING_RADIUS = 56;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-/** Opacity steps of the accent per slice, largest first. */
 const RING_OPACITY = [1, 0.62, 0.36];
 
-/**
- * Share of tokens as a ring with round-capped slices and small gaps. Hovering a slice
- * or its legend row reads that model out in the middle of the ring.
- */
 export function ModelShareRing({
   shares,
   total,
+  modelCount,
 }: {
   shares: readonly ModelShare[];
   total: number;
+  modelCount: number;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const safeTotal = Math.max(1, total);
@@ -301,10 +285,10 @@ export function ModelShareRing({
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
           <span className="text-xl leading-tight tabular-nums">
-            {active ? `${active.percent}%` : shares.length}
+            {active ? `${active.percent}%` : modelCount}
           </span>
           <span className="max-w-full truncate text-[11px] text-muted-foreground">
-            {active ? active.label : shares.length === 1 ? "model" : "models"}
+            {active ? active.label : modelCount === 1 ? "model" : "models"}
           </span>
         </div>
       </div>
@@ -332,11 +316,6 @@ export function ModelShareRing({
 const ARC_WIDTH = 280;
 const ARC_RADIUS = 128;
 
-/**
- * Prompts by hour of the owner's day as 24 dots on a half circle, midnight on the left,
- * 11 PM on the right; a dot grows with its hour's prompts. The middle reads the busiest
- * hour, or the hovered one.
- */
 export function HourArc({ hours }: { hours: readonly { hour: number; prompts: number }[] }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const byHour = new Map(hours.map((entry) => [entry.hour, entry.prompts]));
@@ -362,7 +341,6 @@ export function HourArc({ hours }: { hours: readonly { hour: number; prompts: nu
             const radius = prompts > 0 ? 2.5 + (prompts / Math.max(1, max)) * 6 : 2;
             return (
               <g key={hour} onPointerEnter={() => setHovered(hour)}>
-                {/* A fixed-size hit area so small dots stay easy to hover. */}
                 <circle
                   cx={ARC_WIDTH / 2 + ARC_RADIUS * Math.cos(angle)}
                   cy={142 + ARC_RADIUS * Math.sin(angle)}
@@ -404,10 +382,8 @@ export function HourArc({ hours }: { hours: readonly { hour: number; prompts: nu
   );
 }
 
-/** One week of the heatmap window: its first day and its tokens. */
 export type WeekPoint = { start: string; tokens: number };
 
-/** Tokens per week as rounded capsules that fill from the bottom. */
 export function WeekCapsules({ weeks }: { weeks: readonly WeekPoint[] }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const max = Math.max(1, ...weeks.map((week) => week.tokens));
@@ -448,7 +424,6 @@ export function WeekCapsules({ weeks }: { weeks: readonly WeekPoint[] }) {
   );
 }
 
-/** A small pill above the chart at `position` (0–1 across its width), kept inside the edges. */
 function ChartTooltip({ position, children }: { position: number; children: ReactNode }) {
   const clamped = Math.min(0.88, Math.max(0.12, position));
   return (

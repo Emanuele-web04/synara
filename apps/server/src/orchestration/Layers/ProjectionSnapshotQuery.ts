@@ -61,7 +61,7 @@ import {
   projectionThreadJsonFields,
   resolveStoredPullRequestLinks,
 } from "../../persistence/projectionThreadRow.ts";
-import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
+import { deriveThreadSummaryMetadata, maxIso } from "@synara/shared/threadSummary";
 import {
   BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE,
   canSessionFinishBackgroundTasks,
@@ -98,6 +98,7 @@ import {
   tryDecodeProjectionThreadRowFast,
   tryDecodeProjectionThreadShellRowFast,
   tryDecodeThreadLatestReplyRowFast,
+  tryDecodeThreadActivityRowFast,
 } from "./projectionRowDecoders.ts";
 import {
   ProjectionSnapshotQuery,
@@ -118,21 +119,14 @@ import {
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
 const decodeModelSelection = Schema.decodeUnknownExit(ModelSelection);
 const decodeUnknownJson = Schema.decodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
-// Keep raw JSON text at the SQL row boundary so batch decoders can deduplicate
-// JSON.parse + ModelSelection union decoding across threads sharing a model.
 const ModelSelectionJsonRaw = Schema.String;
 const MAX_THREAD_MESSAGES = 2_000;
-// Bulk read-model snapshot: stays aligned with the in-memory projector window
-// (`orchestration/projector.ts`), which trims every live thread to the same cap.
 const MAX_SNAPSHOT_THREAD_ACTIVITIES = 500;
-// A single opened thread keeps a much deeper window: providers emit hundreds of
-// activity rows per turn, so a 500-row tail dropped the previous turns' work log.
+// A single opened thread keeps a deeper window: providers emit hundreds of activity rows per turn.
 const MAX_THREAD_DETAIL_ACTIVITIES = 2_000;
 const MAX_THREAD_FILE_CHANGE_ACTIVITIES = 2_000;
 const MAX_TURN_GENERATED_IMAGE_ACTIVITY_RECORDS = 64;
 const EMPTY_LATEST_REPLY_PREVIEWS: ReadonlyMap<string, string> = new Map();
-// Enforce contract-level TrimmedNonEmptyString constraints once at the SQL row
-// boundary so snapshot builders do not re-validate every project/thread/session twice.
 const NullableTrimmedNonEmptyString = Schema.NullOr(TrimmedNonEmptyString);
 const OptionalNullableTrimmedNonEmptyString = Schema.optional(NullableTrimmedNonEmptyString).pipe(
   Schema.withDecodingDefault(() => null),
@@ -183,12 +177,7 @@ const ProjectionActiveUsageLimitRecoveryThreadRowSchema = Schema.Struct({
   threadId: ThreadId,
   usageLimitRecovery: Schema.fromJsonString(UsageLimitRecovery),
 });
-/**
- * Narrow projection row for managed-worktree retention. Deliberately keeps
- * soft-deleted threads visible: retention-deleted threads still own on-disk
- * worktrees that must be snapshotted and reclaimed. Fields are picked from
- * `ProjectionThread` so decoding stays identical to the full thread reader.
- */
+/** Keeps soft-deleted threads: retention-deleted threads still own worktrees that must be reclaimed. */
 const ProjectionManagedWorktreeThreadRowSchema = Schema.Struct({
   threadId: ProjectionThread.fields.threadId,
   archivedAt: ProjectionThread.fields.archivedAt,
@@ -205,8 +194,6 @@ const ProjectionThreadActivityDbRowSchema = ProjectionThreadActivity.mapFields(
     sequenceSource: Schema.optional(Schema.NullOr(Schema.Literal("orchestration"))),
   }),
 );
-// Only the activities that can change a thread's outstanding background tasks,
-// with the payload the shared fold reads and the keys that order the fold.
 const BackgroundTaskActivityDbRowSchema = Schema.Struct({
   activityId: Schema.String,
   threadId: ThreadId,
@@ -226,7 +213,6 @@ const TaskLifecycleActivityDbRowSchema = Schema.Struct({
   createdAt: Schema.String,
 });
 type TaskLifecycleActivityDbRow = typeof TaskLifecycleActivityDbRowSchema.Type;
-// Both text representations are bounded before they reach the JS read model.
 const ThreadLatestReplyDbRowSchema = Schema.Struct({
   threadId: ThreadId,
   text: Schema.String,
@@ -409,8 +395,6 @@ function decodeProjectionProjectRow(
   );
 }
 
-// Keep the hot batch path synchronous. Each distinct selection is decoded once
-// per snapshot, with the same structured errors as single-row reads.
 function decodeProjectionThreadRows<Row extends ProjectionThreadShellDbRowRaw>(
   rows: ReadonlyArray<Row>,
   operation: string,
@@ -473,10 +457,6 @@ export const REQUIRED_SNAPSHOT_PROJECTORS = [
   ORCHESTRATION_PROJECTOR_NAMES.threadShellSummaries,
 ] as const;
 
-/**
- * The two shell payload shapes a caller can ask for. They differ in content
- * (latest reply previews), so each keeps its own memo slot.
- */
 type ShellSnapshotMemoVariant = "plain" | "preview";
 
 interface ShellSnapshotMemoEntry {
@@ -485,36 +465,20 @@ interface ShellSnapshotMemoEntry {
 }
 
 interface ShellSnapshotMemoState {
-  /** Bumped by every invalidation; an entry is kept and served only under its own. */
   readonly generation: number;
-  /** Open `withShellSnapshotMemoSuspended` scopes; nothing is served or kept while > 0. */
   readonly suspensions: number;
   readonly slots: Readonly<Record<ShellSnapshotMemoVariant, ShellSnapshotMemoEntry | null>>;
 }
 
-/** Entries may be kept or served only outside repair and under the generation they were loaded in. */
 const isServableShellSnapshotMemo = (state: ShellSnapshotMemoState, generation: number) =>
   state.suspensions === 0 && state.generation === generation;
 
-/**
- * The `projection_thread_sessions` columns written outside the sessions projector:
- * `touchLastActivity` (ProviderRuntimeIngestion) clamps the activity pair forward without
- * moving a projection cursor. A trigger (migration 156) bumps `shell_snapshot_revision`
- * in the statement that changes either column, whoever the writer is, and the revision
- * reads that counter.
- */
+/** touchLastActivity moves the activity pair without a cursor; a trigger (migration 156) bumps shell_snapshot_revision instead. */
 export const SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS = [
   "last_activity_at",
   "last_progress_at",
 ] as const;
 
-/**
- * Session columns the revision leaves to the cursor vector: the sessions projector is
- * their only runtime writer (or the shell never reads them). Every column of the table
- * is in exactly one of these two lists (a test enforces it, and that the trigger watches
- * the first), so a migration that adds one, or a writer that starts stamping one outside
- * the projector, has to pick a list.
- */
 export const SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS = [
   "thread_id",
   "status",
@@ -529,11 +493,7 @@ export const SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS = [
   "provider_thread_id",
 ] as const;
 
-/**
- * The triggers that bump `shell_snapshot_revision` (migration 156). A migration that
- * rebuilds their table drops them with it, so the layer checks they exist and keeps no
- * memo without them.
- */
+/** A migration that rebuilds their table drops the triggers, so the layer keeps no memo without them. */
 export const SHELL_SNAPSHOT_REVISION_TRIGGERS = [
   "trg_shell_snapshot_revision_session_activity",
   "trg_shell_snapshot_revision_import_origin_insert",
@@ -541,13 +501,6 @@ export const SHELL_SNAPSHOT_REVISION_TRIGGERS = [
   "trg_shell_snapshot_revision_import_origin_delete",
 ] as const;
 
-/**
- * The shell snapshot memo's revision: one statement, deterministic text, a fixed size
- * whatever the number of threads. It reads the cursor vector (one row per projector),
- * three counts and the `shell_snapshot_revision` counter, and never reads messages,
- * turns, sessions or import origins row by row. `getShellSnapshot` documents why each
- * term is there and why nothing else needs to be.
- */
 export const SHELL_SNAPSHOT_REVISION_SQL = `
   SELECT
     COALESCE((
@@ -561,13 +514,6 @@ export const SHELL_SNAPSHOT_REVISION_SQL = `
     || ';' || COALESCE((SELECT revision FROM shell_snapshot_revision WHERE id = 1), '-')
       AS "revision"
 `;
-
-function maxIso(left: string | null, right: string): string {
-  if (left === null) {
-    return right;
-  }
-  return left > right ? left : right;
-}
 
 function maxOptionalIso(left: string | null, right: string | null | undefined): string | null {
   return right ? maxIso(left, right) : left;
@@ -625,8 +571,6 @@ function toProjectedCheckpoint(row: ProjectionCheckpointDbRow): OrchestrationChe
   };
 }
 
-// Binds a user request to the turn it started, so clients group that turn's
-// work under it even when the request was queued behind an earlier turn.
 function withRequestedTurnId(
   message: OrchestrationMessage,
   requestedTurnIdByMessageId: ReadonlyMap<MessageId, TurnId>,
@@ -889,16 +833,12 @@ function toProjectedProjectShell(row: ProjectionProjectDbRow): OrchestrationProj
   };
 }
 
-// An end sorts after a patch or notice that shares its sequence and timestamp;
-// a start sorts before both.
 function backgroundTaskActivityLifecycleRank(kind: string): number {
   if (kind === "task.started") return 0;
   return kind === "task.completed" ? 2 : 1;
 }
 
-// The web client's activity order (compareActivitiesByOrder in
-// apps/web/src/workLog.ts) restricted to these kinds: sequence-less rows first,
-// then sequence, created_at, lifecycle rank (an end after a patch) and id.
+// Must match compareActivitiesByOrder in apps/web/src/workLog.ts.
 function compareBackgroundTaskActivityRows(
   left: BackgroundTaskActivityDbRow,
   right: BackgroundTaskActivityDbRow,
@@ -1092,7 +1032,6 @@ function toProjectedThread(input: {
       ? { claudeCacheReview: threadRow.claudeCacheReview }
       : {}),
     latestUserMessageAt: summary.latestUserMessageAt,
-    // The retained message window may contain only agent output.
     latestHumanMessageAt: threadRow.latestHumanMessageAt ?? null,
     hasPendingApprovals: summary.hasPendingApprovals,
     hasPendingUserInput: summary.hasPendingUserInput,
@@ -1114,19 +1053,7 @@ function toProjectedThread(input: {
   };
 }
 
-/**
- * Derive the snapshot fence from projector cursor rows.
- *
- * An empty cursor table is a fresh database, whose fence is legitimately 0. A
- * non-empty table missing a required cursor is a different situation entirely:
- * the fence is unknown, and mapping it to 0 would report the snapshot as
- * "high-water events behind" forever — every stream (re)start would demand a
- * resnapshot that can never succeed. That state is only reachable through an
- * interrupted projection repair, so it fails with a typed
- * ProjectionStateIncompleteError instead of silently degrading. The projection
- * bootstrap reconstructs the hot cursor on startup (see
- * initializeHotProjectionCursor), so the error also self-heals on restart.
- */
+/** A non-empty cursor table missing a required cursor fails typed: mapping it to 0 would demand resnapshots forever. */
 function computeSnapshotSequence(
   stateRows: ReadonlyArray<Schema.Schema.Type<typeof ProjectionStateDbRowSchema>>,
 ): Effect.Effect<number, ProjectionStateIncompleteError> {
@@ -1161,13 +1088,7 @@ function computeSnapshotSequence(
   return Effect.succeed(Number.isFinite(minSequence) ? minSequence : 0);
 }
 
-/**
- * `verifyEmptyThreads` proves an empty shell by reading the journal, which the
- * shell snapshot revision deliberately does not cover. With a live thread the
- * answer is the constant `false`, so the proof is layered onto a memoized payload
- * for those callers instead of forcing a rebuild; only a shell without live
- * threads (cheap to assemble anyway) takes the unmemoized path.
- */
+/** With a live thread the empty-thread proof is the constant false, so it is layered onto the memoized payload. */
 function withEmptyThreadProof(snapshot: OrchestrationShellSnapshot): OrchestrationShellSnapshot {
   return snapshot.emptyThreadShellVerified === false
     ? snapshot
@@ -1223,13 +1144,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       Effect.flatMap((settings) => decodeProjectionThreadOption(option, operation, settings)),
     );
 
-  // Soft-deleted rows can remain while their purge is fenced or deferred. `getSnapshot` is
-  // the only reader that hydrates message/activity bodies for the whole database at once,
-  // and every consumer of its read model drops soft-deleted threads before use. Ranking
-  // those rows is pure waste.
-  //
-  // Filtering by thread removes whole `PARTITION BY thread_id` partitions, so the
-  // ROW_NUMBER() ranks of the threads that survive are bit-for-bit unchanged.
+  // getSnapshot consumers drop soft-deleted threads; filtering by thread leaves other threads' ROW_NUMBER ranks unchanged.
   const liveThreadScope = sql`
     thread_id IN (SELECT thread_id FROM projection_threads WHERE deleted_at IS NULL)
   `;
@@ -1464,8 +1379,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       updated_at AS "updatedAt"
   `;
 
-  // Rank only identities before loading bodies. Sorting full tool outputs/text
-  // makes SQLite copy the entire history into temporary b-trees before the cap.
+  // Rank only identities before loading bodies: sorting full text makes SQLite copy the history into temp b-trees.
   const listThreadMessageRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectionThreadMessageDbRowSchema,
@@ -1520,8 +1434,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Fetch only segments belonging to the retained message window, including
-  // both identity columns: provider message ids may repeat across threads.
   const loadMessageSegments = (
     messages: ReadonlyArray<ProjectionThreadMessageDbRow>,
     tracePrefix: string,
@@ -1558,8 +1470,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Tool activity is capped, but a failed turn's outcome is transcript history.
-  // Keep its terminal events too, so cancellation/success can supersede errors.
+  // Tool activity is capped, but a failed turn's terminal events are kept so success or cancel can supersede errors.
   const turnFailureActivityPredicate = sql.literal(`
     kind = 'runtime.error'
     OR (kind = 'turn.completed' AND (
@@ -1572,8 +1483,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       SELECT thread_id, turn_id FROM failure_turns
     )
   `);
-  // Thread-detail window order, newest first. Time leads because `sequence` holds
-  // two unrelated counters (see `window_rank`); the causal keys only break ties.
+  // Time leads because `sequence` holds two unrelated counters; the causal keys only break ties.
   const activityWindowOrderDesc = sql.literal(`
     created_at DESC,
     CASE WHEN sequence IS NULL THEN 0 ELSE 1 END DESC,
@@ -1875,9 +1785,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Seek one turn per thread using the existing (thread_id, requested_at) index.
-  // Keep the history timestamp as a scalar aggregate instead of decoding every
-  // historical turn merely to discard it in collectProjectedLatestTurns.
+  // Unary + keeps SQLite from treating IS NOT NULL as a range on the
+  // (thread_id, turn_id) index and sorting the whole thread. Seek the newest
+  // requested_at instead and break ties only within that timestamp.
+  const latestTurnOrder = sql.literal(`
+    AND +turn_id IS NOT NULL
+    ORDER BY requested_at DESC, turn_id DESC
+    LIMIT 1
+  `);
+
   const listLatestTurnRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectionLatestTurnDbRowSchema,
@@ -1907,9 +1823,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         JOIN projection_turns AS latest ON latest.row_id = (
           SELECT row_id
           FROM projection_turns
-          WHERE thread_id = threads.thread_id AND turn_id IS NOT NULL
-          ORDER BY requested_at DESC, turn_id DESC
-          LIMIT 1
+          WHERE thread_id = threads.thread_id
+          ${latestTurnOrder}
         )
         WHERE threads.deleted_at IS NULL
         ORDER BY latest.thread_id ASC
@@ -1961,7 +1876,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     `,
   });
 
-  // Cheap targeted reads avoid hydrating the full snapshot for startup and diff lookups.
   const readProjectionCounts = SqlSchema.findOne({
     Request: Schema.Void,
     Result: ProjectionCountsRowSchema,
@@ -2083,11 +1997,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Deliberately NOT filtered by `deleted_at`. Every other thread lookup here
-  // hides soft-deleted rows, but `thread.create` is decided against the
-  // tombstone-inclusive command read model: a thread id stays bound to its
-  // aggregate forever. A caller that gates creation on an active-only lookup
-  // would keep re-creating a soft-deleted thread and be rejected every time.
+  // Not filtered by deleted_at: thread.create is decided against tombstones, so an active-only lookup would be rejected forever.
   const getAnyThreadIdRowById = SqlSchema.findOneOption({
     Request: ThreadIdLookupInput,
     Result: ProjectionThreadIdLookupRowSchema,
@@ -2177,15 +2087,20 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Server-created activities store the sequence of their own append event.
-  // Provider activities keep a separate runtime counter, even on a collision.
   const isOrchestrationSequence = sql.literal(`EXISTS (
     SELECT 1
     FROM orchestration_events AS appended
     WHERE appended.sequence = activity.sequence
-      AND appended.event_type = 'thread.activity-appended'
-      AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
-      AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
+      AND appended.event_type IN ('thread.activity-appended', 'thread.turn-interrupt-requested')
+      AND json_valid(appended.payload_json)
+      AND (
+        (appended.event_type = 'thread.activity-appended'
+          AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
+          AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL)
+        OR (appended.event_type = 'thread.turn-interrupt-requested'
+          AND appended.event_id = activity.activity_id
+          AND json_extract(appended.payload_json, '$.requestedBy') = 'user')
+      )
   )`);
   const taskLifecyclePredicate = sql`
     kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
@@ -2195,9 +2110,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     )
   `;
 
-  // Restart needs every task transition, the checkpoint revert state and the
-  // highest provider sequence for ordering synthetic task completions. Seek
-  // by kind and by sequence separately, without ranking the transcript.
   const listRestartActivityRowsByThread = SqlSchema.findAll({
     Request: ThreadIdLookupInput,
     Result: ProjectionThreadActivityDbRowSchema,
@@ -2228,17 +2140,24 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     `,
   });
 
-  const listThreadActivityRowsByThread = SqlSchema.findAll({
-    Request: ThreadIdLookupInput,
-    Result: ProjectionThreadActivityDbRowSchema,
-    execute: ({ threadId }) =>
-      sql`
+  const listThreadActivityRowsByThread = ({ threadId }: { threadId: ThreadId }) =>
+    sql`
         WITH failure_turns AS MATERIALIZED (
           SELECT DISTINCT thread_id, turn_id
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
             AND turn_id IS NOT NULL
             AND (${turnFailureActivityPredicate})
+        ),
+        -- Keep the full boundary turn for the split check, including older
+        -- rows interleaved with other turns. Only durable activity kinds can
+        -- otherwise survive outside the newest window.
+        cutoff_turn AS MATERIALIZED (
+          SELECT created_at, turn_id AS cutoff_turn_id
+          FROM projection_thread_activities
+          WHERE thread_id = ${threadId}
+          ORDER BY ${activityWindowOrderDesc}
+          LIMIT 1 OFFSET ${MAX_THREAD_DETAIL_ACTIVITIES - 1}
         ),
         ranked AS MATERIALIZED (
           SELECT
@@ -2270,11 +2189,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ) AS window_rank
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
-        ),
-        cutoff_turn AS (
-          SELECT turn_id AS cutoff_turn_id
-          FROM ranked
-          WHERE window_rank = ${MAX_THREAD_DETAIL_ACTIVITIES}
+            AND (
+              created_at >= COALESCE((SELECT created_at FROM cutoff_turn), '')
+              OR turn_id = (SELECT cutoff_turn_id FROM cutoff_turn)
+              OR kind IN (
+                'runtime.error', 'turn.completed', 'turn.aborted',
+                'task.started', 'task.updated', 'task.progress', 'task.completed',
+                'turn.tasks.updated', 'runtime.warning', 'approval.requested', 'user-input.requested'
+              )
+            )
         ),
         cutoff_turn_state AS (
           SELECT
@@ -2374,7 +2297,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          COALESCE((
+          CASE WHEN activity.kind = 'context-window.updated' THEN COALESCE((
             SELECT CASE WHEN json_type(totals, '$.inputTokens') = 'integer'
               AND json_type(totals, '$.outputTokens') = 'integer'
               THEN json_patch(activity.payload_json, json_object(
@@ -2393,10 +2316,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   THEN ':' || json_extract(event_json, '$.lifecycleGeneration') ELSE '' END AS session_id
               FROM provider_runtime_events
               WHERE event_id = ranked.activity_id AND thread_id = ranked.thread_id
-                AND activity.kind = 'context-window.updated'
                 AND json_extract(event_json, '$.provider') = 'codex'
             )
-          ), activity.payload_json) AS "payload",
+          ), activity.payload_json) ELSE activity.payload_json END AS "payload",
           sequence,
           CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
             THEN 'orchestration' END AS "sequenceSource",
@@ -2498,6 +2420,50 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         -- Oldest first in the window's own order, so a client that trims its
         -- oldest rows trims by time rather than by a mixed sequence.
         ORDER BY ranked.window_rank DESC
+      `.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ProjectionThreadActivityDbRow>(
+          rows,
+          tryDecodeThreadActivityRowFast,
+          ProjectionThreadActivityDbRowSchema,
+        ),
+      ),
+    );
+
+  const listThreadPreviewActivityRowsByThread = SqlSchema.findAll({
+    Request: Schema.Struct({
+      threadId: ThreadId,
+      maxActivities: Schema.Number,
+    }),
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId, maxActivities }) =>
+      sql`
+        SELECT
+          activity.activity_id AS "activityId",
+          activity.thread_id AS "threadId",
+          activity.turn_id AS "turnId",
+          activity.tone,
+          activity.kind,
+          activity.summary,
+          activity.payload_json AS "payload",
+          activity.sequence,
+          CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+            THEN 'orchestration' END AS "sequenceSource",
+          activity.created_at AS "createdAt"
+        FROM (
+          SELECT rowid
+          FROM projection_thread_activities
+          WHERE thread_id = ${threadId}
+          ORDER BY ${activityWindowOrderDesc}
+          LIMIT ${Math.max(1, Math.floor(maxActivities))}
+        ) AS latest
+        JOIN projection_thread_activities AS activity
+          ON activity.rowid = latest.rowid
+        ORDER BY
+          activity.created_at ASC,
+          CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+          activity.sequence ASC,
+          activity.activity_id ASC
       `,
   });
 
@@ -2526,9 +2492,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
 
   const ThreadIdsLookupInput = Schema.Struct({ threadIds: Schema.Array(ThreadId) });
 
-  // Match the candidate query's in-flight turn scope, including a turn that is
-  // still present only in the durable runtime binding. One optional batch read
-  // keeps the normal shell path cheap and avoids per-thread reconciliation reads.
   const listLatestThreadMessageActivityRows = SqlSchema.findAll({
     Request: ThreadIdsLookupInput,
     Result: ProjectionThreadActivityTimestampRowSchema,
@@ -2583,13 +2546,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Served by the (kind, thread_id, ...) index from migration 043: one seek per
-  // kind and thread instead of a walk over the thread's whole activity
-  // history. Rows are ordered in memory (compareBackgroundTaskActivityRows):
-  // with an ORDER BY here SQLite prefers the (thread_id, sequence) indexes and
-  // walks every activity of the thread (3 ms vs 0.1 ms on a 4.4k-activity one).
-  // Discovery skips plain progress patches. Keep unfamiliar statuses for the
-  // restart fold and malformed rows for the existing decode error path.
+  // Rows are ordered in memory: with ORDER BY SQLite walks every activity of the thread (3 ms vs 0.1 ms on 4.4k).
   const listTaskLifecycleActivityRowsByThreads = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: Schema.Array(ThreadId), discovery: Schema.Boolean }),
     Result: TaskLifecycleActivityDbRowSchema,
@@ -2681,11 +2638,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // One indexed seek per live, unarchived thread (thread_id, role, created_at DESC) for its
-  // newest settled assistant reply that has text, then only the head of that reply. CROSS JOIN
-  // keeps the thread list as the outer loop so SQLite never scans every message. A reply still
-  // streaming is skipped, so the preview moves at message boundaries rather than per delta.
-  // Archived threads leave every list, so they skip the read and carry no preview.
   const listLatestReplyRows = ({
     threadIds,
   }: {
@@ -2759,8 +2711,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Same row per thread as `getLatestTurnRowByThread`: the newest turn by
-  // (requested_at, turn_id), ranked inside the batch instead of one query each.
   const listLatestTurnRowsByThreads = SqlSchema.findAll({
     Request: ThreadIdsLookupInput,
     Result: ProjectionLatestTurnDbRowSchema,
@@ -2777,18 +2727,16 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
-        FROM (
-          SELECT
-            *,
-            ROW_NUMBER() OVER (
-              PARTITION BY thread_id
-              ORDER BY requested_at DESC, turn_id DESC
-            ) AS turn_rank
-          FROM projection_turns
-          WHERE thread_id IN ${sql.in(threadIds)}
-            AND turn_id IS NOT NULL
+        FROM projection_turns
+        WHERE row_id IN (
+          SELECT (
+            SELECT row_id FROM projection_turns
+            WHERE thread_id = threads.thread_id
+            ${latestTurnOrder}
+          )
+          FROM projection_threads AS threads
+          WHERE threads.thread_id IN ${sql.in(threadIds)}
         )
-        WHERE turn_rank = 1
         ORDER BY thread_id ASC
       `,
   });
@@ -2836,9 +2784,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           source_proposed_plan_id AS "sourceProposedPlanId"
         FROM projection_turns
         WHERE thread_id = ${threadId}
-          AND turn_id IS NOT NULL
-        ORDER BY requested_at DESC, turn_id DESC
-        LIMIT 1
+        ${latestTurnOrder}
       `,
   });
 
@@ -2927,10 +2873,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Live provider turn diffs (Codex sends one per patch) need only the highest
-  // checkpoint turn count and this turn's row, under the same completed filter as
-  // listCheckpointRowsByThread. Both reads stay on the thread's turn indexes
-  // instead of decoding every checkpoint's file list.
   const getMaxCheckpointTurnCountRowByThread = SqlSchema.findOne({
     Request: ThreadIdLookupInput,
     Result: Schema.Struct({ maxCheckpointTurnCount: Schema.NullOr(Schema.Number) }),
@@ -2968,9 +2910,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // File-change tool payloads and captured per-turn Studio outputs remain available in
-  // non-Git workspaces, where checkpoint capture intentionally does not run. Studio output
-  // attribution requests this narrow slice.
   const listFileChangeActivityPayloadsByThread = SqlSchema.findAll({
     Request: ThreadIdLookupInput,
     Result: ProjectionFileChangeActivityPayloadDbRowSchema,
@@ -2988,9 +2927,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  // Generated-image references are recovered at turn settlement. Keep this query
-  // independent of the 500-row thread-detail activity window: a long-running turn
-  // can emit far more tool activities before its terminal event arrives.
+  // Keep independent of the thread-detail activity window: a long turn can emit far more activities before its terminal event.
   const listGeneratedImageActivityRowsByTurn = SqlSchema.findAll({
     Request: ThreadTurnLookupInput,
     Result: ProjectionGeneratedImageActivityDbRowSchema,
@@ -3386,8 +3323,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         }),
       );
 
-  // Background tasks only count while their session can still finish them (the
-  // web client's rule); other threads report 0 without reading activity history.
   const loadPendingBackgroundTaskCounts = (
     sessionRows: Iterable<Pick<ProjectionThreadSessionDbRow, "threadId" | "status">>,
     tracePrefix: string,
@@ -3410,7 +3345,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     );
   };
 
-  // Null ids read every live, unarchived thread (the shell snapshot).
   const loadLatestReplyPreviews = (
     threadIds: ReadonlyArray<ThreadId> | null,
     tracePrefix: string,
@@ -3532,8 +3466,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               )
             : false;
 
-          // No thread history means there is nothing for a thread projector to catch up on.
-          // Only queried snapshots request this proof; subscription snapshots omit it.
           const emptyThreadShellVerified = options?.verifyEmptyThreads
             ? !hasLiveThreads &&
               !requiresEmptyProjectShellRepair &&
@@ -3573,68 +3505,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           return snapshot;
         }),
       )
-      .pipe(
-        // Every space, project, thread, session, turn, and modelSelection row was
-        // schema-validated on read above, avoiding a redundant full-graph re-decode.
-        Effect.mapError(toShellSnapshotError),
-      );
+      .pipe(Effect.mapError(toShellSnapshotError));
 
-  // Shell snapshots are retained per process, one per payload shape, keyed on a
-  // projection revision.
-  //
-  // Assembling the shell decodes every shell row, and every reconnect
-  // (subscribeShell) and sidebar refresh pays it again on the server's only loop.
-  // The payload is a pure function of the shell tables plus the settings that
-  // decode stored model selections, so a call at an unchanged projection revision
-  // is answered with the same bytes. The payload also folds in the cursor vector
-  // (snapshotSequence, updatedAt), so it changes with every projected event: the
-  // memo serves between events, and while a thread streams every call misses. The
-  // revision is therefore a fixed-size read (one row per projector, three counts
-  // and one counter), read in the same transaction as the rows it describes, so a
-  // miss costs one cheap read on top of the load and an entry always corresponds
-  // to the key it is kept under.
-  //
-  // There is no time-based expiry that a write could hide behind. Every input of
-  // loadShellSnapshot is covered (ProjectionSnapshotQuery.shellWriters.test.ts
-  // fails when code outside the projection pipeline, its repositories, the purge,
-  // the import repository, repair or migrations writes one of the shell's tables):
-  // - projection_spaces, projection_projects, projection_threads, projection_turns,
-  //   projection_thread_activities (background task counts) and, for previews,
-  //   projection_thread_messages are written at runtime only by projectors, which
-  //   advance their projection_state cursor in the same transaction as the rows.
-  //   That includes the pull request link columns: their backfill is migration 144,
-  //   which runs before this layer is built. The key carries the whole cursor
-  //   vector, and live cursors only move forward, so every projector write yields a
-  //   key that was never seen before;
-  // - outside the projectors, the thread purge (profileStatsArchive) deletes a
-  //   thread's turns, messages, activities and session in the transaction that
-  //   deletes its thread row, which changes the projection_threads count (the space
-  //   and project counts guard deletes the same way), and CheckpointReactor's
-  //   markStartedWithoutGitWorkspace writes a turn column the shell never reads. So
-  //   turns and messages need no term of their own; a MAX over either has no
-  //   usable index and scanned the whole table on every call;
-  // - projection_thread_sessions is written by its projector and by the purge, plus
-  //   touchLastActivity, which clamps the activity pair without moving a cursor.
-  //   A trigger bumps shell_snapshot_revision in the statement that changes the
-  //   pair (SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS), so the key reads one counter
-  //   instead of every session row. Tool marks live in
-  //   projection_thread_active_tools, which the shell does not read;
-  // - project import origins are written by the import repository outside the
-  //   projectors (replacing one origin and completing another can keep the same
-  //   count), so triggers bump the same counter on every insert, update and delete;
-  // - the server settings revision, because stored model selections are decoded
-  //   against current settings. An entry is kept only when it is unchanged across
-  //   the load;
-  // - a generation that every invalidation bumps. Projection repair deletes cursors
-  //   and replays the journal over the existing rows, so the cursor vector can come
-  //   back to its old value while the rows it describes have changed. The engine
-  //   runs repair inside withShellSnapshotMemoSuspended, which invalidates when
-  //   repair starts and when it ends and neither serves nor keeps an entry between.
-  //   The generation, the suspension count and the entries share one Ref, so an
-  //   entry is kept, and served, only under the generation it was loaded in.
-  // Never memoize inside a caller's transaction, whose writes can still roll back,
-  // and keep no memo at all when the counter's triggers are missing (a migration
-  // that rebuilds their table drops them).
+  // Shell snapshots are memoized per process on a projection revision; every input is covered, see the shellWriters test.
   const shellSnapshotMemoAvailable = yield* sql<{ readonly count: number }>`
     SELECT COUNT(*) AS "count" FROM sqlite_master
     WHERE type = 'trigger' AND name IN ${sql.in(SHELL_SNAPSHOT_REVISION_TRIGGERS)}
@@ -3684,8 +3557,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     Effect.map((settings) => settings.revision),
   );
 
-  // Read inside the load's transaction. A failure only costs the memo: the load
-  // that follows surfaces any real database failure.
   const readShellSnapshotMemoKey = (generation: number, settingsRevision: number) =>
     sql.unsafe<{ revision: string | null }>(SHELL_SNAPSHOT_REVISION_SQL).pipe(
       Effect.map((rows) => `${generation}:${settingsRevision}:${rows[0]?.revision ?? ""}`),
@@ -3697,8 +3568,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       if (!shellSnapshotMemoAvailable) {
         return yield* loadShellSnapshot(options);
       }
-      // Inside a caller's transaction the reads see its uncommitted writes, which
-      // can still roll back and leave a cursor value a later event reuses.
+      // Inside a caller's transaction reads see uncommitted writes that can roll back and leave a cursor value a later event reuses.
       if (Option.isSome(yield* Effect.serviceOption(SqlClient.TransactionConnection))) {
         return yield* loadShellSnapshot(options);
       }
@@ -3718,8 +3588,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         .withTransaction(
           Effect.gen(function* () {
             const key = yield* readShellSnapshotMemoKey(generation, settingsRevision.value);
-            // Recheck the generation on the hit: repair may have started (or ended)
-            // since it was read, and only the current one may be served.
             const state = yield* Ref.get(shellSnapshotMemoRef);
             const memoized = state.slots[variant];
             if (
@@ -3733,9 +3601,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 : memoized.snapshot;
             }
             const snapshot = yield* loadShellSnapshot(options);
-            // Nothing to retain for a shell without live threads: it assembles in well
-            // under a millisecond, and its empty-shell proofs read state the revision
-            // does not cover.
             if (Option.isNone(key) || snapshot.threads.length === 0) {
               return snapshot;
             }
@@ -3798,8 +3663,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ),
         Effect.map((rows) =>
           rows.map(
-            // Normalize absent columns to `null` so the published row shape stays
-            // strict (`string | null`) rather than leaking `undefined` outward.
             (row): ProjectionManagedWorktreeThread => ({
               id: row.threadId,
               archivedAt: row.archivedAt ?? null,
@@ -4093,10 +3956,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         Effect.map(Option.isSome),
       );
 
-  // Three light row reads (thread, latest turn, session) and no transcript
-  // decode; client shells add one indexed read for the head of the newest reply.
-  // Shared by `getThreadShellById` and the synthetic-subagent parent lookup so
-  // both stay equally cheap on the provider-event hot path.
   const loadThreadShell = (
     threadId: ThreadId,
     tracePrefix: string,
@@ -4322,18 +4181,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           }),
         );
 
-  // Hydrate a full thread detail projection without opening its own transaction.
-  // Returns the raw projected thread without the final OrchestrationThread
-  // validation so callers can run that CPU-bound decode outside the SQL
-  // transaction (the single shared connection stays blocked for its duration).
+  // Returns the raw projected thread so the CPU-bound decode runs outside the SQL transaction, which blocks the shared connection.
   const loadThreadDetailRaw = (
     threadId: ThreadId,
     options: {
       readonly messageLimit: number | null;
+      readonly activityLimit?: number;
       readonly tracePrefix: string;
-      // Client transcripts only: server commands keep the stored message rows.
       readonly linkTurnRequests?: boolean;
-      // Server reads can avoid ranking the entire timeline of a long thread.
       readonly detailScope?: "without-activities" | "restart";
       readonly includeLiveCheckpoints?: boolean;
     } = {
@@ -4392,16 +4247,28 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ),
         options.detailScope === "without-activities"
           ? Effect.succeed([])
-          : (options.detailScope === "restart"
-              ? listRestartActivityRowsByThread
-              : listThreadActivityRowsByThread)({ threadId }).pipe(
-              Effect.mapError(
-                toPersistenceSqlOrDecodeError(
-                  `${options.tracePrefix}:listActivities:query`,
-                  `${options.tracePrefix}:listActivities:decodeRows`,
+          : options.activityLimit !== undefined
+            ? listThreadPreviewActivityRowsByThread({
+                threadId,
+                maxActivities: options.activityLimit,
+              }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${options.tracePrefix}:listActivities:query`,
+                    `${options.tracePrefix}:listActivities:decodeRows`,
+                  ),
+                ),
+              )
+            : (options.detailScope === "restart"
+                ? listRestartActivityRowsByThread
+                : listThreadActivityRowsByThread)({ threadId }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${options.tracePrefix}:listActivities:query`,
+                    `${options.tracePrefix}:listActivities:decodeRows`,
+                  ),
                 ),
               ),
-            ),
         listPendingInteractionRowsByThread({ threadId }).pipe(
           Effect.mapError(
             toPersistenceSqlOrDecodeError(
@@ -4478,10 +4345,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       return Option.some(thread);
     });
 
-  // Read the raw detail in one transaction. Every constituent row is already
-  // validated by its SqlSchema decoder inside loadThreadDetailRaw, so skipping
-  // a redundant whole-thread re-decode avoids walking thousands of activities
-  // and messages a second time on every detail read.
+  // Rows are already validated by their SqlSchema decoders, so skip a redundant whole-thread re-decode.
   const readThreadDetail = (
     threadId: ThreadId,
     options: {
@@ -4604,7 +4468,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         tracePrefix: "ProjectionSnapshotQuery.getThreadDetailForExportById",
       });
 
-  // Reject large or unsettled conversations before materializing any message bodies.
   const readThreadForRemoteHandoff: ProjectionSnapshotQueryShape["readThreadForRemoteHandoff"] = (
     threadId,
   ) => {
@@ -4723,10 +4586,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
   };
 
-  // Capture the projection cursor and thread detail in one transaction so the
-  // snapshot fence cannot advance past the detail payload the client receives.
-  // Schema validation runs once, after the transaction commits: the decode of a
-  // full transcript is CPU-bound and must not hold the shared SQL connection.
+  // One transaction so the fence cannot pass the detail; decode runs after commit so it does not hold the shared SQL connection.
   const getThreadDetailSnapshotById: ProjectionSnapshotQueryShape["getThreadDetailSnapshotById"] = (
     threadId,
   ) =>
@@ -4794,6 +4654,74 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           );
         }),
       );
+
+  const getThreadDetailPreviewById: NonNullable<
+    ProjectionSnapshotQueryShape["getThreadDetailPreviewById"]
+  > = (threadId, options) => {
+    const maxMessages = Math.max(1, Math.floor(options?.maxMessages ?? 40));
+    const maxActivities = Math.max(1, Math.floor(options?.maxActivities ?? 160));
+    const minMessagesForPreview = Math.max(1, Math.floor(options?.minMessagesForPreview ?? 60));
+    const minActivitiesForPreview = Math.max(
+      1,
+      Math.floor(options?.minActivitiesForPreview ?? 200),
+    );
+    return sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [counts] = yield* sql<{ messageCount: number; activityCount: number }>`
+            SELECT
+              (SELECT COUNT(*) FROM (
+                SELECT 1 FROM projection_thread_messages WHERE thread_id = ${threadId} LIMIT ${minMessagesForPreview + 1}
+              )) AS "messageCount",
+              (SELECT COUNT(*) FROM (
+                SELECT 1 FROM projection_thread_activities WHERE thread_id = ${threadId} LIMIT ${minActivitiesForPreview + 1}
+              )) AS "activityCount"
+          `;
+          if (
+            !counts ||
+            (counts.messageCount <= minMessagesForPreview &&
+              counts.activityCount <= minActivitiesForPreview)
+          ) {
+            return Option.none<OrchestrationThreadDetailSnapshot>();
+          }
+          const [threadDetail, stateRows] = yield* Effect.all([
+            loadThreadDetailRaw(threadId, {
+              messageLimit: maxMessages,
+              activityLimit: maxActivities,
+              tracePrefix: "ProjectionSnapshotQuery.getThreadDetailPreviewById",
+              linkTurnRequests: true,
+              includeLiveCheckpoints: true,
+            }),
+            listProjectionStateRows(undefined).pipe(
+              Effect.mapError(
+                toPersistenceSqlOrDecodeError(
+                  "ProjectionSnapshotQuery.getThreadDetailPreviewById:listProjectionState:query",
+                  "ProjectionSnapshotQuery.getThreadDetailPreviewById:listProjectionState:decodeRows",
+                ),
+              ),
+            ),
+          ]);
+          if (Option.isNone(threadDetail)) {
+            return Option.none<OrchestrationThreadDetailSnapshot>();
+          }
+          const snapshotSequence = yield* computeSnapshotSequence(stateRows);
+          return Option.some<OrchestrationThreadDetailSnapshot>({
+            snapshotSequence,
+            thread: threadDetail.value,
+          });
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) => {
+          if (isPersistenceError(error)) {
+            return error;
+          }
+          return toPersistenceSqlError("ProjectionSnapshotQuery.getThreadDetailPreviewById:query")(
+            error,
+          );
+        }),
+      );
+  };
 
   const listActiveSnoozedThreads: NonNullable<
     ProjectionSnapshotQueryShape["listActiveSnoozedThreads"]
@@ -4917,6 +4845,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getThreadDetailForExportById,
     readThreadForRemoteHandoff,
     getThreadDetailSnapshotById,
+    getThreadDetailPreviewById,
   } satisfies ProjectionSnapshotQueryShape;
 });
 

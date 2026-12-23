@@ -75,7 +75,6 @@ import {
 } from "../Services/GitHubInboxService";
 
 const GITHUB_REPOSITORY_CACHE_MAX_ENTRIES = 256;
-/** Local git config rarely changes; project add/remove/edit events invalidate it explicitly. */
 const GITHUB_REPOSITORY_CACHE_TTL_MS = 5 * 60_000;
 const PIN_RECOVERY_CACHE_MAX_ENTRIES = 64;
 const ISSUE_DETAIL_CACHE_MAX_ENTRIES = 64;
@@ -83,19 +82,13 @@ const ISSUE_DETAIL_CACHE_MAX_ENTRIES = 64;
 export interface GitHubInboxServiceDependencies {
   readonly github: GitHubCliShape;
   readonly pins: ProjectPullRequestPinsShape;
-  /**
-   * Live (non-soft-deleted) projects. Deliberately not the full read model: hydrating every
-   * thread body for a poll blocked the whole SQLite connection for seconds.
-   */
+  /** Not the full read model: hydrating every thread body for a poll blocked the whole SQLite connection for seconds. */
   readonly listProjects: () => Effect.Effect<ReadonlyArray<OrchestrationProject>, unknown>;
   readonly resolveRepositories: (
     project: OrchestrationProject,
   ) => Effect.Effect<GitHubRepositoryInventory, unknown>;
-  /** Server setting `githubInboxIncludeUpstreams`. */
   readonly includeUpstreams: () => Effect.Effect<boolean>;
-  /** Injectable for tests; defaults to `Date.now`. */
   readonly now?: () => number;
-  /** GitLab issues through `glab`, listed beside GitHub items. Absent in GitHub-only tests. */
   readonly gitlab?: GitLabInboxIssuesDependencies;
 }
 
@@ -105,8 +98,6 @@ function belongsToRepository(key: string, repository: string): boolean {
   return key.startsWith(`${repository.trim().toLowerCase()}\u0000`);
 }
 
-/** The inbox lists one repository per project (the preferred remote) unless the user opted
- * into every GitHub remote. Pin cleanup and access checks still use the full inventory. */
 function scopeInboxRepositories(
   resolved: ReadonlyArray<ProjectRepositoryResolution>,
   includeUpstreams: boolean,
@@ -140,7 +131,6 @@ export const makeGitHubInboxService = (
   Scope.Scope
 > =>
   Effect.gen(function* () {
-    // The read queue belongs to the `gh` boundary, so inbox, detail, and git status share it.
     const withGitHubRead = dependencies.github.withRead;
     const repositoryCache = yield* makeKeyedSingleFlightCache<GitHubRepositoryInventory, unknown>({
       maxEntries: GITHUB_REPOSITORY_CACHE_MAX_ENTRIES,
@@ -151,8 +141,6 @@ export const makeGitHubInboxService = (
       withGitHubRead,
       ...(dependencies.now ? { now: dependencies.now } : {}),
     });
-    // Keyed by repository, state, snapshot read time, and the numbers asked for, so a pinned item
-    // beyond the list cap costs one lookup per snapshot rather than one per client poll.
     const pinRecoveryCache = yield* makeKeyedSingleFlightCache<
       ReadonlyMap<number, GitHubRepositoryInboxLookup>,
       GitHubCliError
@@ -281,7 +269,6 @@ export const makeGitHubInboxService = (
           { concurrency: GITHUB_READ_SLOTS },
         );
 
-        // Nothing to show and GitHub's budget is the reason: one clear state for the whole view.
         if (
           !hasGitLabRows &&
           loads.every(
@@ -533,8 +520,6 @@ export const GitHubInboxServiceLive = Layer.effect(
           ),
       },
     });
-    // Adding, removing, or re-rooting a project changes which repositories the inbox reads.
-    // Project events are rare, so dropping the whole (local git config) inventory cache is cheap.
     yield* Effect.forkScoped(
       Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) =>
         event.type === "project.created" ||

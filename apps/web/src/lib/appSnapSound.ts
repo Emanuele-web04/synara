@@ -1,8 +1,3 @@
-// FILE: appSnapSound.ts
-// Purpose: Synthesized camera-shutter cue for AppSnap captures (Web Audio, no bundled asset).
-// Layer: Web UI support
-// Exports: playAppSnapCaptureSound
-
 const NOISE_BUFFER_SECONDS = 0.2;
 
 let sharedContext: AudioContext | null = null;
@@ -29,7 +24,6 @@ function getNoiseBuffer(context: AudioContext): AudioBuffer {
   return sharedNoiseBuffer;
 }
 
-// One mechanical "click": a band-passed noise burst with a fast exponential decay.
 function scheduleClick(
   context: AudioContext,
   at: number,
@@ -54,12 +48,6 @@ function scheduleClick(
   noise.stop(at + options.durationSeconds);
 }
 
-/**
- * Play the AppSnap shutter cue: two short clicks (curtain open, curtain close),
- * quiet enough to sit under system alert sounds. Resolves once playback is
- * scheduled; failures resolve silently so a muted or missing audio device can
- * never break capture delivery.
- */
 export async function playAppSnapCaptureSound(): Promise<void> {
   try {
     const context = getAudioContext();

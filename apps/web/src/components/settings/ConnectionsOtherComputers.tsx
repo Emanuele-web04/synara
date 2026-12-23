@@ -1,9 +1,3 @@
-// FILE: ConnectionsOtherComputers.tsx
-// Purpose: "Control other devices" — confirmed pairings on this controller,
-//          the window's current destination, and adding a computer.
-// Layer: Settings UI components
-// Exports: ConnectionsOtherComputers
-
 import type { AccountHost } from "@synara/contracts";
 import { useCallback, useState } from "react";
 
@@ -25,6 +19,7 @@ import { toastManager } from "../ui/toast";
 import { ConnectionsAddComputerDialog } from "./ConnectionsAddComputerDialog";
 import { HostRow } from "./ConnectionsRows";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
+import { t } from "~/i18n";
 
 function fail(title: string, cause: unknown, fallback = "Try again in a moment.") {
   return toastManager.add({
@@ -34,14 +29,11 @@ function fail(title: string, cause: unknown, fallback = "Try again in a moment."
   });
 }
 
-/** Rendered only when signed in with remote connections available. */
 export function ConnectionsOtherComputers() {
   const remote = useHosts({ enabled: true });
   const connections = useHostConnections({ enabled: true });
   const activeHost = readActiveHost();
   const [addOpen, setAddOpen] = useState(false);
-  // Reachability is attempt-based (ADR 0010): the map holds what the LAST
-  // probe said, per host, and a host nobody probed simply is not in it.
   const [reachability, setReachability] = useState<Readonly<Record<string, HostReachability>>>({});
   const check = readHostsApi()?.checkReachability;
 
@@ -68,7 +60,6 @@ export function ConnectionsOtherComputers() {
     [check],
   );
 
-  /** Open a session to the host and add its projects alongside the local workspace. */
   const connectToHost = async (host: AccountHost) => {
     try {
       const connection = await connections.connect.mutateAsync({ hostId: host.id });
@@ -132,8 +123,6 @@ export function ConnectionsOtherComputers() {
   const hostsError = remote.hostsQuery.error ?? connections.connectionsQuery.error;
   const localHostId = remote.enrollment?.host?.id;
   const localEnvironmentId = readExecutionContext()?.controller.environmentId;
-  // Account registration is not pairing. Only show identities trusted by this
-  // controller; never collapse independent installations by their display name.
   const pairedHosts = connections.pairedHosts;
   const hosts = remote.hosts.filter(
     (host) =>
@@ -147,41 +136,41 @@ export function ConnectionsOtherComputers() {
   return (
     <>
       <SettingsSectionShell
-        title="Computers you can control"
+        title={t("settings:computersYouCanControl")}
         action={
           <div className="flex items-center gap-1.5">
-            <IconButton label="Refresh" variant="ghost" onClick={refresh}>
+            <IconButton label={t("settings:refresh")} variant="ghost" onClick={refresh}>
               <RotateCcwIcon className="size-3.5" />
             </IconButton>
             <Button size="xs" shape="capsule" onClick={() => setAddOpen(true)}>
-              Add
+              {t("settings:add")}
             </Button>
           </div>
         }
       >
         <SettingsCard>
           {remote.hostsQuery.isPending || connections.connectionsQuery.isPending ? (
-            <SettingsListRow title={<Muted>Loading computers…</Muted>} />
+            <SettingsListRow title={<Muted>{t("settings:loadingComputers")}</Muted>} />
           ) : hostsError ? (
             <SettingsListRow
-              title="Computers unavailable"
+              title={t("settings:computersUnavailable")}
               description={
                 <span className="text-destructive">
                   {hostsError instanceof HostsUnsupportedError
-                    ? "This Synara server is too old to manage hosts. Update it and try again."
+                    ? t("settings:thisSynaraServerIsTooOldToManage")
                     : accountErrorMessage(hostsError, "Could not load your computers.")}
                 </span>
               }
             />
           ) : pairedHosts === undefined ? (
             <SettingsListRow
-              title="Update Synara on this computer"
-              description="Update and restart the app to list your paired computers."
+              title={t("settings:updateSynaraOnThisComputer")}
+              description={t("settings:updateAndRestartTheAppToListYour")}
             />
           ) : hosts.length === 0 ? (
             <SettingsListRow
-              title={<Muted>No other computers yet</Muted>}
-              description="Click Add and enter a pairing code from the other computer."
+              title={<Muted>{t("settings:noOtherComputersYet")}</Muted>}
+              description={t("settings:clickAddAndEnterAPairingCodeFrom")}
             />
           ) : (
             hosts.map((host) => {
@@ -227,7 +216,7 @@ export function ConnectionsOtherComputers() {
         </SettingsCard>
       </SettingsSectionShell>
 
-      <SettingsSectionShell title="This window">
+      <SettingsSectionShell title={t("settings:thisWindow")}>
         <SettingsCard className="p-1">
           <HostConnectionControl />
         </SettingsCard>

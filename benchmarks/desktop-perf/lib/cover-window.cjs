@@ -1,6 +1,3 @@
-// A separate opaque window placed exactly over the app's window, so the app is measured
-// while occluded (not minimized or hidden). It covers only that rectangle, stays below
-// the Dock and menu bar, never takes focus, and is killed by the harness after the window.
 const { app, BrowserWindow } = require("electron");
 app.setPath("userData", process.env.BENCH_COVER_PROFILE);
 if (app.dock) app.dock.hide();
@@ -22,6 +19,5 @@ app.whenReady().then(() => {
   );
   window.showInactive();
   process.stdout.write("cover-ready\n");
-  // Safety net: never outlive the measurement, even if the harness dies.
   setTimeout(() => app.exit(0), Number(process.env.BENCH_COVER_MAX_MS ?? 120000));
 });

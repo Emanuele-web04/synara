@@ -4,9 +4,6 @@ import CoreMedia
 import Darwin
 import Foundation
 
-/// Streams JPEG frames of one window to the Electron host over the unix socket
-/// it was spawned with. Frame bytes never touch stdout: that stays NDJSON for
-/// lifecycle events, so the host parses each channel separately.
 final class ComputerFrameTap {
     private let emitter: NDJSONEmitter
     private let windowID: CGWindowID
@@ -100,9 +97,6 @@ final class ComputerFrameTap {
     }
 
     private func receive(_ sample: CMSampleBuffer) {
-        // One encode in flight at most. Frames arriving while the encoder or
-        // the socket is busy are dropped, never queued: a stale preview frame
-        // is worth less than a live one.
         stateLock.lock()
         guard !stopped, !encodeInFlight else {
             stateLock.unlock()
@@ -163,8 +157,6 @@ final class ComputerFrameTap {
         }
     }
 
-    /// A tap has no degraded mode: any failure reports one protocol line and
-    /// exits so the host records the task dead instead of retrying it.
     private func fail(_ failure: AppSnapFailure) {
         finish(failure: failure)
     }

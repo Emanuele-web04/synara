@@ -25,7 +25,6 @@ describe("automationLifecycleState", () => {
         nextRunAt: "2026-06-23T00:00:00.000Z",
       }),
     ).toBe("scheduled");
-    // After firing the server clears nextRunAt and disables the automation.
     expect(automationLifecycleState({ schedule: once, enabled: false, nextRunAt: null })).toBe(
       "done",
     );

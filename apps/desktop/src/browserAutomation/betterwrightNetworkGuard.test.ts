@@ -1,5 +1,3 @@
-// Covers session network lifetime and call-scoped FIFO ownership independently of Electron.
-// Real proxy policy, sockets, and worker teardown are covered by browser-lifecycle-smoke.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "electron";
 import {
@@ -11,7 +9,6 @@ import {
 const proxy = vi.hoisted(() => ({ ensure: vi.fn(), close: vi.fn() }));
 vi.mock("betterwright/guard-proxy", () => ({ createGuardProxy: () => proxy }));
 
-// A session call that is in flight when the network service restarts.
 const never = () => new Promise<void>(() => undefined);
 
 function fixture() {
@@ -85,7 +82,6 @@ describe("BetterwrightNetworkGuard", () => {
 
     it("issues a dropped connection drain again instead of hanging startup", async () => {
       const { session, guard } = fixture();
-      // The first drain is in flight when the service restarts: it never settles.
       session.closeAllConnections.mockImplementationOnce(never);
       let ready = false;
       const initialized = guard.initialize().then(() => {
@@ -106,7 +102,6 @@ describe("BetterwrightNetworkGuard", () => {
       session.setProxy.mockImplementationOnce(never);
       const initialized = guard.initialize();
       await vi.advanceTimersByTimeAsync(NETWORK_GUARD_CALL_TIMEOUT_MS - 1);
-      // Pages must not be admitted, and nothing drained, before the proxy is in.
       expect(session.closeAllConnections).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       await initialized;
@@ -126,7 +121,6 @@ describe("BetterwrightNetworkGuard", () => {
       );
       await failure;
       expect(session.closeAllConnections).toHaveBeenCalledTimes(NETWORK_GUARD_CALL_ATTEMPTS);
-      // Fail closed: no later run is admitted on an unguarded session.
       await expect(guard.attach()).rejects.toThrow("never answered");
       expect(session.closeAllConnections).toHaveBeenCalledTimes(NETWORK_GUARD_CALL_ATTEMPTS);
     });

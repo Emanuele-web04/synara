@@ -1,12 +1,3 @@
-// FILE: providerUsage/providers/codex.ts
-// Purpose: Live Codex (ChatGPT/OpenAI) usage fetcher. Reads usage through the installed Codex
-// CLI's app-server (`account/read` + `account/rateLimits/read`), mapping rate-limit windows,
-// credit balance and banked reset credits into the shared snapshot shape.
-//
-// The Codex CLI owns its credentials: it loads, refreshes and persists them itself. This
-// fetcher only reads auth.json (or the macOS keychain) to detect whether a login exists and to
-// key the cache by account; it never sends tokens anywhere or writes the credential store.
-
 import nodePath from "node:path";
 
 import type { ServerProviderUsageLimit, ServerProviderUsageLine } from "@synara/contracts";
@@ -39,8 +30,7 @@ const log = createLogger("provider-usage:codex");
 const SOURCE = "codex-app-server";
 const KEYCHAIN_SERVICE = "Codex Auth";
 
-// The balance is a count of Codex credits, not dollars. OpenAI sells them in packs of 1,000 for
-// $40, so the dollar figure is only an estimate at that list price.
+// The balance counts Codex credits, not dollars; OpenAI sells packs of 1,000 for $40, so dollars are an estimate at list price.
 const CREDIT_LIST_PRICE_USD = 0.04;
 
 const WINDOW_LABELS_BY_MINS: ReadonlyMap<number, string> = new Map([
@@ -141,7 +131,6 @@ function codexAuthCacheKey(ctx: ProviderUsageContext, auth: CodexAuth | null): s
 
 export function parseCodexUsage(input: { json: unknown; nowMs: number }) {
   const root = asRecord(input.json);
-  // Prefer the ordinary Codex bucket; other model quotas are not the account's main limits.
   const rateLimit =
     asRecord(asRecord(root?.rateLimitsByLimitId)?.codex) ?? asRecord(root?.rateLimits);
   const limits: ServerProviderUsageLimit[] = [];
@@ -162,8 +151,7 @@ export function parseCodexUsage(input: { json: unknown; nowMs: number }) {
     if (usedPercent === undefined && !resetsAt) {
       return;
     }
-    // Plans differ: some report only a weekly window in the primary slot. Label by the
-    // reported duration so a weekly window never shows as the 5h one.
+    // Some plans report only a weekly window in the primary slot, so label by reported duration.
     limits.push({
       window: WINDOW_LABELS_BY_MINS.get(windowDurationMins) ?? fallbackLabel,
       ...(usedPercent !== undefined ? { usedPercent } : {}),
@@ -205,7 +193,6 @@ export const codexUsageFetcher: ProviderUsageFetcher = {
     return codexAuthCacheKey(ctx, await resolveCodexAuth(ctx));
   },
   async recoveryIdentity(ctx) {
-    // API-key overrides do not identify the native ChatGPT account that refused a turn.
     if (ctx.env.OPENAI_API_KEY?.trim() || ctx.env.CODEX_API_KEY?.trim()) return null;
     const auth = await resolveCodexAuth(ctx);
     const accountId = auth?.kind === "oauth" ? auth.accountId?.trim() : undefined;
@@ -244,8 +231,7 @@ export const codexUsageFetcher: ProviderUsageFetcher = {
 
     const reportedAccountId = asString(asRecord(usage.rateLimits)?.accountId);
     if (auth.accountId && reportedAccountId && reportedAccountId !== auth.accountId) {
-      // The login changed between reading auth.json and the CLI's read: never cache another
-      // account's usage under this account's key.
+      // The login changed between reading auth.json and the CLI's read; never cache another account's usage under this key.
       log.warn("codex usage reported a different account than the stored login");
       return errorSnapshot(
         "codex",

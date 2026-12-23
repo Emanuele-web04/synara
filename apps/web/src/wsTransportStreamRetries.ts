@@ -1,37 +1,13 @@
-// FILE: wsTransportStreamRetries.ts
-// Purpose: The single decision table for which per-stream retry bookkeeping
-//          each WsTransport reset clears, plus the pure helpers that apply it.
-// Layer: Web transport helpers
-// Exports: StreamRetryField, StreamRetryReset, STREAM_RETRY_RESETS,
-//          resetStreamRetryKey, resetAllStreamRetries
-//
-// WsTransport keeps one Map<streamKey, number> per field (transport tests seed
-// and inspect those maps by name). Counters are absent until a retry is armed,
-// and "absent" differs from 0 for readers that use `.has`. Timer maps hold
-// window timeout ids. Adding a field forces a decision for every reset below:
-// the table is checked exhaustively at compile time.
-
 export type StreamRetryCounterField =
-  /** Admission rejected for capacity. */
   | "capacity"
-  /** Admission rejected as a duplicate stream. */
   | "duplicate"
-  /** Admission rejected while the thread was bootstrapping. */
   | "threadBootstrap"
-  /** Admission demanded a fresh snapshot. */
   | "resnapshot"
-  /** Project file watcher failed and retries in place. */
   | "projectFileWatch"
-  /** Orchestration stream overflowed and retries in place. */
   | "overflow"
-  /** Infinite subscription completed unexpectedly. */
   | "completion";
 
-export type StreamRetryTimerField =
-  /** Pending in-place restart: admission, overflow, file-watch and snapshot-fault retries. */
-  | "admissionTimer"
-  /** Pending reconnect after an unexpected completion. */
-  | "completionTimer";
+export type StreamRetryTimerField = "admissionTimer" | "completionTimer";
 
 export type StreamRetryField = StreamRetryCounterField | StreamRetryTimerField;
 
@@ -54,22 +30,6 @@ export function isStreamRetryTimerField(field: StreamRetryField): field is Strea
   return FIELD_KIND[field] === "timer";
 }
 
-/**
- * Every reset point and the fields it clears. `true` clears the field for the
- * key (timers are cancelled first); `false` leaves it.
- *
- * - admission: explicit (re)subscribe, reconnect, trip and dispose. Clears the
- *   in-place restart timer and the six admission/in-place counters, never the
- *   completion state (that has its own reset).
- * - completion: explicit (re)subscribe, reconnect, trip and dispose. Clears only
- *   the unexpected-completion timer and counter.
- * - streamStart: a stream (re)starts; only pending timers are cancelled.
- * - streamEvent: a stream delivered an item; the four admission counters reset.
- *   The overflow and file-watch budgets renew only after a stable lifetime.
- * - streamFailure: a stream failed; the completion backoff restarts.
- * - stop / stopKeepingAdmission: stopStream with and without
- *   `resetCapacityRetry: false` (a restart that keeps its admission backoff).
- */
 export const STREAM_RETRY_RESETS = {
   admission: {
     capacity: true,
@@ -158,14 +118,12 @@ for (const reset of Object.keys(STREAM_RETRY_RESETS) as StreamRetryReset[]) {
   FIELDS_BY_RESET[reset] = STREAM_RETRY_FIELDS.filter((field) => decisions[field]);
 }
 
-/** The fields a reset clears, in table order. */
 export function streamRetryResetFields(reset: StreamRetryReset): readonly StreamRetryField[] {
   return FIELDS_BY_RESET[reset];
 }
 
 export type StreamRetryMapLookup = (field: StreamRetryField) => Map<string, number>;
 
-/** Clear one stream key's fields for `reset`, cancelling its timers. */
 export function resetStreamRetryKey(
   lookup: StreamRetryMapLookup,
   key: string,
@@ -183,7 +141,6 @@ export function resetStreamRetryKey(
   }
 }
 
-/** Clear every stream key's fields for `reset`, cancelling all their timers. */
 export function resetAllStreamRetries(
   lookup: StreamRetryMapLookup,
   reset: StreamRetryReset,

@@ -40,6 +40,49 @@ const completed = makeActivity({
 });
 
 describe("durable turn failure feedback", () => {
+  it("asks for a new Claude login instead of reporting an interrupted task", () => {
+    const loginExpired = "Claude login expired. Run `claude auth login`, then retry.";
+    const [entry] = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "login-expired-completion",
+          turnId,
+          kind: "turn.completed",
+          tone: "error",
+          summary: "Turn failed",
+          payload: {
+            state: "failed",
+            errorCode: "login_expired",
+            errorMessage: loginExpired,
+          },
+        }),
+      ],
+      turnId,
+    );
+    expect(entry).toMatchObject({
+      label: "Claude login expired",
+      turnFailure: {
+        cause: loginExpired,
+        message: "Run `claude auth login`, then retry.",
+        loginExpired: true,
+      },
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntries([], [], [entry!]),
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnTimingByTurnId: new Map([
+        [turnId, { startedAt: null, completedAt: null, interrupted: false, failed: true }],
+      ]),
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    expect(rows).toMatchObject([{ kind: "work", groupedEntries: [{ turnId }] }]);
+    expect(rows[0]).not.toHaveProperty("turnEndMarker");
+  });
+
   it("keeps one standalone failure after the session recovers to ready", () => {
     const initial = makeThread({
       activities: [failure, completed],
@@ -321,7 +364,6 @@ describe("edit-and-resend after a turn fails before output", () => {
     const loaded = normalizeThreadFromReadModel(JSON.parse(JSON.stringify(incoming)), undefined);
     expect(loaded.latestTurn?.pendingMessageId).toBe(promptId);
     expect(editTarget(loaded)).toMatchObject({ editable: true, removedTurnIds: [turnId] });
-    // An equivalent snapshot keeps the turn's identity; a dropped link does not.
     const replay = normalizeThreadFromReadModel(JSON.parse(JSON.stringify(incoming)), loaded);
     expect(replay.latestTurn).toBe(loaded.latestTurn);
   });
@@ -348,8 +390,6 @@ describe("edit-and-resend after a turn fails before output", () => {
   });
 
   it("takes the request link from a shell update that changes nothing else on the turn", () => {
-    // A client that attached after the turn-start request saw the turn start and
-    // fail live, so its latestTurn has no link until the shell stream brings it.
     const latestTurn = {
       turnId,
       state: "error" as const,

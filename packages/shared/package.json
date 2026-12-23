@@ -16,6 +16,10 @@
       "types": "./src/releaseHistory.ts",
       "import": "./src/releaseHistory.ts"
     },
+    "./profileHeatmap": {
+      "types": "./src/profileHeatmap.ts",
+      "import": "./src/profileHeatmap.ts"
+    },
     "./projectImport": {
       "types": "./src/projectImport.ts",
       "import": "./src/projectImport.ts"
@@ -236,6 +240,10 @@
       "types": "./src/appSnapShortcut.ts",
       "import": "./src/appSnapShortcut.ts"
     },
+    "./quickChat": {
+      "types": "./src/quickChat.ts",
+      "import": "./src/quickChat.ts"
+    },
     "./browserSession": {
       "types": "./src/browserSession.ts",
       "import": "./src/browserSession.ts"
@@ -295,6 +303,10 @@
     "./projectContainers": {
       "types": "./src/projectContainers.ts",
       "import": "./src/projectContainers.ts"
+    },
+    "./projectScripts": {
+      "types": "./src/projectScripts.ts",
+      "import": "./src/projectScripts.ts"
     },
     "./projectDirectoryName": {
       "types": "./src/projectDirectoryName.ts",
@@ -576,6 +588,10 @@
       "types": "./src/wsRequestClass.ts",
       "import": "./src/wsRequestClass.ts"
     },
+    "./translationSource": {
+      "types": "./src/translationSource.ts",
+      "import": "./src/translationSource.ts"
+    },
     "./uiLocale": {
       "types": "./src/uiLocale.ts",
       "import": "./src/uiLocale.ts"
@@ -619,6 +635,10 @@
     "./sshRuntime": {
       "types": "./src/sshRuntime.ts",
       "import": "./src/sshRuntime.ts"
+    },
+    "./wsCompactWire": {
+      "types": "./src/wsCompactWire.ts",
+      "import": "./src/wsCompactWire.ts"
     }
   },
   "scripts": {

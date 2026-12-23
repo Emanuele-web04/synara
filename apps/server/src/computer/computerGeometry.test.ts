@@ -3,11 +3,6 @@ import type { ComputerWindow } from "@synara/contracts";
 
 import { topmostWindowAtPoint } from "./computerGeometry.ts";
 
-/**
- * The routing rule an unscoped pointer action follows, reproduced for
- * perception: the observation must photograph the window the compositor
- * delivered the action to, or admit it cannot tell.
- */
 describe("topmostWindowAtPoint", () => {
   const stackedWindow = (
     id: string,

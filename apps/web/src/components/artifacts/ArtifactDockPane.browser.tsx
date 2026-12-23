@@ -1,4 +1,6 @@
 import "../../index.css";
+import "../mates/kit/holobot.css";
+import "../mates/thread/thread.css";
 import {
   EventId,
   MessageId,
@@ -19,7 +21,9 @@ import {
   buildBrowserAnnotationsPromptBlock,
   extractTrailingBrowserAnnotations,
 } from "~/lib/browserAnnotations";
-import { createArtifactPaneOpener } from "./artifactPane";
+import { RIGHT_DOCK_PANE_SLOT_CLASS_NAME } from "../chat/RightDock";
+import { createArtifactPaneOpener, libraryArtifactKey } from "./artifactPane";
+import { MateBubble } from "../mates/thread/MateBubble";
 import { ArtifactTurnCard } from "./ArtifactTurnCard";
 import ArtifactDockPane from "./ArtifactDockPane";
 
@@ -28,6 +32,12 @@ vi.mock("~/lib/hosts/workspacePresentation", async (original) => ({
   isDesktopPresentation: true,
 }));
 const openPlan = vi.hoisted(() => vi.fn());
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => navigate,
+}));
+vi.mock("../mates/thread/chatLinks", () => ({ useOpenThreadLink: () => () => {} }));
 vi.mock("../settings/BillingSettingsPanel", () => ({ useOpenSynaraPlan: () => openPlan }));
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock("~/nativeApi", async (original) => ({
@@ -63,6 +73,7 @@ const activity: OrchestrationThreadActivity = {
   },
 };
 beforeEach(() => {
+  navigate.mockReset();
   openPlan.mockReset();
   rpc.mockReset().mockImplementation(async (request: ArtifactRequest) => {
     if (request.action === "preview" || request.action === "export")
@@ -87,21 +98,105 @@ afterEach(() => {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   vi.restoreAllMocks();
 });
-async function mount(granted = true, signedIn = granted) {
+async function mount(granted = true, signedIn = granted, selected?: InlineVisualActivityPayload) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(["server", "config"], {
     artifacts: { access: granted ? "granted" : "locked", signedIn, ownerScope },
   });
+  if (selected) client.setQueryData(libraryArtifactKey(threadId, artifactId, ownerScope), selected);
   return render(
     <QueryClientProvider client={client}>
-      <div className="flex h-[500px] w-[550px] flex-col">
-        <ArtifactDockPane threadId={threadId} artifactId={artifactId} onClose={() => {}} />
+      <div className="relative h-[500px] w-[550px]" data-testid="dock-body">
+        <div className={RIGHT_DOCK_PANE_SLOT_CLASS_NAME}>
+          <ArtifactDockPane threadId={threadId} artifactId={artifactId} onClose={() => {}} />
+        </div>
       </div>
     </QueryClientProvider>,
   );
 }
+
+it("opens a library revision outside the loaded activity window", async () => {
+  useStore.setState({ activityByThreadId: {}, activityIdsByThreadId: {} });
+  await mount(true, true, activity.payload as InlineVisualActivityPayload);
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith({ threadId, artifactId, revision, action: "preview" }),
+  );
+});
+
+function rect(element: Element | null | undefined) {
+  if (!element) throw new Error("missing element");
+  const { left, top, right, bottom, width } = element.getBoundingClientRect();
+  return { left, top, right, bottom, width };
+}
+
+function expectStackedUnderHeader(content: Element | null | undefined) {
+  const body = rect(document.querySelector('[data-testid="dock-body"]'));
+  const header = rect(document.querySelector('[data-testid="dock-body"] header'));
+  const below = rect(content);
+  expect(header).toMatchObject({ left: body.left, right: body.right, top: body.top });
+  expect(below.left).toBe(body.left);
+  expect(below.right).toBe(body.right);
+  expect(below.top).toBeGreaterThanOrEqual(header.bottom);
+  expect(below.bottom).toBe(body.bottom);
+}
+
+it("fills the dock under its header with the page, at every dock width", async () => {
+  await mount();
+  await expect.poll(() => document.querySelector("iframe")).not.toBeNull();
+  expectStackedUnderHeader(document.querySelector("iframe"));
+  const body = document.querySelector<HTMLElement>('[data-testid="dock-body"]')!;
+  for (const width of ["320px", "900px"]) {
+    body.style.width = width;
+    await expect.poll(() => rect(document.querySelector("iframe")).width).toBe(rect(body).width);
+    expectStackedUnderHeader(document.querySelector("iframe"));
+  }
+});
+
+it("stacks the unavailable state under its header too", async () => {
+  useStore.setState({ activityByThreadId: {}, activityIdsByThreadId: {} });
+  await mount();
+  await expect.element(page.getByText("Couldn’t load this artifact.")).toBeVisible();
+  expectStackedUnderHeader(document.querySelector('[data-testid="dock-body"] header + *'));
+});
+
+it("renders a mate's artifact in the reply and opens its own thread only on click", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["server", "config"], {
+    artifacts: { access: "granted", signedIn: true, ownerScope },
+  });
+  const text = ["Here’s your report.", "", "```synara-visual", revision, "```"].join("\n");
+  const view = (artifacts?: InlineVisualActivityPayload[]) => (
+    <QueryClientProvider client={client}>
+      <div className="hb">
+        <MateBubble
+          threadId={threadId}
+          text={text}
+          artifacts={artifacts}
+          onExpandImage={() => {}}
+        />
+      </div>
+    </QueryClientProvider>
+  );
+  const screen = await render(view());
+  await expect.element(page.getByText(revision)).toBeVisible();
+  await screen.rerender(view([activity.payload as InlineVisualActivityPayload]));
+  const open = page.getByRole("button", { name: "Open Report" });
+  await expect.element(open).toBeVisible();
+  expect(document.body.textContent).not.toContain(revision);
+  expect(navigate).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+  expect(rpc.mock.calls.map(([request]) => request.action)).not.toContain("publish");
+  await open.click();
+  expect(selectRightDockState(threadId)(useRightDockStore.getState()).panes[0]).toMatchObject({
+    kind: "artifact",
+    artifactId,
+  });
+  expect(navigate).toHaveBeenCalledWith({ to: "/$threadId", params: { threadId }, search: {} });
+});
 
 it("opens once on its own chat, and leaves a closed pane closed for the rest of the turn", () => {
   const receive = createArtifactPaneOpener();
@@ -120,7 +215,7 @@ it("selects an element and queues the creator's feedback as a removable annotati
   await expect.element(page.getByRole("button", { name: "Comment on an element" })).toBeVisible();
   expect(document.querySelector("iframe")?.getAttribute("sandbox")).not.toContain("same-origin");
   await page.getByRole("button", { name: "Comment on an element" }).click();
-  await page.getByRole("button", { name: "Select an element to comment on" }).click();
+  await page.getByRole("button", { name: "Select one or more elements to comment on" }).click();
   await page.getByRole("textbox").fill("Show totals");
   await page.getByRole("button", { name: "Add to chat" }).click();
   const annotations =
@@ -133,6 +228,48 @@ it("selects an element and queues the creator's feedback as a removable annotati
   expect(block).toContain("synara_read_artifact");
   expect(extractTrailingBrowserAnnotations(block, id).annotations).toEqual(annotations);
   expect(rpc).toHaveBeenCalledTimes(1);
+});
+
+it("toggles picks and adds one shared comment to every selected target", async () => {
+  rpc.mockResolvedValueOnce({
+    html: "<style>button,section{position:fixed;top:0;width:50%;height:100%}button{left:0}section{right:0}</style><button>Report</button><section>Totals</section>",
+  });
+  await mount();
+  await page.getByRole("button", { name: "Comment on an element" }).click();
+  const picker = page.getByRole("button", { name: "Select one or more elements to comment on" });
+  const left = { position: { x: 80, y: 80 } };
+  const right = { position: { x: 380, y: 80 } };
+  const chips = page.getByTestId("browser-annotation-chip");
+  await picker.click(left);
+  await expect.element(chips.first()).toHaveTextContent("button");
+  await page.getByTestId("composer-editor").fill("Align these");
+  await picker.click(right);
+  await expect.element(chips.nth(1)).toHaveTextContent("section");
+  await picker.click(left);
+  await expect.element(chips.first()).toHaveTextContent("section");
+  await page.getByRole("button", { name: "Remove browser annotation 1" }).click();
+  await expect.element(chips).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Add to chat" })).toBeDisabled();
+  // Fire both before the iframe can respond to either pick.
+  const overlay = picker.element();
+  const bounds = overlay.getBoundingClientRect();
+  for (const { position } of [left, right]) {
+    overlay.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        clientX: bounds.left + position.x,
+        clientY: bounds.top + position.y,
+      }),
+    );
+  }
+  await expect.element(chips.nth(1)).toHaveTextContent("section");
+  await userEvent.keyboard("{Enter}");
+  const annotations =
+    useComposerDraftStore.getState().draftsByThreadId[threadId]?.browserAnnotations;
+  expect(annotations).toMatchObject([
+    { ordinal: 1, tagName: "button", comment: "Align these", fingerprint: revision },
+    { ordinal: 2, tagName: "section", comment: "Align these", fingerprint: revision },
+  ]);
 });
 
 it("requires a deliberate publication, shares the precise revision and revokes it", async () => {

@@ -33,7 +33,6 @@ const desktopKeepAwake = {
   setRemoteAccessAllowed: vi.fn(async () => desktopKeepAwake.state),
 };
 
-/** General › Power: the agent keep-awake plus the desktop's remote-access keep-awake. */
 function PowerHarness() {
   const state = useKeepAwakeState();
   const remote = useDesktopKeepAwake();

@@ -1,6 +1,3 @@
-// Integration test for the production /api/local-image Effect-based route.
-// Boots the same `localImageEffectRouteLayer` that `makeEffectHttpRouteLayer` wires
-// into `effectServer.ts` and exercises it through a real HTTP listener.
 import http from "node:http";
 import { execFileSync } from "node:child_process";
 import {
@@ -266,7 +263,6 @@ async function withEffectServer(
     NodeHttpServer.layerHttpServices,
   );
   try {
-    // Keep the database and HTTP services alive through the callback's real requests.
     const services = await Effect.runPromise(Layer.buildWithScope(servicesLayer, scope));
     await Effect.runPromise(
       Scope.provide(
@@ -375,7 +371,6 @@ describe("localImageEffectRouteLayer", () => {
         expect(etag).toMatch(/^"[a-f\d]{64}"$/);
         await full.arrayBuffer();
 
-        // Media elements probe with an open-ended range, then seek.
         for (const [range, start, end] of [
           ["bytes=0-", 0, 63],
           ["bytes=16-31", 16, 31],
@@ -420,7 +415,6 @@ describe("localImageEffectRouteLayer", () => {
         expect(await full.text()).toBe("0123456789");
       }
 
-      // Same inode, size and mtime: ctime must still invalidate the old range.
       writeFileSync(videoPath, "abcdefghij");
       utimesSync(videoPath, timestamp, timestamp);
       expect(statSync(videoPath)).toMatchObject({
@@ -471,7 +465,8 @@ describe("localImageEffectRouteLayer", () => {
     try {
       const first = await stream.next();
       expect(first.done).toBe(false);
-      writeFileSync(videoPath, Buffer.alloc(size, 2));
+      // Truncating first lets a concurrent read observe EOF instead of a same-size rewrite.
+      writeFileSync(videoPath, Buffer.alloc(size, 2), { flag: "r+" });
       await expect(async () => {
         for await (const _chunk of stream) {
           // Drain the range to exercise its final descriptor check.
@@ -510,7 +505,6 @@ describe("localImageEffectRouteLayer", () => {
           cwd: workspace,
           download: "1",
         });
-        // A route that rejects the header never ends the response; bound the wait.
         const response = await fetch(`${origin}/api/local-image?${params}`, {
           signal: AbortSignal.timeout(5_000),
         });
@@ -546,7 +540,6 @@ describe("localImageEffectRouteLayer", () => {
   });
 
   it("opens a generated PNG in a sibling Git worktree only with its canonical file grant", async () => {
-    // Keep the fixture outside temporary roots, which already permit generated images.
     const root = makeRepoTempDir("synara-linked-preview-");
     const workspace = path.join(root, "playjelly");
     const worktree = path.join(root, "playjelly-test-synara");
@@ -593,7 +586,6 @@ describe("localImageEffectRouteLayer", () => {
       expect(response.headers.get("content-type")).toContain("image/png");
       expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
 
-      // Neither the containing worktree nor a subsequently retargeted link inherits the grant.
       params.set("path", unrelatedPath);
       expect((await preview()).status).toBe(404);
       rmSync(linkPath);
@@ -655,16 +647,10 @@ describe("localImageEffectRouteLayer", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("application/pdf");
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-      // The in-app viewer fetches bytes cross-origin, but only trusted app
-      // origins should get a CORS-readable response.
       expect(response.headers.get("access-control-allow-origin")).toBe("synara://app");
       expect(response.headers.get("vary")).toBe("Origin");
-      // Streamed responses must still advertise their size so the browser's
-      // PDF viewer can show load progress.
       expect(response.headers.get("content-length")).toBe("8");
       await expect(response.arrayBuffer()).resolves.toHaveProperty("byteLength", 8);
-      // No Content-Disposition: the browser must render the PDF inline in the
-      // preview iframe rather than trigger a download.
       expect(response.headers.get("content-disposition")).toBeNull();
     });
   });
@@ -985,7 +971,6 @@ describe("attachmentsEffectRouteLayer", () => {
           })}`,
         );
 
-      // Staged attachments are not readable yet, thumbnail or not.
       expect((await get(withThumbnail.id, "thumbnail")).status).toBe(404);
 
       const claim = await Effect.runPromise(
@@ -1009,6 +994,18 @@ describe("attachmentsEffectRouteLayer", () => {
       const fullResponse = await get(withThumbnail.id);
       expect(fullResponse.headers.get("content-type")).toContain("image/png");
       expect(Buffer.from(await fullResponse.arrayBuffer())).toEqual(original);
+
+      for (const [requestOrigin, allowed] of [
+        ["synara://app", "synara://app"],
+        ["https://example.test", null],
+      ] as const) {
+        const response = await fetch(
+          `${origin}/attachments/${withThumbnail.id}?token=desktop-secret`,
+          { headers: { Origin: requestOrigin } },
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("access-control-allow-origin")).toBe(allowed);
+      }
 
       const fallbackResponse = await get(withoutThumbnail.id, "thumbnail");
       expect(fallbackResponse.status).toBe(200);

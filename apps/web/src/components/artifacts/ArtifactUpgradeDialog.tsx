@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { GlobeIcon, LinkIcon, LockIcon } from "~/lib/icons";
 import { AnnouncementBackdrop } from "../AnnouncementBackdrop";
 import { FeatureAnnouncementPopup } from "../AnnouncementSheet";
@@ -44,7 +44,6 @@ const reportBlue = {
   shadow: "#203bbf",
 };
 
-// A decorative website and link. Keep user documents and scripts out of the billing UI.
 function ArtifactWebsiteHero() {
   return (
     <div
@@ -103,7 +102,7 @@ function ArtifactWebsiteHero() {
         <div className="absolute start-1/2 -bottom-5 flex h-11 w-max max-w-[105%] -translate-x-1/2 items-center gap-2 rounded-full bg-background px-3.5 text-ui font-medium shadow-lg ring-1 ring-foreground/10 rtl:translate-x-1/2">
           <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
           <span dir="ltr" className="truncate">
-            artifacts.trysynara.com
+            {t("workspace:artifactsTrysynaraCom")}
           </span>
           <LinkIcon className="size-4 shrink-0" style={{ color: reportBlue.accent }} />
         </div>

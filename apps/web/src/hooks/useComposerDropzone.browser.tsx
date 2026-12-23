@@ -1,7 +1,3 @@
-// FILE: useComposerDropzone.browser.tsx
-// Purpose: Verify native drag events at the shared composer boundary in Chromium.
-// Layer: Web browser regressions; uses real DataTransfer payloads and React handlers.
-
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +7,6 @@ import { formatComposerMentionToken } from "~/lib/composerMentions";
 
 import { useComposerDropzone } from "./useComposerDropzone";
 
-// Keep the hook's observable draft, attachments and focus on a small native host.
 function Dropzone({ disabled = false }: { disabled?: boolean }) {
   const [draft, setDraft] = useState("");
   const [images, setImages] = useState<readonly File[]>([]);
@@ -44,7 +39,6 @@ function Dropzone({ disabled = false }: { disabled?: boolean }) {
   );
 }
 
-// Dispatch through the DOM so cancellation and bubbling come from the real hook.
 function dispatchDrag(target: Element, type: string, dataTransfer: DataTransfer) {
   const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
   flushSync(() => target.dispatchEvent(event));

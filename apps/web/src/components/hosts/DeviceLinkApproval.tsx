@@ -1,9 +1,3 @@
-// FILE: DeviceLinkApproval.tsx
-// Purpose: The owner's half of the headless device-code flow — enter the code a
-//          browserless machine printed, approve the link (ADR 0015 path 3).
-// Layer: Route-level screen (mounted at /link).
-// Exports: DeviceLinkApproval, DeviceCodeField
-
 import { useCallback, useId, useState } from "react";
 
 import { SidebarHeaderNavigationControls } from "~/components/SidebarHeaderNavigationControls";
@@ -20,6 +14,7 @@ import {
 } from "~/hooks/useDesktopTopBarGutter";
 import { cn } from "~/lib/utils";
 import { SETTINGS_CARD_CLASS_NAME } from "~/settingsPanelStyles";
+import { t } from "~/i18n";
 
 type ApprovalState =
   | { readonly status: "idle" }
@@ -27,15 +22,6 @@ type ApprovalState =
   | { readonly status: "approved" }
   | { readonly status: "failed"; readonly message: string };
 
-/**
- * The code field.
- *
- * Extracted so the normalization is testable without a browser: everything
- * interesting about this input happens between the keystroke and the state
- * write. Displayed as `ABCD-EFGH` in `--font-mono` — a proportional font makes
- * an 8-character code read as a word, and a code is meant to be compared
- * character by character against another screen.
- */
 export function DeviceCodeField({
   value,
   disabled,
@@ -43,7 +29,6 @@ export function DeviceCodeField({
   onSubmit,
   describedBy,
 }: {
-  /** The normalized code — uppercase, alphabet-only, at most 8 characters. */
   value: string;
   disabled: boolean;
   onValueChange: (normalized: string) => void;
@@ -52,11 +37,11 @@ export function DeviceCodeField({
 }) {
   return (
     <ShortCodeField
-      label="Device code"
+      label={t("workspace:deviceCode")}
       value={value}
       codeLength={DEVICE_USER_CODE_LENGTH}
       groupSize={4}
-      placeholder="ABCD-EFGH"
+      placeholder={t("workspace:abcdEfgh")}
       disabled={disabled}
       {...(describedBy ? { describedBy } : {})}
       onValueChange={onValueChange}
@@ -104,23 +89,26 @@ export function DeviceLinkApproval() {
           )}
         >
           <SidebarHeaderNavigationControls />
-          <span className="text-ui-lg font-medium text-foreground">Link a machine</span>
+          <span className="text-ui-lg font-medium text-foreground">
+            {t("workspace:linkAMachine")}
+          </span>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-8 sm:px-6">
           <div className="mx-auto w-full max-w-lg space-y-4">
             <div className="space-y-1">
-              <h1 className="font-display text-ui-lg text-foreground">Approve a device code</h1>
+              <h1 className="font-display text-ui-lg text-foreground">
+                {t("workspace:approveADeviceCode")}
+              </h1>
               <p className="text-ui text-muted-foreground">
-                A machine without a browser prints a short code when it asks to join your account.
-                Enter it here to link it. Codes never contain I, O, 0 or 1.
+                {t("workspace:aMachineWithoutABrowserPrintsAShort")}
               </p>
             </div>
 
             <div className={cn(SETTINGS_CARD_CLASS_NAME, "space-y-4 p-4")}>
               {signedIn ? null : (
                 <p className="text-ui text-muted-foreground" role="status">
-                  Sign in to approve a device code.
+                  {t("workspace:signInToApproveADeviceCode")}
                 </p>
               )}
               <DeviceCodeField
@@ -129,8 +117,6 @@ export function DeviceLinkApproval() {
                 describedBy={statusId}
                 onValueChange={(next) => {
                   setCode(next);
-                  // A new code makes the previous verdict meaningless; leaving
-                  // a stale error under a fresh code reads as this code failing.
                   if (state.status !== "idle") setState({ status: "idle" });
                 }}
                 onSubmit={() => void submit()}
@@ -138,7 +124,7 @@ export function DeviceLinkApproval() {
 
               <div className="flex items-center gap-3">
                 <Button size="sm" disabled={!canSubmit} onClick={() => void submit()}>
-                  {submitting ? "Approving..." : "Approve"}
+                  {submitting ? t("workspace:approving") : t("workspace:approve")}
                 </Button>
                 <span
                   id={statusId}
@@ -150,12 +136,14 @@ export function DeviceLinkApproval() {
                   )}
                 >
                   {state.status === "approved"
-                    ? "Approved. The machine will finish linking on its own."
+                    ? t("workspace:approvedTheMachineWillFinishLinkingOnIts")
                     : state.status === "failed"
                       ? state.message
                       : isCompleteDeviceUserCode(code)
-                        ? "Ready to approve."
-                        : `Enter all ${DEVICE_USER_CODE_LENGTH} characters.`}
+                        ? t("workspace:readyToApprove")
+                        : t("workspace:enterAllCountCharacters", {
+                            count: DEVICE_USER_CODE_LENGTH,
+                          })}
                 </span>
               </div>
             </div>

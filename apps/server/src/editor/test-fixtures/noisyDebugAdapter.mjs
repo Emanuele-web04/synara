@@ -1,5 +1,3 @@
-// A deterministic DAP peer for exercising the service's bounded polling history.
-// It never launches workspace code; the service owns and tears down this process.
 import net from "node:net";
 
 let sequence = 0;

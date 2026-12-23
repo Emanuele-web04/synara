@@ -1,7 +1,3 @@
-// FILE: trustedOrigins.test.ts
-// Purpose: Pins which browser origins can use local-data HTTP/WS surfaces.
-// Layer: Server utility tests
-
 import { describe, expect, it } from "vitest";
 
 import type { ServerConfigShape } from "./config";
@@ -13,8 +9,6 @@ import {
   shouldRejectUntrustedRequestOrigin,
 } from "./trustedOrigins";
 
-// SAFETY: Tests that exercise host, publicUrl, or authToken spread this fixture
-// and override that field; the base only relies on devUrl plus undefined-safe checks.
 const config = {
   devUrl: new URL("http://localhost:5173/"),
 } as ServerConfigShape;
@@ -269,10 +263,6 @@ describe("trustedOrigins", () => {
   });
 
   it("withdraws local trust while an SSH forward is enabled", () => {
-    // sshd's forwarded socket is indistinguishable from a same-machine
-    // process, so anyone who can SSH in could `ssh -L` to the MAIN port and
-    // skip the credential the dedicated forward port requires. Enabling a
-    // forward must therefore require auth server-wide, not just on that port.
     expect(
       requiresWebSocketAuthentication({
         host: "127.0.0.1",

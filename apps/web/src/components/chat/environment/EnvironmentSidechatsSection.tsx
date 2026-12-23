@@ -31,7 +31,6 @@ export function EnvironmentSidechatsSection({
 }) {
   const { t } = useTranslation();
 
-  // No side chats yet: hide the whole section instead of showing an empty header row.
   if (sidechats.length === 0) {
     return null;
   }
@@ -51,8 +50,7 @@ export function EnvironmentSidechatsSection({
         </div>
         {sidechats.map((sidechat) => {
           const expired = sidechat.expiredAt !== null;
-          // The delete button overlays the row instead of nesting inside it (a button cannot
-          // contain a button); the hover-only spacer reserves its slot next to "Expired".
+          // The delete button overlays the row because a button cannot contain a button; the spacer reserves its slot.
           return (
             <div key={sidechat.id} className="group/sidechat relative">
               <EnvironmentRow

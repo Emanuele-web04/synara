@@ -2,11 +2,12 @@ import { windowQueryNamespace } from "./lib/hosts/controlQueryScope";
 import { registerExecutionSwitchGuard } from "./lib/hosts/executionSwitch";
 import { recoverWorkspaceEditors, readWorkspaceEditorDrafts } from "./lib/workspaceEditorSession";
 import { flushDeferredStorage } from "./lib/storage";
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 import { watchAccountIdentityChanges } from "./lib/accountReactQuery";
+import { registerIdleQueryReclaimer } from "./lib/rendererIdleCacheRegistry";
 import { attachRendererIdleMemoryReclamationBridge } from "./lib/rendererIdleMemoryReclamationBridge";
 import { routeTree } from "./routeTree.gen";
 import { StoreProvider } from "./store";
@@ -17,10 +18,6 @@ export function getRouter(history: RouterHistory) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { queryKeyHashFn: (key) => hashKey(windowQueryNamespace(key)) } },
   });
-  // Evicts account-scoped caches whenever the signed-in identity changes —
-  // including switches this client only observes through a status refetch
-  // (an account switch performed by another renderer against the shared
-  // server). Lives as long as the QueryClient, so never unsubscribed.
   watchAccountIdentityChanges(queryClient);
   registerExecutionSwitchGuard({
     recover: () => {
@@ -39,19 +36,18 @@ export function getRouter(history: RouterHistory) {
   const router = createRouter({
     routeTree,
     history,
-    // Routes are auto-code-split and have no loaders, so intent preloading only
-    // fetches the route chunk on link hover/touch — first navigation skips the
-    // chunk download/parse wait.
     defaultPreload: "intent",
     context: {
       queryClient,
     },
-    Wrap: ({ children }) =>
-      createElement(
+    Wrap: function Wrap({ children }) {
+      useEffect(() => registerIdleQueryReclaimer(queryClient), []);
+      return createElement(
         QueryClientProvider,
         { client: queryClient },
         createElement(StoreProvider, null, children),
-      ),
+      );
+    },
   });
   attachRendererIdleMemoryReclamationBridge(router);
   return router;

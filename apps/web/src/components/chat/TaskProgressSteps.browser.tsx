@@ -30,7 +30,6 @@ it("aligns the step indicator and index with the first line of step text", async
   const rows = Array.from(card.querySelectorAll<HTMLLIElement>("ol > li"));
   expect(rows).toHaveLength(3);
 
-  // Single-line row: indicator + index must align cleanly with the text line.
   const singleLineRow = rows[1]!;
   const singlePrefixRect = singleLineRow
     .querySelector<HTMLDivElement>(":scope > div")!
@@ -41,7 +40,6 @@ it("aligns the step indicator and index with the first line of step text", async
   expect(Math.abs(singlePrefixRect.top - singleLabelRect.top)).toBeLessThanOrEqual(1);
   expect(Math.abs(singlePrefixRect.bottom - singleLabelRect.bottom)).toBeLessThanOrEqual(1);
 
-  // Multi-line row: indicator + index must align with the top of the first line.
   const multiLineRow = rows[2]!;
   const multiPrefixRect = multiLineRow
     .querySelector<HTMLDivElement>(":scope > div")!

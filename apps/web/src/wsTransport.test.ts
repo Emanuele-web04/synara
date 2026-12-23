@@ -1,8 +1,3 @@
-// FILE: wsTransport.test.ts
-// Purpose: Verifies browser WebSocket construction around the Effect RPC transport.
-// Layer: Web transport tests
-// Depends on: the global WebSocket constructor shim and desktop bridge URL contract.
-
 import { Cause, Effect, Exit, Schema, Stream } from "effect";
 import { Rpc, RpcClientError } from "effect/unstable/rpc";
 import { Socket } from "effect/unstable/socket";
@@ -25,8 +20,11 @@ import {
   WS_PROJECT_FILE_WATCH_CAPABILITY,
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
+  WS_SHELL_RESUME_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
+  WS_STORAGE_USAGE_CAPABILITY,
+  WS_SWARMS_CAPABILITY,
   WsCompatibilityError,
   WsOrchestrationDispatchCommandRpc,
   WsRpcError,
@@ -66,6 +64,8 @@ import {
   RemoteConnectionUnavailableError,
   WsTransportRequestInterruptedError,
   matesRefusalForHost,
+  storageRefusalForHost,
+  swarmsRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
 import {
@@ -137,8 +137,6 @@ class MockWebSocket {
     this.emit("message", { data });
   }
 
-  // Answers Effect RPC frames so unit tests can complete a feature-socket
-  // session: Ping gets a Pong and every request gets a successful void Exit.
   serveVoidRpc() {
     this.onSend = (data) => {
       const frame = JSON.parse(data) as Record<string, unknown>;
@@ -316,8 +314,7 @@ function jsonResponse(status: number, body: unknown): Response {
   } as Response;
 }
 
-// vi.waitFor polls on a real 50 ms interval even under fake timers, so a 500 ms
-// reconnect backoff costs real time. Under fake timers advance the clock instead.
+// vi.waitFor polls on a real 50 ms interval even under fake timers; under fake timers advance the clock instead.
 async function waitUntil(
   assertion: () => void | Promise<void>,
   { timeout = 1_000 }: { timeout?: number } = {},
@@ -339,7 +336,6 @@ async function waitUntil(
   throw lastError;
 }
 
-// Drives the fake clock until `promise` settles, then returns it for assertions.
 async function settleWithClock<T>(promise: Promise<T>): Promise<T> {
   let done = false;
   const tracked = promise.then(
@@ -355,7 +351,6 @@ async function waitForSockets(count: number): Promise<void> {
   await waitUntil(() => expect(sockets.length).toBeGreaterThanOrEqual(count));
 }
 
-// Reconnect backoff waits (500 ms and up) run on fake time so tests do not sleep.
 function useFakeClock(): void {
   vi.useFakeTimers();
   bindWindowTimersToCurrentGlobals();
@@ -364,9 +359,6 @@ function useFakeClock(): void {
 beforeEach(() => {
   sockets.length = 0;
   vi.stubEnv("VITE_WS_URL", "");
-  // Default to an older server without the HTTP negotiate endpoint so
-  // connection tests exercise the legacy bootstrap fallback unless they
-  // install their own fetch stub.
   vi.stubGlobal(
     "fetch",
     vi.fn(() => Promise.reject(new Error("http negotiate unavailable"))),
@@ -393,7 +385,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Placeholder until a test's promise hands over its real resolver.
 const noop = () => undefined;
 
 it("keeps a silent open socket and RPC alive until a late response", async () => {
@@ -600,8 +591,6 @@ it.each([false, true])(
       else {
         socket.serveVoidRpc();
         await waitUntil(() => expect(transport.getState()).toBe("open"));
-        // Leave a real stream pending on the multiplexed socket. The cursor
-        // represents successfully applied events, not unacknowledged input.
         socket.onSend = null;
         await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
         advanceThreadDetailResumeCursor(threadId, 42);
@@ -669,8 +658,6 @@ it("uses any inbound server frame as liveness evidence even when pongs are absen
     socket.onSend = null;
     for (let interval = 0; interval < 3; interval++) {
       await vi.advanceTimersByTimeAsync(120_000);
-      // A well-formed response from an expired request is still proof that
-      // the server-to-client path works; no pong ordering assumption is needed.
       socket.receive(
         JSON.stringify({
           _tag: "Exit",
@@ -1086,7 +1073,6 @@ describe("WsTransport", () => {
         failure = error;
       });
       await vi.advanceTimersByTimeAsync(20);
-      // Observe a terminal result without allowing an unresolved baseline promise to hang the test.
       expect(getWsSettlingThreadIds().size).toBe(0);
       await verdict;
       expect(failure).toMatchObject({ code: "WS_TURN_SETTLEMENT_UNAVAILABLE", retryable: false });
@@ -1332,7 +1318,6 @@ describe("WsTransport", () => {
     const transport = new WsTransport();
     transport.onStateChange((state) => {
       if (state === "open" && sockets.length === 2) {
-        // Fail after the probe, while the reconnect promise is still settling.
         sockets[1]!.close(1006, "connection lost again");
       }
     });
@@ -1578,7 +1563,6 @@ describe("WsTransport", () => {
 
     expect(getResnapshotRetryDelayMs(resnapshot, 0)).toBe(250);
     expect(getResnapshotRetryDelayMs(resnapshot, MAX_RESNAPSHOT_RETRY_ATTEMPTS)).toBeNull();
-    // The server's escalated stall verdict is final; no in-place retry.
     expect(
       getResnapshotRetryDelayMs(
         Cause.fail({ code: "ORCHESTRATION_SNAPSHOT_STALLED", retryable: false }),
@@ -1633,9 +1617,58 @@ describe("WsTransport", () => {
     },
   );
 
+  it.each([
+    { code: "ORCHESTRATION_STREAM_OVERFLOW", exhausted: false, resume: true },
+    { code: "ORCHESTRATION_STREAM_OVERFLOW", exhausted: true, resume: false },
+    { code: "ORCHESTRATION_RESNAPSHOT_REQUIRED", exhausted: false, resume: false },
+  ])(
+    "shell recovery for $code (exhausted=$exhausted) requests the right fence",
+    async ({ code, exhausted, resume }) => {
+      vi.useFakeTimers();
+      bindWindowTimersToCurrentGlobals();
+      const { transport, internals } = makeBareTransport();
+      const key = "orchestration.shell";
+      const subscribe = vi.fn(() => Stream.never);
+      const client = { [ORCHESTRATION_WS_METHODS.subscribeShell]: subscribe };
+      Object.assign(internals, {
+        compatibility: { capabilities: [WS_SHELL_RESUME_CAPABILITY] },
+        lastShellSequence: 20,
+        shellSubscribed: true,
+        shellSnapshotDelivered: true,
+        getClient: async () => client,
+      });
+      if (exhausted) internals.streamOverflowRetries.set(key, 8);
+      const failure = vi.fn();
+      const unsubscribe = transport.onShellStreamFailure(failure);
+      try {
+        internals.startStream(
+          client,
+          key,
+          Stream.fail({ code, retryable: true }),
+          () => undefined,
+          () => {
+            void transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+          },
+        );
+        await vi.advanceTimersByTimeAsync(250);
+        if (exhausted) {
+          expect(failure).toHaveBeenCalledOnce();
+          expect(subscribe).not.toHaveBeenCalled();
+          await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+        }
+        expect(subscribe).toHaveBeenCalledExactlyOnceWith(
+          resume ? { afterSequence: 20, batchReplay: true } : {},
+        );
+        expect(internals.reconnect).not.toHaveBeenCalled();
+      } finally {
+        unsubscribe();
+        await internals.stopStream(key);
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("clears the thread resume cursor and retries in place on a resnapshot demand", async () => {
-    // The retried subscription must request a fresh full snapshot: resending
-    // the stale cursor would demand the same overflowing gap replay again.
     vi.useFakeTimers();
     bindWindowTimersToCurrentGlobals();
     resetThreadDetailResumeCursorsForTests();
@@ -1783,8 +1816,6 @@ describe("WsTransport", () => {
       expect(failures).toHaveLength(1);
       expect(failures[0]?.code).toBe("ORCHESTRATION_SNAPSHOT_STALLED");
 
-      // A snapshot fault clears only when the server heals; a slow in-place
-      // retry converges then without the user resubscribing.
       await vi.advanceTimersByTimeAsync(1);
       expect(restart).toHaveBeenCalledTimes(1);
       expect(reconnect).not.toHaveBeenCalled();
@@ -1794,8 +1825,6 @@ describe("WsTransport", () => {
   });
 
   it("slow-retries a shell stream killed by a projection-state fault instead of leaving it dead", async () => {
-    // The shell stream has no route-level fallback: without a retry the
-    // sidebar silently freezes until an unrelated explicit resubscribe.
     vi.useFakeTimers();
     bindWindowTimersToCurrentGlobals();
     try {
@@ -1852,12 +1881,6 @@ describe("WsTransport", () => {
   });
 
   it("keeps slow-retrying an exhausted resnapshot demand instead of leaving the stream dead", async () => {
-    // A projector catching up through a backlog larger than the replay limit
-    // advances the fence on every request without closing the gap: the server
-    // keeps answering RESNAPSHOT_REQUIRED (progress is real, so it never
-    // escalates to STALLED). Once the fast retries are spent, the stream must
-    // fall back to the slow recovery path rather than dying while the server
-    // is actively healing.
     vi.useFakeTimers();
     bindWindowTimersToCurrentGlobals();
     try {
@@ -1907,11 +1930,6 @@ describe("WsTransport", () => {
   });
 
   it("rejects an in-flight unary request with a typed non-replayable error across a reconnect", async () => {
-    // Regression for "sign-in is broken": a transport reconnect used to leak
-    // the raw squashed interrupt (`Error("All fibers interrupted without
-    // error")`) to unary callers, indistinguishable from a server error.
-    // The contract is now conservative: a reconnect with unknown delivery must
-    // not be re-issued automatically, even by retry-aware callers.
     const { transport, internals } = makeBareTransport();
     const client = { "some.method": () => Effect.never };
     Object.assign(internals, {
@@ -2083,10 +2101,6 @@ describe("WsTransport", () => {
       currentFeatureSession: session,
       reconnectPromise: new Promise(() => undefined),
     });
-    // Adoption currently resets the phase before subscription restoration has
-    // completed. The active reconnect promise still identifies this session as
-    // a candidate, so its failure must be caught by openReconnectSession's
-    // post-restoration guard instead of joining and stranding its own promise.
     internals.recovery.phase = "ready";
     const failure = new RpcClientError.RpcClientError({
       reason: new Socket.SocketCloseError({ code: 1006, closeReason: "" }),
@@ -2119,8 +2133,6 @@ describe("WsTransport", () => {
     await Promise.resolve();
     expect(internals.recovery.phase).toBe("recovering");
 
-    // The candidate for the second session fails the same way: the breaker
-    // must stop the loop instead of reconnecting forever.
     const secondSession = { id: 2, failed: false };
     internals.currentFeatureSession = secondSession;
     noteFailure(secondSession, tripFailure);
@@ -2179,7 +2191,6 @@ describe("WsTransport", () => {
 
     expect(transport.getLatestServerConfigSnapshot()).toBe(config);
     vi.setSystemTime(new Date("2026-07-26T10:00:11.000Z"));
-    // Past boot the snapshot is the server's state at subscribe time, not now.
     expect(transport.getLatestServerConfigSnapshot()).toBeNull();
   });
 
@@ -2194,14 +2205,11 @@ describe("WsTransport", () => {
       serverConfigStreamSettled: false,
     });
 
-    // Boot: the opening snapshot is still on its way.
     const pending = transport.waitForInitialServerConfigSnapshot(1_500);
     expect(pending).not.toBeNull();
     await vi.advanceTimersByTimeAsync(1_500);
     await expect(pending).resolves.toBeNull();
 
-    // After a configUpdated event no snapshot is coming: callers must not
-    // sit out the timeout before asking the server.
     Object.assign(internals, { serverConfigStreamSettled: true });
     expect(transport.waitForInitialServerConfigSnapshot(1_500)).toBeNull();
   });
@@ -2436,7 +2444,6 @@ describe("WsTransport", () => {
 
       void transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
       void transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
-      // No deadline of its own: the queue still bounds the wait.
       const queued = transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
       const rejected = expect(queued).rejects.toMatchObject({
         code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED",
@@ -2471,7 +2478,6 @@ describe("WsTransport", () => {
       const reads = [0, 1, 2, 3].map(() =>
         transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null }),
       );
-      // A slow reconnect is not capacity: nothing may fail while it lasts.
       await vi.advanceTimersByTimeAsync(10_000);
       expect(runPromise).not.toHaveBeenCalled();
 
@@ -3168,8 +3174,6 @@ describe("WsTransport", () => {
     });
 
     const subscription = transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
-    // Recovery restored the desired stream and delivered its snapshot before
-    // the original request resumed.
     Object.assign(internals, { shellSnapshotDelivered: true });
     resolveClient(client);
     await subscription;
@@ -3253,7 +3257,6 @@ describe("WsTransport", () => {
     streamListeners.get("orchestration.shell")!(shellSnapshot);
     streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
 
-    // Nothing reaches listeners before the app's own subscribe calls.
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(delivered).toEqual([]);
 
@@ -3262,7 +3265,6 @@ describe("WsTransport", () => {
     expect(delivered).toEqual([]);
 
     await waitUntil(() => expect(delivered).toEqual(["shell", "thread"]));
-    // The held snapshot replaced the events before it; no stream was restarted.
     expect(shellItems).toEqual([shellSnapshot]);
     expect(threadItems).toEqual([threadSnapshot]);
     expect(startStream).toHaveBeenCalledTimes(2);
@@ -3270,7 +3272,6 @@ describe("WsTransport", () => {
       (internals as unknown as { shellSnapshotDelivered: boolean }).shellSnapshotDelivered,
     ).toBe(true);
 
-    // Later items flow live.
     const live = { kind: "event", sequence: 4 };
     streamListeners.get("orchestration.shell")!(live);
     expect(shellItems).toEqual([shellSnapshot, live]);
@@ -3286,13 +3287,11 @@ describe("WsTransport", () => {
       transport.prefetchStartupStreams(threadId);
       await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
 
-      // App subscribes before either snapshot arrives over the wire.
       await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
       await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
       await vi.advanceTimersByTimeAsync(1);
       expect(delivered).toEqual([]);
 
-      // Shell arrives slightly before thread: hold briefly so both deliver in one tick.
       const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
       const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
       streamListeners.get("orchestration.shell")!(shellSnapshot);
@@ -3332,7 +3331,6 @@ describe("WsTransport", () => {
       expect(delivered).toEqual(["shell"]);
       expect(shellItems).toEqual([shellSnapshot]);
 
-      // Thread arrives later and delivers live.
       const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
       streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
       expect(delivered).toEqual(["shell", "thread"]);
@@ -3341,6 +3339,92 @@ describe("WsTransport", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(["shell", "thread", "local draft"] as const)(
+    "delivers a ready %s when its startup partner is no longer needed",
+    async (ready) => {
+      vi.useFakeTimers();
+      try {
+        const { transport, startStream, streamListeners, delivered } = makePrefetchTransport();
+        const threadId = "leave-during-prefetch";
+        transport.prefetchStartupStreams(threadId);
+        await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+        await vi.advanceTimersByTimeAsync(1);
+        if (ready === "thread") {
+          streamListeners.get(`orchestration.thread:${threadId}`)!({
+            kind: "snapshot",
+            snapshot: { snapshotSequence: 1 },
+          });
+          expect(delivered).toEqual([]);
+          await transport.request(ORCHESTRATION_WS_METHODS.unsubscribeShell, {});
+        } else {
+          streamListeners.get("orchestration.shell")!({
+            kind: "snapshot",
+            snapshot: { snapshotSequence: 1, threads: ready === "shell" ? [{ id: threadId }] : [] },
+          });
+          if (ready === "shell") {
+            expect(delivered).toEqual([]);
+            await transport.request(ORCHESTRATION_WS_METHODS.unsubscribeThread, { threadId });
+          }
+        }
+        await vi.advanceTimersByTimeAsync(1);
+        expect(delivered).toEqual([ready === "thread" ? "thread" : "shell"]);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(delivered).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["shell", "thread"] as const)(
+    "releases an overflowing unclaimed %s until a subscriber asks for a snapshot",
+    async (stream) => {
+      const { transport, internals, startStream, streamListeners, delivered } =
+        makePrefetchTransport();
+      const threadId = "overflow";
+      const shell = stream === "shell";
+      transport.prefetchStartupStreams(shell ? null : threadId);
+      await waitUntil(() => expect(startStream).toHaveBeenCalledTimes(shell ? 1 : 2));
+      const key = shell ? "orchestration.shell" : `orchestration.thread:${threadId}`;
+      const receive = streamListeners.get(key)!;
+      receive({ kind: "snapshot", snapshot: { snapshotSequence: 1 } });
+      for (let sequence = 2; sequence <= 501; sequence++) {
+        receive({ kind: "event", event: { sequence } });
+      }
+      expect(delivered).toEqual([]);
+      expect(internals.streamCleanups.has(key)).toBe(false);
+      if (shell) {
+        expect(internals.shellSubscribed).toBe(false);
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      } else {
+        expect(internals.threadSubscriptions.has(threadId)).toBe(false);
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      }
+      expect(startStream).toHaveBeenCalledTimes(shell ? 2 : 3);
+      streamListeners.get(key)!({ kind: "snapshot", snapshot: { snapshotSequence: 502 } });
+      expect(delivered).toEqual([stream]);
+    },
+  );
+
+  it.each([false, true])(
+    "only restores claimed startup subscriptions after reset (claimed %s)",
+    async (claimed) => {
+      const { transport, internals, startStream } = makePrefetchTransport();
+      const threadId = "reset";
+      transport.prefetchStartupStreams(threadId);
+      await waitUntil(() => expect(startStream).toHaveBeenCalledTimes(2));
+      if (claimed) {
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      }
+      (transport as unknown as { resetStartupPrefetch(): void }).resetStartupPrefetch();
+      expect(internals.shellSubscribed).toBe(claimed);
+      expect(internals.threadSubscriptions.has(threadId)).toBe(claimed);
+    },
+  );
 
   it("stops a prefetched thread stream that the app never subscribes to", async () => {
     const { transport, internals, startStream } = makePrefetchTransport();
@@ -3573,7 +3657,6 @@ describe("WsTransport", () => {
       expect(cancelled.didTimeout()).toBe(false);
       cancelled.cleanup();
 
-      // A scope released before its start settles never arms a timer.
       const released = makeRequestAbortScope({ timeoutMs: 25 }, Promise.resolve());
       released.cleanup();
       await vi.advanceTimersByTimeAsync(25);
@@ -3598,10 +3681,7 @@ describe("WsTransport", () => {
   });
 
   it("detects a server identity change across a failed reconnect", () => {
-    // The negotiated compatibility is cleared on every failed reconnect, so
-    // the comparison must use the last identity actually reached — otherwise a
-    // restore whose downtime outlasts the first retry keeps stale cursors,
-    // which is the case this guard exists for.
+    // Compare against the last reached identity: negotiated compatibility is cleared on every failed reconnect, hiding a restore.
     expect(serverIdentityChanged(null, "instance-a")).toBe(false);
     expect(serverIdentityChanged("instance-a", "instance-a")).toBe(false);
     expect(serverIdentityChanged("instance-a", "instance-b")).toBe(true);
@@ -3653,8 +3733,6 @@ describe("WsTransport", () => {
     sockets[1]!.serveVoidRpc();
     await waitUntil(() => expect(transport.getState()).toBe("open"), { timeout: 5_000 });
 
-    // One clean recovery: the failed session never loops and its library retry
-    // fibers are torn down with the old runtime before the replacement starts.
     expect(sockets).toHaveLength(2);
     await transport.dispose();
   }, 15_000);
@@ -3710,9 +3788,7 @@ describe("WsTransport", () => {
   );
 
   it("falls back to bootstrap when the negotiate request never settles", async () => {
-    // A connection that accepts and then stalls (WAN/tunnel black hole) must
-    // not wedge the transport: browsers apply no default fetch timeout, so
-    // without an abort signal the bootstrap fallback would never run.
+    // A connection that accepts then stalls must not wedge the transport: browsers apply no default fetch timeout.
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -3725,7 +3801,6 @@ describe("WsTransport", () => {
       ),
     );
 
-    // Fire the production deadline immediately instead of waiting 5s of real time.
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
     const negotiation = negotiateOverHttp("ws://localhost:3020");
@@ -3751,8 +3826,6 @@ describe("WsTransport", () => {
 
     const negotiation = negotiateOverHttp("ws://localhost:3020", controller.signal);
     controller.abort();
-    // Resolves well before the 5s deadline because disposal, not the timeout,
-    // ended the request.
     await expect(negotiation).resolves.toBeNull();
   });
 
@@ -3781,8 +3854,6 @@ describe("WsTransport", () => {
   });
 
   it("does not create a bootstrap socket when disposed during negotiation", async () => {
-    // dispose() captures a null runtime and returns while the HTTP request is
-    // still pending; the transport must not build one afterwards.
     let abortNegotiation: (() => void) | null = null;
     vi.stubGlobal(
       "fetch",
@@ -3797,8 +3868,6 @@ describe("WsTransport", () => {
     );
 
     const transport = new WsTransport();
-    // subscribeShell reaches getClient(), so the request genuinely drives the
-    // connect path rather than relying on the constructor's eager session.
     const connecting = transport
       .request(ORCHESTRATION_WS_METHODS.subscribeShell, {})
       .catch(() => null);
@@ -3834,7 +3903,6 @@ describe("WsTransport", () => {
     await waitForSockets(1);
     expect(flag(0)).toBe(WS_FEATURE_UNCOMPRESSED_QUERY.value);
 
-    // Same loopback address, but an explicit URL: a host or execution transport.
     const explicit = new WsTransport(desktopUrl);
     await waitForSockets(2);
     expect(flag(1)).toBeNull();
@@ -3891,8 +3959,6 @@ describe("WsTransport", () => {
     internals.probeFeatureConnection = probe;
     await internals.createSession().clientPromise;
 
-    // Reconnect on the same server generation opens exactly one new socket and
-    // performs no renegotiation round trip — only the liveness probe.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(probe).toHaveBeenCalledTimes(1);
     expect(sockets).toHaveLength(2);
@@ -3922,8 +3988,6 @@ describe("WsTransport", () => {
     internals.latestPushByChannel.set("server.welcome", { stale: true });
     internals.sequence = 7;
 
-    // A failed session clears the cache (probe or socket failure), so the next
-    // reconnect renegotiates and lands on the restarted server generation.
     internals.compatibility = null;
     const restarted = { ...NEGOTIATION_RESULT, serverInstanceId: "server-instance-2" };
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, restarted)));
@@ -4020,12 +4084,9 @@ describe("WsTransport", () => {
       });
 
     expect(decide({})).toBe(true);
-    // Remote hosts and execution transports carry an explicit URL.
     expect(decide({ constructedWithUrl: true })).toBe(false);
     expect(decide({ socketUrl: "ws://127.0.0.1:53036/ws/remote/mini/ws" })).toBe(false);
-    // A workspace frame dials the embedding page's controller URL.
     expect(decide({ inWorkspaceFrame: true })).toBe(false);
-    // The desktop pointed elsewhere (dev env override) keeps compression.
     expect(
       decide({ socketUrl: "ws://192.168.1.4:3773/", desktopWsUrl: "ws://192.168.1.4:3773/" }),
     ).toBe(false);
@@ -4033,7 +4094,6 @@ describe("WsTransport", () => {
       decide({ socketUrl: "wss://localhost:3773/", desktopWsUrl: "wss://localhost:3773/" }),
     ).toBe(false);
     expect(decide({ socketUrl: "ws://127.0.0.1:9999/" })).toBe(false);
-    // A browser on loopback (SSH tunnel, proxy) only opts out when told to.
     expect(decide({ desktopWsUrl: null, socketUrl: "ws://localhost:3773" })).toBe(false);
     expect(decide({ desktopWsUrl: "", socketUrl: "ws://localhost:3773" })).toBe(false);
     expect(
@@ -4088,7 +4148,6 @@ it("starts a request deadline only once the desktop backend is ready", async () 
     const verdict = transport.request(WS_METHODS.serverGetEnvironment).catch((error) => error);
     void verdict.then(settled);
 
-    // A database backup before an upgrade can outlast the deadline many times over.
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(settled).not.toHaveBeenCalled();
 
@@ -4098,7 +4157,6 @@ it("starts a request deadline only once the desktop backend is ready", async () 
     await vi.advanceTimersByTimeAsync(1);
     expect(await verdict).toMatchObject({ code: "WS_REQUEST_TIMEOUT" });
 
-    // Once the backend is up, later requests keep the ordinary deadline.
     const later = transport.request(WS_METHODS.serverGetEnvironment).catch((error) => error);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await later).toMatchObject({ code: "WS_REQUEST_TIMEOUT" });
@@ -4670,5 +4728,34 @@ describe("matesRefusalForHost", () => {
     expect(matesRefusalForHost("mates.list", [WS_MATES_CAPABILITY])).toBeNull();
     expect(matesRefusalForHost(WS_METHODS.serverGetConfig, [])).toBeNull();
     expect(matesRefusalForHost("matesLike.list", undefined)).toBeNull();
+  });
+});
+
+describe("swarmsRefusalForHost", () => {
+  it("refuses swarm calls only on a host that does not advertise them", () => {
+    expect(swarmsRefusalForHost(WS_METHODS.swarmGet, [])?.code).toBe("FEATURE_UNAVAILABLE");
+    expect(swarmsRefusalForHost(WS_METHODS.swarmResolve, undefined)?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(swarmsRefusalForHost(WS_METHODS.swarmGet, [WS_SWARMS_CAPABILITY])).toBeNull();
+    expect(swarmsRefusalForHost(WS_METHODS.serverGetConfig, [])).toBeNull();
+  });
+});
+
+describe("storageRefusalForHost", () => {
+  it("refuses storage calls only on a host that does not advertise them", () => {
+    expect(storageRefusalForHost(WS_METHODS.serverGetStorageUsage, [])?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(storageRefusalForHost(WS_METHODS.serverCleanStorage, undefined)?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(storageRefusalForHost(WS_METHODS.serverGetWorktreeFolders, [])?.code).toBe(
+      "FEATURE_UNAVAILABLE",
+    );
+    expect(
+      storageRefusalForHost(WS_METHODS.serverGetStorageUsage, [WS_STORAGE_USAGE_CAPABILITY]),
+    ).toBeNull();
+    expect(storageRefusalForHost(WS_METHODS.serverListWorktrees, [])).toBeNull();
   });
 });

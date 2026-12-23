@@ -1,7 +1,3 @@
-// FILE: AdvancedSettingsPanel.browser.tsx
-// Purpose: Browser characterization for advanced-settings ownership and disclosure behavior.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import { page } from "vitest/browser";
@@ -32,7 +28,7 @@ describe("AdvancedSettingsPanel", () => {
     await page.getByRole("button", { name: "Replay tour" }).click();
 
     expect(harness.navigate).toHaveBeenCalledWith({ to: "/" });
-    await vi.waitFor(() => expect(useFeatureTourStore.getState().replay).toBe(true));
+    await vi.waitFor(() => expect(useFeatureTourStore.getState().tour).toBe("highlights"));
     useFeatureTourStore.getState().close();
   });
 });

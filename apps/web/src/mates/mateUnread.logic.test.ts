@@ -6,7 +6,6 @@ import type { ChatMessage } from "../types";
 import { hasMateReplySince, isMateUnread, latestMateReplyAt } from "./mateUnread.logic";
 
 const thread = ThreadId.makeUnsafe("mate-thread");
-/** A mate from a host that predates `lastSpokeAt`. */
 const mate = { threadId: thread };
 
 function stateWith(messages: readonly Partial<ChatMessage>[]): AppState {
@@ -84,8 +83,6 @@ describe("latestMateReplyAt", () => {
   });
 
   it("takes the host's last word for a chat that is not loaded, past a silent wake", () => {
-    // The silent check-in's turn wrote a reply ("SILENT"); the host says the mate last spoke
-    // before it.
     const state = {
       threadTurnStateById: {
         [thread]: {
@@ -96,14 +93,11 @@ describe("latestMateReplyAt", () => {
     const spoke = "2026-11-05T09:00:00.000Z";
     expect(latestMateReplyAt(state, { threadId: thread, lastSpokeAt: spoke })).toBe(spoke);
     expect(latestMateReplyAt(state, { threadId: thread, lastSpokeAt: null })).toBeNull();
-    // So the wake leaves a chat read since then read.
     const readAt = "2026-11-05T10:00:00.000Z";
     expect(
       isMateUnread({ readAt }, latestMateReplyAt(state, { threadId: thread, lastSpokeAt: spoke })),
     ).toBe(false);
-    // A host that predates it: the wake's turn counts, as before.
     expect(isMateUnread({ readAt }, latestMateReplyAt(state, mate))).toBe(true);
-    // A loaded chat reads its messages, whatever the host says.
     expect(
       latestMateReplyAt(stateWith([{ text: "Hi" }]), { threadId: thread, lastSpokeAt: null }),
     ).toBe("2026-11-05T09:00:00.000Z");

@@ -1,27 +1,26 @@
-// FILE: content.ts
-// Purpose: The app tour's steps: which control each step points at and what it says.
-// Layer: Web UI constants (no React)
-// Exports: APP_TOUR_STEPS, APP_TOUR_ANCHOR_ATTRIBUTE, AppTourStep, AppTourStepId
-
-/** Put on the control a step points at: `data-app-tour="<anchor>"`. */
 export const APP_TOUR_ANCHOR_ATTRIBUTE = "data-app-tour";
 
-export type AppTourStepId = "newThread" | "activity" | "tasks" | "inbox" | "pullRequests";
+export type AppTourId = "highlights" | "infinity";
+
+export type AppTourStepId =
+  | "newThread"
+  | "activity"
+  | "tasks"
+  | "inbox"
+  | "pullRequests"
+  | "infinityOpen"
+  | "infinityAdd"
+  | "infinityMove";
 
 export interface AppTourStep {
   readonly id: AppTourStepId;
-  /** Matches the control's `data-app-tour` value; the rail and the panel share item ids. */
   readonly anchor: string;
-  /** Names the place in the app, shown above the title ("2 of 5 · Activity"). */
   readonly placeKey: string;
   readonly titleKey: string;
   readonly descriptionKey: string;
 }
 
-// A walk around the workspace, in the order the eye finds things: start a chat, watch it
-// in Activity, then the rail's Tasks, Inbox and Code review. Keep it about where things
-// live, not a feature inventory.
-export const APP_TOUR_STEPS: readonly AppTourStep[] = [
+const HIGHLIGHT_STEPS: readonly AppTourStep[] = [
   {
     id: "newThread",
     anchor: "newThread",
@@ -58,3 +57,32 @@ export const APP_TOUR_STEPS: readonly AppTourStep[] = [
     descriptionKey: "onboarding:appTourReviewDescription",
   },
 ];
+
+const INFINITY_STEPS: readonly AppTourStep[] = [
+  {
+    id: "infinityOpen",
+    anchor: "infinity",
+    placeKey: "workspace:infinityTitle",
+    titleKey: "onboarding:infinityTourOpenTitle",
+    descriptionKey: "onboarding:infinityTourOpenDescription",
+  },
+  {
+    id: "infinityAdd",
+    anchor: "infinity",
+    placeKey: "workspace:infinityTitle",
+    titleKey: "onboarding:infinityTourAddTitle",
+    descriptionKey: "onboarding:infinityTourAddDescription",
+  },
+  {
+    id: "infinityMove",
+    anchor: "infinity",
+    placeKey: "workspace:infinityTitle",
+    titleKey: "onboarding:infinityTourMoveTitle",
+    descriptionKey: "onboarding:infinityTourMoveDescription",
+  },
+];
+
+export const APP_TOURS: Readonly<Record<AppTourId, readonly AppTourStep[]>> = {
+  highlights: HIGHLIGHT_STEPS,
+  infinity: INFINITY_STEPS,
+};

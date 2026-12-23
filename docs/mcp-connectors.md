@@ -35,13 +35,13 @@ which tool policy treats as trusted.
 
 ## Provider coverage
 
-| Provider                      | Connectors                                                                               |
-| ----------------------------- | ---------------------------------------------------------------------------------------- |
-| Claude                        | Yes, as SDK `mcpServers` HTTP entries                                                    |
-| Codex                         | Yes, in the per-thread config only (re-sent on every credential renewal)                 |
-| OpenCode                      | Yes, through `mcp.add` on the managed server; a connector that fails to start is skipped |
-| Cursor, Grok, Droid, Oh My Pi | HTTP when advertised by the agent, otherwise Synara's session-aware stdio proxy          |
-| Pi, Devin, Antigravity        | No                                                                                       |
+| Provider                                   | Connectors                                                                               |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Claude                                     | Yes, as SDK `mcpServers` HTTP entries                                                    |
+| Codex                                      | Yes, in the per-thread config only (re-sent on every credential renewal)                 |
+| OpenCode                                   | Yes, through `mcp.add` on the managed server; a connector that fails to start is skipped |
+| Cursor, Grok, Droid, Oh My Pi, Antigravity | HTTP when advertised by the agent, otherwise Synara's session-aware stdio proxy          |
+| Pi, Devin                                  | No                                                                                       |
 
 Running sessions keep the connector set they started with. A disconnected connector answers its
 remaining calls with a JSON-RPC error.
@@ -108,8 +108,11 @@ are resolved against the proposing chat's workspace, or the home directory in Se
 
 An unavailable local connector stays saved as **Not running** and is omitted from new provider
 sessions. HTTP health is checked in the background; unavailable stdio servers are retried.
-Stdio commands run through the shared platform process boundary, with separate MCP sessions
-per provider bearer, bounded initialization, cancellation and owned process-tree cleanup.
+Stdio commands run through the shared platform process boundary with a single shared upstream
+subprocess per connector (restarted if command, arguments, working directory, or environment
+change) and separate logical MCP sessions per provider bearer, with isolated request IDs,
+bounded initialization, per-request cancellation, and owned process-tree cleanup once the last
+logical session closes or the connector is removed.
 Ambient Synara credentials and provider API keys are stripped; explicitly configured environment
 values reach only the local MCP subprocess. Removal closes its processes before reporting success.
 

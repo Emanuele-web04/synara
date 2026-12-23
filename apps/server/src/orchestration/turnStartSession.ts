@@ -19,8 +19,6 @@ export function deriveTurnStartModelSelection(input: {
     : input.currentModelSelection;
 }
 
-// Sidechats and handoffs import source transcript rows for provider context.
-// Those imports must not freeze the first-turn provider the way native history does.
 export function countNativeTurnStartMessages(
   messages: ReadonlyArray<{ readonly source?: string | null }>,
 ): number {
@@ -56,12 +54,7 @@ export function deriveTurnStartSession(input: {
   readonly providerInstanceId?: ProviderInstanceId;
   readonly requestedRuntimeMode: RuntimeMode;
   readonly requestedAt: string;
-  /**
-   * Whether the projected session's provider binding is established (running,
-   * ready, or has already produced a turn). A pre-turn optimistic placeholder
-   * row can carry a stale provider; when this is false the session's own
-   * providerName is ignored in favor of input.providerName.
-   */
+  /** A pre-turn placeholder row can carry a stale provider; unless established, use input.providerName over the session's own. */
   readonly sessionProviderEstablished?: boolean;
 }): OrchestrationSession | null {
   if (input.currentSession?.status === "starting" || input.currentSession?.status === "running") {

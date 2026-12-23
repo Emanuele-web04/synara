@@ -1,8 +1,3 @@
-// FILE: splitView.logic.ts
-// Purpose: Pure helpers for the split-view pane tree (find/replace/collapse leaves, depth caps, panel resets).
-// Layer: UI state helpers
-// Exports: tree traversal/mutation utilities and migration helpers consumed by the store and route surfaces
-
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import type {
   LeafPane,
@@ -12,8 +7,6 @@ import type {
   SplitNode,
   SplitViewPanePanelState,
 } from "./splitViewStore";
-
-// --- pane lookup ---
 
 export function findPaneById(root: Pane, paneId: PaneId): Pane | null {
   if (root.id === paneId) {
@@ -35,7 +28,6 @@ export function findSplitNodeById(root: Pane, paneId: PaneId): SplitNode | null 
   return found?.kind === "split" ? found : null;
 }
 
-// Returns the SplitNode that directly contains the pane with paneId, or null if paneId is the root.
 export function findParentSplitNode(root: Pane, paneId: PaneId): SplitNode | null {
   if (root.kind === "leaf") {
     return null;
@@ -68,9 +60,6 @@ export function collectLeaves(root: Pane): LeafPane[] {
   return [...collectLeaves(root.first), ...collectLeaves(root.second)];
 }
 
-// --- flat layout ---
-
-/** A pane's box as fractions (0..1) of the whole split surface. */
 export interface PaneRect {
   left: number;
   top: number;
@@ -83,11 +72,7 @@ export interface SplitPaneLayout {
   splits: { node: SplitNode; rect: PaneRect }[];
 }
 
-// Resolves the tree into absolute boxes so the surface can render every leaf as a sibling
-// keyed by its id. Rendering the tree as nested elements instead changes a leaf's parent
-// whenever a pane is added, moved, or closed, which remounts the chat inside it. Leaves come
-// back in tree order (the same as collectLeaves), so DOM and tab order follow the panes on
-// screen and the first leaf is the leading one.
+// Render every leaf as a sibling keyed by id: nested elements change a leaf's parent on add/move/close and remount the chat.
 export function layoutSplitPanes(root: Pane): SplitPaneLayout {
   const layout: SplitPaneLayout = { leaves: [], splits: [] };
   const visit = (pane: Pane, rect: PaneRect) => {
@@ -118,9 +103,6 @@ export function layoutSplitPanes(root: Pane): SplitPaneLayout {
   return layout;
 }
 
-// --- pane mutation (immutable) ---
-
-// Returns a new tree where the pane with paneId is replaced. Preserves identity when nothing changes.
 export function replacePaneInTree(root: Pane, paneId: PaneId, replacement: Pane): Pane {
   if (root.id === paneId) {
     return replacement;
@@ -141,8 +123,6 @@ export interface RemoveLeafResult {
   removedLeafIds: PaneId[];
 }
 
-// Walks the tree, removing every leaf whose threadId matches. SplitNodes whose subtree
-// loses every leaf collapse to null; nodes with one surviving subtree collapse to that subtree.
 export function removeLeafByThreadId(root: Pane, threadId: ThreadId): RemoveLeafResult {
   if (root.kind === "leaf") {
     if (root.threadId === threadId) {
@@ -174,8 +154,6 @@ export function removeLeafByThreadId(root: Pane, threadId: ThreadId): RemoveLeaf
   return { nextRoot: null, removedLeafIds };
 }
 
-// Removes exactly one leaf by pane id. SplitNodes whose subtree loses every leaf collapse to null;
-// nodes with one surviving subtree collapse to that subtree so the remaining panes resize naturally.
 export function removeLeafByPaneId(root: Pane, paneId: PaneId): RemoveLeafResult {
   if (root.kind === "leaf") {
     if (root.id === paneId) {
@@ -207,11 +185,6 @@ export function removeLeafByPaneId(root: Pane, paneId: PaneId): RemoveLeafResult
   return { nextRoot: null, removedLeafIds };
 }
 
-// --- structural rules ---
-
-// Returns true if a target leaf can be subdivided in the requested direction without exceeding
-// the depth-cap of 2 (root SplitNode + at most one perpendicular SplitNode under each side).
-// When parentDirection is null (root-level leaf), any direction is allowed.
 export function canSubdivide(
   parentDirection: SplitDirection | null,
   requestedDirection: SplitDirection,
@@ -238,13 +211,10 @@ export function canSubdividePane(
   return canSubdivide(parent?.direction ?? null, requestedDirection);
 }
 
-// Returns the first leaf id encountered in DFS order; falls back to root id when there are no leaves.
 export function resolveDefaultFocusLeafId(root: Pane): PaneId {
   const leaves = collectLeaves(root);
   return leaves[0]?.id ?? root.id;
 }
-
-// --- legacy split-view migration ---
 
 export interface LegacySplitViewLike {
   id: string;

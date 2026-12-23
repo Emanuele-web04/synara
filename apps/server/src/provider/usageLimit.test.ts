@@ -12,7 +12,6 @@ const NOW = Date.parse("2026-10-31T10:00:00.000Z");
 const HOUR = NOW / 1_000 + 3_600;
 const WEEK = NOW / 1_000 + 604_800;
 
-// Real SDK/app-server envelopes are the boundary: display usage alone is insufficient.
 describe("provider quota evidence", () => {
   it("waits for every rejected Claude window and keeps the latest deadline", () => {
     let evidence = claudeUsageLimitWindows(

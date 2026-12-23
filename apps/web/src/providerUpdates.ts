@@ -1,8 +1,3 @@
-// FILE: providerUpdates.ts
-// Purpose: Shared provider-update filtering and refresh cadence for global toasts and settings.
-// Layer: Web settings/notification utility
-// Exports: update candidate helpers, notification keys, and auto-refresh timing.
-
 import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderKind,
@@ -77,9 +72,6 @@ export function isProviderUpdateActive(provider: ServerProviderStatus): boolean 
   return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
 }
 
-// A provider whose latest version Synara cannot look up (self-updating CLIs such as
-// `cursor-agent`) is permanently "unknown". Treating that as an update prompt made its
-// row nag forever, so those providers get the update offered as a manual action instead.
 export function isProviderLatestVersionKnowable(provider: ServerProviderStatus): boolean {
   return provider.versionAdvisory?.latestVersionKnowable !== false;
 }
@@ -94,7 +86,6 @@ export function shouldOfferProviderUpdateAction(provider: ServerProviderStatus):
   );
 }
 
-// Header affordance: reserved for providers Synara can actually assert are outdated.
 export function shouldPromptProviderUpdate(provider: ServerProviderStatus): boolean {
   return shouldOfferProviderUpdateAction(provider) && isProviderLatestVersionKnowable(provider);
 }
@@ -123,7 +114,6 @@ function isProviderEnabled(
   return true;
 }
 
-// Central visibility gate used by both global toasts and Settings update rows.
 export function shouldShowProviderUpdateStatus(input: ProviderUpdateVisibilityInput): boolean {
   const advisory = input.provider.versionAdvisory;
   const hiddenProviderSet = input.hiddenProviderSet ?? new Set(input.hiddenProviders ?? []);

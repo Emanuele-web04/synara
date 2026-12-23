@@ -1,10 +1,3 @@
-// FILE: layoutPatches.ts
-// Purpose: Style patches for a layer's position and size, read from its inspector target: the
-//          used insets, the pin an inset keeps, the sizing mode, and the patch a typed size
-//          writes. Shared by the Layout section and the keyboard's layout actions.
-// Layer: Canvas editor logic
-// Exports: insetOf, pinOf, containerSize, positionPatch, sizingModeOf, sizeInputPatch
-
 import {
   formatLength,
   parsePx,
@@ -21,7 +14,6 @@ import {
 } from "./inspectorValues";
 import type { InspectorTarget } from "./useInspectorModel";
 
-/** The used insets of one axis, as computed (px). */
 export function insetOf(target: InspectorTarget, axis: PinAxis) {
   const [start, end] = axis === "x" ? (["left", "right"] as const) : (["top", "bottom"] as const);
   return {
@@ -49,7 +41,6 @@ export const containerSize = (target: InspectorTarget, axis: PinAxis) =>
   (axis === "x" ? target.parent?.width : target.parent?.height) ??
   0;
 
-/** Moves a layer's start edge to `next` along `axis`, through the inset its pin keeps. */
 export function positionPatch(target: InspectorTarget, axis: PinAxis, next: number): StylePatch {
   const inset = insetOf(target, axis);
   return pinnedPositionPatch({

@@ -1,7 +1,3 @@
-// FILE: codexPathIdentity.ts
-// Purpose: Canonicalizes Codex home paths for account-boundary comparisons.
-// Layer: Server filesystem utility.
-
 import { codexAuthFs, runCodexAuthIoSync, type CodexAuthIo } from "./codexAuthIo.ts";
 import path from "node:path";
 
@@ -10,7 +6,6 @@ function normalizeIdentity(value: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-// Resolve symlinks in every existing path component while preserving a missing tail.
 export function resolveCodexPathIdentity(inputPath: string): string {
   return runCodexAuthIoSync(resolveCodexPathIdentityIo(inputPath));
 }

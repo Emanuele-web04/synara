@@ -1,7 +1,3 @@
-// FILE: SyncKeyPairingPanel.tsx
-// Purpose: The two-device Sync-Key transfer flow inside Connections settings.
-// Layer: Settings UI components
-
 import { useId, useReducer, useRef } from "react";
 
 import { ShortCodeField } from "~/components/hosts/ShortCodeField";
@@ -21,6 +17,7 @@ import {
   syncKeyPairingReducer,
 } from "~/lib/hosts/syncKeyPairing";
 import { SettingsListRow } from "./SettingsPanelPrimitives";
+import { t } from "~/i18n";
 
 function PairingRequestField({
   value,
@@ -41,7 +38,7 @@ function PairingRequestField({
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="block text-ui-sm font-medium text-foreground">
-        Pairing request
+        {t("settings:pairingRequest")}
       </label>
       <Textarea
         id={id}
@@ -74,8 +71,6 @@ function VerificationCode({ children }: { children: string }) {
 
 export function SyncKeyPairingPanel() {
   const [state, dispatch] = useReducer(syncKeyPairingReducer, SYNC_KEY_PAIRING_INITIAL_STATE);
-  // Cancelling/restarting invalidates any in-flight RPC so a late response
-  // cannot reopen a flow the user already left.
   const operationRef = useRef(0);
   const statusId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -194,12 +189,10 @@ export function SyncKeyPairingPanel() {
     <>
       <SettingsListRow
         align="start"
-        title="Pair two devices"
+        title={t("settings:pairTwoDevices")}
         description={
           <span className="flex flex-col gap-1 text-muted-foreground">
-            <span>
-              The new device creates a request. A device that already has the Sync Key approves it.
-            </span>
+            <span>{t("settings:theNewDeviceCreatesARequestADevice")}</span>
             {state.phase === "start" && state.warning ? (
               <span role="alert" className="text-foreground">
                 {state.warning}
@@ -216,7 +209,7 @@ export function SyncKeyPairingPanel() {
           state.phase === "start" ? (
             <>
               <Button size="xs" variant="outline" onClick={() => void beginNewDevice()}>
-                Set up on this device
+                {t("settings:setUpOnThisDevice")}
               </Button>
               <Button
                 size="xs"
@@ -226,12 +219,12 @@ export function SyncKeyPairingPanel() {
                   dispatch({ type: "existing-started" });
                 }}
               >
-                Approve a device
+                {t("settings:approveADevice")}
               </Button>
             </>
           ) : (
             <Button size="xs" variant="ghost" onClick={reset}>
-              Cancel
+              {t("settings:cancel")}
             </Button>
           )
         }
@@ -240,7 +233,7 @@ export function SyncKeyPairingPanel() {
       <DisclosureRegion open={open} contentClassName="space-y-4 border-t border-border px-3 py-3">
         {startBusy ? (
           <p role="status" className="text-ui text-muted-foreground">
-            Creating a pairing request...
+            {t("settings:creatingAPairingRequest")}
           </p>
         ) : null}
 
@@ -248,11 +241,10 @@ export function SyncKeyPairingPanel() {
           <div className="space-y-4">
             <div className="space-y-1">
               <h3 className="text-ui font-medium text-foreground">
-                Send this request to your other device
+                {t("settings:sendThisRequestToYourOtherDevice")}
               </h3>
               <p className="text-ui-sm text-muted-foreground">
-                Copy and send the whole blob. It contains this device&apos;s ID and public key, not
-                your Sync Key. On the other device, choose Approve a device and paste it there.
+                {t("settings:copyAndSendTheWholeBlobItContains")}
               </p>
             </div>
             <PairingRequestField
@@ -272,10 +264,10 @@ export function SyncKeyPairingPanel() {
                 disabled={state.pending}
                 onClick={() => copyToClipboard(state.transferableRequest, undefined)}
               >
-                {isCopied ? "Copied" : "Copy request"}
+                {isCopied ? t("settings:copied") : t("settings:copyRequest")}
               </Button>
               <Button size="xs" disabled={state.pending} onClick={() => void receiveSyncKey()}>
-                {state.pending ? "Checking..." : "I've approved it"}
+                {state.pending ? t("settings:checking3") : t("settings:iveApprovedIt")}
               </Button>
             </div>
           </div>
@@ -285,10 +277,10 @@ export function SyncKeyPairingPanel() {
           <div className="space-y-4">
             <div className="space-y-1">
               <h3 className="text-ui font-medium text-foreground">
-                Paste the request from the new device
+                {t("settings:pasteTheRequestFromTheNewDevice")}
               </h3>
               <p className="text-ui-sm text-muted-foreground">
-                Only approve a request you just created on the device you expect.
+                {t("settings:onlyApproveARequestYouJustCreatedOn")}
               </p>
             </div>
             <PairingRequestField
@@ -309,7 +301,7 @@ export function SyncKeyPairingPanel() {
               disabled={state.pending || state.transferableRequest.trim().length === 0}
               onClick={() => void offerSyncKey()}
             >
-              {state.pending ? "Approving..." : "Approve device"}
+              {state.pending ? t("settings:approving") : t("settings:approveDevice")}
             </Button>
           </div>
         ) : null}
@@ -318,15 +310,15 @@ export function SyncKeyPairingPanel() {
           <div className="space-y-3">
             <div className="space-y-1">
               <h3 className="text-ui font-medium text-foreground">
-                Type this code on the new device
+                {t("settings:typeThisCodeOnTheNewDevice")}
               </h3>
               <p className="text-ui-sm text-muted-foreground">
-                The new device must show the same code before it adopts the Sync Key.
+                {t("settings:theNewDeviceMustShowTheSameCode")}
               </p>
             </div>
             <VerificationCode>{state.ownVerificationCode}</VerificationCode>
             <Button size="xs" variant="outline" onClick={reset}>
-              Done
+              {t("settings:done")}
             </Button>
           </div>
         ) : null}
@@ -334,16 +326,18 @@ export function SyncKeyPairingPanel() {
         {state.phase === "new-confirm" ? (
           <div className="space-y-4">
             <div className="space-y-1">
-              <h3 className="text-ui font-medium text-foreground">Compare the two devices</h3>
-              <p className="text-ui-sm text-muted-foreground">This device shows:</p>
+              <h3 className="text-ui font-medium text-foreground">
+                {t("settings:compareTheTwoDevices")}
+              </h3>
+              <p className="text-ui-sm text-muted-foreground">{t("settings:thisDeviceShows")}</p>
               <VerificationCode>{state.ownVerificationCode}</VerificationCode>
             </div>
             <ShortCodeField
-              label="Code shown on your other device"
+              label={t("settings:codeShownOnYourOtherDevice")}
               value={state.enteredVerificationCode}
               codeLength={SYNC_KEY_PAIRING_CODE_LENGTH}
               groupSize={SYNC_KEY_PAIRING_CODE_GROUP_SIZE}
-              placeholder="ABC-234"
+              placeholder={t("settings:abc234")}
               disabled={state.pending}
               describedBy={statusId}
               onValueChange={(value) => dispatch({ type: "verification-changed", value })}
@@ -362,7 +356,7 @@ export function SyncKeyPairingPanel() {
               }
               onClick={() => void confirmSyncKey()}
             >
-              {state.pending ? "Confirming..." : "Confirm codes"}
+              {state.pending ? t("settings:confirming") : t("settings:confirmCodes")}
             </Button>
           </div>
         ) : null}
@@ -370,10 +364,10 @@ export function SyncKeyPairingPanel() {
         {state.phase === "new-success" ? (
           <div className="space-y-3">
             <p role="status" className="text-ui-xs text-foreground">
-              Host secrets are now synced.
+              {t("settings:hostSecretsAreNowSynced")}
             </p>
             <Button size="xs" variant="outline" onClick={reset}>
-              Done
+              {t("settings:done")}
             </Button>
           </div>
         ) : null}

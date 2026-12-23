@@ -1,9 +1,3 @@
-// FILE: HostDiscoverabilityPrompt.tsx
-// Purpose: The one-time consent step before a newly registered machine becomes
-//          visible and usable to a multi-member workspace (ADR 0002/0015).
-// Layer: Web remote-access feature (global dialog).
-// Exports: HostDiscoverabilityPrompt
-
 import { useCallback, useState } from "react";
 
 import {
@@ -20,21 +14,8 @@ import { useAccount } from "~/hooks/useAccount";
 import { useHosts } from "~/hooks/useHosts";
 import { accountErrorMessage } from "~/lib/accountLogic";
 import { shouldPromptForDiscoverability } from "~/lib/hosts/enrollment";
+import { t } from "~/i18n";
 
-/**
- * Asks once, on first sign-in into a shared workspace, whether this machine
- * should be shared with it.
- *
- * The prompt exists because Desktop registers its bundled host automatically
- * (ADR 0015) and discoverability defaults on (ADR 0002) — frictionless for a
- * solo user, but in a team that default would silently hand every member the
- * ability to run code on someone's laptop. So: personal orgs never see this,
- * and a team sees it exactly once.
- *
- * Both buttons are answers. Declining is a real choice that writes
- * `discoverable: false`, not a dismissal — there is no "ask me later", because
- * a modal that returns every launch is one people learn to click through.
- */
 export function HostDiscoverabilityPrompt() {
   const account = useAccount();
   const remote = useHosts({ enabled: account.me !== null });
@@ -74,24 +55,25 @@ export function HostDiscoverabilityPrompt() {
   const pending = remote.setDiscoverable.isPending;
 
   return (
-    // No close button: both answers are choices that must be recorded, and an
-    // X would leave the host in whatever state it registered with while the
-    // owner believes they declined.
     <Dialog open={open}>
       <DialogPopup showCloseButton={false} className="sm:max-w-[420px]">
         <DialogHeader>
-          <DialogTitle>Share this machine with {organizationName}?</DialogTitle>
+          <DialogTitle>
+            {t("workspace:shareThisMachineWith", { organization: organizationName })}
+          </DialogTitle>
           <DialogDescription>
-            Everyone in {organizationName} would be able to see {host.name} and open sessions on it
-            — which means running agents and code here. You can change this any time in Settings.
+            {t("workspace:shareThisMachineDescription", {
+              organization: organizationName,
+              host: host.name,
+            })}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={() => void answer(false)}>
-            Keep private
+            {t("workspace:keepPrivate")}
           </Button>
           <Button disabled={pending} onClick={() => void answer(true)}>
-            {pending ? "Saving..." : "Share"}
+            {pending ? t("workspace:saving") : t("workspace:share")}
           </Button>
         </DialogFooter>
       </DialogPopup>

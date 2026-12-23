@@ -1,5 +1,3 @@
-// Shared model/effort/outcome table for product host windows and legacy diagnostic samples.
-// Token fields have independent coverage; missing measurements never render as zero.
 import type { UsageTurnBreakdown } from "./api";
 import { EmptyLine, TableWrap } from "./components";
 

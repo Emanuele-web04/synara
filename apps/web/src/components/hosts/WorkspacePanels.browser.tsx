@@ -1,7 +1,3 @@
-// FILE: WorkspacePanels.browser.tsx
-// Purpose: Verifies remote frame recovery from unchanged controller snapshots.
-// Layer: Browser integration test
-
 import type {
   AccountStatus,
   ExecutionEnvironmentDescriptor,
@@ -65,9 +61,7 @@ it("remounts a failed remote frame after an unchanged controller response", asyn
   const queryClient = new QueryClient();
   queryClient.setQueryData(accountQueryKeys.status(), account);
   queryClient.setQueryData(serverQueryKeys.config(), { keybindings: [] });
-  // Fake only the clock so React Query can deliver each real cache update.
   vi.useFakeTimers({ toFake: ["Date"] });
-  // Avoid navigating into a second application during the controller test.
   const navigateFrame = vi
     .spyOn(HTMLIFrameElement.prototype, "src", "set")
     .mockImplementation(() => {});

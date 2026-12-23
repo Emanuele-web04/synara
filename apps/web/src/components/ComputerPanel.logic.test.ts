@@ -121,7 +121,6 @@ describe("computer panel state helpers", () => {
     expect(
       resolveComputerAvailabilityView({ kind: "available", backend: "mac" }, idle, true),
     ).toMatchObject({ kind: "ready", title: "All permissions granted" });
-    // A helper that already failed is not idle, whatever the grants say.
     expect(
       resolveComputerAvailabilityView(
         { kind: "available", backend: "mac" },
@@ -185,8 +184,6 @@ describe("computer panel state helpers", () => {
 
 describe("computerStatusNeedsSetup", () => {
   it("says no on a host that could never have a desktop backend", () => {
-    // "Set up" on Windows would install nothing and explain nothing; the
-    // unsupported-platform message is the whole answer.
     expect(
       computerStatusNeedsSetup(
         state({ availability: { kind: "unsupported-platform", platform: "win32" } }),
@@ -226,8 +223,6 @@ describe("computerStatusNeedsSetup", () => {
   });
 
   it("says yes when the backend has not been provisioned into existence yet", () => {
-    // The nested backend reports the empty capability set until its compositor
-    // and plugin exist, which is what routes a first-time user to Set up.
     expect(
       computerStatusNeedsSetup(
         state({
@@ -240,9 +235,6 @@ describe("computerStatusNeedsSetup", () => {
 
 describe("computerCanvasLabel", () => {
   it("names the backend it is actually a picture of", () => {
-    // It said "Linux desktop" on every backend, macOS included — and whether the
-    // agent is driving a sandbox or the user's own machine is the single most
-    // important fact about this surface.
     expect(
       computerCanvasLabel({
         availability: { kind: "available", backend: "mac" },

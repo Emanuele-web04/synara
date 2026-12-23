@@ -41,6 +41,12 @@ claude auth status
 
 Synara does not copy or replace Claude credentials.
 
+### Use a separate Claude login on macOS
+
+Set **Claude home path** for the account in provider settings. Synara keeps the system home directory so Claude can use the login Keychain, and points configuration and secure storage at the selected folder’s `.claude` directory. Sign in through that account to keep it separate from a terminal login.
+
+Existing sessions remain in place. If you previously kept global preferences in `<home>/.claude.json`, Claude now looks in `<home>/.claude/.claude.json`. Check those preferences after upgrading. An explicit `HOME` override and home paths on Linux and Windows retain their previous behavior.
+
 ## Verify
 
 Before opening Synara, verify Claude Code from a fresh terminal in a test repository:
@@ -73,6 +79,10 @@ Automatic discovery should resolve `claude`. Configure a custom binary path only
 <Step>
 
 ### Refresh models
+
+In 2.6.0, choose **Settings → Claude → Refresh models** to check every enabled Claude account. New Claude chats default to the floating Opus alias. Opus 5.6 and Sonnet 5.6 default to medium effort. Explicit 5.5 selections remain available.
+
+The catalog checks for additions at startup and every six hours. Offline, Synara uses its last valid copy. A listing does not grant model access. If Auto permission mode refuses a model, check what Claude Code reports for the selected account and choose an available model.
 
 Confirm that the model picker shows the models and effort options exposed by your account and installed runtime.
 

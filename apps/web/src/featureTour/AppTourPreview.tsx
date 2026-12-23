@@ -1,10 +1,3 @@
-// FILE: AppTourPreview.tsx
-// Purpose: One small animated scene per app tour step, drawn inside the card's hero band
-//          with the workspace's own glyphs and surface tokens. No live chats or provider
-//          requests: sample titles reuse the onboarding stage's translated samples.
-// Layer: Web UI illustration (aria-hidden through the band)
-// Exports: AppTourPreview
-
 import type { CSSProperties, ReactNode } from "react";
 
 import { DIALOG_HERO_ITEM_SHADOW_CLASS_NAME } from "~/components/DialogHeroBand";
@@ -14,14 +7,19 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ClockIcon,
+  CursorIcon,
   GitPullRequestIcon,
+  HomeIcon,
   InboxIcon,
+  InfinityIcon,
   LoaderCircleIcon,
+  NewThreadIcon,
   TasksIcon,
 } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { VISIBLE_PROVIDER_DESCRIPTORS } from "../betaFeatures";
 import type { AppTourStepId } from "./content";
+import "./infinityTourPreview.css";
 
 const CARD_CLASS_NAME = cn(
   "rounded-xl border border-border bg-popover text-foreground",
@@ -36,6 +34,9 @@ export function AppTourPreview(props: { readonly step: AppTourStepId }) {
       {props.step === "tasks" ? <TasksPreview /> : null}
       {props.step === "inbox" ? <InboxPreview /> : null}
       {props.step === "pullRequests" ? <ReviewPreview /> : null}
+      {props.step === "infinityOpen" ? <InfinityOpenPreview /> : null}
+      {props.step === "infinityAdd" ? <InfinityAddPreview /> : null}
+      {props.step === "infinityMove" ? <InfinityMovePreview /> : null}
     </div>
   );
 }
@@ -44,7 +45,6 @@ function SkeletonLine(props: { readonly className?: string }) {
   return <span className={cn("block h-1.5 rounded-full bg-foreground/10", props.className)} />;
 }
 
-/** A composer whose agent picker cycles through the first three agents. */
 function NewThreadPreview() {
   const agents = VISIBLE_PROVIDER_DESCRIPTORS.slice(0, 3);
   return (
@@ -99,7 +99,6 @@ function Row(props: {
   );
 }
 
-/** Something waiting on you, something running that settles to done, something done. */
 function ActivityPreview() {
   const { t } = useTranslation();
   const [waiting, running, done] = SAMPLE_TASKS;
@@ -139,7 +138,6 @@ function ActivityPreview() {
   );
 }
 
-/** A to-do that ticks off, and one handed to an agent. */
 function TasksPreview() {
   const { t } = useTranslation();
   const [first, second, third] = SAMPLE_TASKS;
@@ -179,7 +177,6 @@ function TasksPreview() {
   );
 }
 
-/** Today's stack: tasks, a review request, and the recap, fanned and floating. */
 function InboxPreview() {
   const cards = [
     {
@@ -226,7 +223,6 @@ function InboxPreview() {
   );
 }
 
-/** A pull request with its diff, and an agent review that settles to done. */
 function ReviewPreview() {
   const { t } = useTranslation();
   return (
@@ -247,6 +243,125 @@ function ReviewPreview() {
         <span className="relative flex size-3 shrink-0 items-center justify-center">
           <LoaderCircleIcon className="scene-settle-out absolute size-3 motion-safe:animate-spin" />
           <CheckIcon className="scene-settle-in absolute size-3 text-success" />
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function InfinityTile(props: { readonly selected?: boolean; readonly className?: string }) {
+  return (
+    <span
+      className={cn(
+        "flex flex-col gap-1.5 rounded-lg border bg-popover p-2",
+        props.selected
+          ? "border-[color:var(--info)] ring-2 ring-[color:var(--info)]/25"
+          : "border-border",
+        props.className,
+      )}
+    >
+      <span className="flex items-center gap-1">
+        <span className="size-1.5 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400" />
+        <SkeletonLine className="w-3/5 bg-foreground/25" />
+      </span>
+      <SkeletonLine className="ms-auto w-1/2" />
+      <SkeletonLine className="w-full" />
+      <SkeletonLine className="w-4/5" />
+    </span>
+  );
+}
+
+function InfinityOpenPreview() {
+  const railIcon = "flex size-7 items-center justify-center rounded-lg";
+  return (
+    <div className={cn("flex h-28 overflow-hidden", CARD_CLASS_NAME)}>
+      <span className="flex w-11 shrink-0 flex-col items-center gap-1 border-e border-border pt-2 text-muted-foreground">
+        <span className={railIcon}>
+          <HomeIcon className="size-4" />
+        </span>
+        <span className={cn(railIcon, "relative bg-secondary text-foreground")}>
+          <InfinityIcon className="size-4" />
+          <CursorIcon className="infinity-tour-cursor absolute -end-2 -bottom-2 size-4 fill-foreground text-popover" />
+        </span>
+        <span className={railIcon}>
+          <InboxIcon className="size-4" />
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-1 gap-2 bg-muted/60 py-3 ps-3">
+        {[0, 1, 2].map((index) => (
+          <span
+            key={index}
+            className="scene-rise flex shrink-0"
+            style={{ animationDelay: `${520 + index * 110}ms` }}
+          >
+            <InfinityTile selected={index === 0} className="w-18" />
+          </span>
+        ))}
+      </span>
+    </div>
+  );
+}
+
+function InfinityAddPreview() {
+  const { t } = useTranslation();
+  return (
+    <div className="relative h-28">
+      <div className={cn("absolute start-0 top-0 w-40 p-1.5", CARD_CLASS_NAME)}>
+        <Row
+          className="bg-secondary font-medium"
+          leading={<ProviderIcon provider="claudeAgent" className="size-3.5" />}
+        >
+          {t("onboarding:stageTaskFixAuth")}
+        </Row>
+        <Row leading={<ProviderIcon provider="codex" className="size-3.5" />}>
+          {t("onboarding:stageTaskRateLimit")}
+        </Row>
+      </div>
+      <div
+        className={cn("scene-rise absolute start-20 top-9 z-10 w-40 p-1", CARD_CLASS_NAME)}
+        style={{ animationDelay: "260ms" }}
+      >
+        <Row
+          className="relative bg-secondary font-medium"
+          leading={<InfinityIcon className="size-3.5" />}
+          trailing={
+            <CursorIcon className="absolute end-2 -bottom-2 size-4 fill-foreground text-popover" />
+          }
+        >
+          {t("workspace:infinityOpenIn")}
+        </Row>
+      </div>
+      <span
+        className={cn(
+          "scene-rise absolute start-1/2 bottom-0 flex h-7 -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-popover px-3 text-ui-timestamp",
+          DIALOG_HERO_ITEM_SHADOW_CLASS_NAME,
+        )}
+        style={{ animationDelay: "480ms" }}
+      >
+        <NewThreadIcon className="size-3.5" />
+        {t("chat:sections_newThread")}
+      </span>
+    </div>
+  );
+}
+
+function InfinityMovePreview() {
+  const { t } = useTranslation();
+  return (
+    <div className={cn("flex h-28 flex-col overflow-hidden", CARD_CLASS_NAME)}>
+      <span className="flex h-7 shrink-0 items-center justify-center gap-1 text-ui-timestamp">
+        <span className="rounded-full bg-secondary px-2 py-0.5 font-medium">
+          {t("workspace:infinityDesktopName", { value0: 1 })}
+        </span>
+        <span className="px-2 py-0.5 text-muted-foreground">
+          {t("workspace:infinityDesktopName", { value0: 2 })}
+        </span>
+      </span>
+      <span className="relative flex-1 overflow-hidden bg-muted/60">
+        <span className="infinity-tour-zoom absolute start-1/2 top-1/2 grid w-max grid-cols-5 gap-2">
+          {Array.from({ length: 15 }, (_, index) => (
+            <InfinityTile key={index} selected={index === 7} className="h-20 w-18" />
+          ))}
         </span>
       </span>
     </div>

@@ -1,6 +1,3 @@
-// Discover host-owned Git preview roots for RPC recovery and durable image ingestion.
-// GitCore owns subprocess admission/cancellation; no client-supplied parent allowlist
-// or per-image Git process is needed by callers that batch their references.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Effect } from "effect";
@@ -12,8 +9,6 @@ async function realpathOrNull(candidate: string): Promise<string | null> {
   return fs.realpath(candidate).catch(() => null);
 }
 
-// Missing files still use the existing bounded reference recovery. Query Git only
-// for existing targets outside cwd, or when a caller's lazy reader requests roots.
 export function listLocalPreviewWorktreeRoots(input: {
   readonly cwd: string;
   readonly requestedPaths?: readonly string[];
@@ -61,7 +56,20 @@ export function listLocalPreviewWorktreeRoots(input: {
       );
       return canonical.filter((root): root is string => root !== null);
     });
-    // A .git pointer on an unregistered directory cannot borrow another repo's roots.
     return roots.some((root) => isContainedPath(root, realCwd)) ? roots : [];
   }).pipe(Effect.catch(() => Effect.succeed([] as readonly string[])));
+}
+
+/** Whether `worktreePath` is a worktree of `cwd`'s repository other than the checkout holding `cwd`. */
+export function isLinkedWorktreeOf(
+  cwd: string,
+  worktreePath: string,
+): Effect.Effect<boolean, never, GitCore> {
+  return Effect.gen(function* () {
+    const [realCwd, target] = yield* Effect.promise(() =>
+      Promise.all([realpathOrNull(cwd), realpathOrNull(worktreePath)]),
+    );
+    if (realCwd === null || target === null || isContainedPath(target, realCwd)) return false;
+    return (yield* listLocalPreviewWorktreeRoots({ cwd })).includes(target);
+  });
 }

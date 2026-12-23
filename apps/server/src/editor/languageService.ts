@@ -13,28 +13,38 @@ type Session = {
   touched: number;
   stallTimer?: ReturnType<typeof setTimeout> | undefined;
 };
-// A request that outlives its deadline is rejected on its own; the worker keeps
-// its parsed project. Only a worker that has answered nothing for this long
-// while work was pending is treated as stuck and replaced.
 const REQUEST_DEADLINE_MS = 15_000;
 const WORKER_STALL_MS = 60_000;
 
-/** One isolated compiler per RPC client/workspace; lazy, bounded and read-only. */
 export class EditorLanguageService {
   private sessions = new Map<string, Session>();
   private nextId = 0;
   private disposed = false;
-  private sweep = setInterval(() => {
-    for (const [key, session] of this.sessions) {
-      if (!session.pending.size && Date.now() - session.touched > 120_000)
-        this.close(key, new Error("Language service was idle."));
-    }
-  }, 30_000).unref();
+  private sweep: ReturnType<typeof setInterval> | null = null;
+
+  private ensureSweep() {
+    if (this.sweep !== null || this.disposed) return;
+    this.sweep = setInterval(() => {
+      for (const [key, session] of this.sessions) {
+        if (!session.pending.size && Date.now() - session.touched > 120_000)
+          this.close(key, new Error("Language service was idle."));
+      }
+      if (this.sessions.size === 0) this.stopSweep();
+    }, 30_000);
+    this.sweep.unref();
+  }
+
+  private stopSweep() {
+    if (this.sweep === null) return;
+    clearInterval(this.sweep);
+    this.sweep = null;
+  }
 
   private close(key: string, error: Error) {
     const session = this.sessions.get(key);
     if (!session) return;
     this.sessions.delete(key);
+    if (this.sessions.size === 0) this.stopSweep();
     clearTimeout(session.stallTimer);
     for (const pending of session.pending.values()) {
       clearTimeout(pending.timer);
@@ -84,6 +94,7 @@ export class EditorLanguageService {
       );
       session = { worker, pending: new Map(), touched: Date.now() };
       this.sessions.set(key, session);
+      this.ensureSweep();
       const owned = session;
       worker.on(
         "message",
@@ -113,8 +124,7 @@ export class EditorLanguageService {
     return new Promise((resolve, reject) => {
       const abort = () => {
         const pending = owned.pending.get(id);
-        // Keep the job counted until the worker replies or is closed.
-        // Otherwise cancelled requests could flood the worker's message queue without limit.
+        // Keep the job counted until the worker replies or closes, or cancelled requests could flood its message queue.
         if (pending) pending.reject(new Error("Language request was cancelled."));
       };
       const finish = () => signal?.removeEventListener("abort", abort);
@@ -156,7 +166,7 @@ export class EditorLanguageService {
 
   dispose() {
     this.disposed = true;
-    clearInterval(this.sweep);
+    this.stopSweep();
     for (const key of this.sessions.keys())
       this.close(key, new Error("Language service shut down."));
   }

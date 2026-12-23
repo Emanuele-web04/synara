@@ -1,4 +1,3 @@
-// Polar protocol stays here; callers receive only account-scoped commercial facts.
 import { PolarError } from "@polar-sh/sdk";
 import { createPolar, errors, webhooks, type models } from "@polar-sh/sdk/2026-10";
 import type {
@@ -16,7 +15,6 @@ export class BillingCheckoutNotCreatedError extends Error {
   }
 }
 
-// A catalog failure blocks purchases while the customer and portal APIs can still work.
 export class BillingCatalogUnavailableError extends Error {}
 
 export type BillingSnapshot = {
@@ -38,6 +36,7 @@ export type BillingCheckout = {
 };
 export type BillingProvider = {
   readonly environment: AccountBillingEnvironment;
+  canSwitchPlan?(userId: string): boolean;
   plans(): Promise<AccountBillingStatus["plans"]>;
   state(userId: string, knownProductIds?: readonly string[]): Promise<BillingSnapshot | null>;
   productId(interval: AccountBillingInterval): string;
@@ -47,6 +46,7 @@ export type BillingProvider = {
     attemptId: string,
     expectedProductId: string,
     checkoutId?: string,
+    requestedInterval?: AccountBillingInterval,
   ): Promise<BillingCheckout | null>;
   checkout(
     userId: string,
@@ -80,6 +80,8 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
     organizationId: config.organizationId,
     timeout: 10,
   });
+  const canSwitchPlan = (userId: string) =>
+    config.planSwitchEnabled === true || config.planSwitchUserId === userId;
   const ids = [config.monthlyProductId, config.yearlyProductId];
   const productId = (interval: AccountBillingInterval) =>
     interval === "month" ? ids[0]! : ids[1]!;
@@ -106,7 +108,6 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       product_id: scopedIds,
       limit: 100,
     });
-    // Refuse a truncated/ambiguous commercial state rather than accidentally permitting another purchase.
     if (result.pagination.total_count > 100) throw new Error("Too many Polar subscriptions");
     if (
       result.items.some(
@@ -121,8 +122,7 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
   }
   async function listCheckouts(productIds: readonly string[], status?: models.CheckoutStatus[]) {
     const items: models.Checkout[] = [];
-    // This fallback is for an unknown POST outcome. Known sessions use their ID.
-    // A bounded, incomplete scan can recover a match, but cannot prove absence.
+    // Fallback for an unknown POST outcome; a bounded, incomplete scan can recover a match but cannot prove absence.
     for (let page = 1; page <= 10; page++) {
       const result = await polar.checkouts.list({
         organization_id: config.organizationId,
@@ -151,14 +151,19 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
     attemptId: string,
     expectedProductId: string,
   ): BillingCheckout {
+    const products = checkout.products.map((product) => product.id);
+    const selectable =
+      products.length === 2 &&
+      ids.every((id) => products.includes(id)) &&
+      checkout.metadata.synara_initial_product === expectedProductId;
     if (
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(checkout.id) ||
       checkout.organization_id !== config.organizationId ||
       checkout.external_customer_id !== userId ||
       checkout.metadata.synara_checkout_attempt_id !== attemptId ||
-      checkout.products.length !== 1 ||
-      checkout.products[0]?.id !== expectedProductId ||
-      (checkout.product_id !== null && checkout.product_id !== expectedProductId)
+      !products.includes(expectedProductId) ||
+      (products.length !== 1 && !selectable) ||
+      (checkout.product_id !== null && !products.includes(checkout.product_id))
     )
       throw new Error("Polar checkout attempt scope mismatch");
     if (!["open", "expired", "confirmed", "succeeded", "failed"].includes(checkout.status))
@@ -167,13 +172,14 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       checkoutId: checkout.id,
       url: safeUrl(checkout.url, config.environment),
       expiresAt: checkout.expires_at,
-      productId: expectedProductId,
+      productId: checkout.product_id ?? expectedProductId,
       status: checkout.status,
     };
   }
   const currentStates = new Set(["active", "trialing", "past_due", "incomplete", "paused"]);
   return {
     environment: config.environment,
+    canSwitchPlan,
     async plans() {
       return Promise.all(
         (["month", "year"] as const).map(async (interval) => {
@@ -245,16 +251,23 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       return {
         customerId: customer.id,
         productIds: all.map((item) => item.product_id),
-        // Checkout metadata is copied to its subscription. A started subscription
-        // settles only that exact purchase, even if it ended before our first sync.
+        // Checkout metadata is copied to its subscription, so a started subscription settles only that exact purchase.
         settledCheckoutAttempts: all.flatMap((item) => {
           const attemptId = item.metadata.synara_checkout_attempt_id;
+          const initial = item.metadata.synara_initial_product;
+          if (
+            initial !== undefined &&
+            (typeof initial !== "string" ||
+              !ids.includes(initial) ||
+              !ids.includes(item.product_id))
+          )
+            return [];
           return item.customer.id === customer.id &&
             typeof item.started_at === "string" &&
             Number.isFinite(Date.parse(item.started_at)) &&
             typeof attemptId === "string" &&
             /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attemptId)
-            ? [{ attemptId, productId: item.product_id }]
+            ? [{ attemptId, productId: initial ?? item.product_id }]
             : [];
         }),
         accessGranted: granted,
@@ -269,20 +282,53 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       };
     },
     productId,
-    async recoverCheckout(userId, attemptId, expectedProductId, checkoutId) {
+    async recoverCheckout(userId, attemptId, expectedProductId, checkoutId, requestedInterval) {
+      async function resume(checkout: models.Checkout) {
+        const current = checkoutResult(checkout, userId, attemptId, expectedProductId);
+        if (
+          !requestedInterval ||
+          !canSwitchPlan(userId) ||
+          current.status !== "open" ||
+          checkout.products.length !== 2 ||
+          !(Date.parse(current.expiresAt) > Date.now())
+        )
+          return current;
+        const target = productId(requestedInterval);
+        const allowCodes = requestedInterval === "month";
+        if (
+          checkout.product_id === target &&
+          checkout.allow_discount_codes === allowCodes &&
+          (allowCodes || checkout.discount_id == null)
+        )
+          return current;
+        const updated = await polar.checkouts.update(checkout.id, {
+          product_id: target,
+          allow_discount_codes: allowCodes,
+          ...(!allowCodes ? { discount_id: null } : {}),
+        });
+        if (
+          updated.id !== checkout.id ||
+          updated.products.length !== 2 ||
+          updated.product_id !== target ||
+          updated.status !== "open" ||
+          updated.allow_discount_codes !== allowCodes ||
+          (!allowCodes && updated.discount_id != null)
+        )
+          throw new Error("Polar checkout update mismatch");
+        return checkoutResult(updated, userId, attemptId, expectedProductId);
+      }
       if (checkoutId) {
         const checkout = await polar.checkouts.get(checkoutId);
         if (checkout.id !== checkoutId) throw new Error("Polar checkout ID mismatch");
-        return checkoutResult(checkout, userId, attemptId, expectedProductId);
+        return resume(checkout);
       }
-      // Polar's external-customer filter joins an existing Customer, which is
-      // absent before the first confirmation. Authority remains the exact attempt.
-      const candidates = await listCheckouts([expectedProductId]);
+      // Polar's external-customer filter joins an existing Customer, absent before the first confirmation; the exact attempt stays the authority.
+      const candidates = await listCheckouts([...new Set([expectedProductId, ...ids])]);
       const found = candidates.items.filter(
         (item) => item.metadata.synara_checkout_attempt_id === attemptId,
       );
       if (found.length > 1) throw new Error("Ambiguous Polar checkout attempt");
-      if (found[0]) return checkoutResult(found[0], userId, attemptId, expectedProductId);
+      if (found[0]) return resume(found[0]);
       if (!candidates.complete) throw new Error("Polar checkout recovery scan is incomplete");
       return null;
     },
@@ -298,13 +344,21 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
       if (!candidates.complete) throw new Error("Polar checkout preflight scan is incomplete");
     },
     async checkout(userId, email, interval, attemptId, ip) {
+      const selectable = canSwitchPlan(userId);
+      const initial = productId(interval);
+      const products = selectable
+        ? [initial, productId(interval === "month" ? "year" : "month")]
+        : [initial];
       let checkout: models.Checkout;
       try {
         checkout = await polar.checkouts.create({
-          products: [productId(interval)],
+          products,
           external_customer_id: userId,
           customer_email: email,
-          metadata: { synara_checkout_attempt_id: attemptId },
+          metadata: {
+            synara_checkout_attempt_id: attemptId,
+            ...(selectable ? { synara_initial_product: initial } : {}),
+          },
           ...(ip ? { customer_ip_address: ip } : {}),
           success_url: config.checkoutSuccessUrl,
           return_url: config.portalReturnUrl,
@@ -315,7 +369,15 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
           throw new BillingCheckoutNotCreatedError();
         throw error;
       }
-      return checkoutResult(checkout, userId, attemptId, productId(interval));
+      const result = checkoutResult(checkout, userId, attemptId, initial);
+      if (
+        selectable &&
+        (checkout.products.length !== 2 ||
+          checkout.product_id !== initial ||
+          checkout.allow_discount_codes !== (interval === "month"))
+      )
+        throw new Error("Polar checkout selection mismatch");
+      return result;
     },
     async portal(userId) {
       const session = await polar.customerSessions.create({
@@ -354,8 +416,7 @@ export function createPolarBillingProvider(config: PolarBillingConfig): BillingP
           : undefined;
       const eventId = headers["webhook-id"];
       if (!eventId || eventId.length > 200) throw new Error("Invalid Polar webhook scope");
-      // Unmapped Polar customers are legitimate. A known provider ID can resolve
-      // the immutable local mapping when customer deletion clears external_id.
+      // Unmapped Polar customers are legitimate; a known provider ID can resolve the local mapping when deletion clears external_id.
       if (!userId && !customerId) return null;
       return { eventId, ...(userId ? { userId } : {}), ...(customerId ? { customerId } : {}) };
     },

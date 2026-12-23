@@ -1,9 +1,5 @@
 import { type CanvasStreamEvent, WS_CANVAS_LIBRARY_CAPABILITY } from "@synara/contracts";
 import { readWorkspaceFrame } from "./lib/hosts/workspaceFrame";
-// FILE: wsTransport.ts
-// Purpose: Browser-side Effect RPC transport over the Synara WebSocket endpoint.
-// Layer: Web transport
-// Exports: WsTransport plus stream-selection helpers used by tests.
 
 import {
   ProductTurnObserver,
@@ -11,6 +7,12 @@ import {
   trackProductAnalytics,
   trackReliabilityIssue,
 } from "./lib/productAnalytics";
+import { recordFeedbackError } from "./lib/feedbackLog";
+import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
+import {
+  createCompactShellStreamDecoder,
+  createCompactThreadStreamDecoder,
+} from "@synara/shared/wsCompactWire";
 import { recordRendererActivity, rendererRpcActivity } from "./lib/rendererErrorDiagnostics";
 
 import {
@@ -35,7 +37,11 @@ import {
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_MATES_CAPABILITY,
+  WS_SWARMS_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_STORAGE_USAGE_CAPABILITY,
+  WS_SHELL_RESUME_CAPABILITY,
+  WS_COMPACT_WIRE_CAPABILITY,
   WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -52,6 +58,7 @@ import {
   WsCompatibilityError,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsSwarmRpcGroup,
   WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
@@ -66,7 +73,9 @@ import {
   type GitHubProjectProvisionResult,
   type OrchestrationEvent,
   type OrchestrationShellStreamItem,
+  type OrchestrationShellWireStreamItem,
   type OrchestrationThreadStreamItem,
+  type OrchestrationThreadWireStreamItem,
   type ProjectAgentStreamEvent,
   type ProjectDevServerEvent,
   type ProjectFileChangeEvent,
@@ -102,6 +111,7 @@ import { RpcClient, RpcClientError, RpcSerialization } from "effect/unstable/rpc
 import * as Socket from "effect/unstable/socket/Socket";
 
 import { APP_VERSION } from "./branding";
+import { t } from "./i18n/bootTranslator";
 import { isRequestOutcomeUnknown } from "./lib/requestOutcome";
 import {
   getUnaryRpcCapacityRetryDelayMs,
@@ -159,17 +169,11 @@ type ProjectFileChangeSubscription = {
   readonly listeners: Set<(event: ProjectFileChangeEvent) => void>;
 };
 
-/**
- * One feature-socket session. The protocol wrapper reports failures with the
- * session that owns the socket so stale signals from a torn-down runtime can be
- * ignored instead of driving a second recovery episode.
- */
 interface FeatureSession {
   readonly id: number;
   failed: boolean;
 }
 
-// Placeholder until a stream's settle promise hands over its real resolver.
 function settleNothing(): void {}
 
 export function projectFileChangeStreamKey(input: ProjectWatchFileInput): string {
@@ -193,29 +197,12 @@ export class WsTransportRequestInterruptedError extends Data.TaggedError(
   readonly method: string;
   readonly timeoutMs?: number;
   readonly cause?: unknown;
-  /**
-   * True when the request died for transport-lifecycle reasons rather than a
-   * server verdict: it never (observably) completed, so an idempotent caller
-   * can safely re-issue it once the transport recovers.
-   */
   readonly retryable?: boolean;
-  /**
-   * Whether the transport could prove the request never reached the wire.
-   * `not_sent` is only granted by the pre-flight `send` wrapper; every other
-   * transport failure (including a written request whose result was lost) is
-   * `unknown` and must not be replayed automatically.
-   */
+  /** not_sent is only granted by the pre-flight send wrapper; a written request whose result was lost is unknown and not replayed. */
   readonly delivery?: "not_sent" | "unknown";
 }> {}
 
-/**
- * True when a request failure is the transport's own doing — the Effect runtime
- * that carried the request was interrupted or disposed mid-flight (reconnect,
- * runtime swap) — rather than an error the server returned. Interrupts have no
- * typed channel out of `runPromise`; they surface as the squashed
- * "All fibers interrupted without error" Error or as runtime-disposal defects,
- * which is exactly the raw leakage this classification exists to stop.
- */
+/** Interrupts have no typed channel out of runPromise; they surface as the squashed "All fibers interrupted" Error or disposal defects. */
 export function isRuntimeInterruptFailure(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return (
@@ -236,10 +223,6 @@ interface RequestAbortScope {
   readonly cleanup: () => void;
 }
 
-/**
- * `deadlineStart` holds the deadline back until it settles. External aborts still
- * apply while it is pending.
- */
 export function makeRequestAbortScope(
   options?: WsRequestOptions,
   deadlineStart?: Promise<unknown> | null,
@@ -313,41 +296,28 @@ function awaitWithAbort<A>(promise: Promise<A>, signal: AbortSignal | undefined)
   });
 }
 
-// The device group is declared separately in contracts because its engine is
-// macOS-only, but the client must carry the methods on every platform: the
-// server is the authority that refuses them off darwin, and the pane needs a
-// real RPC error (or an `unsupported-platform` availability) to render its
-// blocked state. Merging here keeps one socket and one client.
+// The device group is macOS-only but the client carries its methods everywhere so the server's refusal renders the pane's blocked state.
 const makeRpcClient = RpcClient.make(
   WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
     .merge(WsComputerRpcGroup)
     .merge(WsProjectAgentRpcGroup)
     .merge(WsMatesRpcGroup)
-    .merge(WsInboxRecapsRpcGroup),
+    .merge(WsInboxRecapsRpcGroup)
+    .merge(WsSwarmRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
-// Items a prefetched startup stream may hold before delivery (normally a snapshot and a
-// handful of events within a few hundred milliseconds).
 const STARTUP_PREFETCH_MAX_HELD_ITEMS = 500;
-// An unclaimed prefetched thread stream is stopped after this long.
 const STARTUP_THREAD_PREFETCH_EXPIRY_MS = 10_000;
-// Maximum time to hold a claimed shell snapshot while waiting for the claimed startup
-// thread snapshot right behind it so both hydrate in a single React render.
+// Hold the shell snapshot briefly for the thread snapshot right behind it so both hydrate in one React render.
 const STARTUP_PREFETCH_COALESCE_WAIT_MS = 60;
-// Stream-backed actions hold no unary admission lease on the server.
 const STREAM_BACKED_REQUEST_METHODS: ReadonlySet<string> = new Set([
   WS_METHODS.gitRunStackedAction,
   WS_METHODS.gitCreateDetachedWorktree,
   WS_METHODS.projectsProvisionFromGitHub,
 ]);
 const INITIAL_RECONNECT_RETRY_MS = 100;
-/**
- * A socket-level protocol failure must revive the session: the latched
- * `currentError` fails every request locally until the runtime is replaced.
- * Recovery is scheduled exactly once per failed session; library retry storms
- * for the same session are suppressed.
- */
+/** A socket-level protocol failure must revive the session: the latched currentError fails every request until the runtime is replaced. */
 const DEFECT_CIRCUIT_BREAKER_THRESHOLD = 2;
 const RECOVERY_ESCALATION_LOG_MS = 20_000;
 const TRIPPED_RECOVERY_MESSAGE =
@@ -355,13 +325,11 @@ const TRIPPED_RECOVERY_MESSAGE =
 const MAX_RECONNECT_RETRY_MS = 5_000;
 const MAX_REMOTE_RECONNECT_RETRY_MS = 60_000;
 
-/** Keeps outages gentle on the backend while still recovering promptly. */
 export function getReconnectRetryDelayMs(attempt: number, maxMs = MAX_RECONNECT_RETRY_MS): number {
   const exponent = Math.max(0, Math.min(Math.trunc(attempt), 16));
   return Math.min(INITIAL_RECONNECT_RETRY_MS * 2 ** exponent, maxMs);
 }
 
-// Resolved at call time so a replaced window timer implementation is honored.
 function clearWindowTimeout(timeoutId: number): void {
   window.clearTimeout(timeoutId);
 }
@@ -394,8 +362,7 @@ function delayMs(ms: number, signal: AbortSignal | undefined): Promise<void> {
 
 function resolveRpcUrl(rawUrl: string, path: string): string {
   const url = new URL(rawUrl);
-  // The endpoint is captured at construction. No mutable window selection is
-  // consulted here, so controller requests can never inherit a remote prefix.
+  // The endpoint is captured at construction so controller requests never inherit a remote prefix.
   const prefix = url.pathname.endsWith(WS_FEATURE_PATH)
     ? url.pathname.slice(0, -WS_FEATURE_PATH.length)
     : url.pathname.replace(/\/$/, "");
@@ -416,12 +383,6 @@ export function rawSocketUrl(explicitUrl: string | null): string {
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/**
- * Declared switch for measuring the desktop condition from a browser (the long-chat
- * benchmark runs the client in web mode): with it, a web page served by a backend on
- * this machine's loopback skips compression like the desktop does. It can only remove
- * compression from this browser's own socket.
- */
 export const LOCAL_BACKEND_UNCOMPRESSED_STORAGE_KEY = "synara:local-backend-uncompressed";
 
 function readLocalBackendUncompressedOverride(): boolean {
@@ -432,16 +393,7 @@ function readLocalBackendUncompressedOverride(): boolean {
   }
 }
 
-/**
- * Whether the app's own transport (`new WsTransport()` without an explicit URL) talks
- * to a backend next to it, so permessage-deflate only adds latency. True for the
- * desktop renderer on the backend its main process spawned (`desktopBridge.getWsUrl`,
- * a loopback URL). False for every other route: remote hosts and execution
- * transports (explicit URL), workspace frames (their controller URL comes from the
- * embedding page), remote paths and non-loopback hosts. Loopback alone is not enough —
- * an SSH tunnel or a local proxy also looks like 127.0.0.1 — so a browser needs the
- * declared override above. When unsure, keep compression.
- */
+/** Loopback alone is not enough: an SSH tunnel or local proxy also looks like 127.0.0.1, so browsers need the declared override. */
 export function shouldDeclineCompressionForLocalBackend(input: {
   readonly constructedWithUrl: boolean;
   readonly socketUrl: string;
@@ -499,7 +451,6 @@ export function makeNegotiateHttpUrl(explicitUrl: string | null): string {
   return url.toString();
 }
 
-/** Only allowlisted controller state crosses the remote negotiation boundary. */
 export class RemoteConnectionUnavailableError extends Error {
   constructor(readonly state: typeof RemoteConnectionUnavailable.Type.state) {
     super("Remote host negotiation unavailable");
@@ -513,27 +464,13 @@ class RemoteNegotiationCooldownError extends Error {
   }
 }
 
-/** Bounded so a stalled negotiate falls back to bootstrap instead of hanging. */
 const NEGOTIATE_HTTP_TIMEOUT_MS = 5_000;
 
-/**
- * Negotiates compatibility over plain HTTP so a connect costs exactly one
- * WebSocket handshake. Returns null when the server does not expose the
- * endpoint yet (older server) or the request failed transiently, letting the
- * caller fall back to the legacy `/ws/bootstrap` socket. A 426 is a terminal
- * compatibility verdict and is thrown as a typed WsCompatibilityError. A remote
- * 503 can provide the controller's remaining cooldown as delta-seconds.
- */
 export async function negotiateOverHttp(
   explicitUrl: string | null,
   lifetimeSignal?: AbortSignal,
 ): Promise<WsBootstrapNegotiateResult | null> {
-  // Browsers apply no default fetch timeout. Without the deadline, a
-  // connection that accepts and then stalls (the WAN/tunnel case this
-  // endpoint exists to improve) never settles, so the bootstrap fallback
-  // never runs and the transport wedges; the legacy socket path got that
-  // backstop for free from the browser's WS handshake timeout. The caller's
-  // lifetime signal is composed in so disposal aborts the request too.
+  // Browsers apply no default fetch timeout; a stalled connection would wedge the transport and skip the bootstrap fallback.
   const remote = new URL(rawSocketUrl(explicitUrl)).pathname.startsWith("/ws/remote/");
   const deadline = AbortSignal.timeout(remote ? 60_000 : NEGOTIATE_HTTP_TIMEOUT_MS);
   const signal = lifetimeSignal ? AbortSignal.any([lifetimeSignal, deadline]) : deadline;
@@ -559,8 +496,7 @@ export async function negotiateOverHttp(
     return null;
   }
   if (!response.ok) {
-    // The legacy bootstrap can recover from this status without waiting for an
-    // irrelevant (possibly stalled) error body. Release that body immediately.
+    // Release the error body immediately so the legacy bootstrap is not held by a possibly stalled body.
     void response.body?.cancel().catch(() => undefined);
     if (remote && response.status === 503) {
       const retryAfter = response.headers.get("Retry-After");
@@ -580,14 +516,11 @@ export async function negotiateOverHttp(
   return Option.isSome(result) ? result.value : null;
 }
 
-// A 90s upgrade budget covers observed 45–60s stalls plus startup/transfer
-// overhead. Open sockets tolerate long stalls but still recover half-open paths.
+// A 90s upgrade budget covers observed 45-60s stalls plus startup and transfer overhead.
 const SOCKET_OPEN_TIMEOUT_MS = 90_000;
 const SOCKET_SILENCE_TIMEOUT_MS = 180_000;
 const FEATURE_CONNECTION_PROBE_TIMEOUT_MS = 180_000;
 const MAX_STREAM_OVERFLOW_RETRIES = 8;
-// How long a config subscription's opening snapshot may answer in place of a
-// `server.getConfig` round trip. It only needs to cover boot.
 const SERVER_CONFIG_BOOT_SNAPSHOT_MAX_AGE_MS = 10_000;
 
 interface ProtocolLayerHooks {
@@ -599,9 +532,7 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
   const socketLayer = Socket.layerWebSocket(url, {
     openTimeout: hooks?.openTimeoutMs ?? SOCKET_OPEN_TIMEOUT_MS,
   }).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));
-  // JSON keeps the wire format symmetric with any server build: a serialization
-  // mismatch on this single multiplexed socket is a hard connect failure, and the
-  // desktop/dev setup routinely runs web and server on independently-built copies.
+  // JSON keeps the wire format symmetric with any server build; web and server are often built independently.
   return Layer.effect(RpcClient.Protocol)(
     RpcClient.Protocol.make(
       Effect.fnUntraced(function* (writeResponse) {
@@ -618,12 +549,7 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
           return writeResponse({ _tag: "ClientProtocolError", error });
         };
 
-        // Reuse Effect's socket, serialization and RPC buffering/acknowledgement
-        // machinery. Its default protocol pinger replaces an open connection
-        // after one missed 5s pong; a blocked server cannot answer that pong.
-        // Any inbound frame proves liveness, even if a pong is queued behind
-        // a snapshot. Three minutes of silence bounds half-open remote paths
-        // without replacing connections during observed 45–60s stalls.
+        // The default pinger drops a connection after one missed 5s pong a blocked server cannot answer; any inbound frame proves liveness.
         yield* socket
           .runRaw(
             (message) => {
@@ -636,8 +562,7 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
                   responses,
                   (response) =>
                     response._tag === "Defect"
-                      ? // Effect broadcasts this frame to every in-flight RPC. Treat
-                        // their delivery as unknown so mutations can reconcile it.
+                      ? // Effect broadcasts this frame to every in-flight RPC, so treat their delivery as unknown so mutations can reconcile it.
                         reportFailure(
                           new RpcClientError.RpcClientError({
                             reason: new RpcClientError.RpcClientDefect({
@@ -728,8 +653,7 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
         return {
           send(request) {
             if (currentError) {
-              // Only this pre-flight refusal proves that a Request never reached
-              // the writer. Tag a fresh error so in-flight calls keep unknown delivery.
+              // Only this pre-flight refusal proves a Request never reached the writer; in-flight calls keep unknown delivery.
               return Effect.fail(
                 request._tag === "Request"
                   ? markRequestNotSent(
@@ -752,11 +676,7 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
 const MATES_METHOD_PREFIX = "mates.";
 const MATES_HOST_UNAVAILABLE_MESSAGE = "Mates aren't available on this host.";
 
-/**
- * A host built before SynMate answers `mates.*` with a connection-wide RPC defect, which would tear
- * down every request on the socket. Such a host does not advertise the SynMate capability, so the
- * client refuses the call locally with the same FEATURE_UNAVAILABLE a SynMate-less host sends.
- */
+/** Pre-SynMate hosts answer mates.* with a connection-wide RPC defect that tears down every request, so refuse locally. */
 export function matesRefusalForHost(
   method: string,
   capabilities: ReadonlyArray<string> | undefined,
@@ -770,10 +690,24 @@ export function matesRefusalForHost(
   });
 }
 
+const SWARM_METHOD_PREFIX = "swarm.";
+
+export function swarmsRefusalForHost(
+  method: string,
+  capabilities: ReadonlyArray<string> | undefined,
+): WsRpcError | null {
+  if (!method.startsWith(SWARM_METHOD_PREFIX)) return null;
+  if (capabilities?.includes(WS_SWARMS_CAPABILITY)) return null;
+  return new WsRpcError({
+    message: t("chat:swarm_hostUnavailable"),
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
 const INBOX_RECAPS_METHOD_PREFIX = "inbox.recaps.";
 const INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE = "Chat recaps are not available on this host.";
 
-/** The same local refusal for `inbox.recaps.*` on a host built before chat recaps. */
 export function inboxRecapsRefusalForHost(
   method: string,
   capabilities: ReadonlyArray<string> | undefined,
@@ -782,6 +716,26 @@ export function inboxRecapsRefusalForHost(
   if (capabilities?.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return null;
   return new WsRpcError({
     message: INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE,
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const STORAGE_METHODS: ReadonlySet<string> = new Set([
+  WS_METHODS.serverGetStorageUsage,
+  WS_METHODS.serverGetWorktreeFolders,
+  WS_METHODS.serverCleanStorage,
+]);
+const STORAGE_HOST_UNAVAILABLE_MESSAGE = "Update Synara on that computer to see its storage.";
+
+export function storageRefusalForHost(
+  method: string,
+  capabilities: ReadonlyArray<string> | undefined,
+): WsRpcError | null {
+  if (!STORAGE_METHODS.has(method)) return null;
+  if (capabilities?.includes(WS_STORAGE_USAGE_CAPABILITY)) return null;
+  return new WsRpcError({
+    message: STORAGE_HOST_UNAVAILABLE_MESSAGE,
     code: "FEATURE_UNAVAILABLE",
     retryable: false,
   });
@@ -800,22 +754,14 @@ const STREAM_ADMISSION_ERROR_CODES = new Set([
   "WS_NEGOTIATION_REQUIRED",
   "WS_PROTOCOL_INCOMPATIBLE",
   "WS_CAPABILITIES_INCOMPATIBLE",
-  // A local filesystem watcher failure is scoped to its optional panel
-  // subscription. Reconnecting every RPC stream cannot repair that path.
+  // A file watcher failure is scoped to an optional panel; reconnecting every RPC stream cannot repair it.
   "PROJECT_FILE_WATCH_FAILED",
-  // Snapshot-fence failures are a property of one stream's read model, not of
-  // the socket. Tearing the whole transport down for them interrupts every
-  // unrelated in-flight request while fixing nothing — the same fence is
-  // re-read on the next connect. RESNAPSHOT retries in place with a fresh
-  // snapshot request; STALLED / STATE_INCOMPLETE surface as stream failures
-  // and recover via the slow snapshot-fault retry (see startStream).
+  // Snapshot-fence failures belong to one stream's read model; tearing down the socket interrupts unrelated requests and fixes nothing.
   "ORCHESTRATION_RESNAPSHOT_REQUIRED",
   "ORCHESTRATION_SNAPSHOT_STALLED",
-  // Retry only the overflowing subscription, preserving its applied cursor.
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   "ORCHESTRATION_PROJECTION_STATE_INCOMPLETE",
-  // A server that does not offer Tasks or SynMate (or requires Alto for SynMate) refuses its
-  // stream for good; reconnecting the socket would only be refused again.
+  // A server refusing Tasks or SynMate does so for good; reconnecting the socket would only be refused again.
   TASKS_UNAVAILABLE_ERROR_CODE,
   "FEATURE_UNAVAILABLE",
   ...Object.values(ALTO_ACCESS_ERROR_CODES),
@@ -823,20 +769,7 @@ const STREAM_ADMISSION_ERROR_CODES = new Set([
 
 const RESNAPSHOT_REQUIRED_ERROR_CODE = "ORCHESTRATION_RESNAPSHOT_REQUIRED";
 
-// Server-diagnosed snapshot faults: the projection fence is stalled or
-// underivable, and only server-side recovery (a restart's bootstrap replay, a
-// repair, or the deferred catch-up advancing the fence) can clear them. The
-// stream must neither die permanently — the shell stream has no route-level
-// fallback, so a dead stream means a silently stale sidebar — nor hammer the
-// server; a slow in-place retry converges as soon as the server heals.
-//
-// RESNAPSHOT_REQUIRED belongs here too, but only as a fallback: this
-// classifier is consulted after the bounded fast retries are exhausted (the
-// admission-retry path returns first), which is precisely the
-// advancing-but-still-behind fence — a projector working through a backlog
-// larger than the replay limit. The server keeps that demand retryable
-// because progress is real, so the stream must keep slow-retrying until the
-// gap closes rather than dying while recovery is succeeding.
+// Snapshot faults clear only on server-side recovery; the stream must not die (the shell stream has no fallback) nor hammer the server.
 const SNAPSHOT_FAULT_ERROR_CODES = new Set([
   "ORCHESTRATION_SNAPSHOT_STALLED",
   "ORCHESTRATION_PROJECTION_STATE_INCOMPLETE",
@@ -877,14 +810,7 @@ function isTerminalConnectionFailure(error: unknown): boolean {
   return error instanceof RemoteConnectionUnavailableError || isTerminalCompatibilityFailure(error);
 }
 
-/**
- * True when the server just reached is a different instance than the last one
- * reached — the signal that cached resume cursors may belong to another event
- * journal. Compared against the last *successful* identity rather than the
- * current negotiation, which a failed reconnect clears: an outage longer than
- * the first retry would otherwise erase the evidence of the change, which is
- * exactly the restore-with-downtime case this guards against.
- */
+/** Compare against the last successful identity: a failed reconnect clears the negotiation and would hide a server restore. */
 export function serverIdentityChanged(
   lastKnownServerInstanceId: string | null,
   negotiatedServerInstanceId: string,
@@ -922,11 +848,6 @@ const INITIAL_PROJECT_FILE_WATCH_RETRY_MS = 500;
 const MAX_PROJECT_FILE_WATCH_RETRY_MS = 8_000;
 export const MAX_PROJECT_FILE_WATCH_RETRY_ATTEMPTS = 5;
 
-/**
- * A file watcher failure belongs to one optional visible panel, not the whole
- * socket. Retry that subscription with bounded exponential backoff so a
- * transient filesystem failure heals without reconnecting unrelated streams.
- */
 export function getProjectFileWatchRetryDelayMs(
   cause: Cause.Cause<unknown>,
   previousAttempts: number,
@@ -946,11 +867,7 @@ export function getProjectFileWatchRetryDelayMs(
   return null;
 }
 
-/**
- * Infinite subscription streams should not complete successfully. A short,
- * exponential delay heals a dropped server subscription without allowing an
- * immediately-completing stream to spin the renderer's event loop.
- */
+/** The delay heals a dropped subscription without letting an immediately-completing stream spin the renderer's event loop. */
 export function getUnexpectedStreamCompletionRetryDelayMs(attempt: number): number {
   const exponent = Math.max(0, Math.min(Math.trunc(attempt) - 1, 16));
   return Math.min(
@@ -961,11 +878,7 @@ export function getUnexpectedStreamCompletionRetryDelayMs(attempt: number): numb
 
 export { getUnaryRpcCapacityRetryDelayMs, MAX_UNARY_RPC_CAPACITY_RETRY_ATTEMPTS };
 
-/**
- * Capacity rejections are admission failures the server marks retryable: the
- * budget frees up as soon as another lease releases, so the stream must be
- * retried in place rather than dropped or escalated to a socket reconnect.
- */
+/** Capacity rejections are retryable admission failures; retry in place rather than dropping the stream or reconnecting the socket. */
 export function getStreamCapacityRetryDelayMs(cause: Cause.Cause<unknown>): number | null {
   for (const reason of cause.reasons) {
     if (!Cause.isFailReason(reason)) continue;
@@ -993,13 +906,7 @@ const DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS = 100;
 const MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS = 2_000;
 export const MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_ATTEMPTS = 12;
 
-/**
- * Duplicate rejections arrive marked `retryable: false` because one socket may
- * not hold two leases for the same stream. A cancel→fast-resubscribe still
- * races the server-side lease release (the lease frees only when the server
- * stream scope closes), so a bounded in-place retry is required to let the
- * stale lease drain instead of leaving the stream permanently dead.
- */
+/** A cancel then fast resubscribe races the server-side lease release, so retry in place to let the stale lease drain. */
 export function getStreamDuplicateRetryDelayMs(
   cause: Cause.Cause<unknown>,
   previousAttempts: number,
@@ -1019,13 +926,7 @@ export function getStreamDuplicateRetryDelayMs(
   return null;
 }
 
-/**
- * A visible local draft subscribes before its `thread.create` projection exists
- * so it cannot miss the first provider events. The event journal and projection
- * commit independently, leaving a short window where that valid subscription
- * receives THREAD_SNAPSHOT_NOT_FOUND. Retry only that admission race in place;
- * bounded attempts still surface genuinely missing or deleted thread ids.
- */
+/** A visible draft subscribes before thread.create is projected and hits THREAD_SNAPSHOT_NOT_FOUND; retry that race in place. */
 export function getThreadSnapshotBootstrapRetryDelayMs(
   cause: Cause.Cause<unknown>,
   previousAttempts: number,
@@ -1051,14 +952,7 @@ export function getThreadSnapshotBootstrapRetryDelayMs(
 const DEFAULT_RESNAPSHOT_RETRY_MS = 250;
 export const MAX_RESNAPSHOT_RETRY_ATTEMPTS = 2;
 
-/**
- * The server asks for a stream restart because its snapshot fence trails the
- * journal beyond the replay limit. The remedy is scoped to this stream: retry
- * the subscription in place with a fresh full-snapshot request. The attempts
- * are deliberately few — the server escalates a non-advancing fence to the
- * non-retryable ORCHESTRATION_SNAPSHOT_STALLED on the repeat demand, so more
- * client-side patience only delays surfacing the fault.
- */
+/** Few attempts on purpose: the server escalates a non-advancing fence to non-retryable STALLED on the repeat demand. */
 export function getResnapshotRetryDelayMs(
   cause: Cause.Cause<unknown>,
   previousAttempts: number,
@@ -1193,8 +1087,6 @@ export function shouldKeepServerLifecycleStream(activeChannels: ReadonlySet<stri
 }
 
 export class WsTransport {
-  // Unary requests wait here for a slot of their server admission class, so the
-  // transport never sends a request the server would reject for capacity.
   private readonly unaryRequestQueue = new RpcRequestQueue<WsRequestClass>(WS_REQUEST_CLASS_LIMITS);
   private readonly explicitUrl: string | null;
   private readonly productTurns = new ProductTurnObserver();
@@ -1211,13 +1103,8 @@ export class WsTransport {
     (failure: WsThreadStreamFailure) => void
   >();
   private readonly latestPushByChannel = new Map<string, WsPush>();
-  // The config subscription's opening snapshot. It stands in for the boot
-  // `server.getConfig` only: it is the server's state at subscribe time, so it
-  // stops being offered once a later stream event or its age makes it stale.
   private latestServerConfigSnapshot: ServerConfig | null = null;
   private latestServerConfigSnapshotAtMs = 0;
-  // True once this session's config stream delivered its first event. After
-  // that no opening snapshot is still on its way, so nothing may wait for one.
   private serverConfigStreamSettled = false;
   private latestServerSettingsSnapshot: ServerSettingsUpdatedPayload["settings"] | null = null;
   private readonly initialServerConfigWaiters = new Set<(config: ServerConfig | null) => void>();
@@ -1309,8 +1196,7 @@ export class WsTransport {
   >();
   private runtime: ManagedRuntime.ManagedRuntime<RpcClient.Protocol, never> | null = null;
   private clientScope: Scope.Closeable | null = null;
-  // Aborted by dispose() so an in-flight HTTP negotiation cannot outlive the
-  // transport and resurrect a runtime after teardown returned.
+  // Aborted by dispose() so an in-flight negotiation cannot resurrect a runtime after teardown.
   private readonly lifetime = new AbortController();
   private clientPromise: Promise<RpcClientInstance>;
   private reconnectPromise: Promise<RpcClientInstance> | null = null;
@@ -1337,17 +1223,16 @@ export class WsTransport {
   private readonly streamCompletionRetryTimers = new Map<string, number>();
   private readonly activeThreadStreamInputs = new Map<string, unknown>();
   private shellSubscribed = false;
-  // Whether the active shell stream has already delivered its snapshot item.
-  // An explicit subscribeShell while this is true must restart the stream (the
-  // caller reset its fence and needs a new snapshot); while false, the pending
-  // snapshot of the just-started stream will satisfy the caller, so the call
-  // is absorbed (bootstrap coalescing).
+  // An explicit subscribeShell needs a restart once the snapshot was delivered; before that the pending snapshot satisfies it.
   private shellSnapshotDelivered = false;
-  // Items of streams started by `prefetchStartupStreams` before the app subscribed. They are
-  // held (latest snapshot plus the events after it) until the app's first matching subscribe
-  // claims them; claimed items are delivered together in one task so the shell and the open
-  // thread hydrate in a single render.
-  private shellPrefetch: { items: OrchestrationShellStreamItem[]; claimed: boolean } | null = null;
+  private lastShellSequence: number | null = null;
+  private serverConfigIncludesInitialSettings = false;
+  private latestProviderStatuses: ServerProviderStatusesUpdatedPayload | null = null;
+  private shellPrefetch: {
+    items: OrchestrationShellStreamItem[];
+    claimed: boolean;
+    coalesceUntil?: number;
+  } | null = null;
   private threadPrefetch: {
     threadId: string;
     input: unknown;
@@ -1362,14 +1247,11 @@ export class WsTransport {
   private readonly projectAgentSubscriptions = new Map<string, unknown>();
   private compatibility: WsBootstrapNegotiateResult | null = null;
   private compatibilityIssue: WsCompatibilityError | null = null;
-  // Tracks the last server generation this transport observed so cross-restart
-  // reconnects still reset replayed push state even after the negotiation
-  // cache was cleared by an intervening failure.
+  // Track the last server generation so reconnects across restarts still reset replayed push state after the negotiation cache clears.
   private lastServerInstanceId: string | null = null;
   private featureSessionCounter = 0;
   private currentFeatureSession: FeatureSession | null = null;
   private readonly protocolOpenTimeoutMs: number | undefined;
-  /** See shouldDeclineCompressionForLocalBackend; fixed for the transport's lifetime. */
   private readonly declineCompression: boolean;
   private recovery: WsRecoveryState = createInitialWsRecoveryState();
   private recoveryEscalationTimer: number | null = null;
@@ -1387,7 +1269,6 @@ export class WsTransport {
     this.declineCompression = shouldDeclineCompressionForLocalBackend({
       constructedWithUrl: url !== undefined,
       socketUrl: this.explicitUrl,
-      // readWorkspaceFrame() is undefined outside a frame (never null).
       inWorkspaceFrame: readWorkspaceFrame() !== undefined,
       desktopWsUrl: window.desktopBridge?.getWsUrl?.(),
       browserOverride: readLocalBackendUncompressedOverride(),
@@ -1396,12 +1277,9 @@ export class WsTransport {
       ? "remote"
       : "local";
     this.protocolOpenTimeoutMs = options?.protocolOpenTimeoutMs;
-    // React immediately when the network comes back or the app/tab returns to
-    // the foreground instead of sitting through the rest of a backoff timer.
     const wakeReconnect = () => {
       if (this.disposed || this.isRecoveryTripped()) return;
       if (this.reconnectWakeController && !this.reconnectWakeController.signal.aborted) {
-        // The controller rejects an early dial even when the network is back.
         if (this.remoteRetryNotBefore > Date.now()) return;
         if (this.analyticsMode === "local") this.reconnectFailures = 0;
         this.reconnectWakeController.abort();
@@ -1422,8 +1300,7 @@ export class WsTransport {
       if (hasWindowEvents) window.removeEventListener("online", wakeReconnect);
       if (hasDocumentEvents) document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-    // The desktop opens its window before its backend listens. Connecting
-    // earlier only fails and then waits out a backoff step.
+    // The desktop opens its window before its backend listens; connecting earlier only fails and waits out a backoff step.
     this.backendReady =
       url === undefined
         ? (window.desktopBridge?.whenBackendReady?.().catch(() => undefined) ?? null)
@@ -1468,7 +1345,11 @@ export class WsTransport {
         });
       return result;
     } catch (error) {
-      if (activity) recordRendererActivity(activity, "failed");
+      const cancelled = options?.signal?.aborted === true;
+      if (!cancelled) {
+        recordFeedbackError(method, diagnosticIssueReason(error));
+        if (activity) recordRendererActivity(activity, "failed");
+      }
       if (
         this.analyticsMode === "remote" &&
         method === WS_METHODS.serverGetEnvironment &&
@@ -1478,7 +1359,6 @@ export class WsTransport {
         trackProductAnalytics({ event: "remote.connection-timeout", outcome: "failed" });
       }
       if (productActivity) {
-        const cancelled = options?.signal?.aborted === true;
         trackProductAnalytics({
           ...productActivity,
           outcome: cancelled ? "cancelled" : "failed",
@@ -1489,7 +1369,6 @@ export class WsTransport {
           ...(cancelled || productActivity.event === "feature.used"
             ? {}
             : {
-                // Timed out, dropped before the host answered, or refused by the host.
                 reason:
                   error instanceof WsTransportRequestInterruptedError
                     ? error.code === "WS_REQUEST_TIMEOUT"
@@ -1511,9 +1390,7 @@ export class WsTransport {
     if (this.disposed) throw new Error("Transport disposed");
     const requestOptions: WsRequestOptions =
       options?.timeoutMs === undefined ? { ...options, timeoutMs: REQUEST_TIMEOUT_MS } : options;
-    // A request deadline measures the server. A database backup before an upgrade
-    // can hold the desktop backend's startup for minutes, so the deadline starts
-    // once that backend is ready; its supervisor ends the wait if it exits.
+    // A database backup before an upgrade can hold the backend's startup for minutes, so the deadline starts once it is ready.
     const abortScope = makeRequestAbortScope(
       requestOptions,
       this.backendStarting ? this.backendReady : null,
@@ -1525,11 +1402,8 @@ export class WsTransport {
     try {
       if (method === ORCHESTRATION_WS_METHODS.unsubscribeShell) {
         this.shellSubscribed = false;
-        this.shellPrefetch = null;
-        if (this.prefetchCoalesceTimer != null) {
-          window.clearTimeout(this.prefetchCoalesceTimer);
-          this.prefetchCoalesceTimer = null;
-        }
+        this.lastShellSequence = null;
+        this.dropShellPrefetch();
         await awaitWithAbort(this.stopStream("orchestration.shell"), abortScope.signal);
         return undefined as T;
       }
@@ -1563,8 +1437,7 @@ export class WsTransport {
         }
         this.resetStreamCapacityRetry(`orchestration.thread:${threadId}`);
         this.resetStreamCompletionRetry(`orchestration.thread:${threadId}`);
-        // Preserve the stored input identity across explicit refreshes so stale
-        // restart callbacks cannot supersede the newly requested stream.
+        // Preserve the stored input identity so stale restart callbacks cannot supersede the newly requested stream.
         const existingInput = this.threadSubscriptions.get(threadId);
         const wasSubscribed = existingInput !== undefined;
         const input = threadStreamInputsEqual(existingInput, params) ? existingInput : params;
@@ -1580,9 +1453,7 @@ export class WsTransport {
         this.resetStreamCompletionRetry(streamKey);
         this.projectAgentSubscriptions.set(projectId, params);
         const client = await awaitWithAbort(this.getClient(), abortScope.signal);
-        // An unsubscribe that landed during the connect wait already dropped the
-        // registration (and a resubscribe replaced it) — only stream when this
-        // request is still the registered one.
+        // An unsubscribe during the connect wait already dropped the registration; only stream if this request is still registered.
         if (this.projectAgentSubscriptions.get(projectId) !== params) {
           return undefined as T;
         }
@@ -1590,8 +1461,7 @@ export class WsTransport {
         return undefined as T;
       }
 
-      // Take the slot before the client: a queued request holds no server lease,
-      // sends nothing, and joins any reconnect that happens while it waits.
+      // Take the slot before the client: a queued request holds no server lease and joins any reconnect while it waits.
       queuedRequestClass = STREAM_BACKED_REQUEST_METHODS.has(method)
         ? null
         : classifyWsRequest(method);
@@ -1602,8 +1472,7 @@ export class WsTransport {
               .acquire(queuedRequestClass, {
                 signal: abortScope.signal,
                 maxWaitMs: UNARY_RPC_CAPACITY_QUEUE_WAIT_MS,
-                // Waiting for a connection is not capacity: the limit runs out only
-                // once the transport has been open for a whole wait budget.
+                // Waiting for a connection is not capacity: the limit expires only once the transport has been open a whole wait budget.
                 canExpire: () =>
                   this.state === "open" &&
                   Date.now() - this.openedAtMs >= UNARY_RPC_CAPACITY_QUEUE_WAIT_MS,
@@ -1618,11 +1487,15 @@ export class WsTransport {
         const client = await awaitWithAbort(this.getClient(), abortScope.signal);
         const matesRefusal = matesRefusalForHost(method, this.compatibility?.capabilities);
         if (matesRefusal) throw matesRefusal;
+        const swarmsRefusal = swarmsRefusalForHost(method, this.compatibility?.capabilities);
+        if (swarmsRefusal) throw swarmsRefusal;
         const inboxRecapsRefusal = inboxRecapsRefusalForHost(
           method,
           this.compatibility?.capabilities,
         );
         if (inboxRecapsRefusal) throw inboxRecapsRefusal;
+        const storageRefusal = storageRefusalForHost(method, this.compatibility?.capabilities);
+        if (storageRefusal) throw storageRefusal;
         if (
           method === ORCHESTRATION_WS_METHODS.settleTurnDispatch &&
           !this.compatibility?.capabilities.includes(WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY)
@@ -1686,8 +1559,7 @@ export class WsTransport {
             this.noteApplicationSuccess(clientRuntime);
             return result;
           } catch (error) {
-            // The server can still reject, e.g. while it unwinds a cancelled
-            // request whose client slot is already free; retry in place.
+            // The server can still reject while it unwinds a cancelled request whose client slot is free; retry in place.
             const retryDelayMs = getUnaryRpcCapacityRetryDelayMs(error, capacityAttempts);
             if (retryDelayMs === null) throw error;
             capacityAttempts += 1;
@@ -1700,8 +1572,6 @@ export class WsTransport {
     } catch (error) {
       let failure = error;
       if (abortScope.didTimeout() && queuedRequestClass !== null && !sendAdmitted) {
-        // The deadline passed in the queue: nothing was sent, so this is a plain
-        // capacity error, never an uncertain outcome.
         failure = makeWsRequestCapacityError(queuedRequestClass);
       } else if (abortScope.didTimeout()) {
         failure = new WsTransportRequestInterruptedError({
@@ -1756,8 +1626,7 @@ export class WsTransport {
         !this.disposed &&
         !requestOptions.signal?.aborted
       ) {
-        // Keep composer ownership and staged attachments until the server gives
-        // a durable verdict. A failed acknowledgement is not a failed send.
+        // Keep composer ownership and staged attachments until the server gives a durable verdict; a failed acknowledgement is not a failed send.
         const finishSettlement = trackWsTurnSettlement(uncertainTurn.threadId);
         try {
           return (await this.settleTurnDispatch(uncertainTurn, requestOptions.signal)) as T;
@@ -1808,8 +1677,7 @@ export class WsTransport {
         );
       } catch (error) {
         if (isTerminalConnectionFailure(error)) {
-          // Refusing a fresh connection cannot settle a command already written
-          // to the previous one. Keep its draft/attachment reconciliation owner.
+          // Refusing a fresh connection cannot settle a command already written to the previous one.
           throw new WsTransportRequestInterruptedError({
             message:
               "Message delivery could not be checked. Reconnect and check the conversation before sending again.",
@@ -1836,8 +1704,7 @@ export class WsTransport {
             cause: error,
           });
         }
-        // Repeating settlement is safe even if its own acknowledgement was
-        // lost: it only reads or rejects the original identity, never starts it.
+        // Repeating settlement is safe: it only reads or rejects the original identity, never starts it.
         await delayMs(Math.max(500, getReconnectRetryDelayMs(attempt++)), signal);
         continue;
       }
@@ -1967,7 +1834,6 @@ export class WsTransport {
     };
   }
 
-  /** Fires when a per-thread stream dies with no retry or reconnect left. */
   onThreadStreamFailure(listener: (failure: WsThreadStreamFailure) => void): () => void {
     this.threadStreamFailureListeners.add(listener);
     return () => {
@@ -1975,7 +1841,6 @@ export class WsTransport {
     };
   }
 
-  /** Fires when the shell subscription exhausts its local overflow retries. */
   onShellStreamFailure(listener: (failure: WsShellStreamFailure) => void): () => void {
     this.shellStreamFailureListeners.add(listener);
     return () => {
@@ -2010,8 +1875,7 @@ export class WsTransport {
     this.reconnectWakeController = null;
     this.unaryRequestQueue.close(new Error("Transport disposed"));
     this.clearRecoveryEscalationTimer();
-    // Abort pending startup waits and negotiation before either can create
-    // a runtime this teardown will not see.
+    // Abort pending startup waits and negotiation before either can create a runtime this teardown will not see.
     this.lifetime.abort(new Error("Transport disposed"));
     this.setState("disposed");
     this.resetAllStreamCapacityRetries();
@@ -2030,26 +1894,19 @@ export class WsTransport {
     this.resolveInitialServerConfigWaiters(null);
     this.resolveInitialServerSettingsWaiters(null);
     this.currentFeatureSession = null;
-    // Dispose can race with initial connection or reconnect promises. Mark them
-    // handled before closing the runtime so test/browser teardown stays quiet.
+    // Dispose can race with connect promises; mark them handled so test and browser teardown stay quiet.
     void this.clientPromise.catch(() => undefined);
     void this.reconnectPromise?.catch(() => undefined);
     const resources = this.takeCurrentRuntime();
     if (resources) await this.closeRuntime(resources);
   }
 
-  /**
-   * Resolves negotiation without burning a WebSocket handshake: the HTTP
-   * endpoint answers directly on current servers, and only servers predating
-   * it fall back to the legacy `/ws/bootstrap` socket round trip.
-   */
   private async negotiateCompatibility(): Promise<WsBootstrapNegotiateResult> {
     const httpResult = await negotiateOverHttp(this.explicitUrl, this.lifetime.signal);
     if (httpResult) return httpResult;
     if (new URL(this.explicitUrl!).pathname.startsWith("/ws/remote/"))
       throw new Error("Remote host negotiation unavailable");
-    // dispose() may have run while the request was in flight; it captured a
-    // null runtime and returned, so building one here would strand it.
+    // dispose() may have run mid-request and captured a null runtime, so building one here would strand it.
     if (this.disposed) {
       throw new Error("WebSocket transport was disposed during negotiation.");
     }
@@ -2057,7 +1914,6 @@ export class WsTransport {
       makeProtocolLayer(makeSocketUrl(this.explicitUrl, WS_BOOTSTRAP_PATH)),
     );
     const clientScope = runtime.runSync(Scope.make());
-    // Track the bootstrap runtime so dispose() during negotiation aborts it.
     this.runtime = runtime;
     this.clientScope = clientScope;
     try {
@@ -2087,6 +1943,8 @@ export class WsTransport {
     if (serverIdentityChanged(this.lastServerInstanceId, compatibility.serverInstanceId)) {
       this.latestPushByChannel.clear();
       this.sequence = 0;
+      this.lastShellSequence = null;
+      this.latestProviderStatuses = null;
       this.options.onGenerationChanged?.();
     }
     this.lastServerInstanceId = compatibility.serverInstanceId;
@@ -2094,12 +1952,7 @@ export class WsTransport {
     this.setCompatibilityIssue(null);
   }
 
-  /**
-   * A cached-negotiation session skips the negotiation round trip, so nothing
-   * has yet proven the server is alive on the cached generation. Probe with a
-   * no-op RPC: a restarted server refuses the stale `/ws` upgrade (426) and
-   * the probe fails, clearing the cache so the next attempt renegotiates.
-   */
+  /** A cached negotiation skips the round trip; probe with a no-op RPC since a restarted server refuses the stale /ws upgrade (426). */
   private async probeFeatureConnection(
     client: RpcClientInstance,
     runtime: ManagedRuntime.ManagedRuntime<RpcClient.Protocol, never>,
@@ -2124,8 +1977,6 @@ export class WsTransport {
     const remoteRecoveryVersion = this.remoteRecoveryVersion;
     const analyticsEvent = sessionVersion === 1 ? "connection.connect" : "connection.reconnect";
     const startedAt = performance.now();
-    // Reconnects reuse the cached negotiation while the server generation is
-    // unchanged, so a reconnect costs exactly one WebSocket handshake.
     const cachedCompatibility = this.compatibility?.remoteAttachmentId ? null : this.compatibility;
     const featureSession: FeatureSession = { id: ++this.featureSessionCounter, failed: false };
     const clientPromise = (async () => {
@@ -2162,14 +2013,11 @@ export class WsTransport {
       this.clientScope = featureScope;
       const client = await featureRuntime.runPromise(Scope.provide(featureScope)(makeRpcClient));
       this.runtimeByClient.set(client, featureRuntime);
-      // Negotiation does not prove that the feature socket has opened. Keep
-      // initial sends behind the same liveness check used by reconnects.
       await this.probeFeatureConnection(client, featureRuntime);
       if (this.isRecoveryTripped()) throw this.trippedRecoveryError();
       if (!this.disposed && this.sessionVersion === sessionVersion) {
         if (featureSession.failed) {
-          // A protocol failure landed after this candidate connected: it must
-          // not be adopted, even though the socket still looks open.
+          // A protocol failure after the candidate connected must not be adopted even though the socket still looks open.
           throw new Error("Recovery candidate failed before adoption.");
         }
         this.adoptNegotiation(compatibility);
@@ -2195,7 +2043,6 @@ export class WsTransport {
       return client;
     })().catch((error) => {
       if (!this.disposed && this.sessionVersion === sessionVersion) {
-        // A controller retry can verify recovery while an older response is in flight.
         const controllerRecovered = remoteRecoveryVersion !== this.remoteRecoveryVersion;
         if (error instanceof RemoteNegotiationCooldownError && !controllerRecovered) {
           this.remoteRetryNotBefore = Date.now() + error.retryAfterMs;
@@ -2245,18 +2092,15 @@ export class WsTransport {
     return { clientPromise, featureSession };
   }
 
-  /** Resume only after the controller verifies this same host relationship. */
   resumeRemoteConnection(options?: { readonly automatic?: boolean }): void {
     if (this.disposed || this.analyticsMode !== "remote" || this.isRecoveryTripped()) return;
     const pause = this.remoteConnectionPause;
-    // Controller liveness cannot repair this renderer's protocol. In particular,
-    // a 426 before remote prepare can leave an older relationship marked healthy.
+    // Controller liveness cannot repair this renderer's protocol: a 426 before remote prepare can leave an older relationship marked healthy.
     if (options?.automatic && (!pause || getTerminalCompatibilityError(pause.error))) return;
     this.remoteRecoveryVersion += 1;
     this.remoteRetryNotBefore = 0;
     if (!pause) {
-      // An explicit retry already succeeded on the controller. Wake a delayed
-      // negotiation without interrupting an attempt that is still in flight.
+      // An explicit retry already succeeded on the controller; wake a delayed negotiation without interrupting one in flight.
       this.reconnectFailures = 0;
       this.reconnectWakeController?.abort();
       return;
@@ -2266,8 +2110,7 @@ export class WsTransport {
       this.remoteConnectionPause = null;
       this.reconnectFailures = 0;
       this.setCompatibilityIssue(null);
-      // A terminal candidate can still be disposing. Start its successor before
-      // releasing bootstrap readers; failed unary work is never replayed.
+      // A terminal candidate can still be disposing; start its successor before releasing bootstrap readers.
       void this.reconnect().catch(() => undefined);
       pause.resume();
     };
@@ -2275,7 +2118,6 @@ export class WsTransport {
     else resume();
   }
 
-  /** Bootstrap waits between bounded reads, retaining this frame and its owners. */
   async waitForRemoteConnectionRecovery(error: unknown): Promise<boolean> {
     if (this.analyticsMode !== "remote" || !isTerminalConnectionFailure(error)) return false;
     if (this.disposed) throw new Error("Transport disposed");
@@ -2288,9 +2130,7 @@ export class WsTransport {
   private async getClient(): Promise<RpcClientInstance> {
     if (this.remoteConnectionPause) throw this.remoteConnectionPause.error;
     if (this.isRecoveryTripped()) throw this.trippedRecoveryError();
-    // Once recovery starts, the last fulfilled client belongs to a runtime
-    // that reconnect() has detached. New work must join the shared recovery
-    // promise instead of briefly reusing that stale socket.
+    // Once recovery starts the last fulfilled client belongs to a detached runtime; new work must join the recovery promise.
     if (this.reconnectPromise) return this.reconnectPromise;
     try {
       return await this.clientPromise;
@@ -2349,12 +2189,7 @@ export class WsTransport {
     return isWsRecoveryTripped(this.recovery);
   }
 
-  /**
-   * Runs on the protocol wrapper's thread. Everything that must be ordered
-   * against later failures (identity capture, storm suppression, defect
-   * counting) happens synchronously; recovery itself is scheduled out of the
-   * Effect fiber that is about to be disposed.
-   */
+  /** Ordering-sensitive steps run synchronously; recovery itself is scheduled out of the Effect fiber that is about to be disposed. */
   private noteProtocolFailure(session: FeatureSession, error: unknown): void {
     if (
       this.disposed ||
@@ -2383,9 +2218,7 @@ export class WsTransport {
     }
 
     if (reconnectPromise !== null) {
-      // A close can arrive after stream restoration's last check, while its
-      // promise is still settling. Only retry if this failed candidate is still
-      // current after that promise settles; a later healthy candidate owns itself.
+      // A close can arrive after stream restoration's last check; retry only if this candidate is still current once that settles.
       void reconnectPromise.then(
         () => this.scheduleProtocolRecovery(session, failure),
         () => undefined,
@@ -2421,8 +2254,7 @@ export class WsTransport {
     });
     if (!step.start) return;
     this.recovery = step.state;
-    // A single probe may legitimately remain pending longer than this
-    // diagnostic threshold. Log on the episode's clock, not the retry loop's.
+    // A single probe may stay pending longer than the diagnostic threshold, so log on the episode's clock.
     this.clearRecoveryEscalationTimer();
     const firstFailureAt = step.firstFailureAt ?? Date.now();
     this.recoveryEscalationTimer = window.setTimeout(
@@ -2448,8 +2280,7 @@ export class WsTransport {
 
   private noteFeatureSessionAdopted(): void {
     this.clearRecoveryEscalationTimer();
-    // "tripped" is the recovery breaker's terminal phase: only a new transport leaves it.
-    // Enforced here, not only by callers, so no adoption path can revive a tripped one.
+    // tripped is terminal and only a new transport leaves it; enforced here so no adoption path can revive it.
     this.recovery = wsRecoveryOnSessionAdopted(this.recovery);
   }
 
@@ -2488,8 +2319,7 @@ export class WsTransport {
     if (!step.tripped) return;
     this.recovery = step.state;
     this.clearRecoveryEscalationTimer();
-    // Invalidate every detached stream continuation before cancelling its
-    // runtime. A terminal breaker must not schedule another retry from teardown.
+    // Invalidate detached stream continuations before cancelling the runtime so a terminal breaker schedules no retry from teardown.
     this.sessionVersion += 1;
     this.resetAllStreamCapacityRetries();
     this.resetAllStreamCompletionRetries();
@@ -2514,7 +2344,6 @@ export class WsTransport {
     if (this.isRecoveryTripped()) return Promise.reject(this.trippedRecoveryError());
     if (this.reconnectPromise) return this.reconnectPromise;
 
-    // Fence detached probe/stream continuations before asynchronous teardown.
     this.sessionVersion += 1;
     const oldResources = this.takeCurrentRuntime();
     this.resetAllStreamCapacityRetries();
@@ -2527,9 +2356,7 @@ export class WsTransport {
     this.setState("connecting");
 
     const reconnectPromise = (async () => {
-      // Wait for the old runtime to finish disposing before a candidate starts:
-      // an un-awaited teardown can leave the library's retry fibers running
-      // against a socket the new session has already replaced.
+      // Await old runtime disposal: un-awaited teardown can leave retry fibers running against an already replaced socket.
       if (oldResources) await this.closeRuntime(oldResources);
       return this.openReconnectSession();
     })().finally(() => {
@@ -2546,9 +2373,7 @@ export class WsTransport {
     for (const listener of this.stateListeners) {
       try {
         listener(state);
-      } catch {
-        // Listener errors must not break reconnect or RPC state transitions.
-      }
+      } catch {}
     }
   }
 
@@ -2575,7 +2400,6 @@ export class WsTransport {
     }
   }
 
-  /** Clears one stream's retry bookkeeping as decided by STREAM_RETRY_RESETS. */
   private resetStreamRetries(key: string, reset: StreamRetryReset): void {
     resetStreamRetryKey((field) => this.streamRetryMap(field), key, reset, clearWindowTimeout);
   }
@@ -2619,9 +2443,7 @@ export class WsTransport {
     if (this.disposed || this.isRecoveryTripped() || this.sessionVersion !== streamSessionVersion)
       return;
 
-    // Subscription streams send an initial snapshot, so receiving an event
-    // does not prove the stream is healthy. Only a stream that remained alive
-    // for a meaningful interval resets the backoff.
+    // Streams send an initial snapshot, so an event does not prove health; only a stream alive for a meaningful interval resets backoff.
     const streamLifetimeMs = performance.now() - streamStartedAt;
     const previousAttempt =
       streamLifetimeMs >= STABLE_STREAM_LIFETIME_MS
@@ -2642,15 +2464,10 @@ export class WsTransport {
         return;
       }
 
-      // An infinite subscription completing successfully usually means the
-      // RPC feature socket became a zombie. Reopening the stream on that same
-      // client can complete immediately forever. A full reconnect restores all
-      // registered subscriptions and lets the server replay the persisted tail.
+      // An infinite subscription completing usually means a zombie socket; reopening on the same client can complete forever.
       void this.reconnect().catch((error) => {
         if (!this.disposed && !this.isRecoveryTripped() && !this.streamCleanups.has(key)) {
           console.warn("WebSocket RPC stream reconnect failed", error);
-          // getClient() inside the registered restart applies the normal
-          // reconnect backoff after a failed reconnect.
           restart();
         }
       });
@@ -2664,9 +2481,7 @@ export class WsTransport {
     for (const listener of this.compatibilityListeners) {
       try {
         listener(issue);
-      } catch {
-        // Compatibility UI listeners must not break transport teardown.
-      }
+      } catch {}
     }
   }
 
@@ -2676,9 +2491,7 @@ export class WsTransport {
     for (const listener of this.compatibilityResultListeners) {
       try {
         listener(compatibility);
-      } catch {
-        // Capability listeners must not break transport connection lifecycle.
-      }
+      } catch {}
     }
   }
 
@@ -2706,7 +2519,6 @@ export class WsTransport {
         );
       } catch (error) {
         if (this.lifetime.signal.aborted) throw error;
-        // Woken early by a network event or an explicit controller retry.
       } finally {
         if (this.reconnectWakeController === wakeController) {
           this.reconnectWakeController = null;
@@ -2723,8 +2535,6 @@ export class WsTransport {
         if (this.shellSubscribed) {
           await this.startShellStream(client);
         }
-        // Refreshing only overwrites existing keys, so iterating the live key
-        // set is safe here. Each stream starts at most once for this session.
         for (const threadId of this.threadSubscriptions.keys()) {
           const input = this.refreshThreadSubscriptionInput(threadId);
           if (input === undefined) continue;
@@ -2736,13 +2546,9 @@ export class WsTransport {
         for (const [projectId, params] of this.projectAgentSubscriptions) {
           this.startProjectAgentEventStream(client, projectId, params);
         }
-        // A completed probe and stream restore reset connection backoff even
-        // when a close lands at this final boundary. The separate defect budget
-        // still requires a successful application RPC from a healthy runtime.
+        // A completed probe and stream restore reset backoff even if a close lands at this boundary; the defect budget needs an RPC success.
         this.reconnectFailures = 0;
         if (isWsRecoveryCandidateFailed(this.recovery, session.featureSession.id)) {
-          // The candidate died while its subscriptions were being restored:
-          // never adopt it, and let the loop select a fresh one.
           throw new Error("Recovery candidate failed during stream restore.");
         }
         return client;
@@ -2752,8 +2558,6 @@ export class WsTransport {
         if (this.disposed) throw new Error("Transport disposed", { cause: error });
         if (this.isRecoveryTripped()) throw this.trippedRecoveryError();
         if (isTerminalConnectionFailure(error)) throw error;
-        // The backend may still be starting. Continue with bounded backoff;
-        // the transport lifetime aborts this loop immediately on disposal.
       }
     }
   }
@@ -2766,22 +2570,15 @@ export class WsTransport {
         const item = data as OrchestrationThreadStreamItem;
         if (item.kind === "event") this.productTurns.observe(item.event, this.analyticsMode);
       }
-    } catch {
-      // Optional analytics must not interrupt delivery of a valid stream item.
-    }
+    } catch {}
     const message = {
       type: "push" as const,
       sequence: ++this.sequence,
       channel,
       data,
     } as WsPush;
-    // Never pin multi-MB orchestration shell/thread snapshot payloads in the
-    // replay map; orchestration streams manage their own cursor/snapshot flow.
-    if (
-      channel !== ORCHESTRATION_WS_CHANNELS.shellEvent &&
-      channel !== ORCHESTRATION_WS_CHANNELS.threadEvent &&
-      channel !== ORCHESTRATION_WS_CHANNELS.domainEvent
-    ) {
+    // Only replay-state server.* channels use getLatestPush; skip caching high-volume transient streams.
+    if (channel.startsWith("server.")) {
       this.latestPushByChannel.set(channel, message);
     }
     const listeners = this.listeners.get(channel);
@@ -2817,30 +2614,60 @@ export class WsTransport {
         if (isServerLifecyclePushChannel(channel)) {
           this.startLifecycleStream(client);
         } else if (channel === WS_CHANNELS.serverConfigUpdated) {
+          const supportsCompact =
+            this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+          const wantsInitialSettings =
+            supportsCompact && this.listeners.has(WS_CHANNELS.serverSettingsUpdated);
+          this.serverConfigIncludesInitialSettings = wantsInitialSettings;
           this.startStream(
             client,
             "server.config",
-            client[WS_METHODS.subscribeServerConfig]({}),
+            client[WS_METHODS.subscribeServerConfig](
+              wantsInitialSettings ? { includeInitialSettings: true } : {},
+            ),
             (event: ServerConfigStreamEvent) => {
               if (event.type === "snapshot") {
                 this.serverConfigStreamSettled = true;
                 this.latestServerConfigSnapshot = event.config;
                 this.latestServerConfigSnapshotAtMs = Date.now();
+                this.latestProviderStatuses = { providers: event.config.providers };
                 this.resolveInitialServerConfigWaiters(event.config);
                 this.emit(WS_CHANNELS.serverConfigUpdated, {
                   issues: event.config.issues,
                   providers: event.config.providers,
                 });
+                if (this.listeners.has(WS_CHANNELS.serverProviderStatusesUpdated)) {
+                  this.emit(WS_CHANNELS.serverProviderStatusesUpdated, {
+                    providers: event.config.providers,
+                  });
+                }
               } else if (event.type === "configUpdated") {
                 this.serverConfigStreamSettled = true;
                 this.latestServerConfigSnapshot = null;
                 this.resolveInitialServerConfigWaiters(null);
                 this.emit(WS_CHANNELS.serverConfigUpdated, event.payload);
+              } else if (event.type === "providerStatuses") {
+                this.latestProviderStatuses = event.payload;
+                if (this.listeners.has(WS_CHANNELS.serverProviderStatusesUpdated)) {
+                  this.emit(WS_CHANNELS.serverProviderStatusesUpdated, event.payload);
+                }
+              } else if (event.type === "settingsUpdated") {
+                this.latestServerSettingsSnapshot = event.payload.settings;
+                this.resolveInitialServerSettingsWaiters(event.payload.settings);
+                if (this.listeners.has(WS_CHANNELS.serverSettingsUpdated)) {
+                  this.emit(WS_CHANNELS.serverSettingsUpdated, event.payload);
+                }
               }
             },
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.serverProviderStatusesUpdated) {
+          if (this.listeners.has(WS_CHANNELS.serverConfigUpdated)) {
+            if (this.latestProviderStatuses) {
+              this.emit(WS_CHANNELS.serverProviderStatusesUpdated, this.latestProviderStatuses);
+            }
+            return;
+          }
           this.startStream(
             client,
             "server.providers",
@@ -2850,6 +2677,22 @@ export class WsTransport {
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.serverSettingsUpdated) {
+          const supportsCompact =
+            this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+          if (this.listeners.has(WS_CHANNELS.serverConfigUpdated) && supportsCompact) {
+            if (this.latestServerSettingsSnapshot) {
+              this.emit(WS_CHANNELS.serverSettingsUpdated, {
+                settings: this.latestServerSettingsSnapshot,
+              });
+              return;
+            }
+            if (
+              this.serverConfigIncludesInitialSettings ||
+              !this.streamCleanups.has("server.config")
+            ) {
+              return;
+            }
+          }
           this.startStream(
             client,
             "server.settings",
@@ -2895,8 +2738,6 @@ export class WsTransport {
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.matesEvent) {
-          // A host without SynMate cannot answer mates.subscribe; its unary mates.* calls are refused
-          // locally with FEATURE_UNAVAILABLE, which is how the Mates page learns it.
           if (!this.compatibility?.capabilities.includes(WS_MATES_CAPABILITY)) return;
           this.startStream(
             client,
@@ -2906,7 +2747,6 @@ export class WsTransport {
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.inboxRecapsEvent) {
-          // Same as SynMate's: a host without chat recaps cannot answer the subscribe.
           if (!this.compatibility?.capabilities.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return;
           this.startStream(
             client,
@@ -2975,8 +2815,16 @@ export class WsTransport {
   private stopChannelStream(channel: WsPushChannel): void {
     if (isServerLifecyclePushChannel(channel)) {
       if (!this.shouldKeepLifecycleStream()) this.stopStream("server.lifecycle");
-    } else if (channel === WS_CHANNELS.serverConfigUpdated) this.stopStream("server.config");
-    else if (channel === WS_CHANNELS.serverProviderStatusesUpdated)
+    } else if (channel === WS_CHANNELS.serverConfigUpdated) {
+      this.serverConfigIncludesInitialSettings = false;
+      this.stopStream("server.config");
+      if (this.listeners.has(WS_CHANNELS.serverProviderStatusesUpdated)) {
+        this.startChannelStream(WS_CHANNELS.serverProviderStatusesUpdated);
+      }
+      if (this.listeners.has(WS_CHANNELS.serverSettingsUpdated)) {
+        this.startChannelStream(WS_CHANNELS.serverSettingsUpdated);
+      }
+    } else if (channel === WS_CHANNELS.serverProviderStatusesUpdated)
       this.stopStream("server.providers");
     else if (channel === WS_CHANNELS.serverSettingsUpdated) this.stopStream("server.settings");
     else if (channel === WS_CHANNELS.serverKeepAwakeUpdated) this.stopStream("server.keep-awake");
@@ -3020,13 +2868,17 @@ export class WsTransport {
     );
   }
 
-  private async startShellStream(client: RpcClientInstance, forceRestart = false): Promise<void> {
+  private async startShellStream(
+    client: RpcClientInstance,
+    forceRestart = false,
+    options?: { readonly resetCursor?: boolean },
+  ): Promise<void> {
     if (this.disposed || !this.shellSubscribed) return;
+    if (options?.resetCursor === true) {
+      this.lastShellSequence = null;
+    }
     if (forceRestart) {
-      // An explicit resubscribe expects a fresh snapshot: the caller has reset
-      // its shell fence and buffers events until one arrives. A surviving
-      // stream whose snapshot was already delivered would dedupe the start and
-      // leave the caller buffering forever.
+      // Restart the shell stream so a fresh fence lands for the caller's current subscription generation.
       const sessionVersion = this.sessionVersion;
       await this.stopStream("orchestration.shell", { resetCapacityRetry: false });
       if (this.disposed || this.sessionVersion !== sessionVersion || !this.shellSubscribed) {
@@ -3044,24 +2896,43 @@ export class WsTransport {
     }
     const restartAfterOverflow = () => {
       void this.getClient()
-        .then((nextClient) => this.startShellStream(nextClient, true))
+        .then((nextClient) => this.startShellStream(nextClient, true, { resetCursor: true }))
         .catch((error) => console.warn("WebSocket RPC shell stream failed to restart", error));
     };
+    const supportsCompact =
+      this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+    const supportsResume =
+      this.compatibility?.capabilities.includes(WS_SHELL_RESUME_CAPABILITY) === true;
+    const canResume = supportsResume && this.lastShellSequence !== null;
+    const shellInput = {
+      ...(canResume ? { afterSequence: this.lastShellSequence!, batchReplay: true } : {}),
+      ...(supportsCompact ? { compact: true } : {}),
+    };
+    const shellDecoder = supportsCompact ? createCompactShellStreamDecoder() : null;
     this.startStream(
       client,
       "orchestration.shell",
-      client[ORCHESTRATION_WS_METHODS.subscribeShell]({}),
-      (event: OrchestrationShellStreamItem) => {
+      client[ORCHESTRATION_WS_METHODS.subscribeShell](shellInput),
+      (wireEvent: OrchestrationShellWireStreamItem) => {
+        const event: OrchestrationShellStreamItem = shellDecoder
+          ? shellDecoder.decode(wireEvent)
+          : (wireEvent as OrchestrationShellStreamItem);
         const prefetch = this.shellPrefetch;
         if (prefetch) {
+          // The shell can arrive while the bundle is still evaluating; that time already counts toward the thread-snapshot wait.
+          prefetch.coalesceUntil ??= performance.now() + STARTUP_PREFETCH_COALESCE_WAIT_MS;
           if (event.kind === "snapshot") {
             prefetch.items = [event];
           } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
             prefetch.items.push(event);
           } else {
-            // Too much arrived before delivery: drop the held items and start over with a
-            // fresh snapshot, as an explicit resubscribe would.
-            this.shellPrefetch = null;
+            this.dropShellPrefetch();
+            if (!prefetch.claimed) {
+              this.shellSubscribed = false;
+              this.lastShellSequence = null;
+              void this.stopStream("orchestration.shell");
+              return;
+            }
             this.shellSnapshotDelivered = true;
             restartAfterOverflow();
             return;
@@ -3073,6 +2944,12 @@ export class WsTransport {
         }
         if (event.kind === "snapshot") {
           this.shellSnapshotDelivered = true;
+          this.lastShellSequence = event.snapshot.snapshotSequence;
+        } else if (event.kind === "replay") {
+          this.shellSnapshotDelivered = true;
+          this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, event.highWaterSequence);
+        } else {
+          this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, event.sequence);
         }
         this.emit(ORCHESTRATION_WS_CHANNELS.shellEvent, event);
       },
@@ -3080,16 +2957,11 @@ export class WsTransport {
     );
   }
 
-  /**
-   * Starts the workspace shell stream, and the remembered thread's stream when there is one,
-   * as soon as the local execution context is verified, while the app bundle evaluates and
-   * first renders. Their items are held, not emitted, until the app's first matching subscribe
-   * claims them, so the app observes the same order as streams it started itself.
-   */
   prefetchStartupStreams(threadId: string | null): void {
     if (this.disposed || this.shellSubscribed) return;
     this.shellSubscribed = true;
     this.shellPrefetch = { items: [], claimed: false };
+    const shell = this.shellPrefetch;
     this.resetStreamCapacityRetry("orchestration.shell");
     this.resetStreamCompletionRetry("orchestration.shell");
     let threadInput: unknown;
@@ -3101,12 +2973,9 @@ export class WsTransport {
         input: threadInput,
         items: [],
         claimed: false,
-        // A remembered thread the app does not open must not keep a stream lease.
         expiryTimer: window.setTimeout(() => {
           if (this.threadPrefetch?.threadId !== threadId || this.threadPrefetch.claimed) return;
-          this.dropThreadPrefetch();
-          this.threadSubscriptions.delete(threadId);
-          void this.stopStream(`orchestration.thread:${threadId}`);
+          this.releaseUnclaimedThreadPrefetch();
         }, STARTUP_THREAD_PREFETCH_EXPIRY_MS),
       };
     }
@@ -3120,17 +2989,20 @@ export class WsTransport {
         ]),
       )
       .catch(() => {
-        // The app's own subscribe calls start the streams normally.
-        this.resetStartupPrefetch();
+        if (this.shellPrefetch === shell && !shell.claimed) {
+          this.dropShellPrefetch();
+          this.shellSubscribed = false;
+          void this.stopStream("orchestration.shell");
+        }
+        if (this.threadPrefetch?.input === threadInput) this.releaseUnclaimedThreadPrefetch();
       });
   }
 
-  /** Hands the prefetched shell stream to its first subscriber; false when there is none. */
   private claimShellPrefetch(): boolean {
     const prefetch = this.shellPrefetch;
     if (!prefetch || prefetch.claimed) return false;
     if (!this.shellSubscribed || !this.streamCleanups.has("orchestration.shell")) {
-      this.shellPrefetch = null;
+      this.dropShellPrefetch();
       return false;
     }
     prefetch.claimed = true;
@@ -3138,7 +3010,6 @@ export class WsTransport {
     return true;
   }
 
-  /** Hands the prefetched thread stream to a subscriber asking for the same input. */
   private claimThreadPrefetch(threadId: string, params: unknown): boolean {
     const prefetch = this.threadPrefetch;
     if (!prefetch || prefetch.claimed || prefetch.threadId !== threadId) return false;
@@ -3148,7 +3019,6 @@ export class WsTransport {
       this.threadSubscriptions.get(threadId) !== prefetch.input ||
       !this.streamCleanups.has(key)
     ) {
-      // A different input (or a stopped stream) goes through the normal restart path.
       this.dropThreadPrefetch();
       return false;
     }
@@ -3168,26 +3038,42 @@ export class WsTransport {
     }
   }
 
+  private releaseUnclaimedThreadPrefetch(): void {
+    const prefetch = this.threadPrefetch;
+    if (!prefetch || prefetch.claimed) return;
+    this.dropThreadPrefetch();
+    this.threadSubscriptions.delete(prefetch.threadId);
+    void this.stopStream(`orchestration.thread:${prefetch.threadId}`);
+  }
+
   private resetStartupPrefetch(): void {
+    // Speculative streams lose their expiry timer on reconnect and must not become permanent subscriptions.
+    if (this.shellPrefetch && !this.shellPrefetch.claimed) this.shellSubscribed = false;
+    this.releaseUnclaimedThreadPrefetch();
     this.clearPrefetchTimers();
     this.shellPrefetch = null;
     this.dropThreadPrefetch();
+  }
+
+  private dropShellPrefetch(): void {
+    this.shellPrefetch = null;
+    this.clearPrefetchTimers();
+    if (this.threadPrefetch?.claimed && this.threadPrefetch.items.length) {
+      this.schedulePrefetchDelivery();
+    }
   }
 
   private dropThreadPrefetch(): void {
     const prefetch = this.threadPrefetch;
     if (!prefetch) return;
     if (prefetch.expiryTimer != null) window.clearTimeout(prefetch.expiryTimer);
-    if (this.prefetchCoalesceTimer != null) {
-      window.clearTimeout(this.prefetchCoalesceTimer);
-      this.prefetchCoalesceTimer = null;
-    }
     this.threadPrefetch = null;
+    if (this.shellPrefetch?.claimed && this.shellPrefetch.items.length) {
+      this.schedulePrefetchDelivery();
+    }
   }
 
-  // Claimed held items go out together on the next task: the app's shell and thread
-  // subscribe calls of one startup land in the same task, so both snapshots hydrate in one
-  // render instead of one render each.
+  // The shell and thread subscribe calls of one startup land in the same task, so delivering together hydrates in one render.
   private schedulePrefetchDelivery(): void {
     if (this.prefetchDeliveryTimer != null) return;
     this.prefetchDeliveryTimer = window.setTimeout(() => {
@@ -3201,9 +3087,7 @@ export class WsTransport {
     const shell = this.shellPrefetch;
     const thread = this.threadPrefetch;
 
-    // Wait for a claimed shell snapshot to actually arrive before retiring the prefetch
-    // buffer; otherwise claiming before the network response lands splits shell + thread
-    // into two separate React renders.
+    // Wait for the claimed shell snapshot before retiring the buffer, or shell and thread split into two renders.
     if (shell?.claimed && shell.items.length === 0 && !force) {
       return;
     }
@@ -3212,13 +3096,19 @@ export class WsTransport {
       shell.items.length > 0 &&
       thread?.claimed &&
       thread.items.length === 0 &&
+      !(
+        shell.items[0]?.kind === "snapshot" &&
+        shell.items[0].snapshot.threads?.some((row) => row.id === thread.threadId) === false
+      ) &&
       !force
     ) {
       if (this.prefetchCoalesceTimer == null) {
+        const remaining = (shell.coalesceUntil ?? 0) - performance.now();
+        if (remaining <= 0) return this.deliverClaimedPrefetches(true);
         this.prefetchCoalesceTimer = window.setTimeout(() => {
           this.prefetchCoalesceTimer = null;
           this.deliverClaimedPrefetches(true);
-        }, STARTUP_PREFETCH_COALESCE_WAIT_MS);
+        }, remaining);
       }
       return;
     }
@@ -3231,7 +3121,14 @@ export class WsTransport {
       this.shellPrefetch = null;
       if (this.shellSubscribed) {
         for (const item of shell.items) {
-          if (item.kind === "snapshot") this.shellSnapshotDelivered = true;
+          if (item.kind === "snapshot") {
+            this.shellSnapshotDelivered = true;
+            this.lastShellSequence = item.snapshot.snapshotSequence;
+          } else if (item.kind === "replay") {
+            this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, item.highWaterSequence);
+          } else {
+            this.lastShellSequence = Math.max(this.lastShellSequence ?? 0, item.sequence);
+          }
           this.emit(ORCHESTRATION_WS_CHANNELS.shellEvent, item);
         }
       }
@@ -3244,14 +3141,7 @@ export class WsTransport {
     }
   }
 
-  /**
-   * Rebuilds a subscribed thread's stream input from the current resume-cursor
-   * state and stores it as the desired input. Transport-managed restarts
-   * (reconnects, stream retries) must not replay the input captured at
-   * subscribe time: a thread first subscribed without a cursor would keep
-   * requesting full snapshots forever, and a cursor cleared since then would
-   * be resent stale. Returns undefined when the thread is no longer subscribed.
-   */
+  /** Restarts must not replay the subscribe-time input: a cursorless one would request full snapshots forever, a cleared cursor would be resent. */
   private refreshThreadSubscriptionInput(threadId: string): unknown {
     if (!this.threadSubscriptions.has(threadId)) return undefined;
     const existingInput = this.threadSubscriptions.get(threadId);
@@ -3297,11 +3187,23 @@ export class WsTransport {
         .catch((error) => console.warn("WebSocket RPC thread stream failed to restart", error));
     };
     this.activeThreadStreamInputs.set(key, input);
+    const supportsCompact =
+      this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+    const wireInput =
+      supportsCompact && input && typeof input === "object"
+        ? { ...(input as Record<string, unknown>), compact: true }
+        : input;
+    const threadDecoder = supportsCompact
+      ? createCompactThreadStreamDecoder(ThreadId.makeUnsafe(threadId))
+      : null;
     this.startStream(
       client,
       key,
-      client[ORCHESTRATION_WS_METHODS.subscribeThread](input as never),
-      (event: OrchestrationThreadStreamItem) => {
+      client[ORCHESTRATION_WS_METHODS.subscribeThread](wireInput as never),
+      (wireEvent: OrchestrationThreadWireStreamItem) => {
+        const event: OrchestrationThreadStreamItem = threadDecoder
+          ? threadDecoder.decode(wireEvent)
+          : (wireEvent as OrchestrationThreadStreamItem);
         const prefetch = this.threadPrefetch;
         if (prefetch?.threadId === threadId && prefetch.input === input) {
           if (event.kind === "snapshot") {
@@ -3309,7 +3211,10 @@ export class WsTransport {
           } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
             prefetch.items.push(event);
           } else {
-            // Too much arrived before delivery: hand over what is held, then go live.
+            if (!prefetch.claimed) {
+              this.releaseUnclaimedThreadPrefetch();
+              return;
+            }
             const held = prefetch.items;
             this.dropThreadPrefetch();
             for (const item of held) this.emit(ORCHESTRATION_WS_CHANNELS.threadEvent, item);
@@ -3355,9 +3260,7 @@ export class WsTransport {
         for (const subscribedListener of subscription.listeners) {
           try {
             subscribedListener(event);
-          } catch {
-            // One panel listener must not prevent another from revalidating.
-          }
+          } catch {}
         }
       },
       restart,
@@ -3417,8 +3320,7 @@ export class WsTransport {
           }
           if (Exit.isFailure(exit)) {
             this.resetStreamRetries(key, "streamFailure");
-            // Deliver access changes even after the initial list succeeded. A local
-            // refusal must never reconnect other streams or replay a write.
+            // Deliver access changes even after the initial list succeeded; a local refusal must never reconnect other streams or replay a write.
             const channel =
               key === "mates.events"
                 ? WS_CHANNELS.matesEvent
@@ -3453,12 +3355,7 @@ export class WsTransport {
                       : this.streamResnapshotRetries;
               retries.set(key, admissionRetry.attempt);
               if (admissionRetry.kind === "resnapshot") {
-                // The server refused the stream because its snapshot trails the
-                // journal beyond the replay limit. A resume cursor makes the
-                // retry ask for the same gap replay again; dropping it makes
-                // the restart request a full fresh snapshot instead. The store
-                // discards its cached detail when the new snapshot arrives, so
-                // the cursor's coherence invariant is preserved.
+                if (key === "orchestration.shell") this.lastShellSequence = null;
                 const threadId = threadIdFromStreamKey(key);
                 if (threadId !== null) {
                   clearThreadDetailResumeCursor(ThreadId.makeUnsafe(threadId));
@@ -3489,8 +3386,6 @@ export class WsTransport {
                   : (this.streamOverflowRetries.get(key) ?? 0);
               if (attempt < MAX_STREAM_OVERFLOW_RETRIES) {
                 this.streamOverflowRetries.set(key, attempt + 1);
-                // A snapshot alone does not establish recovery. Back off repeated
-                // overflow up to 16s, without dropping the last applied cursor.
                 const delay = Math.min(16_000, 250 * 2 ** Math.min(attempt, 6));
                 this.clearStreamCapacityRetryTimer(key);
                 const timeoutId = window.setTimeout(() => {
@@ -3579,14 +3474,11 @@ export class WsTransport {
               key === "orchestration.shell" &&
               getStreamFailureCode(exit.cause) === ORCHESTRATION_STREAM_OVERFLOW_CODE
             ) {
+              // Retry updates resets the router's shell sequence, and a replay cannot initialize that empty state.
+              this.lastShellSequence = null;
               this.emitShellStreamFailure({ code: ORCHESTRATION_STREAM_OVERFLOW_CODE, error });
             }
-            // Server-diagnosed snapshot faults clear only when the server
-            // heals (restart bootstrap, repair, deferred catch-up). Surfacing
-            // the failure above is not enough for streams with no route-level
-            // fallback (the shell stream): keep a slow in-place retry armed so
-            // the subscription recovers without user action once the fence
-            // advances, without hammering a server that said "stop retrying".
+            // Snapshot faults clear only when the server heals; keep a slow in-place retry for streams with no route fallback (the shell).
             if (restart && getSnapshotFaultRetryDelayMs(exit.cause) !== null) {
               this.clearStreamCapacityRetryTimer(key);
               const timeoutId = window.setTimeout(() => {
@@ -3606,22 +3498,12 @@ export class WsTransport {
     this.streamSettled.set(key, settled);
   }
 
-  /**
-   * Detach a project-agent event stream entirely: drop the resubscribe-on-reconnect
-   * registration and cancel the live stream scope. `subscribeProjectAgentEvents`
-   * re-registers from scratch when needed.
-   */
   async unsubscribeProjectAgentEvents(projectId: string): Promise<void> {
     this.projectAgentSubscriptions.delete(projectId);
     await this.stopStream(`projectAgent.events:${projectId}`);
   }
 
-  /**
-   * Start (or restart) a project-agent event stream. The restart closure keeps the
-   * standard stream recovery paths alive — unexpected-completion reconnects and
-   * admission retries run through startStream, and the recursion means a restarted
-   * stream can itself restart instead of dying after one completion.
-   */
+  /** The restart closure keeps unexpected-completion and admission retries running through startStream. */
   private startProjectAgentEventStream(
     client: RpcClientInstance,
     projectId: string,

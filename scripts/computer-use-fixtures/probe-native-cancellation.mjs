@@ -1,5 +1,3 @@
-// Control-plane probe: no captures or permission requests. One stale input
-// envelope names an impossible target and must be refused before native dispatch.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -80,8 +78,6 @@ try {
   report.metadata = metadata.result;
   report.cases.push({ name: "patched-identity", passed: true });
 
-  // Metadata for a deliberately nonexistent exact target; never captures or
-  // addresses a user's application and never invokes an input actuator.
   const readiness = await request({
     method: "call",
     name: "check_input_ready",
@@ -121,10 +117,6 @@ try {
     report.cases.push({ name: `${method}-non-host-peer-refused`, passed: true });
   }
 
-  // Admit old bytes to a socket but withhold the newline until interruption
-  // has reopened. The daemon must retain the host's epoch, not capture a new
-  // one when it finally parses the buffered command. The impossible exact
-  // target is a second no-input safeguard even if this assertion regresses.
   const buffered = createConnection(socketPath);
   await once(buffered, "connect");
   buffered.write(

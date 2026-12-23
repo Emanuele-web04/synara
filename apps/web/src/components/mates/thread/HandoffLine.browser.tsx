@@ -25,7 +25,6 @@ const api = vi.hoisted(() => ({
   cardAction: vi.fn(async () => undefined),
 }));
 
-/** The brief's bubble reads the app settings (Synara's chat bubble), which need a query client. */
 function renderInApp(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(ui, {
@@ -116,7 +115,6 @@ describe("HandoffLine", () => {
       </div>,
     );
     const line = page.getByRole("button", { name: "Asked X Post Ideas" });
-    // No state word on the line, and no brief until it is opened.
     await expect.element(line).toHaveTextContent("→AskedX Post Ideas");
     await expect.element(page.getByText(BRIEF)).not.toBeInTheDocument();
 
@@ -165,7 +163,6 @@ describe("HandoffLine", () => {
       .toHaveTextContent("Message fromJarvis");
     await expect.element(page.getByText("Take over", { exact: true })).toBeVisible();
 
-    // Waiting for its Start, the card offers no Stop: Not now answers it.
     await page.getByRole("button", { name: "Message from Jarvis" }).click();
     const message = page.getByRole("dialog");
     await expect.element(message.getByText("Waiting for your Start")).toBeVisible();

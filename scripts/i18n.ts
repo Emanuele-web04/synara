@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { UI_LOCALES } from "@synara/contracts";
 import ts from "typescript";
+
+// Translations never fail a check: a missing or outdated one falls back to English.
+const SOURCE_LOCALES = ["en"];
 
 export type Catalogs = Record<string, Record<string, Record<string, string>>>;
 
@@ -22,7 +24,6 @@ export interface SourceInspection {
   literals: LocalizationDiagnostic[];
 }
 
-// These are product/protocol identifiers, not untranslated application copy.
 export const PROTECTED_TOKENS = [
   "Synara",
   "Codex",
@@ -73,6 +74,7 @@ export const UI_LITERAL_ALLOWLIST: Readonly<Record<string, string>> = {
   opencode: "CLI executable",
   pi: "CLI executable",
   omp: "CLI executable",
+  ssh: "CLI executable",
   "gh auth login": "Executable authentication command example",
   "devin auth login": "Executable authentication command example",
   "owner/repository": "GitHub repository identifier example",
@@ -178,7 +180,6 @@ function protectedTokens(value: string): string[] {
   ];
 }
 
-/** Catalog parity is exact; the English catalog owns message identities, not UI source text. */
 export function validateCatalogs(
   catalogs: Catalogs,
   locales: readonly string[],
@@ -271,7 +272,8 @@ export function validateCatalogs(
           });
         }
         for (const token of new Set(protectedTokens(source))) {
-          if (!value.includes(token))
+          // German writes every noun with a capital, including this one.
+          if (!(token === "worktree" ? value.toLowerCase() : value).includes(token))
             errors.push({
               code: "protected-token",
               file,
@@ -291,7 +293,6 @@ function isAllowedLiteral(value: string): boolean {
     !/\p{L}/u.test(normalized.replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, "")) ||
     Object.hasOwn(UI_LITERAL_ALLOWLIST, normalized) ||
     /^[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(normalized) ||
-    // Executable paths, URLs, flags, and key chords are literal examples/data.
     /^(?:https?:\/\/|file:\/\/|(?:~|\.)?\/|[A-Za-z]:\\)\S+$/.test(normalized) ||
     /^--[a-z][a-z0-9-]*(?:=\S+)?$/.test(normalized) ||
     /^(?:(?:Ctrl|Control|Alt|Option|Shift|Meta|Cmd|Command)[+ -])+(?:[A-Z0-9]|Enter|Tab|Escape|Backspace|Delete|Space|Arrow(?:Up|Down|Left|Right))$/.test(
@@ -308,7 +309,6 @@ function catalogHasKey(english: Catalogs[string], key: string): boolean {
   if (!namespace) return false;
   return (
     Object.hasOwn(namespace, name) ||
-    // i18next resolves count/context variants from a base message identity.
     Object.keys(namespace).some((candidate) => candidate.startsWith(`${name}_`))
   );
 }
@@ -323,6 +323,14 @@ function stringValue(node: ts.Node): string | undefined {
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
     ? node.text
     : undefined;
+}
+
+function staticMessageKeys(node: ts.Node): string[] {
+  if (ts.isJsxExpression(node)) return node.expression ? staticMessageKeys(node.expression) : [];
+  if (ts.isConditionalExpression(node))
+    return [...staticMessageKeys(node.whenTrue), ...staticMessageKeys(node.whenFalse)];
+  const value = stringValue(node);
+  return value !== undefined && SEMANTIC_KEY.test(value) ? [value] : [];
 }
 
 function isUiString(node: ts.Node): boolean {
@@ -408,8 +416,6 @@ function isKnownUiMetadataValue(node: ts.Node): boolean {
   return false;
 }
 
-// These helpers return display copy. Adjacent serialization/parsing helpers still
-// own user content and protocol strings, so do not scan every string in the file.
 const UI_PRESENTATION_HELPERS: Readonly<Record<string, readonly string[]>> = {
   "apps/web/src/lib/composerPastedText.ts": ["formatPastedTextCountLabel", "pastedTextTitle"],
   "apps/web/src/components/chat/ComposerSlashStatusDialog.tsx": [
@@ -424,8 +430,7 @@ const UI_PRESENTATION_HELPERS: Readonly<Record<string, readonly string[]>> = {
 };
 
 function isKnownUiPresentationValue(node: ts.Node, file: string): boolean {
-  // This default also becomes persisted draft titles and parsed prompt metadata.
-  // Display consumers supply their own translated fallback; never translate data.
+  // This default becomes persisted draft titles and parsed prompt metadata, so display consumers supply their own translated fallback.
   if (
     file === "apps/web/src/lib/composerPastedText.ts" &&
     stringValue(node) === "Pasted text" &&
@@ -463,7 +468,6 @@ function isKnownUiPresentationValue(node: ts.Node, file: string): boolean {
         parent.expression.text === "renderListSectionHeader"
       )
         return parent.arguments[0] === child;
-      // The first argument is clipboard data; only the second is a displayed title.
       return (
         file === "apps/web/src/components/settings/ExternalMcpSettingsPanel.tsx" &&
         ts.isIdentifier(parent.expression) &&
@@ -498,7 +502,6 @@ function implicitPlatformFormatter(node: ts.CallExpression): string | undefined 
     : undefined;
 }
 
-/** AST-based and deliberately conservative: report literal UI copy without translating data. */
 export function inspectUiSource(
   file: string,
   contents: string,
@@ -572,7 +575,6 @@ export function inspectUiSource(
         ? stringValue(sibling.initializer)
         : undefined;
     };
-    // English aliases remain searchable; their explicit sibling key owns displayed copy.
     const siblingKey = ["label", "keywords"].includes(name)
       ? siblingValue(`${name}Key`)
       : undefined;
@@ -585,11 +587,8 @@ export function inspectUiSource(
     ) {
       if (!ts.isVariableDeclaration(ancestor) || !ts.isIdentifier(ancestor.name)) continue;
       let translatedKey: string | undefined;
-      // Project colors export legacy English aliases beside a complete key dictionary.
       if (ancestor.name.text === "PROJECT_COLOR_LABELS")
         translatedKey = dictionaries.get("PROJECT_COLOR_LABEL_KEYS")?.get(name);
-      // Device actions retain source labels for metadata consumers; require their keyed
-      // dictionary AND an actual translator call using that dictionary in this module.
       if (
         ancestor.name.text === "DEVICE_RAIL_GROUPS" &&
         name === "label" &&
@@ -645,7 +644,6 @@ export function inspectUiSource(
     if (ts.isParenthesizedExpression(argument))
       return inspectTranslationArgument(argument.expression);
     if (ts.isConditionalExpression(argument)) {
-      // Only outputs reach the translator. Conditions and dynamic branches are data.
       const dynamicWhenTrue = inspectTranslationArgument(argument.whenTrue);
       const dynamicWhenFalse = inspectTranslationArgument(argument.whenFalse);
       return dynamicWhenTrue || dynamicWhenFalse;
@@ -672,13 +670,12 @@ export function inspectUiSource(
       const message = attributes.find(
         (attribute) => attribute.name.getText() === "message",
       )?.initializer;
-      const messageKey = message && stringValue(message);
-      if (message && messageKey && SEMANTIC_KEY.test(messageKey)) reference(message, messageKey);
+      const messageKeys = message ? staticMessageKeys(message) : [];
+      if (message) for (const key of messageKeys) reference(message, key);
       const components = attributes.find(
         (attribute) => attribute.name.getText() === "components",
       )?.initializer;
       if (
-        messageKey &&
         components &&
         ts.isJsxExpression(components) &&
         components.expression &&
@@ -690,9 +687,8 @@ export function inspectUiSource(
             ? [property.name.text]
             : [],
         );
-        result.slots[messageKey] = [
-          ...new Set([...(result.slots[messageKey] ?? []), ...names]),
-        ].toSorted();
+        for (const key of messageKeys)
+          result.slots[key] = [...new Set([...(result.slots[key] ?? []), ...names])].toSorted();
       }
     }
     if (ts.isCallExpression(node) && TRANSLATORS.has(translatorName(node.expression) ?? "")) {
@@ -724,7 +720,6 @@ export function inspectUiSource(
       !isEmbeddedCode(node) &&
       !hasLocalizedMetadata(node)
     ) {
-      // Inspect only static copy; interpolation expressions remain application data.
       literal(
         node,
         [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(" "),
@@ -822,7 +817,7 @@ export function loadCatalogs(
 }
 
 export function auditLocalization(root: string) {
-  const loaded = loadCatalogs(path.join(root, "packages/shared/src/locales"), UI_LOCALES);
+  const loaded = loadCatalogs(path.join(root, "packages/shared/src/locales"), SOURCE_LOCALES);
   const catalogs = loaded.catalogs;
   const errors = [...loaded.errors];
   const slots: Record<string, string[]> = {};
@@ -848,32 +843,11 @@ export function auditLocalization(root: string) {
       files += 1;
     }
   }
-  errors.push(...validateCatalogs(catalogs, UI_LOCALES, slots));
-  const unchanged: LocalizationDiagnostic[] = [];
-  for (const locale of UI_LOCALES.filter((value) => value !== "en")) {
-    for (const [namespace, messages] of Object.entries(catalogs[locale] ?? {})) {
-      for (const [key, value] of Object.entries(messages)) {
-        if (
-          value === catalogs.en?.[namespace]?.[key] &&
-          !isAllowedLiteral(value) &&
-          /[A-Za-z]{2}/.test(value.replace(/\{\{[^{}]+\}\}/g, ""))
-        ) {
-          unchanged.push({
-            code: "unchanged-translation",
-            file: `${locale}/${namespace}.json`,
-            key,
-            message: `Translation matches English: ${JSON.stringify(value)}`,
-          });
-        }
-      }
-    }
-  }
+  errors.push(...validateCatalogs(catalogs, SOURCE_LOCALES, slots));
   return {
     errors: sortedDiagnostics(errors),
     literals: sortedDiagnostics(literals),
-    unchanged: sortedDiagnostics(unchanged),
     summary: {
-      locales: [...UI_LOCALES],
       namespaces: Object.keys(catalogs.en ?? {}).length,
       messages: Object.values(catalogs.en ?? {}).reduce(
         (count, namespace) => count + Object.keys(namespace).length,
@@ -883,7 +857,6 @@ export function auditLocalization(root: string) {
       dynamicCalls,
       files,
       uiLiterals: literals.length,
-      unchangedTranslations: unchanged.length,
     },
   };
 }
@@ -903,11 +876,7 @@ function main(args: string[]): number {
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
   );
   const diagnostics =
-    command === "check"
-      ? report.errors
-      : command === "extract"
-        ? report.literals
-        : [...report.errors, ...report.literals, ...report.unchanged];
+    command === "extract" ? report.literals : [...report.errors, ...report.literals];
   if (args.includes("--json"))
     process.stdout.write(`${JSON.stringify({ summary: report.summary, diagnostics }, null, 2)}\n`);
   else {
@@ -916,11 +885,10 @@ function main(args: string[]): number {
       process.stdout.write(
         `${item.file}${item.line ? `:${item.line}` : ""}${item.key ? ` [${item.key}]` : ""}: ${item.code}: ${item.message}\n`,
       );
-    process.stdout.write(
-      `${diagnostics.length} ${command === "check" ? "errors" : "findings"}. No files changed.\n`,
-    );
+    process.stdout.write(`${diagnostics.length} findings. No files changed.\n`);
   }
-  return report.errors.length > 0 || (args.includes("--check") && diagnostics.length > 0) ? 1 : 0;
+  if (command === "extract" && !args.includes("--check")) return report.errors.length > 0 ? 1 : 0;
+  return report.errors.length + report.literals.length > 0 ? 1 : 0;
 }
 
 if (import.meta.main) process.exitCode = main(process.argv.slice(2));

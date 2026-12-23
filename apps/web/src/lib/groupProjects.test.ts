@@ -1,7 +1,3 @@
-// FILE: groupProjects.test.ts
-// Purpose: Verifies Group container detection for group rows, legacy Studio, and boot-time roots.
-// Layer: Web orchestration tests
-
 import { type ProjectId, type ThreadId } from "@synara/contracts";
 import * as nativeApi from "../nativeApi";
 import { afterEach, describe, expect, it, vi } from "vitest";

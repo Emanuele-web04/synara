@@ -1,9 +1,3 @@
-// FILE: GitCreatePrDialog.tsx
-// Purpose: Render the Create PR dialog: branch summary, optional PR title/description,
-//          local-changes toggle with diff stats, and create/draft/browser actions.
-// Layer: Header action control
-// Depends on: GitActionsControl.logic resolvers and the shared git dialog chrome.
-
 import { useMemo, useState } from "react";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DiffStat } from "~/components/ui/diff-stat";
@@ -61,7 +55,6 @@ export function GitCreatePrDialog({
   const [body, setBody] = useState("");
   const [includeLocalChanges, setIncludeLocalChanges] = useState(true);
 
-  // Each open starts from a blank form; reset while rendering so the old draft never paints.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);

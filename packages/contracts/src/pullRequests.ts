@@ -16,7 +16,14 @@ export type PullRequestState = typeof PullRequestState.Type;
 export const PullRequestMergeMethod = Schema.Literals(["merge", "squash", "rebase"]);
 export type PullRequestMergeMethod = typeof PullRequestMergeMethod.Type;
 
-export const PullRequestAction = Schema.Literals(["merge", "ready", "draft", "close", "reopen"]);
+export const PullRequestAction = Schema.Literals([
+  "merge",
+  "ready",
+  "draft",
+  "close",
+  "reopen",
+  "approve",
+]);
 export type PullRequestAction = typeof PullRequestAction.Type;
 
 export const PullRequestActor = Schema.Struct({
@@ -112,10 +119,6 @@ export const PullRequestStackEntry = Schema.Struct({
 });
 export type PullRequestStackEntry = typeof PullRequestStackEntry.Type;
 
-/**
- * GitHub orders stack entries from the ultimate base branch upwards. `position` is the selected
- * pull request's one-based position, so merging that PR affects entries `1...position` atomically.
- */
 export const PullRequestStack = Schema.Struct({
   number: PositiveInt,
   size: PositiveInt,
@@ -125,7 +128,6 @@ export const PullRequestStack = Schema.Struct({
 });
 export type PullRequestStack = typeof PullRequestStack.Type;
 
-/** Compact stack identity used by list rows; full entries stay detail-only. */
 export const PullRequestStackSummary = Schema.Struct({
   number: PositiveInt,
   size: PositiveInt,
@@ -134,11 +136,6 @@ export const PullRequestStackSummary = Schema.Struct({
 });
 export type PullRequestStackSummary = typeof PullRequestStackSummary.Type;
 
-/**
- * How the signed-in `gh` account relates to a pull request or issue. `involved` mirrors GitHub's
- * `involves:` search qualifier (author, assignee, mention, or commenter), so it is true whenever
- * `authored` or `assigned` is, plus mentions and comments the list fields cannot show directly.
- */
 export const GitHubViewerInvolvement = Schema.Struct({
   authored: Schema.Boolean,
   assigned: Schema.Boolean,
@@ -172,23 +169,16 @@ export const PullRequestListEntry = Schema.Struct({
   reviewDecision: Schema.NullOr(Schema.String),
   viewerReviewRequested: Schema.Boolean,
   isPinned: Schema.optional(Schema.Boolean).pipe(Schema.withDecodingDefault(() => false)),
-  // A repository-level row can belong to several local projects/worktrees. The fallback keeps a
-  // newer client compatible with a server that still sends one project-local row at a time.
   projectContexts: Schema.optional(Schema.Array(PullRequestProjectContext)).pipe(
     Schema.withDecodingDefault(() => []),
   ),
-  // Decoding default keeps a newer client compatible with an older server that predates
-  // the field (brief version skew during dev restarts must not reject whole payloads).
   mergeability: Schema.optional(GitPullRequestMergeability).pipe(
     Schema.withDecodingDefault(() => "unknown"),
   ),
-  // Stack support is additive and the server may briefly be on an older build during restarts.
   stack: Schema.optional(Schema.NullOr(PullRequestStackSummary)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
   labels: Schema.Array(PullRequestLabel),
-  // The inbox query returns these with the row at no extra cost. Decoding defaults keep rows
-  // from an older server (or a recovered pin) valid during version skew.
   commentCount: Schema.optional(NonNegativeInt).pipe(Schema.withDecodingDefault(() => 0)),
   assignees: Schema.optional(Schema.Array(PullRequestActor)).pipe(
     Schema.withDecodingDefault(() => []),
@@ -203,7 +193,6 @@ export const PullRequestDetailInput = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
-  /** Bypass the server's short detail cache. Query keys deliberately ignore this flag. */
   forceRefresh: Schema.optional(Schema.Boolean),
 });
 export type PullRequestDetailInput = typeof PullRequestDetailInput.Type;
@@ -221,8 +210,6 @@ export const PullRequestDetail = Schema.Struct({
   state: PullRequestState,
   isDraft: Schema.Boolean,
   mergeable: Schema.NullOr(Schema.String),
-  // Decoding default keeps a newer client compatible with an older server that predates
-  // the field (brief version skew during dev restarts must not reject whole payloads).
   mergeability: Schema.optional(GitPullRequestMergeability).pipe(
     Schema.withDecodingDefault(() => "unknown"),
   ),
@@ -246,12 +233,9 @@ export const PullRequestDetail = Schema.Struct({
   commentsIncomplete: Schema.Boolean,
   commits: Schema.Array(PullRequestCommit),
   mergeCapabilities: PullRequestMergeCapabilities,
-  // A missing field is a standalone PR or a brief older-server/newer-client version skew.
   stack: Schema.optional(Schema.NullOr(PullRequestStack)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
-  // Stack lookup is optional for rendering detail, but merge UX must distinguish an unavailable
-  // lookup from a confirmed standalone pull request.
   stackMetadataIncomplete: Schema.optional(Schema.Boolean).pipe(
     Schema.withDecodingDefault(() => false),
   ),
@@ -270,7 +254,6 @@ export const PullRequestActionInput = Schema.Struct({
   number: PositiveInt,
   action: PullRequestAction,
   mergeMethod: Schema.optional(PullRequestMergeMethod),
-  /** The chat whose existing link should reflect a successful reopen. */
   threadId: Schema.optional(ThreadId),
 });
 export type PullRequestActionInput = typeof PullRequestActionInput.Type;
@@ -279,11 +262,20 @@ export const PullRequestCommentInput = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
-  // GitHub rejects comment bodies past 65536 characters; enforcing it here keeps oversized
-  // payloads off the wire and out of subprocess plumbing entirely.
+  // GitHub rejects comment bodies over 65536 characters; the cap keeps oversized payloads off the wire.
   body: TrimmedNonEmptyString.check(Schema.isMaxLength(65536)),
 });
 export type PullRequestCommentInput = typeof PullRequestCommentInput.Type;
+
+export const PULL_REQUEST_TITLE_MAX_LENGTH = 256;
+
+export const PullRequestEditTitleInput = Schema.Struct({
+  projectId: ProjectId,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(PULL_REQUEST_TITLE_MAX_LENGTH)),
+});
+export type PullRequestEditTitleInput = typeof PullRequestEditTitleInput.Type;
 
 export const PullRequestSetPinnedInput = Schema.Struct({
   projectId: ProjectId,
@@ -301,15 +293,11 @@ export const PullRequestSetPinnedResult = Schema.Struct({
 });
 export type PullRequestSetPinnedResult = typeof PullRequestSetPinnedResult.Type;
 
-// Actions acknowledge the mutation independently from the follow-up detail refetch. This keeps
-// a successful GitHub mutation from being reported as failed when a later read is unavailable.
 export const PullRequestActionResult = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   workspaceRoot: TrimmedNonEmptyString,
-  // Async merges may finish immediately or be handed to GitHub's merge queue. Older servers and
-  // non-merge actions omit the field, which decodes as null for rolling dev restarts.
   mergeOutcome: Schema.optional(Schema.NullOr(Schema.Literals(["merged", "enqueued"]))).pipe(
     Schema.withDecodingDefault(() => null),
   ),
@@ -321,7 +309,6 @@ export class PullRequestsUnavailableError extends Schema.TaggedErrorClass<PullRe
   {
     reason: Schema.Literals(["gh-not-installed", "gh-not-authenticated", "rate-limited"]),
     message: TrimmedNonEmptyString,
-    /** When a rate-limited request may be retried. Absent for the gh setup reasons. */
     retryAt: Schema.optional(IsoDateTime),
   },
 ) {}

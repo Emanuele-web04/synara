@@ -162,7 +162,6 @@ it("restores every image of a reloaded draft while the open composer syncs its a
     draftsByThreadId: { [threadId]: { ...createEmptyThreadDraft(), persistedAttachments } },
   });
   const noImages: never[] = [];
-  // The composer of the reloaded thread is open: each restored image triggers a sync.
   const hook = await renderHook(() =>
     useComposerAttachmentPersistence({
       threadId,
@@ -310,6 +309,5 @@ it("keeps image bytes out of the persisted draft however many images it holds", 
     `[composer-images] ${imageCount} images: persisted draft ${serialized.length} chars, ${elapsedMs.toFixed(2)} ms`,
   );
   expect(serialized).not.toContain("data:image");
-  // Metadata only: a few hundred characters per image, far from the localStorage quota.
   expect(serialized.length).toBeLessThan(imageCount * 512);
 });

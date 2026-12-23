@@ -24,6 +24,7 @@ import {
   buildCodexAppServerArgs,
   buildCodexProcessLaunchContext,
   buildCodexProcessEnv,
+  codexBackgroundCompactionArgs,
   disableCodexConfigSections,
   hydrateCodexProviderCredentialEnvironment,
   isCodexSharedContinuationStatePrepared,
@@ -41,6 +42,26 @@ import { resolveActiveCodexHomeWritePath } from "./codexHomePaths.ts";
 vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal<typeof fs>()),
 }));
+
+describe("codexBackgroundCompactionArgs", () => {
+  it("requires Codex 0.169.0 or newer", () => {
+    expect(codexBackgroundCompactionArgs(undefined, "")).toEqual([]);
+    expect(codexBackgroundCompactionArgs("0.168.0", "")).toEqual([]);
+    expect(codexBackgroundCompactionArgs("0.169.0", "")).toEqual([
+      "--config",
+      "features.async_compaction=true",
+    ]);
+  });
+
+  it.each([
+    "features.async_compaction=false",
+    "features.async_compaction=true",
+    "[features.async_compaction]\nenabled=true",
+    'profile="dev"\n[profiles.dev.features]\nasync_compaction=false',
+  ])("respects an explicit setting in %s", (config) => {
+    expect(codexBackgroundCompactionArgs("0.177.4", config)).toEqual([]);
+  });
+});
 
 describe("hydrateCodexProviderCredentialEnvironment", () => {
   it("hydrates only missing provider credentials without trusting shell PATH", () => {
@@ -343,7 +364,6 @@ describe("buildCodexProcessEnv", () => {
       const env = await buildCodexProcessEnv({ ...input, appendConfigToml: managedConfig });
       const overlayConfigPath = path.join(env.CODEX_HOME!, "config.toml");
       const cleanConfig = readFileSync(overlayConfigPath, "utf8");
-      // An external MCP registration can leave stdio fields in the saved HTTP block.
       writeFileSync(
         overlayConfigPath,
         cleanConfig
@@ -845,7 +865,6 @@ describe("buildCodexProcessEnv", () => {
       expect(overlayConfig).toContain('kept = "after the managed block"');
       expect(overlayConfig).toContain('url = "http://127.0.0.1:64449/mcp"');
       expect(overlayConfig).not.toContain("http://127.0.0.1:61240/mcp");
-      // Two string-embedded begin markers plus the single rebuilt block.
       expect(overlayConfig.match(/^# >>> synara managed config >>>$/gm)).toHaveLength(3);
       expect(overlayConfig.match(/^\[mcp_servers\.synara\]$/gm)).toHaveLength(1);
     } finally {
@@ -946,8 +965,6 @@ describe("buildCodexProcessEnv", () => {
         appendConfigToml: buildCodexMcpConfigToml("http://127.0.0.1:61240/mcp"),
       });
       const parentConfig = readFileSync(path.join(parentEnv.CODEX_HOME!, "config.toml"), "utf8");
-      // Carry the exact inherited config into a real home. Current continuation
-      // policy independently rejects using another overlay's symlinked state.
       writeFileSync(path.join(inheritedConfigHome, "config.toml"), parentConfig, "utf8");
       const childEnv = await buildCodexProcessEnv({
         env: { SYNARA_HOME: childRuntimeHome, CODEX_HOME: inheritedConfigHome },
@@ -967,7 +984,6 @@ describe("buildCodexProcessEnv", () => {
         parentConfig,
       );
       expect(readFileSync(path.join(sourceHome, "config.toml"), "utf8")).toBe(sourceConfig);
-      // A same-instance auth probe must recover only the complete current block.
       await buildCodexProcessEnv({
         env: { SYNARA_HOME: childRuntimeHome, CODEX_HOME: inheritedConfigHome },
         platform: "win32",
@@ -1009,8 +1025,6 @@ describe("buildCodexProcessEnv", () => {
       expect(overlayConfig).toContain('model = "gpt-5.6-sol"');
       expect(overlayConfig).toContain("[user_table]");
       expect(overlayConfig).toContain('kept = "after the truncated block"');
-      // The stale endpoint is replaced by the session table, and the new
-      // block is still appended even though a begin marker already exists.
       expect(overlayConfig).toContain('url = "http://127.0.0.1:64449/mcp"');
       expect(overlayConfig).not.toContain("http://127.0.0.1:61240/mcp");
       expect(overlayConfig.match(/^# <<< synara managed config <<<$/gm)).toHaveLength(1);
@@ -1570,7 +1584,6 @@ describe("buildCodexProcessEnv account overlays", () => {
       });
       const overlayHomePath = firstEnv.CODEX_HOME;
       expect(overlayHomePath).toBeTruthy();
-      // Simulate legacy overlay state that symlinked shared private files in.
       for (const entry of ["auth.json", "models_cache.json"]) {
         symlinkSync(path.join(fixture.homePath, entry), path.join(overlayHomePath!, entry));
       }
@@ -1585,7 +1598,6 @@ describe("buildCodexProcessEnv account overlays", () => {
         expect(() => lstatSync(path.join(overlayHomePath!, entry))).toThrow();
       }
 
-      // The account's own real private files must survive re-preparation.
       writeFileSync(path.join(overlayHomePath!, "auth.json"), '{"account":"work"}', "utf8");
       writeFileSync(path.join(overlayHomePath!, "models_cache.json"), '{"models":[]}', "utf8");
       const thirdEnv = await buildCodexProcessEnv({

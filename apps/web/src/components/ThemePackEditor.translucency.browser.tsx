@@ -4,7 +4,6 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-// A see-through desktop window: macOS vibrancy by default, Hyprland's compositor blur on demand.
 const windowTranslucency = vi.hoisted(() => ({ current: "native" as "native" | "compositor" }));
 vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock("~/lib/desktopWindowTranslucency", () => ({
@@ -70,7 +69,6 @@ it("tunes opacity, desktop blur, and scope, then switches to a solid window", as
   await sidebarOnly.click();
   await expect.poll(() => root.getAttribute("data-window-translucency")).toBe("sidebar");
 
-  // Both sliders stop at a floor: no fill over no blur would leave a see-through window.
   setSliderValue("Dark theme translucency opacity", 0);
   setSliderValue("Dark theme background blur", 0);
   await expect
@@ -82,7 +80,6 @@ it("tunes opacity, desktop blur, and scope, then switches to a solid window", as
   await expect
     .poll(() => root.style.getPropertyValue("--app-window-background"))
     .toMatch(/ 15%, transparent\)$/);
-  // The coat has to actually paint on the body, not only exist as a variable.
   await expect.poll(bodyAlpha).toBeCloseTo(0.15, 2);
   setSliderValue("Dark theme translucency opacity", 60);
   await expect.poll(bodyAlpha).toBeCloseTo(0.6, 2);
@@ -123,7 +120,6 @@ it("leaves the blur to Hyprland on a compositor-blurred window", async () => {
   await expect
     .element(page.getByRole("slider", { name: "Dark theme background blur" }))
     .not.toBeInTheDocument();
-  // Opacity still drives the CSS coat over the compositor blur.
   setSliderValue("Dark theme translucency opacity", 60);
   await expect
     .poll(() => root.style.getPropertyValue("--app-window-background"))

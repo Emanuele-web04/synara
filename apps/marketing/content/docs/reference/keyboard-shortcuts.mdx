@@ -67,8 +67,6 @@ Models without effort controls keep normal keyboard focus navigation.
 | `mod+d`                      | Toggle the diff panel                                                  | Outside the terminal    |
 | `alt+↓` / `alt+↑`            | Next / previous diff change                                            | Outside the terminal    |
 | `mod+s`                      | Save the active file editor immediately                                | Outside the terminal    |
-| `mod+d`                      | Split the terminal                                                     | Terminal focused        |
-| `mod+shift+arrows`           | Directional terminal splits                                            | Terminal focused        |
 | `mod+t` / `mod+w`            | New / close terminal tab                                               | Terminal focused        |
 | `mod+shift+b`                | Toggle the browser preview                                             | Outside the terminal    |
 | `meta+ctrl+p` / `ctrl+alt+p` | Commit and push (macOS / Windows-Linux)                                | Outside the terminal    |
@@ -82,6 +80,12 @@ Opening a file or source match sends it to the current task's file pane. Content
   Synara `main` adds project spaces with `mod+alt+←` / `mod+alt+→` to switch spaces and
   `mod+alt+1`…`9` to jump. See [Features on main](/docs/reference/main-preview).
 </Callout>
+
+## Quick chat on macOS
+
+**Shift–Command–Space** opens [Quick chat](/docs/features/composer#quick-chat-and-mini-chat-on-mac) from any app while Synara is running. It takes precedence over editor parameter hints. Change or remove **Quick chat** under **Settings → Keyboard shortcuts**. Use a combination with Command or Control that macOS and other apps leave free. If registration fails, choose another combination. This global shortcut is unavailable on Windows and Linux.
+
+Source evidence: Synara v2.4.0 `KEYBINDINGS.md` and `packages/shared/src/quickChat.ts`.
 
 ## Custom keybindings
 

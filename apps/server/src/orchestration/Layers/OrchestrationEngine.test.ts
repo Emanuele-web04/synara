@@ -53,10 +53,6 @@ const OrchestrationProjectionSnapshotQueryLive = OrchestrationProjectionSnapshot
   Layer.provide(ServerSettingsService.layerTest()),
 );
 
-/**
- * Command ids whose fingerprinting throws synchronously, standing in for any
- * synchronous defect raised while the worker builds a command's pipeline.
- */
 const fingerprintPoison = vi.hoisted(() => new Set<string>());
 
 vi.mock("@synara/shared/KeyedDrainableWorker", async (importOriginal) => {
@@ -82,8 +78,6 @@ vi.mock("../commandFingerprint.ts", async (importOriginal) => {
   };
 });
 
-// Goal-file pruning is wrapped in vi.fn so a test can inject a one-shot
-// rejection; every other materialization helper delegates to the real module.
 vi.mock("../threadGoalMaterialization.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../threadGoalMaterialization.ts")>();
   return {
@@ -100,6 +94,7 @@ const makeThreadEventReadMethods = (
   events: ReadonlyArray<OrchestrationEvent>,
 ): Pick<
   OrchestrationEventStoreShape,
+  | "hasCompleteShellReplaySuffix"
   | "getThreadHighWaterSequence"
   | "getThreadTitleHighWaterSequence"
   | "hasThreadStopAfter"
@@ -107,6 +102,7 @@ const makeThreadEventReadMethods = (
   | "readThreadEvents"
   | "readThreadEventsFromSequence"
 > => ({
+  hasCompleteShellReplaySuffix: () => Effect.die("shell replay is unused by this harness"),
   getThreadHighWaterSequence: (threadId) =>
     Effect.succeed(
       events
@@ -417,7 +413,6 @@ describe("OrchestrationEngine", () => {
           ),
         ),
       );
-      // The engine released one reservation, but the real worker is still closing it.
       await vi.waitFor(async () => expect((await system.run(workerStatus!)).outstanding).toBe(257));
       await expect(
         system.run(
@@ -588,8 +583,6 @@ describe("OrchestrationEngine", () => {
         }),
       );
       await system.run(system.engine.drain);
-      // Local purge can remove a shell without producing another domain event.
-      // Lagging deferred summaries must not preserve that removed command row.
       await system.run(
         system.sql.withTransaction(
           Effect.gen(function* () {
@@ -1058,8 +1051,6 @@ describe("OrchestrationEngine", () => {
         );
         await system.run(Effect.promise(() => active).pipe(Effect.timeout("1 second")));
         if (cancelWaiter) {
-          // This caller owns a queued maintenance lease. Cancellation must
-          // remove that lease without consuming the next command's permit.
           const refresh = Effect.runFork(system.engine.refreshCommandReadModel());
           await system.run(Effect.yieldNow);
           await system.run(Fiber.interrupt(refresh));
@@ -1101,7 +1092,6 @@ describe("OrchestrationEngine", () => {
           await system.run(
             Effect.promise(() => preparationFinished).pipe(Effect.timeout("1 second")),
           );
-          // Preparation has no more asynchronous work before the commit gate.
           await system.run(Effect.yieldNow);
           await system.run(Effect.yieldNow);
         }
@@ -1114,8 +1104,6 @@ describe("OrchestrationEngine", () => {
           "commit-normal-second",
         ]);
         await system.run(system.engine.drain.pipe(Effect.timeout("300 millis")));
-        // A later command also proves the cancelled maintenance lease did not
-        // leak a permit after the ready queue was exhausted.
         await system.run(
           system.engine
             .dispatch({
@@ -1331,7 +1319,6 @@ describe("OrchestrationEngine", () => {
             });
           }
         }
-        // A delayed original RPC must see the rejection recorded by settlement.
         if (!accepted) {
           await expect(system.run(engine.dispatch(command))).rejects.toMatchObject({
             _tag: "OrchestrationCommandPreviouslyRejectedError",
@@ -1570,7 +1557,7 @@ describe("OrchestrationEngine", () => {
         expect(
           answeredThread.messages.find((message) => message.id === questionId)?.updatedAt,
         ).toBe(createdAt);
-        await system.run(completeQuestion()); // A replay must not reopen the answered card.
+        await system.run(completeQuestion());
         const after = (await system.run(engine.getReadModel())).threads[0]!;
         const response = after.messages.find((message) => message.id === questionId)?.asyncUserInput
           ?.response;
@@ -1728,8 +1715,6 @@ describe("OrchestrationEngine", () => {
           createdAt,
         }),
       );
-      // Each delta fits the journal budget, but their combined text exceeds
-      // 512 KiB. Later output includes a surrogate pair split across deltas.
       const chunks = [
         "é漢😀".repeat(30_000),
         `${"é漢😀".repeat(30_000)}\nSecond segment \ud83d`,
@@ -1811,6 +1796,31 @@ describe("OrchestrationEngine", () => {
     );
 
     await system.run(system.engine.quiesce);
+    const lateMessageId = MessageId.makeUnsafe("message-quiesce-late-native-output");
+    await system.run(
+      system.engine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: CommandId.makeUnsafe("provider:quiesce-late-chunk"),
+        threadId,
+        messageId: lateMessageId,
+        delta: "Late native output",
+        createdAt,
+      }),
+    );
+    await system.run(
+      system.engine.dispatch({
+        type: "thread.message.assistant.complete",
+        commandId: CommandId.makeUnsafe("provider:quiesce-late-completion"),
+        threadId,
+        messageId: lateMessageId,
+        createdAt,
+      }),
+    );
+    const lateEvents = Array.from(await system.run(Stream.runCollect(system.engine.readEvents(0))));
+    expect(
+      lateEvents.findLast((event) => event.type === "thread.message-sent")?.payload,
+    ).toMatchObject({ text: "Late native output", streaming: false });
+
     const diagnostic = {
       type: "thread.activity.append",
       commandId: CommandId.makeUnsafe("cmd-engine-quiesce-diagnostic"),
@@ -1843,10 +1853,6 @@ describe("OrchestrationEngine", () => {
       reason: "stopped",
     });
 
-    // A turn start takes the priority `user` lane, but priority is not
-    // admissibility: the WebSocket keeps serving while the engine quiesces, and
-    // starting a provider turn here would spawn a session the shutdown fences
-    // moments later, orphaning the turn.
     await expect(
       system.run(
         system.engine.dispatch({
@@ -2064,7 +2070,6 @@ describe("OrchestrationEngine", () => {
     );
     expect(staged[0]?.state).toBe("staged");
 
-    // The same staged receipt remains usable when sent as an ordinary message.
     const accepted = await system.run(engine.dispatch(command, { attachmentPrincipal: principal }));
     await expect(
       system.run(engine.dispatch(command, { attachmentPrincipal: principal })),
@@ -2173,7 +2178,6 @@ describe("OrchestrationEngine", () => {
           }),
         );
         if (lateDelta) {
-          // Snapshot deltas are permitted only after the row is already finalized.
           await expect(
             system.run(
               system.engine.dispatch({
@@ -2302,7 +2306,6 @@ describe("OrchestrationEngine", () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;
     const projectId = asProjectId("project-slow-subscriber");
-    // Overflow by more than one durable replay page (500 events).
     const count = ORCHESTRATION_EVENT_PUBSUB_CAPACITY + 510;
     try {
       const initial = await system.run(
@@ -2318,7 +2321,6 @@ describe("OrchestrationEngine", () => {
       );
       const result = await system.run(
         Effect.gen(function* () {
-          // Attach before loading/processing work, as startup and reactors do.
           const live = yield* engine.subscribeDomainEvents;
           for (let i = 0; i < count; i++) {
             yield* engine.dispatch({
@@ -2415,8 +2417,6 @@ describe("OrchestrationEngine", () => {
       ],
     );
 
-    // Edit goal exposes this exact reference. Saving it unchanged must retain
-    // the objective even though the reference itself fits the inline budget.
     await system.run(
       engine.dispatch({
         type: "thread.meta.update",
@@ -2431,8 +2431,6 @@ describe("OrchestrationEngine", () => {
         ?.messages,
     ).toHaveLength(1);
 
-    // A second oversized goal gets its own file — the previous file is pruned
-    // once the new reference commits, so the live file can never be clobbered.
     const supersedingGoal = `Replacement objective. ${"r".repeat(THREAD_GOAL_INLINE_MAX_CHARS)}`;
     await system.run(
       engine.dispatch({
@@ -2450,7 +2448,6 @@ describe("OrchestrationEngine", () => {
     await expect(fs.readFile(supersededPath ?? "", "utf8")).resolves.toBe(supersedingGoal);
     await expect(fs.access(goalFilePath ?? "")).rejects.toThrow();
 
-    // Moving the goal back inline removes the thread's goal files.
     await system.run(
       engine.dispatch({
         type: "thread.meta.update",
@@ -2502,8 +2499,6 @@ describe("OrchestrationEngine", () => {
       }),
     );
 
-    // The goal file is written before command invariants run: a stale title
-    // sequence rejects the update after its candidate file already exists.
     const oversizedGoal = `Rejected objective. ${"x".repeat(THREAD_GOAL_INLINE_MAX_CHARS)}`;
     await expect(
       system.run(
@@ -2577,8 +2572,6 @@ describe("OrchestrationEngine", () => {
       .find((entry) => entry.id === threadId)
       ?.goal?.replace("Read this file: ", "");
 
-    // Pruning is best-effort: a rejection must be logged and contained, never
-    // fail the committed command or strand the new reference.
     vi.mocked(pruneThreadGoalFiles).mockRejectedValueOnce(new Error("EACCES: locked"));
     const secondGoal = `Second objective. ${"b".repeat(THREAD_GOAL_INLINE_MAX_CHARS)}`;
     await system.run(
@@ -2596,7 +2589,6 @@ describe("OrchestrationEngine", () => {
     const secondPath = thread?.goal?.replace("Read this file: ", "");
     expect(secondPath).not.toBe(firstPath);
     await expect(fs.readFile(secondPath ?? "", "utf8")).resolves.toBe(secondGoal);
-    // The failed prune leaves the superseded file on disk rather than hiding it.
     await expect(fs.readFile(firstPath ?? "", "utf8")).resolves.toBe(firstGoal);
 
     await system.dispose();
@@ -2641,8 +2633,6 @@ describe("OrchestrationEngine", () => {
         }),
       );
 
-      // Rejected candidates must not alias a committed file through either
-      // punctuation encoding or filesystem case folding.
       const committedGoal = `Committed objective. ${"c".repeat(THREAD_GOAL_INLINE_MAX_CHARS)}`;
       await system.run(
         engine.dispatch({
@@ -2711,8 +2701,6 @@ describe("OrchestrationEngine", () => {
     const goal = `Accepted objective. ${"g".repeat(THREAD_GOAL_INLINE_MAX_CHARS)}`;
     const originalTransaction = sql.withTransaction;
     const originalLookup = receiptRepository.getByCommandId;
-    // Run the real SQLite commit, then interrupt before the engine records its
-    // local commit flag. Only the cleanup lookup fails; receipt storage is real.
     const transaction = vi
       .spyOn(sql, "withTransaction")
       .mockImplementationOnce((effect) =>
@@ -2817,8 +2805,6 @@ describe("OrchestrationEngine", () => {
     const thread = (await system.run(engine.getReadModel())).threads.find(
       (entry) => entry.id === threadId,
     );
-    // The persisted goal was only a file reference; the achievement must hold
-    // the real text because the post-commit prune drops the whole directory.
     expect(thread?.goalAchievements?.at(-1)?.goal).toBe(oversizedGoal);
     expect(thread?.goal ?? "").toBe("");
     await expect(fs.access(goalFilePath ?? "")).rejects.toThrow();
@@ -3346,7 +3332,6 @@ describe("OrchestrationEngine", () => {
         attachments: i === 0 ? [attachment] : [],
         at: new Date(Date.parse(createdAt) + i).toISOString(),
       }));
-      // Seed persisted rows directly, as on a restarted host without an in-memory chat history.
       await system.run(system.sql`INSERT INTO projection_thread_messages
         (thread_id, message_id, role, text, attachments_json, sequence, created_at, updated_at, is_streaming)
         SELECT ${sourceThreadId}, value->>'id', value->>'role', value->>'text', value->'attachments', key + 1,
@@ -3372,7 +3357,7 @@ describe("OrchestrationEngine", () => {
       }>`
         SELECT message_id AS id, role, COALESCE(json_extract(text_json, '$'), text) AS text, attachments_json AS attachments,
           created_at AS at FROM projection_thread_messages WHERE thread_id = ${threadId} ORDER BY sequence`);
-      expect(copies.length).toBe(messages.length - 1); // Only the unfinished streaming message is excluded.
+      expect(copies.length).toBe(messages.length - 1);
       expect(new Set(copies.map((row) => row.id)).size).toBe(copies.length);
       expect(
         copies.every((row, i) => {
@@ -3738,10 +3723,7 @@ describe("OrchestrationEngine", () => {
           createdAt: now(),
         }),
       );
-      // Settle every projector cursor at the journal head, where repair leaves them.
       await system.run(system.projectionPipeline.bootstrap);
-      // Drift the projection away from the journal without moving any cursor or
-      // timestamp, the state repair exists to correct.
       await system.run(sql`UPDATE projection_threads SET title = 'Drifted title'
         WHERE thread_id = ${threadId}`);
       const cursorsBefore = await system.run(
@@ -3752,8 +3734,6 @@ describe("OrchestrationEngine", () => {
 
       await system.run(engine.repairState());
 
-      // Replay lands every cursor back where it was, so only the invalidation
-      // keeps the memoized drift from being served.
       expect(await system.run(sql`SELECT * FROM projection_state ORDER BY projector`)).toEqual(
         cursorsBefore,
       );
@@ -3803,8 +3783,6 @@ describe("OrchestrationEngine", () => {
       const drifted = await system.run(snapshotQuery.getShellSnapshot());
       expect(drifted.threads.map((thread) => thread.title)).toEqual(["Drifted title"]);
 
-      // A reader (say a reconnecting subscribeShell) arrives after replay has landed
-      // every cursor back where it was, before repair verifies its fence and ends.
       const readsDuringRepair: Array<ReadonlyArray<string>> = [];
       Object.assign(projectionPipeline, {
         bootstrap: originalBootstrap.pipe(
@@ -3963,8 +3941,6 @@ describe("OrchestrationEngine", () => {
       }),
     );
 
-    // Adding the Studio container's folder as a regular project must not create a second
-    // active project on that root (the empty container would otherwise be silently retired).
     await expect(
       system.run(
         engine.dispatch({
@@ -3980,7 +3956,6 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("already uses workspace root");
 
-    // Creating a Studio container on a root an existing regular project owns must fail too.
     await expect(
       system.run(
         engine.dispatch({
@@ -3996,7 +3971,6 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("already uses workspace root");
 
-    // Root moves are covered by the same cross-kind ownership rule.
     await expect(
       system.run(
         engine.dispatch({
@@ -4008,7 +3982,6 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("already uses workspace root");
 
-    // A kind-only update must not carry an existing pin onto a kind that can never be pinned.
     await system.run(
       engine.dispatch({
         type: "project.meta.update",
@@ -4029,8 +4002,6 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("Only projects can be pinned.");
 
-    // A kind-only update must not bypass ownership either: a chat project sitting on an owned
-    // root cannot become a workspace-owning kind without the root check running.
     await system.run(
       engine.dispatch({
         type: "project.create",
@@ -4141,8 +4112,6 @@ describe("OrchestrationEngine", () => {
         ).pipe(Effect.timeoutOption("5 seconds")),
       );
 
-      // The defect fails this command immediately instead of leaving the caller to
-      // wait out the dispatch timeout.
       expect(Option.isSome(poisonedOutcome)).toBe(true);
       const outcome = Option.getOrThrow(poisonedOutcome);
       expect(outcome._tag).toBe("Failure");
@@ -4150,7 +4119,6 @@ describe("OrchestrationEngine", () => {
         expect(outcome.failure).toMatchObject({ _tag: "OrchestrationCommandInternalError" });
       }
 
-      // The worker survived: the next command still runs.
       await expect(
         system.run(
           system.engine.dispatch({
@@ -4165,7 +4133,6 @@ describe("OrchestrationEngine", () => {
         ),
       ).resolves.toMatchObject({ sequence: expect.any(Number) });
 
-      // The poisoned envelope was still finished, so `outstanding` did not leak.
       const drained = await system.run(
         Effect.timeoutOption(system.engine.drain, "5 seconds").pipe(Effect.map(Option.isSome)),
       );
@@ -4362,6 +4329,23 @@ describe("OrchestrationEngine", () => {
           payload: { sourceTurnId: turnIds[0] },
         });
 
+        const lateText = (turnId: TurnId) =>
+          dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.makeUnsafe(`late-${turnId}`),
+            threadId,
+            turnId,
+            messageId: asMessageId(`answer-${turnId}`),
+            delta: "late",
+            createdAt: rewindAt,
+          });
+        await expect(lateText(turnIds[1]!)).rejects.toMatchObject({
+          _tag: "OrchestrationTurnRemovedError",
+        });
+        await expect(lateText(turnIds[0]!)).resolves.toMatchObject({
+          sequence: expect.any(Number),
+        });
+
         if (responseThreadId !== threadId) {
           await createThread(responseThreadId);
           await recordQuestion(responseThreadId, rewindAt);
@@ -4464,7 +4448,6 @@ describe("OrchestrationEngine", () => {
         });
       }
 
-      // Model persisted activity no longer in the compacted command read model.
       await system.run(system.sql`INSERT INTO projection_thread_activities
         (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
         VALUES ('archive-background-task', ${childId}, 'info', 'task.updated', 'Background task',
@@ -4600,8 +4583,6 @@ describe("OrchestrationEngine", () => {
       expect(oldestThread?.messages).toEqual([]);
       expect(newestThread?.messages).toHaveLength(1);
 
-      // Tool output belongs to the durable transcript even when it would exhaust
-      // the entire idle cache. Keep its active turn and the smaller neighbour.
       const largeThreadId = threadIds[5]!;
       const neighbourId = threadIds[4]!;
       const session = {
@@ -4691,7 +4672,6 @@ describe("OrchestrationEngine", () => {
         sequence: expect.any(Number),
       });
 
-      // Even after commandReadModel compaction, bind-turn loads the user message lazily from SQLite.
       await expect(
         system.run(
           engine.dispatch({

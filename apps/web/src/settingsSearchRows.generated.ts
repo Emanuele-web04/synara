@@ -13,6 +13,12 @@ export interface GeneratedSettingsSearchRow {
 
 export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow[] = [
   {
+    target: "setting-language",
+    section: "general",
+    title: "settings:general_interfaceLanguage",
+    description: "settings:general_interfaceLanguageDescription",
+  },
+  {
     target: "setting-new-threads",
     section: "general",
     title: "settings:general_newThreads",
@@ -259,6 +265,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:expireASideChatAfterItSitsIdleUnviewed",
   },
   {
+    target: "setting-background-compaction",
+    section: "behavior",
+    title: "settings:backgroundCompaction",
+    description: "settings:backgroundCompactionDescription",
+  },
+  {
     target: "setting-thread-title-max-words",
     section: "behavior",
     title: "settings:maxTitleWords",
@@ -361,8 +373,14 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:askBeforeClosingATerminalTabAndClearingIts",
   },
   {
+    target: "setting-fetch-before-creating-worktree",
+    section: "storage",
+    title: "settings:worktrees_fetchBeforeCreating",
+    description: "settings:worktrees_fetchBeforeCreatingDescription",
+  },
+  {
     target: "setting-delete-worktree-on-archive",
-    section: "worktrees",
+    section: "storage",
     title: "settings:deleteWorktreeOnArchive",
     description: "settings:afterArchiveSUndoPeriodRemoveACleanWorktree",
   },
@@ -407,6 +425,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     section: "notifications",
     title: "settings:waitForSubagents",
     description: "settings:alertOnceTheAgentAndAllOfItsBackground",
+  },
+  {
+    target: "setting-notch-island",
+    section: "notifications",
+    title: "settings:notchIsland",
+    description: "settings:notchIslandAltoDescription",
   },
   {
     target: "setting-enable-appsnap",

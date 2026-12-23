@@ -1,8 +1,3 @@
-// FILE: PickerTriggerButton.tsx
-// Purpose: Shares the trigger shell used by chat picker-style menus in the header and composer.
-// Layer: Chat shell controls
-// Depends on: button primitives, shared picker text styles, and icon slots supplied by callers.
-
 import { type ComponentProps, type ReactNode } from "react";
 import { ChevronDownIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -14,9 +9,10 @@ export function PickerTriggerButton(
     icon: ReactNode;
     label: ReactNode;
     compact?: boolean;
-    // Icon-only mode for narrow composers; the label stays available to
-    // assistive tech and as a hover title.
     hideLabel?: boolean;
+    // Extra classes for the visible label, e.g. a container query that folds it to
+    // `sr-only` where the strip is narrow (the label stays the accessible name).
+    labelClassName?: string;
     // Drop the trailing chevron so the trigger reads as a plain label (e.g. the
     // folder picker) instead of an obvious dropdown.
     hideChevron?: boolean;
@@ -27,6 +23,7 @@ export function PickerTriggerButton(
     label,
     compact,
     hideLabel,
+    labelClassName,
     hideChevron,
     className,
     variant = "chrome",
@@ -58,7 +55,7 @@ export function PickerTriggerButton(
         {hideLabel ? (
           <span className="sr-only">{label}</span>
         ) : (
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span className={cn("min-w-0 flex-1 truncate", labelClassName)}>{label}</span>
         )}
         {hideChevron ? null : (
           <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />

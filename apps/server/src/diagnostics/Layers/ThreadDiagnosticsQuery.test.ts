@@ -47,9 +47,7 @@ layer("ThreadDiagnosticsQuery", (it) => {
   it.effect("stores bounded structured incidents and reads only the requested thread", () =>
     Effect.gen(function* () {
       const diagnostics = yield* ThreadDiagnosticsQuery;
-      // Relative to now, not a fixed date: writing a diagnostic prunes everything
-      // older than thirty days, so a hard-coded timestamp makes this test pass
-      // until that date rolls out of the window and then fail forever after.
+      // Relative to now: writes prune diagnostics older than thirty days, so a fixed timestamp would eventually fail.
       const occurredAt = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
       yield* diagnostics.recordOperationalDiagnostic({
         threadId: "thread-1",

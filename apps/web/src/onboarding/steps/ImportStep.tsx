@@ -1,10 +1,3 @@
-// FILE: ImportStep.tsx
-// Purpose: Onboarding step that brings Codex and Claude Code work into Synara: how many
-//          projects were found and where (one tile per account and store), a preview of
-//          the recent ones, and a one-click import of those with progress in place.
-//          "Choose which" opens the full Import projects dialog.
-// Layer: Web UI component (onboarding)
-
 import type { ProjectImportProject } from "@synara/contracts";
 import { useState } from "react";
 
@@ -35,7 +28,6 @@ const PREVIEW_LIMIT = 4;
 export function ImportStep(props: {
   readonly number: string;
   readonly onMac: boolean;
-  /** "Three", "12": how the tour writes counts in its statements. */
   readonly amount: (count: number) => string;
   readonly scan: OnboardingImportScanState;
   readonly onBack: () => void;
@@ -49,13 +41,11 @@ export function ImportStep(props: {
     onBusyChange: props.onBusyChange,
     onFinished: () => void props.scan.rescan(),
   });
-  // Frozen at the first import so a rescan does not reshuffle what was just imported.
   const [batch, setBatch] = useState<readonly ProjectImportProject[] | null>(null);
 
   const result = props.scan.result;
   const projects = result?.projects ?? [];
   const sources = (result?.sources ?? []).filter((source) => source.enabled);
-  // Tiles only for the stores that hold something (or could not be read).
   const sourceTiles = sources.filter((source) => source.sessionCount > 0 || source.error);
   const scope: ProjectImportScope = {
     sources: new Set(sources.map((source) => source.providerInstanceId)),

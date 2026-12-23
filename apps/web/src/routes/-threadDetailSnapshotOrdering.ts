@@ -1,22 +1,4 @@
-// FILE: -threadDetailSnapshotOrdering.ts
-// Purpose: Ordering rules between thread-detail snapshots, the pre-snapshot event
-//          buffer, and the applied per-thread cursor.
-// Layer: Web EventRouter helper (pure)
-// Why: The event router applies stream events, stream snapshots, and projection
-//      reads that race each other. A snapshot must never move the cursor behind
-//      events the store already consumed, and events dropped from the bounded
-//      pre-snapshot buffer must never leave an unnoticed hole in the transcript.
-
-/**
- * Whether a thread-stream snapshot may replace the cached detail.
- *
- * A snapshot older than the applied cursor would roll the store back and move
- * the cursor behind events that were already consumed, so later deltas would
- * either be lost or re-applied by a catch-up replay. The only legitimate older
- * snapshot is a server-side reset (a fresh database restarts sequences), which
- * is observable only while the cursor is still the cached resume seed and no
- * event has moved it and no snapshot of the current subscription has confirmed it.
- */
+/** An older snapshot is legitimate only as a server reset, observable while the cursor is still the cached resume seed. */
 export function shouldApplyThreadStreamSnapshot(input: {
   readonly snapshotSequence: number;
   readonly appliedSequence: number | undefined;
@@ -34,11 +16,6 @@ interface SequencedEvent {
   readonly sequence: number;
 }
 
-/**
- * Bounded buffer for thread events that arrive before the thread has a
- * snapshot cursor. Overflow drops the oldest events but remembers the highest
- * sequence it dropped, so draining can tell whether the snapshot covers them.
- */
 export interface PreSnapshotThreadEventBuffer<TEvent extends SequencedEvent> {
   readonly events: TEvent[];
   droppedThroughSequence: number;
@@ -68,13 +45,6 @@ export function bufferPreSnapshotThreadEvent<TEvent extends SequencedEvent>(
   buffer.events.push(event);
 }
 
-/**
- * The buffered events that follow `appliedSequence`, in sequence order.
- * `lostEvents` is true when overflow dropped an event the applied snapshot does
- * not cover: applying the remainder would leave a hole (missing streamed text,
- * a skipped state transition), so the caller must resync from a fresh snapshot
- * instead.
- */
 export function drainPreSnapshotThreadEvents<TEvent extends SequencedEvent>(
   buffer: PreSnapshotThreadEventBuffer<TEvent> | undefined,
   appliedSequence: number,

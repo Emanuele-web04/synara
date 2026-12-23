@@ -1,8 +1,3 @@
-// FILE: SidebarHeaderNavigationControls.tsx
-// Purpose: Single source for the leading chrome cluster (sidebar toggle + route arrows).
-// Layer: Shared web shell chrome
-// Depends on: Sidebar state plus AppNavigationButtons
-
 import { DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR } from "@synara/shared/desktopChrome";
 import {
   createContext,
@@ -28,13 +23,6 @@ import { useTranslation } from "~/i18n";
 
 const LEADING_CONTROLS_CLASS = "flex shrink-0 items-center gap-0.5";
 
-/**
- * The leading chrome cluster: the sidebar toggle followed by the route nav arrows.
- *
- * Keeping it in ONE component is what keeps every place it shows visually identical:
- * same trigger tone, icon size, and gap. The wrapper layout (hidden/md:flex, ml-auto, …)
- * varies per host, so it is passed in via `className`; the inner controls stay constant.
- */
 export function SidebarLeadingControls({ className }: { className?: string }) {
   const { t } = useTranslation();
 
@@ -80,18 +68,9 @@ function pendingLeadingPaddingShift(anchor: HTMLElement, boundary: HTMLElement):
 
 type RegisterLeadingControlsAnchor = (element: HTMLElement, fallback: boolean) => () => void;
 
+const DockedControlsVisible = createContext(false);
 const LeadingControlsDockContext = createContext<RegisterLeadingControlsAnchor | null>(null);
 
-/**
- * Desktop shell owner of the cluster. The strip over the open panel and the route header
- * of a collapsed one each reserve the cluster's box with a {@link SidebarLeadingControlsSlot};
- * the dock paints the one real cluster over whichever box is mounted. Toggling the panel
- * therefore never remounts the buttons, and they do not ride the route column's slide:
- * the dock targets the box's settled position, not the one it has mid-transition.
- *
- * `routeColumn` is the element that slides with the panel, and `railSlot` the fixed rail
- * whose right edge is where that column settles once the panel is collapsed.
- */
 export function SidebarLeadingControlsDock({
   routeColumn,
   railSlot,
@@ -101,14 +80,13 @@ export function SidebarLeadingControlsDock({
   railSlot: HTMLElement | null;
   children: ReactNode;
 }) {
-  const { isMobile } = useSidebar();
+  const { isMobile, open } = useSidebar();
   const anchors = useRef(new Set<HTMLElement>());
   const fallbackAnchor = useRef<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number; animate: boolean } | null>(null);
   const registerAnchor = useCallback<RegisterLeadingControlsAnchor>((element, fallback) => {
     const selectLeadingAnchor = () => {
-      // Split panes reserve several boxes; shell chrome belongs to the first header.
       let leading: HTMLElement | null = null;
       for (const candidate of anchors.current) {
         if (
@@ -137,7 +115,6 @@ export function SidebarLeadingControlsDock({
     }
     const routeAnchor = routeColumn && railSlot && routeColumn.contains(anchor);
     const routeSlot = routeAnchor ? anchor.closest("[data-sidebar-leading-slot]") : null;
-    // Only the route header that owns the dock may borrow space over the rail.
     routeSlot?.setAttribute("data-docked", "");
     const measure = () => {
       const rect = anchor.getBoundingClientRect();
@@ -185,7 +162,6 @@ export function SidebarLeadingControlsDock({
     };
   }, [anchor, railSlot, routeColumn]);
 
-  // Phones keep the cluster inside the host header (the drawer floats over content).
   const contextValue = useMemo(
     () => (isMobile ? null : registerAnchor),
     [isMobile, registerAnchor],
@@ -198,7 +174,6 @@ export function SidebarLeadingControlsDock({
         <div
           className={cn(
             "fixed top-0 left-0 z-30 font-system-ui [-webkit-app-region:no-drag]",
-            // Where the two boxes differ (no traffic-light gutter), glide with the panel.
             position.animate &&
               cn(
                 "transition-transform motion-reduce:transition-none",
@@ -213,32 +188,33 @@ export function SidebarLeadingControlsDock({
           <SidebarLeadingControls />
         </div>
       ) : null}
-      {children}
+      <DockedControlsVisible.Provider value={!isMobile && !open && !!anchor}>
+        {children}
+      </DockedControlsVisible.Provider>
     </LeadingControlsDockContext.Provider>
   );
 }
 
-// Reserve the cluster's responsive footprint and exclude it while controls are shown.
-// Electron applies drag rectangles in document order, after the earlier dock's no-drag box.
-// An overflow-clipped inactive slot still has a border box, so it must not emit no-drag.
+// Electron applies drag rectangles in document order; an overflow-clipped inactive slot still has a border box, so it must not emit no-drag.
 function SidebarLeadingControlsAnchor({
   register,
   active = true,
   fallback = false,
 }: {
-  register: RegisterLeadingControlsAnchor;
+  register?: RegisterLeadingControlsAnchor;
   active?: boolean;
   fallback?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(
-    () => (active && ref.current ? register(ref.current, fallback) : undefined),
+    () => (active && ref.current ? register?.(ref.current, fallback) : undefined),
     [active, fallback, register],
   );
 
   return (
     <div
       ref={ref}
+      data-sidebar-leading-space={!register ? "" : undefined}
       aria-hidden
       className={cn(LEADING_CONTROLS_CLASS, active && "[-webkit-app-region:no-drag]")}
     >
@@ -253,10 +229,10 @@ function SidebarLeadingControlsAnchor({
   );
 }
 
-/**
- * Where a host places the cluster: a reserved box under a
- * {@link SidebarLeadingControlsDock}, the cluster itself anywhere else.
- */
+export function DockedNavigationSpace() {
+  return useContext(DockedControlsVisible) ? <SidebarLeadingControlsAnchor /> : null;
+}
+
 export function SidebarLeadingControlsSlot({ fallback = false }: { fallback?: boolean }) {
   const register = useContext(LeadingControlsDockContext);
   return register ? (
@@ -266,16 +242,6 @@ export function SidebarLeadingControlsSlot({ fallback = false }: { fallback?: bo
   );
 }
 
-/**
- * Host-header variant: only appears once the strip over the panel is gone (sidebar
- * collapsed, or mobile where the drawer floats over content).
- *
- * Under a {@link SidebarLeadingControlsDock} the reserved box stays mounted and opens along
- * the inline axis in step with the panel's slide, so the title next to it glides to its new
- * offset instead of jumping there on the toggle. `collapsedGapClassName` is the negative
- * end margin that cancels the host row's flex gap while the box is closed (a zero-width
- * flex item still takes a gap); `className` pads the open box.
- */
 export function SidebarHeaderNavigationControls({
   className,
   collapsedGapClassName,

@@ -1,11 +1,15 @@
-// FILE: formatting.ts
-// Purpose: Pure display formatters shared by the Profile page, the shareable card,
-// and the public profile page (no I/O, safe to use during html-to-image render).
-// Layer: profile-ui shared utilities.
-
 import type { ProviderGlyphKey as ProviderKind } from "./providerIcon";
 
-// Compact token/count formatting matching the reference card ("17bn", "538m", "1.2k").
+function validLocale(locale: string | undefined): string | undefined {
+  if (!locale) return undefined;
+  try {
+    return Intl.getCanonicalLocales(locale)[0];
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
 export function formatCompact(value: number | null | undefined, locale?: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "—";
@@ -25,24 +29,23 @@ export function formatCompact(value: number | null | undefined, locale?: string)
 
 function trimZero(value: number, locale: string | undefined): string {
   const rounded = Math.round(value * 10) / 10;
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false }).format(
-    rounded,
-  );
+  return new Intl.NumberFormat(validLocale(locale), {
+    maximumFractionDigits: 1,
+    useGrouping: false,
+  }).format(rounded);
 }
 
-// Thousands-separated integer ("4,934").
 export function formatNumber(value: number | null | undefined, locale?: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "—";
   }
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
+  return new Intl.NumberFormat(validLocale(locale), { maximumFractionDigits: 0 }).format(value);
 }
 
 export function formatDays(value: number, locale?: string): string {
   return `${formatNumber(value, locale)} ${value === 1 ? "day" : "days"}`;
 }
 
-// Title-case a home-directory basename into a friendly display name.
 export function toDisplayName(basename: string): string {
   const cleaned = basename
     .replace(/[._-]+/g, " ")
@@ -67,7 +70,6 @@ export function normalizeHandle(value: string): string {
   return `@${slug || "synara"}`;
 }
 
-// Pretty short date for "peak day" tooltips ("Apr 3").
 export function formatShortDate(day: string | null, locale?: string): string | null {
   if (!day) {
     return null;
@@ -76,19 +78,18 @@ export function formatShortDate(day: string | null, locale?: string): string | n
   if (!year || !month || !date) {
     return null;
   }
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat(validLocale(locale), {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(year, month - 1, date)));
 }
 
-// 13 → "1 PM" — the hour label used by "Most active hour" on the profile panel,
-// the shareable card, and the public profile page.
 export function formatHourLabel(hour: number, locale?: string): string {
   const normalized = ((hour % 24) + 24) % 24;
-  if (locale) {
-    return new Intl.DateTimeFormat(locale, { hour: "numeric", timeZone: "UTC" }).format(
+  const hourLocale = validLocale(locale);
+  if (hourLocale) {
+    return new Intl.DateTimeFormat(hourLocale, { hour: "numeric", timeZone: "UTC" }).format(
       new Date(Date.UTC(2026, 0, 1, normalized)),
     );
   }
@@ -126,11 +127,6 @@ export function formatProfileUsageBasis(metric: "tokens" | "turns"): string {
   return metric === "tokens" ? "tracked tokens" : "turns";
 }
 
-/**
- * Up-to-two initials from a display name — "Dylan" → "DY", "Ada Lovelace" →
- * "AL". The canonical algorithm (mirrored from the server's profile-stats
- * identity derivation) so every avatar surface renders the same glyphs.
- */
 export function deriveInitials(name: string): string {
   const parts = name.split(/[\s._-]+/u).filter((part) => part.length > 0);
   if (parts.length >= 2) {

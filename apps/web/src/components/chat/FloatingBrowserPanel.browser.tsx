@@ -1,7 +1,3 @@
-// FILE: FloatingBrowserPanel.browser.tsx
-// Purpose: Verify the floating browser shell's real DOM geometry and pointer interactions.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import { ThreadId } from "@synara/contracts";
@@ -196,7 +192,6 @@ it("drags from the preview without opening it, and expands only on a click", asy
 it("keeps the card above the composer, including when the composer grows", async () => {
   const mounted = await render(
     <div className="relative h-[600px] w-[900px] overflow-hidden">
-      {/* The chat's composer, bottom-right where the Send button sits. */}
       <form
         data-chat-composer-form="true"
         className="absolute right-4 bottom-4 left-4 h-[120px]"
@@ -214,7 +209,6 @@ it("keeps the card above the composer, including when the composer grows", async
     await vi.waitFor(() => {
       expect(panelRect().bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);
     });
-    // Attachments or approval cards grow the composer upward.
     composer.style.height = "220px";
     await vi.waitFor(() => {
       expect(panelRect().bottom).toBeLessThanOrEqual(composer.getBoundingClientRect().top);

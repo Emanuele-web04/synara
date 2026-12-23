@@ -1,9 +1,3 @@
-// FILE: keybindingRules.ts
-// Purpose: The keybinding rule grammar both the server and the web read and write: parsing
-//   `key` and `when` strings, writing them back, rule identity, and the unassigned marker.
-// Layer: Shared runtime utility
-// Depends on: keybinding contracts only
-
 import {
   MAX_WHEN_EXPRESSION_DEPTH,
   UNASSIGNED_KEYBINDING_KEY,
@@ -27,7 +21,6 @@ function normalizeKeyToken(token: string): string {
   return token;
 }
 
-/** The shortcut a config key string such as `mod+shift+k` stands for, or null when it is not one. */
 export function parseKeybindingShortcut(value: string): KeybindingShortcut | null {
   const rawTokens = value
     .toLowerCase()
@@ -141,7 +134,6 @@ function tokenizeWhenExpression(expression: string): WhenToken[] | null {
   return tokens;
 }
 
-/** The condition tree a `when` expression stands for, or null when it does not parse. */
 export function parseKeybindingWhenExpression(expression: string): KeybindingWhenNode | null {
   const tokens = tokenizeWhenExpression(expression);
   if (!tokens || tokens.length === 0) return null;
@@ -227,7 +219,6 @@ export function parseKeybindingWhenExpression(expression: string): KeybindingWhe
   return ast;
 }
 
-/** A config rule compiled to the shortcut and condition tree it stands for. */
 export function compileKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {
   const shortcut = parseKeybindingShortcut(rule.key);
   if (!shortcut) return null;
@@ -237,7 +228,6 @@ export function compileKeybindingRule(rule: KeybindingRule): ResolvedKeybindingR
   return { command: rule.command, shortcut, whenAst };
 }
 
-/** The config key string for `shortcut`, or null for a key the grammar cannot spell. */
 export function encodeKeybindingShortcut(shortcut: KeybindingShortcut): string | null {
   const modifiers: string[] = [];
   if (shortcut.modKey) modifiers.push("mod");
@@ -258,11 +248,7 @@ const WHEN_PRECEDENCE: Record<KeybindingWhenNode["type"], number> = {
   identifier: 4,
 };
 
-/**
- * Writes a condition tree back as a `when` expression with only the parentheses it
- * needs (`!terminalFocus || isMac`), and parses back to the same tree: `&&` and `||`
- * group to the left, so a right operand of the same operator keeps its parentheses.
- */
+/** `&&` and `||` group to the left, so a right operand of the same operator keeps its parentheses. */
 export function encodeKeybindingWhen(node: KeybindingWhenNode): string {
   const operand = (child: KeybindingWhenNode, needsParens: boolean) =>
     needsParens ? `(${encodeKeybindingWhen(child)})` : encodeKeybindingWhen(child);
@@ -282,7 +268,6 @@ export function encodeKeybindingWhen(node: KeybindingWhenNode): string {
   }
 }
 
-/** The config rule for a compiled one, or null when its shortcut cannot be spelled. */
 export function encodeKeybindingRule(rule: ResolvedKeybindingRule): KeybindingRule | null {
   const key = isUnassignedKeybindingShortcut(rule.shortcut)
     ? UNASSIGNED_KEYBINDING_KEY
@@ -295,12 +280,7 @@ export function encodeKeybindingRule(rule: ResolvedKeybindingRule): KeybindingRu
   };
 }
 
-/**
- * One string per distinct rule: the same command, shortcut, and condition tree, however
- * the config spelled them (`cmd` or `meta`, `esc` or `escape`, extra parentheses).
- */
 export function resolvedKeybindingRuleIdentity(rule: ResolvedKeybindingRule): string {
-  // Every spelling of the marker is the same rule, as encodeKeybindingRule writes it.
   const key = isUnassignedKeybindingShortcut(rule.shortcut)
     ? UNASSIGNED_KEYBINDING_KEY
     : (encodeKeybindingShortcut(rule.shortcut) ?? rule.shortcut.key);
@@ -308,22 +288,16 @@ export function resolvedKeybindingRuleIdentity(rule: ResolvedKeybindingRule): st
   return `${rule.command}\u0000${key}\u0000${when}`;
 }
 
-/** {@link resolvedKeybindingRuleIdentity} for a config rule, or null when it does not compile. */
 export function keybindingRuleIdentity(rule: KeybindingRule): string | null {
   const resolved = compileKeybindingRule(rule);
   return resolved ? resolvedKeybindingRuleIdentity(resolved) : null;
 }
 
-/**
- * The marker a command's rules hold when the user left it without a shortcut. It keeps
- * the command configured, so no default comes back, and never matches a key press.
- * Any rule whose key is `unassigned` counts, with or without modifiers.
- */
+/** Unassigned keeps the command configured so no default comes back, and never matches a key press. */
 export function isUnassignedKeybindingShortcut(shortcut: Pick<KeybindingShortcut, "key">): boolean {
   return shortcut.key === UNASSIGNED_KEYBINDING_KEY;
 }
 
-/** {@link isUnassignedKeybindingShortcut} for a config rule. */
 export function isUnassignedKeybindingRule(rule: Pick<KeybindingRule, "key">): boolean {
   const shortcut = parseKeybindingShortcut(rule.key);
   return shortcut !== null && isUnassignedKeybindingShortcut(shortcut);

@@ -1,10 +1,3 @@
-// FILE: inlineVisualTools.ts
-// Purpose: The `synara_show_visual` gateway tool: an agent publishes a visual into its own
-//          running turn, shown inline above its final reply. Usually a component spec the
-//          app draws natively; a self-contained HTML document for anything the spec can't express.
-// Layer: Agent Gateway tool (provider-neutral; every provider with the thread-scoped gateway)
-// Exports: makeAgentGatewayInlineVisualTools, INLINE_VISUALS_PER_TURN_LIMIT
-
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 
@@ -18,6 +11,7 @@ import {
   INLINE_VISUAL_MAX_TITLE_LENGTH,
   INLINE_VISUAL_MIN_HEIGHT,
   INLINE_VISUAL_TOOL_NAME,
+  INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
   InlineVisualSpec,
   type InlineVisualActivityPayload,
   type InlineVisualBlock,
@@ -32,7 +26,6 @@ import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
 import { ToolInputError, errorText, readNumberArg } from "./toolInput.ts";
 import type { ToolEntry } from "./toolRuntime.ts";
 
-/** A turn that keeps publishing visuals is almost certainly looping; refuse past this. */
 export const INLINE_VISUALS_PER_TURN_LIMIT = 6;
 const TRACKED_TURNS_MAX = 512;
 
@@ -40,22 +33,20 @@ const DESCRIPTION = [
   "Show a finished visual - stats, a chart, a table, a comparison, a checklist, a small calculator, or follow-up choices - inside your reply, as part of the answer. Use it only when a visual reads faster than text. For a standalone local website, use html with website=local. For an explicit artifact or sharing request prefer synara_write_artifact when available, otherwise use html with website=share. Website cards use their own full-page styling and open beside the chat. Never include secrets. The following inline layout guidance applies only to ordinary visuals.",
   `Call it before writing the reply. The result gives a short \`\`\`${INLINE_VISUAL_EMBED_FENCE} fenced block: write that block in your reply on its own lines exactly where the visual belongs, like a paragraph, with your text before and after it. A visual you do not place shows above the reply.`,
   "The reader sees the visual, so keep the text around it brief: state the key finding in words and do not describe the visual or say where it is.",
-  // The component spec: the default.
-  "Send blocks: a list of components the app draws with its own design system, in its theme and font size. Use blocks for everything they can express; the title is not shown.",
+  "Send blocks: a list of components the app draws with its own design system, in its font size. Use blocks for everything they can express. Data blocks share one panel headed by the title, with an optional subtitle line under it and an optional footnote (where the data comes from) at its foot; the reader can copy the data or expand the panel. Prose, callouts, and choices alone show without a panel.",
   "Block types (field? is optional): " +
     "markdown {text} short prose, lists, links, or a code fence. " +
-    "stats {items:[{label, value, detail?, trend?: up|down|flat, tone?}]} 1-6 headline numbers as tiles. " +
-    "bar-chart {title?, unit?, items:[{label, value, baseline?, highlight?}], sort?: none|value, baselineLabel?, valueLabel?, better?: lower|higher} horizontal bars; highlight the one that matters. For before/after, give each item its old value as baseline and its new value as value instead of separate before and after bars; name them with baselineLabel and valueLabel, and set better so changes are colored. " +
+    "stats {items:[{label, value, detail?, trend?: up|down|flat, tone?, lead?}]} 1-6 headline numbers in a strip; lead: true sets the one number that answers the question large above the rest (at most one). " +
+    "bar-chart {title?, unit?, items:[{label, value, baseline?, highlight?, detail?}], sort?: none|value, baselineLabel?, valueLabel?, better?: lower|higher} horizontal bars; highlight the one that matters; detail is a short line under the label, such as the sample size. For before/after, give each item its old value as baseline and its new value as value instead of separate before and after bars; name them with baselineLabel and valueLabel, and set better so changes are colored. " +
     "line-chart {title?, unit?, labels:[x labels], series:[{name, values:[number|null, one per label]}]} trends over time. " +
-    "table {title?, columns:[{label, format?: text|number|percent}], rows:[[cell per column]], highlightRow?} cells are strings, numbers, or null. " +
+    "table {title?, columns:[{label, format?: text|number|percent, tones?: {cell text: tone}}], rows:[[cell per column]], highlightRow?} cells are strings, numbers, or null; tones makes a status column whose cells show as colored pills, such as {Merged: success, Blocked: danger}. " +
     "list {title?, style?: bullets|numbered|checklist|steps, items:[{title, detail?, status?: done|current|pending|failed, tone?}]} a checklist the reader can tick, or steps on a progress rail. " +
     "callout {tone?: info|success|warning|danger, title?, text} one important note. " +
     "compare {options:[{title, subtitle?, highlight?, points:[{label, value}]}]} 2-4 options side by side; use the same point labels in each and highlight the recommended one. " +
     "calculator {title?, inputs:[{id, label, value, min?, max?, step?, unit?}], outputs:[{id?, label, formula, prefix?, unit?, decimals?, emphasis?}]} live results as the reader edits inputs; formulas use input ids and the ids of outputs above them, + - * / % ^, parentheses, and min max round floor ceil abs sqrt. " +
     "choices {prompt?, options:[{label, description?, message?}]} 1-6 next steps; a click sends message (default label) as the reader's next message. " +
     "tabs {tabs:[{label, blocks:[...]}]} 2-6 views of the same subject; tabs hold any block except tabs.",
-  "tone is neutral, accent, success, warning, or danger: accent marks the one thing that matters, the rest are statuses. Keep labels short, put units in unit instead of every value, and order blocks as the reader should read them: the answer first, then detail.",
-  // The HTML fallback.
+  "tone is neutral, accent, success, warning, or danger: accent marks the one thing that matters, the rest are statuses. Keep every label, value, detail, and table cell to a few words; sentences belong in your reply, not in the visual. Put units in unit instead of every value. Show the fewest blocks that answer the question, in the order the reader should read them: the answer first (a lead stat), then detail.",
   "Send html instead of blocks only for what blocks cannot draw, such as a diagram, a map, or a custom interactive view: one complete, self-contained HTML document with inline <style> and <script>.",
   "Network loads are blocked: fetch, remote URLs, external scripts, fonts, and images do not load. Draw with inline SVG, canvas, or HTML, and embed images as data: URIs.",
   "Link clicks open http(s) URLs in the reader's browser. Navigating the frame stops the visual; the page cannot open windows or show dialogs, and storage is in-memory only.",
@@ -70,7 +61,6 @@ const DESCRIPTION = [
 interface InlineVisualDraft {
   readonly title: string;
   readonly format: InlineVisualFormat;
-  /** What is stored: the normalized spec JSON, or the HTML document. */
   readonly source: string;
   readonly height: number;
   readonly byteLength: number;
@@ -83,7 +73,6 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
   if (typeof rawTitle !== "string") {
     throw new ToolInputError('Argument "title" must be a non-empty string.');
   }
-  // Control characters would render as junk in the transcript label.
   const title = rawTitle
     .replace(/\p{Cc}+/gu, " ")
     .replace(/\s+/g, " ")
@@ -106,16 +95,27 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
     (hasBlocks || (args.website !== "local" && args.website !== "share"))
   )
     throw new ToolInputError("A local website requires HTML and website=local or share.");
+  const subtitle = readSpecLine(args, "subtitle", 160);
+  const footnote = readSpecLine(args, "footnote", 200);
+  if (hasHtml && (subtitle !== undefined || footnote !== undefined)) {
+    throw new ToolInputError('"subtitle" and "footnote" go with blocks; put them in the HTML.');
+  }
   if (hasBlocks) {
     const blocks = readSpecBlocks(args.blocks);
-    const source = JSON.stringify({ blocks });
+    const source = JSON.stringify({ blocks, subtitle, footnote });
     const byteLength = Buffer.byteLength(source, "utf8");
     if (byteLength > INLINE_VISUAL_MAX_SPEC_BYTES) {
       throw new ToolInputError(
         `The blocks are ${Math.ceil(byteLength / 1024)} KiB; the limit is ${INLINE_VISUAL_MAX_SPEC_BYTES / 1024} KiB. Show fewer rows or points.`,
       );
     }
-    return { title, format: "components", source, height: estimateSpecHeight(blocks), byteLength };
+    return {
+      title,
+      format: "components",
+      source,
+      height: estimateSpecHeight(blocks, subtitle !== undefined),
+      byteLength,
+    };
   }
   const html = args.html;
   if (typeof html !== "string" || html.trim().length === 0) {
@@ -159,10 +159,25 @@ function clampHeight(height: number | undefined): number {
   );
 }
 
-/**
- * The schema checks shapes; this adds the rules that span fields, so a spec
- * that passes always renders as the agent meant. Errors name the block path.
- */
+function readSpecLine(
+  args: Record<string, unknown>,
+  name: "subtitle" | "footnote",
+  maxLength: number,
+): string | undefined {
+  const raw = args[name];
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string") throw new ToolInputError(`Argument "${name}" must be a string.`);
+  const line = raw
+    .replace(/\p{Cc}+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (line.length === 0) return undefined;
+  if (line.length > maxLength) {
+    throw new ToolInputError(`Argument "${name}" must be at most ${maxLength} characters.`);
+  }
+  return line;
+}
+
 function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
   let blocks: ReadonlyArray<InlineVisualBlock>;
   try {
@@ -177,6 +192,11 @@ function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
       throw new ToolInputError(`Invalid blocks: ${message}\n  at ${path}`);
     };
     switch (block.type) {
+      case "stats":
+        if (block.items.filter((item) => item.lead).length > 1) {
+          fail("only one stats item can be lead");
+        }
+        break;
       case "line-chart":
         block.series.forEach((series, index) => {
           if (series.values.length !== block.labels.length) {
@@ -205,7 +225,6 @@ function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
             fail(`input "${input.id}" has min above max`);
           }
         }
-        // Outputs read inputs and the outputs above them, in order.
         block.outputs.forEach((output) => {
           const compiled = compileInlineVisualFormula(output.formula, ids);
           if (!compiled.ok) fail(`formula of "${output.label}": ${compiled.error}`);
@@ -229,20 +248,39 @@ function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
   return blocks;
 }
 
-/** Space held while the spec loads, so the transcript grows once rather than jumping. */
-function estimateSpecHeight(blocks: ReadonlyArray<InlineVisualBlock>): number {
+const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
+  INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
+);
+
+function estimateSpecHeight(
+  blocks: ReadonlyArray<InlineVisualBlock>,
+  hasSubtitle: boolean,
+): number {
   const GAP = 16;
+  const PANEL_HEADER = 52;
+  const SUBTITLE = 20;
+  const PANEL_FOOTER = 36;
+  const SECTION_PADDING = 32;
   const estimate = (block: InlineVisualBlock): number => {
     const titled = "title" in block && block.title !== undefined ? 28 : 0;
     switch (block.type) {
       case "markdown":
         return 24 * Math.max(1, Math.ceil(block.text.length / 90));
       case "stats":
-        return 88;
+        return (
+          (block.items.some((item) => !item.lead) ? 88 : 0) +
+          (block.items.some((item) => item.lead) ? 100 : 0)
+        );
       case "bar-chart":
         return (
           titled +
-          block.items.length * (block.items.some((item) => item.baseline !== undefined) ? 40 : 28)
+          block.items.reduce(
+            (sum, item) =>
+              sum +
+              (block.items.some((entry) => entry.baseline !== undefined) ? 40 : 28) +
+              (item.detail ? 18 : 0),
+            0,
+          )
         );
       case "line-chart":
         return titled + 220;
@@ -269,23 +307,28 @@ function estimateSpecHeight(blocks: ReadonlyArray<InlineVisualBlock>): number {
         );
     }
   };
-  return clampHeight(blocks.reduce((sum, block) => sum + estimate(block) + GAP, -GAP));
+  if (blocks.every((block) => UNFRAMED_BLOCK_TYPES.has(block.type))) {
+    return clampHeight(blocks.reduce((sum, block) => sum + estimate(block) + GAP, -GAP));
+  }
+  const height = blocks.reduce(
+    (sum, block) =>
+      sum +
+      estimate(block) +
+      (block.type === "choices" ? GAP : block.type === "stats" ? 0 : SECTION_PADDING),
+    PANEL_HEADER + (hasSubtitle ? SUBTITLE : 0) + PANEL_FOOTER,
+  );
+  return clampHeight(height);
 }
 
 export interface AppendInlineVisualActivityInput {
   readonly threadId: string;
   readonly turnId: string;
-  /** Stable for identical content in the same turn, so a retried call is the same command. */
   readonly digest: string;
   readonly payload: InlineVisualActivityPayload;
 }
 
 export interface InlineVisualToolsInput {
   readonly attachmentsDir: string;
-  /**
-   * Records the visual on the caller's thread. Succeeds when this exact visual
-   * was already recorded by an earlier attempt of the same call.
-   */
   readonly appendVisualActivity: (
     input: AppendInlineVisualActivityInput,
   ) => Effect.Effect<void, unknown>;
@@ -294,10 +337,7 @@ export interface InlineVisualToolsInput {
 export function makeAgentGatewayInlineVisualTools(
   input: InlineVisualToolsInput,
 ): ReadonlyArray<ToolEntry> {
-  // Visual ids published per running turn. In memory only: a restart resets
-  // the count, which is fine for a guard against a looping agent.
-  // Hold creation through activity append and rollback: overlapping retries must
-  // never delete a document referenced by a successful publication.
+  // Hold creation through append and rollback: overlapping retries must never delete a document a successful publication references.
   const publicationLock = Semaphore.makeUnsafe(1);
   const visualsByTurn = new Map<string, Set<string>>();
   const turnVisuals = (key: string) => {
@@ -336,6 +376,18 @@ export function makeAgentGatewayInlineVisualTools(
               properties: { type: { type: "string", enum: [...INLINE_VISUAL_BLOCK_TYPES] } },
               required: ["type"],
             },
+          },
+          subtitle: {
+            type: "string",
+            maxLength: 160,
+            description:
+              "blocks only: one line under the title, such as what was measured and against what.",
+          },
+          footnote: {
+            type: "string",
+            maxLength: 200,
+            description:
+              "blocks only: where the data comes from, such as the machine, run count, or PRs, shown at the foot of the visual.",
           },
           html: {
             type: "string",
@@ -410,14 +462,10 @@ export function makeAgentGatewayInlineVisualTools(
           catch: (cause) =>
             new ToolInputError(`The visual could not be saved: ${errorText(cause)}`),
         });
-        // Only a file this call created is removed on failure: an identical
-        // retry shares the id, and its earlier success must keep its page.
         const discardNewFile = Effect.promise(() =>
           stored.existed ? Promise.resolve() : rm(stored.filePath, { force: true }),
         );
 
-        // Stop may have ended the turn while the page was written; a stopped
-        // turn must not gain a row.
         yield* context.assertCallerTurnActive().pipe(Effect.tapError(() => discardNewFile));
         yield* input
           .appendVisualActivity({

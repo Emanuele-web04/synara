@@ -19,6 +19,6 @@ Synara exposes three runtime modes in the permission picker:
 The reviewer is sent explicitly on every Codex thread start, resume, fork, and
 turn so switching away from Auto cannot inherit a sticky auto-review setting.
 Auto is only offered for providers with a native AI-review implementation.
-Codex Auto requires CLI `0.131.0-alpha.9` or newer.
-Claude Code Auto requires CLI `2.1.83` or newer and a model/account where the
+Codex Auto requires CLI `0.124.0` or newer.
+Claude Code Auto requires CLI `2.1.111` or newer and a model/account where the
 SDK reports Auto support.

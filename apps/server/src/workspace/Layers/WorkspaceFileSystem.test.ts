@@ -1,5 +1,3 @@
-// Covers confined workspace previews and version-checked saves using real files.
-// Special-file cases protect native I/O workers from uninterruptible FIFO opens.
 import * as NodeFs from "node:fs/promises";
 import { closeSync, constants, openSync } from "node:fs";
 import { execProcessFile } from "@synara/shared/processRuntime";
@@ -81,7 +79,6 @@ it.layer(TestLayer)("WorkspaceFileSystemLive", (it) => {
           const result = yield* request.pipe(
             Effect.exit,
             Effect.timeoutOption("1 second"),
-            // Even the broken implementation must release its native open before test cleanup.
             Effect.ensuring(
               Effect.sync(() => {
                 const writer = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);

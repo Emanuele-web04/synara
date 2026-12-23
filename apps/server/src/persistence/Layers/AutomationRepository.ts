@@ -22,6 +22,7 @@ import { Effect, Layer, Option, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 
+import { failedRunResult } from "../../automation/runResult.ts";
 import { resolveAutomationStopPolicy } from "../../automation/stopPolicy.ts";
 
 import {
@@ -149,21 +150,16 @@ type AutomationRunDbRow = typeof AutomationRunDbRow.Type;
 
 const AutomationMemoryDbRow = AutomationMemory;
 
-function withResultDefaults(run: AutomationRun): NonNullable<AutomationRun["result"]> {
-  return (
-    run.result ?? {
-      outcome: "unknown",
-      summary: null,
-      unread: true,
-      archivedAt: null,
-    }
-  );
-}
+const initialResultJson = JSON.stringify({
+  outcome: "unknown",
+  summary: null,
+  unread: true,
+  archivedAt: null,
+});
 
 const decodeDefinition = Schema.decodeUnknownEffect(AutomationDefinition);
 const decodeRun = Schema.decodeUnknownEffect(AutomationRun);
 
-/** Upper bound on how many run rows the list query returns to a client snapshot. */
 const MAX_RUN_LIST_ROWS = 500;
 
 class AutomationRunClaimRejected extends Error {}
@@ -182,7 +178,6 @@ function toDefinition(row: AutomationDefinitionDbRow) {
     enabled: row.enabled === 1,
     managedByProject: row.managedByProject === 1,
     providerOptions: row.providerOptions ?? undefined,
-    // Only a gated definition carries the gate fields, so ungated ones stay byte-identical.
     ...(watchGate ? { watchGate, watchGateState } : {}),
   }).pipe(Effect.mapError(toPersistenceDecodeError("AutomationRepository.definitionRowToDomain")));
 }
@@ -196,8 +191,6 @@ function toRun(row: AutomationRunDbRow) {
 
 const makeAutomationRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Runtime callers opt out of Group-owned work on Stable. Filter before LIMIT
-  // so preserved gated Group state cannot starve ordinary automation work.
   const projectManagedAutomationIds = sql`
     SELECT automation_id FROM automation_definitions
     WHERE COALESCE(managed_by_project, 0) = 1
@@ -834,7 +827,7 @@ const makeAutomationRepository = Effect.gen(function* () {
 
   const markRunFailedRow = SqlSchema.findAll({
     Request: MarkAutomationRunFailedInput,
-    Result: Schema.Struct({ id: AutomationRun.fields.id }),
+    Result: Schema.Struct({ automationId: AutomationRun.fields.automationId }),
     execute: ({ id, error, finishedAt }) =>
       sql`
         UPDATE automation_runs
@@ -847,7 +840,7 @@ const makeAutomationRepository = Effect.gen(function* () {
             claimed_by = NULL
         WHERE run_id = ${id}
           AND status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'skipped')
-        RETURNING run_id AS "id"
+        RETURNING automation_id AS "automationId"
       `,
   });
 
@@ -890,28 +883,24 @@ const makeAutomationRepository = Effect.gen(function* () {
 
   const markRunResultRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
-    execute: ({ id, result, updatedAt }) =>
+    execute: ({ id, result, updatedAt, expectedStatus }) =>
       sql`
         UPDATE automation_runs
         SET result_json = ${result === null ? null : JSON.stringify(result)},
             updated_at = ${updatedAt}
-        WHERE run_id = ${id}
+        WHERE run_id = ${id} AND status = ${expectedStatus}
       `,
   });
 
-  // Writes a new result but carries the triage fields (archivedAt/unread) over from the
-  // existing row atomically, so a background update can never clobber a concurrent user
-  // archive/mark-read landing between the run reload and this write.
-  // unread is round-tripped through json() so it stays a JSON boolean rather than the
-  // 0/1 that json_extract yields.
+  // Carry triage fields over atomically so a background update cannot clobber a concurrent archive; unread goes through json() to stay boolean.
   const markRunResultPreservingTriageRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
-    execute: ({ id, result, updatedAt }) =>
+    execute: ({ id, result, updatedAt, expectedStatus }) =>
       result === null
         ? sql`
             UPDATE automation_runs
             SET result_json = NULL, updated_at = ${updatedAt}
-            WHERE run_id = ${id}
+            WHERE run_id = ${id} AND status = ${expectedStatus}
           `
         : sql`
             UPDATE automation_runs
@@ -938,7 +927,7 @@ const makeAutomationRepository = Effect.gen(function* () {
                   )
                 END,
                 updated_at = ${updatedAt}
-            WHERE run_id = ${id}
+            WHERE run_id = ${id} AND status = ${expectedStatus}
           `,
   });
 
@@ -1315,8 +1304,6 @@ const makeAutomationRepository = Effect.gen(function* () {
       interactionMode: input.interactionMode ?? "default",
       worktreeMode: input.worktreeMode ?? "auto",
       mode,
-      // Only heartbeat takes a caller-supplied thread. A dedicated automation starts
-      // without one and claims the thread its first run creates.
       targetThreadId: automationRequiresTargetThread(mode) ? (input.targetThreadId ?? null) : null,
       proposalState: input.proposalState ?? null,
       notificationPolicy: input.notificationPolicy ?? "all",
@@ -1374,7 +1361,6 @@ const makeAutomationRepository = Effect.gen(function* () {
         completionPolicyVersion: definition.completionPolicyVersion ?? 1,
         completionPolicyUpdatedAt: definition.completionPolicyUpdatedAt ?? definition.createdAt,
         watchGate: definition.watchGate ?? null,
-        // Never written by a save: see setWatchGateState.
         watchGateState: null,
       },
       expectedUpdatedAt,
@@ -1500,9 +1486,7 @@ const makeAutomationRepository = Effect.gen(function* () {
       turnId: null,
       triggerType: run.trigger.type,
     }).pipe(Effect.mapError(toPersistenceSqlError("AutomationRepository.createRun:insert")));
-    // Scheduled runs dedupe on (automationId, scheduledFor) via INSERT OR IGNORE +
-    // the partial unique index, so a re-run of the same occurrence returns the existing
-    // row. Manual runs are never deduped and are read back by their own run id.
+    // Scheduled runs dedupe on (automationId, scheduledFor) via INSERT OR IGNORE and the partial unique index; manual runs never dedupe.
     if (run.trigger.type === "scheduled") {
       return inserted.pipe(
         Effect.flatMap(() =>
@@ -1666,21 +1650,32 @@ const makeAutomationRepository = Effect.gen(function* () {
     sql
       .withTransaction(
         Effect.gen(function* () {
-          const rows = yield* markRunFailedRow(input);
-          const run = yield* requireRunById(input.id, "AutomationRepository.markRunFailed");
-          if (rows.length === 0) {
+          const [changed] = yield* markRunFailedRow(input);
+          if (!changed) {
             return {
-              run,
+              run: yield* requireRunById(input.id, "AutomationRepository.markRunFailed"),
               transitioned: false,
               failureAccounting: Option.none(),
             };
           }
           const accountingRow = yield* recordDefinitionRunFailureRow({
-            id: run.automationId,
+            id: changed.automationId,
             now: input.finishedAt,
           });
+          const accounting = Option.getOrUndefined(accountingRow);
+          // The run history itself is the durable notice. Publish only after
+          // this transaction commits the failure and the threshold decision.
+          yield* markRunResultRow({
+            id: input.id,
+            expectedStatus: "failed",
+            updatedAt: input.finishedAt,
+            result: failedRunResult(
+              input.error,
+              accounting?.autoDisabled === 1 ? accounting.consecutiveFailureCount : undefined,
+            ),
+          });
           return {
-            run,
+            run: yield* requireRunById(input.id, "AutomationRepository.markRunFailed"),
             transitioned: true,
             failureAccounting: Option.map(
               accountingRow,
@@ -1834,30 +1829,26 @@ const makeAutomationRepository = Effect.gen(function* () {
       ),
     );
 
+  // Patch only the triage fields in the current row. A read/modify/write of
+  // the full JSON could restore a stale summary over a newly committed stop.
   const markRunRead: AutomationRepositoryShape["markRunRead"] = ({ runId, unread, now }) =>
-    requireRunById(runId, "AutomationRepository.markRunRead:load").pipe(
-      Effect.flatMap((run) =>
-        markRunResult({
-          id: run.id,
-          result: { ...withResultDefaults(run), unread },
-          updatedAt: now,
-        }),
-      ),
+    sql`UPDATE automation_runs
+        SET result_json = json_set(COALESCE(result_json, ${initialResultJson}), '$.unread', json(${JSON.stringify(unread)})),
+            updated_at = ${now}
+        WHERE run_id = ${runId}`.pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.markRunRead:update")),
+      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.markRunRead")),
     );
 
   const archiveRun: AutomationRepositoryShape["archiveRun"] = ({ runId, archived, now }) =>
-    requireRunById(runId, "AutomationRepository.archiveRun:load").pipe(
-      Effect.flatMap((run) =>
-        markRunResult({
-          id: run.id,
-          result: {
-            ...withResultDefaults(run),
-            unread: archived ? false : withResultDefaults(run).unread,
-            archivedAt: archived ? now : null,
-          },
-          updatedAt: now,
-        }),
-      ),
+    sql`UPDATE automation_runs
+        SET result_json = json_set(COALESCE(result_json, ${initialResultJson}),
+              '$.archivedAt', ${archived ? now : null}
+              ${archived ? sql`, '$.unread', json('false')` : sql` `}),
+            updated_at = ${now}
+        WHERE run_id = ${runId}`.pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.archiveRun:update")),
+      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.archiveRun")),
     );
 
   const getMemory: AutomationRepositoryShape["getMemory"] = (input) =>

@@ -12,15 +12,14 @@ import { Button } from "../ui/button";
 import { Menu, MenuTrigger, MenuItem, MenuSeparator } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { toastManager } from "../ui/toast";
+import { t } from "~/i18n";
 
-/** The native save dialog; throws a user-facing error where this client has none. */
 function requireNativeSaveFile() {
   const saveFile = ensureNativeApi().dialogs.saveFile;
   if (!saveFile) throw new Error("File export is unavailable in this client.");
   return saveFile;
 }
 
-/** Returns execution to this computer, keeping unsaved editor drafts recoverable. */
 const returnToThisComputer = () => {
   try {
     deactivateHost();
@@ -34,7 +33,6 @@ const returnToThisComputer = () => {
   }
 };
 
-/** Execution destination is visible independently of account and cloud state. */
 export function HostConnectionControl({ compact = false }: { compact?: boolean }) {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const context = readExecutionContext();
@@ -113,16 +111,20 @@ export function HostConnectionControl({ compact = false }: { compact?: boolean }
           </div>
           {context.remote ? (
             <>
-              <MenuItem onClick={returnToThisComputer}>Back to this computer</MenuItem>
+              <MenuItem onClick={returnToThisComputer}>
+                {t("workspace:backToThisComputer")}
+              </MenuItem>
               <MenuSeparator />
             </>
           ) : null}
-          <MenuItem onClick={() => setCatalogOpen(true)}>Linked projects</MenuItem>
-          <MenuItem onClick={() => void exportDrafts()}>Export editor drafts</MenuItem>
+          <MenuItem onClick={() => setCatalogOpen(true)}>{t("workspace:linkedProjects")}</MenuItem>
+          <MenuItem onClick={() => void exportDrafts()}>
+            {t("workspace:exportEditorDrafts")}
+          </MenuItem>
           <MenuItem
             onClick={() => void navigate({ to: "/settings", search: { section: "connections" } })}
           >
-            Manage connections
+            {t("workspace:manageConnections")}
           </MenuItem>
         </ComposerPickerMenuPopup>
       </Menu>

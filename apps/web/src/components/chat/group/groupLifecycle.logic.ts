@@ -5,9 +5,6 @@ export type GroupDeletedNotice = {
   readonly copyItems: ReadonlyArray<ToastCopyItem>;
 };
 
-// After a group is deleted the Library and the managed group folder may each
-// be left on disk; report them in one notice so each path gets its own copy
-// action.
 export function buildGroupDeletedNotice(result: {
   readonly libraryLeftOnDiskPath: string | null;
   readonly workspaceLeftOnDiskPath: string | null;

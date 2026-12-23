@@ -114,8 +114,6 @@ describe("resolveRestorableThreadRoute", () => {
     expect(resolveThreadRouteRecoveryState(previousThreadDone, "thread-a")).toBe("done");
     expect(resolveThreadRouteRecoveryState(null, "thread-b")).toBe("idle");
 
-    // The next route sees "idle" in the same commit, so a missing thread still recovers
-    // instead of falling straight back to the home route.
     const recoveryState = resolveThreadRouteRecoveryState(previousThreadDone, "thread-b");
     expect(recoveryState).toBe("idle");
     const missingRoute = { hasKnownServerThreads: false, recoveryState, routeThreadExists: false };

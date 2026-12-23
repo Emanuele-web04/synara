@@ -1,30 +1,20 @@
-// FILE: providerUsage/providers/claude.ts
-// Purpose: Live Claude (Anthropic) usage fetcher. Reads the Claude Code OAuth token from
-// ~/.claude/.credentials.json or the macOS keychain ("Claude Code-credentials", possibly
-// hex-encoded) read-only, and calls the OAuth usage endpoint, mapping the 5h/weekly windows,
-// the per-model weekly windows (Fable, Sonnet, Opus) + extra-usage credits.
-//
-// Token freshness is delegated to the Claude CLI (`claude auth status` under the shared
-// auth-status lock). Anthropic rotates the single-use refresh token on every redemption, so
-// this process must never call the OAuth token endpoint with a credential the CLI owns:
-// consuming that refresh token without writing the rotation back to the CLI's store would
-// invalidate the on-disk/keychain login and force the user to re-authenticate.
+// Never renew a Claude login here, by token call or by starting a CLI command: an interrupted renewal invalidates the saved login.
+// When the stored token cannot be used, usage is asked of a short Claude session, which owns its token.
 
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import nodePath from "node:path";
-import { promisify } from "node:util";
 
 import type {
   ServerProviderUsageLimit,
   ServerProviderUsageLine,
   ServerProviderUsageSnapshot,
 } from "@synara/contracts";
-import { execProcessFile } from "@synara/shared/processRuntime";
 
 import { createLogger } from "../../logger";
-import { acquireClaudeAuthStatusLock } from "../../provider/claudeAuthStatusLock";
+import { isClaudeStartupLoginExpiredText } from "../../provider/claudeAuthRefreshRetry.ts";
 import { buildClaudeProcessEnv } from "../../provider/claudeProcessEnv";
+import { withClaudeProbeSession } from "../../provider/claudeProbeSession.ts";
 import { parseManagedWorktreeWorkspaceRoot } from "../../workspace/managedWorktree";
 import {
   credentialFingerprint,
@@ -55,20 +45,13 @@ import {
 import { createRateLimitResilience } from "../rateLimitResilience";
 import type { ProviderUsageContext, ProviderUsageFetcher } from "../types";
 
-const execFileAsync = promisify(execProcessFile);
 const log = createLogger("provider-usage:claude");
 
 const SOURCE = "claude-oauth-usage";
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
-const REFRESH_BUFFER_MS = 5 * 60 * 1000;
-const AUTH_NUDGE_TIMEOUT_MS = 20_000;
-// A successful CLI refresh keeps the token fresh for hours; the cooldown only bounds how often a
-// *failing* nudge (logged-out user, missing binary) can re-spawn the CLI under steady polling.
-const AUTH_NUDGE_COOLDOWN_MS = 5 * 60 * 1000;
 const SESSION_WINDOW_MINS = 5 * 60;
 const WEEKLY_WINDOW_MINS = 7 * 24 * 60;
-// Legacy top-level per-model weekly keys, used only when `limits[]` lacks a scoped row for them.
 const LEGACY_MODEL_WEEKLY_WINDOWS: ReadonlyArray<readonly [label: string, key: string]> = [
   ["Fable", "seven_day_fable"],
   ["Sonnet", "seven_day_sonnet"],
@@ -141,8 +124,7 @@ async function resolveClaudeCredCandidates(ctx: ProviderUsageContext): Promise<C
     }
   }
 
-  // Claude keys custom secure/config directories by the first eight SHA-256 hex
-  // characters of their NFC spelling. HOME alone does not scope its Keychain item.
+  // Claude keys custom config dirs by the first eight SHA-256 hex chars of their NFC spelling; HOME alone does not scope Keychain.
   const keychainDirectory =
     secureStorageDir !== undefined ? secureStorageDir : ctx.env.CLAUDE_CONFIG_DIR;
   if (strictCredentials && keychainDirectory === undefined) {
@@ -175,8 +157,7 @@ async function resolveClaudeCredCandidates(ctx: ProviderUsageContext): Promise<C
   return candidates;
 }
 
-// Native global configuration stores immutable OAuth account and organization UUIDs.
-// Alternate auth modes cannot adopt a stale native OAuth profile for recovery.
+// Native global config stores immutable OAuth account and org UUIDs, so alternate auth modes cannot adopt a stale native profile.
 const CLAUDE_RECOVERY_AUTH_OVERRIDES = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -221,9 +202,7 @@ async function recoveryFileExists(path: string): Promise<boolean> {
   );
 }
 
-// A profile home can only select credentials through something inside it. Claude Code
-// and other Anthropic tools create the directory ahead of use, so an empty one is common
-// and must not turn every turn on this computer into a manual-only recovery.
+// Claude Code and other tools pre-create the profile home, so an empty one is common and must not force manual-only recovery.
 async function recoveryProfileHomeInUse(path: string): Promise<boolean> {
   const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
@@ -247,8 +226,6 @@ function hasRecoveryAuthOverride(record: Record<string, unknown>): boolean {
   );
 }
 
-// Match the existing CLI health snapshot locally. A chat launch needs no
-// credential-store read, login refresh or usage request for this check.
 export async function hasNativeClaudeChatProfile(
   ctx: ProviderUsageContext,
   accountEmail: string,
@@ -285,7 +262,6 @@ async function claudeNativeIdentity(
     (!nodePath.isAbsolute(secureStorage) || secureStorage.normalize("NFC") !== configHome)
   )
     return null;
-  // Unified Anthropic profiles can select federation or non-native credentials.
   const profileHomes = new Set([
     nodePath.join(ctx.homeDir, ".config", "anthropic"),
     ...(ctx.env.XDG_CONFIG_HOME ? [nodePath.join(ctx.env.XDG_CONFIG_HOME, "anthropic")] : []),
@@ -316,7 +292,6 @@ async function claudeNativeIdentity(
         } else {
           linkedCheckout = true;
           if (chat) {
-            // The pointer is only compared to the server's project below, never read from.
             if (!ctx.projectRoot || !git.isFile() || git.size > 4096) return null;
             const root = parseManagedWorktreeWorkspaceRoot({
               gitPointerFileContents: await readFile(gitPath, "utf8"),
@@ -337,8 +312,6 @@ async function claudeNativeIdentity(
   // Gitdir file contents cannot grant reads outside authoritative task/project roots.
   if (linkedCheckout && !knownMainCheckout) return null;
   if (linkedRoots.length > 0) {
-    // The pointer must name the checkout found from the server's project root.
-    // Git records a resolved path, and a project may sit in a repository subfolder.
     const canonical = (path: string) => realpath(path).catch(() => null);
     const known = new Set(await Promise.all(mainCheckouts.map(canonical)));
     for (const root of linkedRoots) {
@@ -352,10 +325,7 @@ async function claudeNativeIdentity(
       : ctx.platform === "linux"
         ? "/etc/claude-code/managed-settings.json"
         : null;
-  // Managed settings precedence on other platforms is not proven by this reader.
   if (managedSettings === null) return null;
-  // Fragment policies have separate precedence; their presence is outside
-  // this local identity proof rather than permission to ignore their settings.
   if (
     await recoveryFileExists(nodePath.join(nodePath.dirname(managedSettings), "managed-settings.d"))
   )
@@ -372,8 +342,6 @@ async function claudeNativeIdentity(
       return null;
   }
   if (!chat && (await resolveClaudeCredCandidates(ctx)).length === 0) return null;
-  // The native legacy profile wins over .claude.json; malformed legacy state
-  // stays manual rather than falling through to a different account profile.
   const legacyPath = nodePath.join(configHome, ".config.json");
   const profilePath = (await recoveryFileExists(legacyPath))
     ? legacyPath
@@ -398,19 +366,12 @@ async function claudeNativeIdentity(
   return JSON.stringify([accountUuid.toLowerCase(), organizationUuid.toLowerCase()]);
 }
 
-function sameCredSource(a: ClaudeCredSource, b: ClaudeCredSource): boolean {
-  if (a.kind === "file" && b.kind === "file") {
-    return a.path === b.path;
-  }
-  return a.kind === "keychain" && b.kind === "keychain";
-}
-
 function hasProfileScope(creds: ClaudeCreds): boolean {
   return creds.scopes.length === 0 || creds.scopes.includes("user:profile");
 }
 
-function isStaleClaudeCreds(creds: ClaudeCreds, nowMs: number): boolean {
-  return creds.expiresAtMs !== undefined && creds.expiresAtMs <= nowMs + REFRESH_BUFFER_MS;
+function isExpiredClaudeCreds(creds: ClaudeCreds, nowMs: number): boolean {
+  return creds.expiresAtMs !== undefined && creds.expiresAtMs <= nowMs;
 }
 
 function claudePlanName(creds: ClaudeCreds): string | undefined {
@@ -425,7 +386,6 @@ function claudePlanName(creds: ClaudeCreds): string | undefined {
   return name;
 }
 
-// Builds a non-secret cooldown key tied to the credential currently resolved from disk/keychain.
 function claudeCredentialCacheKey(ctx: ProviderUsageContext, creds: ClaudeCreds): string {
   const stableSecret = creds.refreshToken ?? creds.accessToken;
   return `${ctx.homeDir}:${credentialFingerprint(stableSecret)}`;
@@ -439,81 +399,6 @@ function claudeCredentialsCacheKey(
     return `${ctx.homeDir}:none`;
   }
   return credentials.map((creds) => claudeCredentialCacheKey(ctx, creds)).join("|");
-}
-
-// --- CLI-delegated token refresh ------------------------------------------------------------------
-// `claude auth status` validates the stored OAuth token and, when it is at/near expiry, redeems the
-// refresh token and persists the rotated pair back to its own store (file or keychain, with the
-// CLI's own keychain ACL). Serialized through the shared lock so it can never race the credential
-// keepalive, a provider-health probe, or a session start redeeming the same single-use token.
-
-interface ClaudeAuthNudgeDeps {
-  acquireLock: () => Promise<() => void>;
-  runAuthStatus: (input: {
-    binaryPath: string;
-    homeDir: string;
-    env: NodeJS.ProcessEnv;
-  }) => Promise<void>;
-}
-
-const defaultAuthNudgeDeps: ClaudeAuthNudgeDeps = {
-  acquireLock: acquireClaudeAuthStatusLock,
-  async runAuthStatus(input) {
-    // `execProcessFile` (rather than node's `execFile`) resolves the CLI through
-    // the shared platform boundary and keeps its console window hidden, so this
-    // background probe cannot flash a terminal on Windows.
-    await execFileAsync(input.binaryPath, ["auth", "status"], {
-      encoding: "utf8",
-      timeout: AUTH_NUDGE_TIMEOUT_MS,
-      env: buildClaudeProcessEnv({
-        env: input.env,
-        ...(input.homeDir ? { homeDir: input.homeDir } : {}),
-      }),
-    });
-  },
-};
-
-let authNudgeDeps: ClaudeAuthNudgeDeps = defaultAuthNudgeDeps;
-const authNudgeNotBeforeMs = new Map<string, number>();
-
-function authNudgeKey(ctx: ProviderUsageContext): string {
-  return `${ctx.homeDir}:${ctx.env.CLAUDE_CONFIG_DIR ?? ""}`;
-}
-
-/** Let the Claude CLI refresh its own credential. Resolves true when the nudge ran (successfully
- * or not, the stored credential may have changed and should be re-read). */
-async function nudgeClaudeCliAuthRefresh(ctx: ProviderUsageContext): Promise<boolean> {
-  const key = authNudgeKey(ctx);
-  const notBefore = authNudgeNotBeforeMs.get(key) ?? 0;
-  if (ctx.nowMs < notBefore) {
-    return false;
-  }
-  authNudgeNotBeforeMs.set(key, ctx.nowMs + AUTH_NUDGE_COOLDOWN_MS);
-  const release = await authNudgeDeps.acquireLock();
-  try {
-    await authNudgeDeps.runAuthStatus({
-      binaryPath: ctx.claudeBinaryPath?.trim() || "claude",
-      homeDir: ctx.homeDir,
-      env: ctx.env,
-    });
-    return true;
-  } catch (cause) {
-    // A missing binary or a genuinely logged-out user: keep going with the stored credential
-    // (an expired token surfaces as needs-auth downstream). Logged so a silent auth decay is
-    // diagnosable without a debug build.
-    log.warn("claude auth status nudge failed; using stored credentials as-is", {
-      message: cause instanceof Error ? cause.message : String(cause),
-    });
-    return true;
-  } finally {
-    release();
-  }
-}
-
-/** Test-only: replace the CLI nudge (lock + exec) and clear its cooldown memory. */
-export function __setClaudeAuthNudgeDepsForTests(deps: Partial<ClaudeAuthNudgeDeps> | null): void {
-  authNudgeDeps = { ...defaultAuthNudgeDeps, ...(deps ?? {}) };
-  authNudgeNotBeforeMs.clear();
 }
 
 export function parseClaudeUsage(input: { json: unknown; nowMs: number; planName?: string }) {
@@ -551,10 +436,6 @@ export function parseClaudeUsage(input: { json: unknown; nowMs: number; planName
   pushWindow("5h", root?.five_hour, SESSION_WINDOW_MINS);
   pushWindow("Weekly", root?.seven_day, WEEKLY_WINDOW_MINS);
 
-  // Per-model weekly windows. Anthropic moved these off the legacy top-level `seven_day_<model>`
-  // keys (which now come back null) into `limits[]` as `weekly_scoped` rows named by
-  // `scope.model.display_name` (e.g. "Fable"). Read the array first, then fall back to the legacy
-  // keys for any model the array did not cover so older responses keep working.
   const scopedLabels = new Set<string>();
   for (const entry of Array.isArray(root?.limits) ? root.limits : []) {
     const scoped = asRecord(entry);
@@ -599,11 +480,6 @@ export function parseClaudeUsage(input: { json: unknown; nowMs: number; planName
   });
 }
 
-// --- Rate-limit resilience ------------------------------------------------------------------------
-// Anthropic throttles the usage endpoint for heavy Claude Code users; a bare 429 (or a transient
-// blip) must not blank the usage panel. The shared helper remembers the last clean fetch per account
-// and keeps serving it — with a staleness note — while backing off. Keyed by a credential fingerprint
-// so a removed or switched Claude login can't be served another account's cached numbers.
 const claudeRateLimit = createRateLimitResilience({
   provider: "claudeAgent",
   source: SOURCE,
@@ -611,14 +487,109 @@ const claudeRateLimit = createRateLimitResilience({
     `Anthropic is rate-limiting usage checks — showing your last values, retrying in ~${retryMins}m. Manual refreshes only extend the limit.`,
 });
 
-// Cloudflare edge blocks usually clear within seconds, so back off briefly instead of the 429 default.
 const CLAUDE_EDGE_BLOCK_COOLDOWN_MS = 60 * 1000;
 const claudeEdgeBlockDetail = (retryMins: number) =>
   `Anthropic's network edge temporarily blocked the usage check (HTTP 403) — showing your last values, retrying in ~${retryMins}m. Your Claude login is fine.`;
 
-/** Test-only: clear the cross-call last-good/cooldown memory so cases start from a cold state. */
 export function __resetClaudeUsageRateLimitState(): void {
   claudeRateLimit.reset();
+  expiredLoginByAccount.clear();
+}
+
+// Account to the credentials whose renewal failed: asking again only repeats the failure until they change.
+const expiredLoginByAccount = new Map<string, string>();
+
+const usageAccountKey = (ctx: ProviderUsageContext) =>
+  `${ctx.instanceId ?? "claudeAgent"}:${ctx.homeDir}`;
+
+const storedLoginKey = (credentials: ReadonlyArray<ClaudeCreds>) =>
+  credentials
+    .map((creds) => credentialFingerprint(`${creds.accessToken}:${creds.refreshToken ?? ""}`))
+    .join("|");
+
+const SESSION_USAGE_TIMEOUT_MS = 20_000;
+
+interface ClaudeSessionUsage {
+  readonly rateLimits: unknown;
+  readonly subscriptionType?: string | undefined;
+}
+
+type ClaudeSessionUsageReader = (ctx: ProviderUsageContext) => Promise<ClaudeSessionUsage | null>;
+
+const readClaudeSessionUsageFromCli: ClaudeSessionUsageReader = async (ctx) => {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), SESSION_USAGE_TIMEOUT_MS);
+  try {
+    return await withClaudeProbeSession(
+      {
+        binaryPath: ctx.claudeBinaryPath,
+        env: buildClaudeProcessEnv({
+          env: ctx.env,
+          ...(ctx.homeDir ? { homeDir: ctx.homeDir } : {}),
+        }),
+        signal: timeout.signal,
+      },
+      async (query) => {
+        await query.initializationResult();
+        // Only the rate limits are read; skip the local transcript scan.
+        const usage = await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+          skipBehaviors: true,
+        });
+        return usage.rate_limits_available && usage.rate_limits
+          ? {
+              rateLimits: usage.rate_limits,
+              subscriptionType: usage.subscription_type ?? undefined,
+            }
+          : null;
+      },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+let readClaudeSessionUsage: ClaudeSessionUsageReader = readClaudeSessionUsageFromCli;
+
+export function __setClaudeSessionUsageReaderForTests(
+  reader: ClaudeSessionUsageReader | null,
+): void {
+  readClaudeSessionUsage = reader ?? readClaudeSessionUsageFromCli;
+}
+
+async function fetchClaudeSessionUsageSnapshot(
+  ctx: ProviderUsageContext,
+  credentials: ReadonlyArray<ClaudeCreds>,
+): Promise<ServerProviderUsageSnapshot | null> {
+  const account = ctx.instanceId ?? "claudeAgent";
+  const accountKey = usageAccountKey(ctx);
+  const loginKey = storedLoginKey(credentials);
+  if (credentials.length > 0 && expiredLoginByAccount.get(accountKey) === loginKey) return null;
+  expiredLoginByAccount.delete(accountKey);
+  const startedAtMs = Date.now();
+  try {
+    const usage = await readClaudeSessionUsage(ctx);
+    log.info("claude session usage", {
+      account,
+      outcome: usage ? "available" : "unavailable",
+      durationMs: Date.now() - startedAtMs,
+    });
+    if (!usage) return null;
+    return parseClaudeUsage({
+      json: usage.rateLimits,
+      nowMs: ctx.nowMs,
+      ...(usage.subscriptionType ? { planName: titleCase(usage.subscriptionType) } : {}),
+    });
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (isClaudeStartupLoginExpiredText(message)) expiredLoginByAccount.set(accountKey, loginKey);
+    log.warn("claude session usage", {
+      account,
+      outcome: "failed",
+      durationMs: Date.now() - startedAtMs,
+      message,
+    });
+    return null;
+  }
 }
 
 export const claudeUsageFetcher: ProviderUsageFetcher = {
@@ -641,6 +612,8 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
     }
     const candidates = await resolveClaudeCredCandidates(ctx);
     if (candidates.length === 0) {
+      const sessionSnapshot = await fetchClaudeSessionUsageSnapshot(ctx, candidates);
+      if (sessionSnapshot) return sessionSnapshot;
       return {
         ...needsAuthSnapshot("claudeAgent", ctx.nowMs, SOURCE),
         detail:
@@ -648,21 +621,10 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
       };
     }
 
-    // At most one CLI nudge per fetch, shared by the proactive (near-expiry) and reactive (401)
-    // paths; the re-read candidate set is memoized so every source retries against it.
-    let nudgedCandidates: ReadonlyArray<ClaudeCreds> | null | undefined;
-    const nudgeOnce = async (): Promise<ReadonlyArray<ClaudeCreds> | null> => {
-      if (nudgedCandidates !== undefined) {
-        return nudgedCandidates;
-      }
-      nudgedCandidates = (await nudgeClaudeCliAuthRefresh(ctx))
-        ? await resolveClaudeCredCandidates(ctx)
-        : null;
-      return nudgedCandidates;
-    };
-
     let inferenceOnlySnapshot: ReturnType<typeof buildSnapshot> | null = null;
     let lastErrorSnapshot: ServerProviderUsageSnapshot | null = null;
+    // Set when a stored token was expired or rejected: only a session can still report usage.
+    let storedTokenUnusable = false;
 
     for (const original of candidates) {
       if (!hasProfileScope(original)) {
@@ -679,20 +641,12 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
         continue;
       }
 
-      let activeCreds = original;
-      if (isStaleClaudeCreds(activeCreds, ctx.nowMs)) {
-        const refreshed = await nudgeOnce();
-        const updated = refreshed?.find((creds) => sameCredSource(creds.source, original.source));
-        if (updated) {
-          activeCreds = updated;
-        }
-        if (activeCreds.expiresAtMs !== undefined && activeCreds.expiresAtMs <= ctx.nowMs) {
-          // Still expired after the CLI had its chance to refresh: the token can only 401.
-          continue;
-        }
+      const activeCreds = original;
+      if (isExpiredClaudeCreds(activeCreds, ctx.nowMs)) {
+        storedTokenUnusable = true;
+        continue;
       }
 
-      // Inside an active rate-limit cooldown, skip only for the credential that originally hit it.
       const rateLimitKey = claudeCredentialCacheKey(ctx, activeCreds);
       const cooldownSnapshot = claudeRateLimit.serveDuringCooldown(rateLimitKey, ctx.nowMs);
       if (cooldownSnapshot) {
@@ -700,19 +654,8 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
       }
 
       try {
-        let result = await fetchClaudeUsage(activeCreds.accessToken);
-        if (!isEdgeBlockedResponse(result) && isAuthFailureStatus(result.status)) {
-          // The stored expiry can lag reality (revocation, clock skew). Let the CLI refresh its
-          // credential, re-read, and retry once with a genuinely different token.
-          const refreshed = await nudgeOnce();
-          const updated = refreshed?.find((creds) => sameCredSource(creds.source, original.source));
-          if (updated && updated.accessToken !== activeCreds.accessToken) {
-            activeCreds = updated;
-            result = await fetchClaudeUsage(activeCreds.accessToken);
-          }
-        }
+        const result = await fetchClaudeUsage(activeCreds.accessToken);
         if (isEdgeBlockedResponse(result)) {
-          // Not a token problem: no nudge, no next source; keep the last values and back off.
           log.warn("claude usage request blocked by Cloudflare edge", { status: result.status });
           return claudeRateLimit.enterCooldown(
             claudeCredentialCacheKey(ctx, activeCreds),
@@ -722,15 +665,14 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
           );
         }
         if (isAuthFailureStatus(result.status)) {
-          log.warn("claude usage request unauthorized after CLI refresh; trying next source", {
+          log.warn("claude usage request unauthorized; trying next source", {
             status: result.status,
             source: activeCreds.source.kind,
           });
+          storedTokenUnusable = true;
           continue;
         }
         if (isRateLimitStatus(result.status)) {
-          // Account/IP-level throttle: back off (respecting Retry-After) and keep the last values
-          // instead of blanking. Trying the next credential would only earn more 429s.
           return claudeRateLimit.enterCooldown(
             claudeCredentialCacheKey(ctx, activeCreds),
             ctx.nowMs,
@@ -771,6 +713,11 @@ export const claudeUsageFetcher: ProviderUsageFetcher = {
         );
         continue;
       }
+    }
+
+    if (storedTokenUnusable) {
+      const sessionSnapshot = await fetchClaudeSessionUsageSnapshot(ctx, candidates);
+      if (sessionSnapshot) return sessionSnapshot;
     }
 
     return (

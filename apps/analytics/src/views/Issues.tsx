@@ -1,7 +1,3 @@
-// FILE: src/views/Issues.tsx
-// Purpose: The issue ledger — status underline tabs with counts, a sort
-// control, and one full-width table.
-
 import { useMemo, useState } from "react";
 
 import { api, pickFilters, type Filters, type Issue } from "../api";
@@ -35,7 +31,6 @@ const SORT_OPTIONS = [
 
 function matchesStatus(issue: Issue, status: string): boolean {
   if (status === "all") return true;
-  // "Open" groups open + regressed, matching the worker's definition.
   if (status === "open") return issue.status === "open" || issue.status === "regressed";
   return issue.status === status;
 }
@@ -51,16 +46,12 @@ export function Issues({
 }) {
   const [status, setStatus] = useState("open");
   const [sort, setSort] = useState("users");
-  // Fetch the full filtered list once; the status tabs and their counts are
-  // computed locally so every count shares one query.
-  // Only the params this view's filter bar exposes go on the request.
   const reqFilters = useMemo(() => pickFilters(filters, REQ_FIELDS), [filters]);
   const { data, error, busy, retry } = useApiData(
     () => api.issues(filters, "all", sort),
     [JSON.stringify(filters), sort],
     onAuthError,
   );
-  // The headline claim needs the latest release version to count overlap.
   const { data: releaseData } = useApiData(
     () => api.releases(reqFilters),
     [JSON.stringify(reqFilters)],

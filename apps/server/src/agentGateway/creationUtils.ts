@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { CommandId, MessageId, ThreadId } from "@synara/contracts";
+import { CommandId, MessageId, type OrchestrationThreadShell, ThreadId } from "@synara/contracts";
 
 export function gatewayIsoNow(): string {
   return new Date().toISOString();
@@ -30,4 +30,19 @@ export function makeAgentCreationIds(operationId: string, index: number) {
     messageId: MessageId.makeUnsafe(`agent:${id}:message`),
     compensateCommandId: CommandId.makeUnsafe(`agent:${id}:compensate-delete`),
   };
+}
+
+/** Whether a person, rather than an agent or automation message, started the thread's latest turn. */
+export function isHumanStartedTurn(
+  thread: Pick<
+    OrchestrationThreadShell,
+    "latestHumanMessageAt" | "latestUserMessageAt" | "latestTurn"
+  >,
+): boolean {
+  return (
+    thread.latestHumanMessageAt != null &&
+    thread.latestHumanMessageAt === thread.latestUserMessageAt &&
+    thread.latestTurn !== null &&
+    thread.latestHumanMessageAt <= thread.latestTurn.requestedAt
+  );
 }

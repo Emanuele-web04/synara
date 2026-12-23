@@ -61,8 +61,6 @@ function readWatchedTurn(
     const seen = new Set<string>();
     let recovering = false;
     const stopped = (): ReportedTurn => ({ ...watch, state: "stopped" });
-    // Each hop is an indexed lookup of a server-authored source -> admitted-turn link.
-    // A damaged/cyclic or >64-hop chain retires quietly; it never revives the source failure.
     for (let hop = 0; hop < 64; hop++) {
       if (seen.has(effectiveTurnId)) return stopped();
       seen.add(effectiveTurnId);
@@ -84,8 +82,6 @@ function readWatchedTurn(
           : recovering
             ? stopped()
             : undefined;
-      // A later human message also stamps cancellation. It cannot undo a turn
-      // that already completed; failed quota sources still retire quietly.
       if (thread?.cancelledTurnId === effectiveTurnId && turn.state !== "completed")
         return stopped();
       const binding = effectiveTurnId !== watch.turnId ? { effectiveTurnId } : {};
@@ -134,8 +130,7 @@ function readWatchedTurn(
               WHERE consumer_name=${PROVIDER_RUNTIME_INGESTION_CONSUMER}),0)
             AND event_type IN ('turn.completed','turn.aborted','runtime.error','session.exited')
           LIMIT 1) AS pending`;
-        // The turn projection may settle before ingestion commits quota admission.
-        // Never publish its final failure while that exact terminal row is unacked.
+        // The turn projection can settle before quota admission commits; do not publish its failure while unacked.
         if (ingestion?.pending)
           return { ...watch, ...binding, state: "resuming" } satisfies ReportedTurn;
       }
@@ -159,24 +154,14 @@ function readWatchedTurn(
   });
 }
 
-/** Watched turns are read and reported on this cadence. */
 const WATCHED_POLL_MS = 5_000;
-/** An unchanged snapshot is still sent this often; the account stops a run after 90 s without one. */
+/** An unchanged snapshot is still sent this often; the account stops a run after 90 s without a report. */
 const HEARTBEAT_MS = 30_000;
-/** Watch-list reads while a device is connected or recently was. */
 const CONNECTED_POLL_MS = 15_000;
-/** A device usually registers a watch while connected or just after it leaves. */
 const DISCONNECTED_GRACE_MS = 10 * 60_000;
-/**
- * The phone can also register a watch while disconnected (it retries a failed
- * registration every 15 s). This cadence still reports a new watch inside the
- * account's 90 s first-report window.
- */
 const DISCONNECTED_POLL_MS = 60_000;
-/** A refused host's reads double from one minute up to this. */
 const FORBIDDEN_POLL_MAX_MS = 10 * 60_000;
 
-/** Turn states and preview recipients, without the per-report sequence and ciphertext. */
 function reportFingerprint(snapshot: LiveActivityHostSnapshot): string {
   return JSON.stringify({
     turns: snapshot.turns,
@@ -184,9 +169,6 @@ function reportFingerprint(snapshot: LiveActivityHostSnapshot): string {
   });
 }
 
-/** ActivityKit and completion alerts share this exact-turn projection poll.
- * The durable sequence fences out-of-order reports; later polls repair uploads.
- * APNs credentials never reach this process. */
 export function createAccountLiveActivityReporter(options: {
   baseDir: string;
   stateDir?: string;
@@ -194,9 +176,7 @@ export function createAccountLiveActivityReporter(options: {
   hostIdentityPath: string;
   sql: SqlClient.SqlClient;
   completionPreviewTrust?: CompletionPreviewTrust;
-  /** Delay before the first read; injectable so real-timer tests need not wait a second. */
   initialDelayMs?: number;
-  /** Whether a remote device is connected, and a subscription to one connecting. */
   remoteSessions?: {
     readonly open: () => boolean;
     readonly onOpened: (listener: () => void) => () => void;
@@ -223,9 +203,6 @@ export function createAccountLiveActivityReporter(options: {
     const identity = await readHostIdentity(options.hostIdentityPath);
     if (!identity) return 60000;
     const environmentId = await resolveEnvironmentId(options.baseDir, options.devUrl);
-    // Only a device approved on this host can learn a turn to watch. Until the
-    // first approval there is nothing to ask for; a local check each cycle
-    // keeps the first watch inside the same 15 s pickup.
     const remoteAccessSetUp = options.completionPreviewTrust
       ? await Effect.runPromise(
           options.completionPreviewTrust.remoteTrust
@@ -251,9 +228,7 @@ export function createAccountLiveActivityReporter(options: {
     });
     if (response.status === 403) {
       await response.body?.cancel();
-      // Refused (owner left the workspace, or no subscription): no device can
-      // register a watch until that changes, so wait longer each time. A device
-      // connecting wakes the next read early.
+      // Refused hosts cannot register a watch until that changes, so back off; a device connecting wakes the read early.
       forbidden += 1;
       return exponentialBackoffMs(forbidden, 60_000, FORBIDDEN_POLL_MAX_MS);
     }
@@ -324,7 +299,6 @@ export function createAccountLiveActivityReporter(options: {
       current.organizationId !== account.organizationId
     )
       return 60000;
-    // Send only a changed report, plus a heartbeat well inside the account's staleness window.
     const fingerprint = reportFingerprint(snapshot);
     if (lastReport?.fingerprint === fingerprint && performance.now() - lastReport.at < HEARTBEAT_MS)
       return WATCHED_POLL_MS;
@@ -361,9 +335,6 @@ export function createAccountLiveActivityReporter(options: {
     timer = setTimeout(() => void poll(), next);
     timer.unref();
   }
-  // A device that connects may be about to watch a turn, and a refused host may
-  // be allowed again: read soon rather than at the end of a long wait, but never
-  // closer than the watched cadence to the previous read.
   const stopWatchingSessions = options.remoteSessions?.onOpened(() => {
     lastConnectedAt = performance.now();
     if (stopped) return;

@@ -62,10 +62,14 @@ import { useTerminalStateStore } from "../terminalStateStore";
 import { useTranslation } from "~/i18n";
 
 export interface NewThreadNavigationOptions {
-  /** Cancels staged draft creation before its route commits. */
   signal?: AbortSignal;
-  /** Prepare the draft only; the controlling dialog commits the route after checking its lifetime. */
   deferNavigation?: boolean;
+  /**
+   * With `deferNavigation`, a fresh draft that leaves the project's draft slot alone, so a
+   * surface can hold several drafts of one project (Synara Infinity's panes). Without it the
+   * new draft takes the slot and the previous one is dropped once nothing else maps it.
+   */
+  standalone?: boolean;
   /**
    * Search params applied when the hook navigates to the created thread.
    * Lets callers keep view-level state (e.g. the editor workspace view)
@@ -74,9 +78,7 @@ export interface NewThreadNavigationOptions {
   search?: (previous: Record<string, unknown>) => Record<string, unknown>;
 }
 
-// Puts back a composer draft that a draft-mapping change or the route swap removed. A
-// draft still present is newer than the snapshot (typed, sent, or re-selected while the
-// navigation settled) and must win, or the composer is rewritten mid-typing.
+// A draft still present is newer than the snapshot (typed, sent or re-selected during navigation) and must win.
 const restoreComposerDraft = (threadId: ThreadId, draftState: ComposerThreadDraftState | null) => {
   if (!draftState) {
     return;
@@ -94,11 +96,6 @@ const restoreComposerDraft = (threadId: ThreadId, draftState: ComposerThreadDraf
   });
 };
 
-// Coordinator hand-off threads never mint through this hook, so every caller
-// here is a user-initiated surface: a fresh chat draft minted inside a group
-// container seeds from the group's workerRouting via the same helper the
-// Groups new-chat path uses. Stored/route reuse paths keep the user's
-// existing selections.
 export function useHandleNewThread() {
   const { t } = useTranslation();
 
@@ -128,8 +125,7 @@ export function useHandleNewThread() {
     options?: NewThreadOptions,
     navigation?: NewThreadNavigationOptions,
   ): Promise<ThreadId | null> => {
-    // Project/thread targets are not authoritative until hydration completes. Read the
-    // store at call time so a stale UI callback cannot mint a draft during hydration.
+    // Targets are not authoritative until hydration completes; read the store at call time so a stale UI callback cannot mint a draft.
     if (navigation?.signal?.aborted || !useStore.getState().threadsHydrated) {
       return Promise.resolve(null);
     }
@@ -228,7 +224,6 @@ export function useHandleNewThread() {
       projectId,
       routeThreadId: focusedThreadId,
     });
-    // Read from the store at call time so post-sync sidebar flows can use the latest project defaults.
     const projectDefaultModelSelection =
       useStore.getState().projects.find((project) => project.id === projectId)
         ?.defaultModelSelection ?? null;
@@ -303,7 +298,6 @@ export function useHandleNewThread() {
       resolveTerminalThreadCreationState({
         activeDraftThread: activeDraftThreadSnapshot,
         activeThread: activeThreadSnapshot,
-        // An explicit provider pick starts on that agent's default account.
         newChatDefault: options?.provider
           ? newChatDefaultForProvider(options.provider)
           : newChatDefault,
@@ -315,8 +309,6 @@ export function useHandleNewThread() {
         projectId,
         resolveProviderForInstanceId,
       });
-    // Terminal-first threads need a real orchestration thread immediately so
-    // the sidebar can render them as durable rows instead of draft-only routes.
     const createTerminalThread = async (
       threadId: ThreadId,
       creationState: ReturnType<typeof resolveCreationState>,
@@ -456,13 +448,10 @@ export function useHandleNewThread() {
         : null;
       const committed = await stageDraftNavigation({
         signal: navigationSignal,
-        // Keep the previous routed draft alive while the destination loads. Replacing the
-        // project's primary slot earlier makes the route guard redirect the old URL to Home.
+        // Keep the previous routed draft alive while the destination loads; replacing the primary slot earlier makes the route guard redirect to Home.
         stage: () => {
           registerDraftThread(threadId, { projectId, ...draftSeed });
           activateThreadEntryPoint(threadId);
-          // Seed the draft from the sticky (last-used) selection so a new chat
-          // reopens with the model and options used most recently.
           applyUsableStickyState(threadId);
           if (containerDefaults) {
             applyGroupWorkerRoutingDefaults({
@@ -473,9 +462,6 @@ export function useHandleNewThread() {
           }
           applyProviderOverride(threadId);
         },
-        // Navigate directly for a fresh empty draft so explicit Cmd+N / New chat
-        // actions commit at high priority on the next frame instead of waiting behind
-        // a deferred concurrent transition.
         navigate: () =>
           navigation?.deferNavigation
             ? Promise.resolve()
@@ -484,11 +470,13 @@ export function useHandleNewThread() {
                 params: { threadId },
                 ...(navigation?.search ? { search: navigation.search } : {}),
               }),
-        // TanStack resolves an older navigate() promise when a newer navigation supersedes it.
-        // Verify the committed route before deleting the previous project draft.
+        // TanStack resolves an older navigate() promise when a newer navigation supersedes it, so verify the committed route first.
         isDestinationActive: () =>
           navigation?.deferNavigation === true || router.state.location.pathname === `/${threadId}`,
-        finalize: () => setProjectDraftThreadId(projectId, threadId, draftSeed),
+        finalize: () => {
+          if (navigation?.deferNavigation && navigation.standalone) return;
+          setProjectDraftThreadId(projectId, threadId, draftSeed);
+        },
         rollback: () => {
           clearDraftThread(threadId);
           clearTerminalState(threadId);

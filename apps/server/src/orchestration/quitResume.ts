@@ -1,43 +1,4 @@
-/**
- * quitResume - "Resume chats automatically" after a desktop quit.
- *
- * When the user quits the desktop app while chats are running and leaves the
- * "Resume chats automatically" box checked, the renderer calls the
- * `orchestration.prepareQuitResume` RPC *before* answering the quit request.
- * `prepareQuitResume` durably records the listed threads that are genuinely
- * in flight (with the turn that was running at that moment, or none while the
- * provider was still connecting) in a small JSON file next to the other server
- * state, then interrupts those turns. Because the record is written before the
- * renderer replies `allow`, it survives the renderer and the backend being torn
- * down mid-flight; a failed write fails the RPC and the renderer falls back to a
- * plain interrupt-and-quit.
- *
- * A quit can still be cancelled after the record exists (renderer crash, desktop
- * refusing to quit). If this process is still alive `QUIT_RESUME_ABANDON_AFTER_MS`
- * after writing it, the quit evidently did not happen and the record is removed
- * so an unrelated later restart never resumes those chats.
- *
- * At the next server start `claimQuitResumeRecordAtStartup` moves the record to
- * a stable claimed path before commands are admitted. The claim stays durable
- * until every planned resume command is accepted or definitively skipped; if the
- * process crashes mid-dispatch, the next startup retries the same deterministic,
- * fingerprinted command IDs instead of losing the remaining work. Then
- * `resumeQuitInterruptedChats` filters out threads that moved on since the record
- * was written and dispatches one `thread.turn.resume` per remaining thread: the
- * recorded continuation prompt goes to the provider without a chat message (an
- * undelivered request is resent instead). Each carries a `resumePrecondition` so the
- * decider re-checks the same conditions atomically inside the serialized
- * dispatch — a client command landing between the plan and the dispatch cannot
- * slip a stale continuation through. No record → one `exists` check and nothing
- * else.
- *
- * Accepted residual windows (all require a second quit or a new turn to land
- * within microseconds of the first): a turn that replaces the recorded one inside
- * the prepare RPC is interrupted and not resumed; a second quit prepared exactly
- * when the first one's abandon sweep fires loses its record.
- *
- * @module quitResume
- */
+/** The record is written before the renderer replies so it survives teardown; resume commands carry a precondition the decider rechecks. */
 import type {
   OrchestrationCommand,
   OrchestrationPrepareQuitResumeInput,
@@ -77,17 +38,10 @@ import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurn
 import { ProjectionSnapshotQuery } from "./Services/ProjectionSnapshotQuery.ts";
 import { ProviderCommandReactor } from "./Services/ProviderCommandReactor.ts";
 
-/**
- * A quit normally stops this process within seconds (desktop shutdown timeout is
- * 10s). A record still owned by a live process this long after it was written
- * belongs to a quit that was cancelled and must not survive.
- */
+/** Desktop shutdown takes about 10s; a record still owned by a live process this long after writing belongs to a cancelled quit. */
 export const QUIT_RESUME_ABANDON_AFTER_MS = 30_000;
 
-/**
- * A claim normally lives only for one startup. One that keeps failing to dispatch
- * would otherwise suppress crash capture and re-plan the same old quit forever.
- */
+/** A claim should live for one startup; one that keeps failing would suppress crash capture and re-plan the same quit forever. */
 export const QUIT_RESUME_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Sleep without keeping the Node process alive during a normal desktop shutdown. */
@@ -103,14 +57,12 @@ const sleepUnref = (duration: Duration.Input) =>
 
 export const QuitResumeRecord = Schema.Struct({
   version: Schema.Literal(1),
-  /** Unique per quit; command/message ids derive from it so replays dedup and quits never collide. */
   recordId: TrimmedNonEmptyString,
   recordedAt: IsoDateTime,
   continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(QUIT_RESUME_MAX_PROMPT_CHARS)),
   threads: Schema.Array(
     Schema.Struct({
       threadId: ThreadId,
-      /** The turn in flight when the record was written; null while the provider was still connecting. */
       turnId: Schema.NullOr(TurnId),
     }),
   ).check(Schema.isMaxLength(QUIT_RESUME_MAX_THREADS)),
@@ -128,7 +80,6 @@ type ThreadTurnInterruptCommand = Extract<
   { readonly type: "thread.turn.interrupt" }
 >;
 
-/** Read-model thread fields needed to snapshot a thread into the record. */
 export type QuitResumeRecordableThread = Pick<
   OrchestrationThread,
   | "id"
@@ -139,7 +90,6 @@ export type QuitResumeRecordableThread = Pick<
   | "usageLimitRecoveryCancelledTurnId"
 >;
 
-/** Read-model thread fields the boot-time planner inspects (a superset is fine). */
 export type QuitResumeThread = Pick<
   OrchestrationThread,
   | "id"
@@ -169,7 +119,6 @@ export interface QuitResumePlan {
   }>;
 }
 
-/** The turn a thread is running right now, or null while its provider is still connecting. */
 function inFlightTurnId(thread: QuitResumeRecordableThread): TurnId | null {
   return (
     thread.session?.activeTurnId ??
@@ -177,12 +126,6 @@ function inFlightTurnId(thread: QuitResumeRecordableThread): TurnId | null {
   );
 }
 
-/**
- * Pure: snapshot the requested threads into a record. Only threads that are
- * genuinely in flight are remembered — the dialog shows a snapshot, and a chat
- * that finished while it was open has nothing to resume. Unknown and deleted
- * threads are dropped, duplicates collapse, order is kept.
- */
 export function buildQuitResumeRecord(input: {
   readonly request: OrchestrationPrepareQuitResumeInput;
   readonly threads: ReadonlyArray<QuitResumeRecordableThread>;
@@ -222,29 +165,27 @@ export function buildQuitResumeRecord(input: {
   };
 }
 
-/** Capture before restart reconciliation clears the previous runtime's live state.
- * Pending human decisions and independently scheduled work must not be resumed
- * as an ordinary conversation. A failed callback read disables this fallback.
- */
+/** Capture before restart reconciliation clears live state; pending human decisions and scheduled work must not resume as conversation. */
 export const captureCrashResumeRecord = Effect.gen(function* () {
   const engine = yield* OrchestrationEngineService;
   const interactions = yield* ProjectionPendingInteractionRepository;
   const snapshots = yield* ProjectionSnapshotQuery;
   const projectionTurns = yield* ProjectionTurnRepository;
   const providerCommands = yield* ProviderCommandReactor;
+  const readModel = yield* engine.getReadModel();
+  const candidates = readModel.threads.filter(
+    (thread) =>
+      thread.parentThreadId == null &&
+      thread.latestTurn?.state === "running" &&
+      thread.session?.status === "running",
+  );
+  if (candidates.length === 0) return { kind: "absent" } as const;
+
   const now = new Date().toISOString();
   const pending = yield* interactions.listUnsettled({});
   const blocked = new Set(pending.map((entry) => entry.threadId));
-  const readModel = yield* engine.getReadModel();
-  // The engine's command model intentionally omits messages. Read the active
-  // candidates' durable details before deciding whether an automation owns them.
   const details = yield* Effect.forEach(
-    readModel.threads.filter(
-      (thread) =>
-        thread.parentThreadId == null &&
-        thread.latestTurn?.state === "running" &&
-        thread.session?.status === "running",
-    ),
+    candidates,
     (candidate) =>
       providerCommands.withRestartOrphanedThread(
         candidate.id,
@@ -254,18 +195,15 @@ export const captureCrashResumeRecord = Effect.gen(function* () {
           const { thread } = detail.value;
           const turnId = thread.latestTurn?.turnId;
           if (turnId === undefined) return undefined;
-          // The detail projection links ordinary user messages to their provider turns.
           const message = thread.messages.findLast(
             (message) => message.role === "user" && message.turnId === turnId,
           );
           if (message !== undefined) {
-            // Previously shipped quit resumes used a visible automation-origin row.
             const recoverable =
               message.dispatchOrigin !== "agent" &&
               (message.dispatchOrigin !== "automation" || message.id.startsWith("quit-resume:"));
             return recoverable ? thread : undefined;
           }
-          // Hidden manual/quit resumes bind the same durable turn request without a chat row.
           const turn = yield* projectionTurns.getByTurnId({ threadId: thread.id, turnId });
           return Option.getOrUndefined(turn)?.pendingMessageId?.startsWith(
             TURN_RESUME_MESSAGE_ID_PREFIX,
@@ -353,18 +291,6 @@ export function buildQuitInterruptCommand(input: {
   };
 }
 
-/**
- * Pure: map a consumed record onto the current read model. A thread is resumed
- * only when it still exists, is not deleted, its project exists, and
- * `threadResumePreconditionViolation` is clear (not archived, nothing in flight,
- * no replacement moved it on or turn completed on its own since the record).
- * The automatic continuation is a `thread.turn.resume` (no chat message) that
- * uses the thread's own settings and current model selection and carries the
- * same precondition for the decider to enforce atomically.
- *
- * Command ids derive from the record so an accidental re-run collides with the
- * engine's receipt dedup instead of starting a second turn.
- */
 export function planQuitResumeTurns(input: {
   readonly record: QuitResumeRecord;
   readonly threads: ReadonlyArray<QuitResumeThread>;
@@ -404,8 +330,6 @@ export function planQuitResumeTurns(input: {
       continue;
     }
     const key = `quit-resume:${input.record.recordId}:${entry.threadId}`;
-    // Same hidden continuation as the composer's Resume: no chat message, and a
-    // request that never reached the provider is delivered again instead.
     commands.push({
       type: "thread.turn.resume",
       commandId: CommandId.makeUnsafe(key),
@@ -437,19 +361,16 @@ export const clearQuitResumeRecord = (path: string) =>
 
 export type QuitResumeRecordRead =
   | { readonly kind: "absent" }
-  /** The file exists but could not be read; retain it for a later startup retry. */
   | { readonly kind: "unavailable"; readonly claimPath?: string }
   | { readonly kind: "invalid"; readonly claimPath?: string }
   | {
       readonly kind: "record";
       readonly record: QuitResumeRecord;
-      /** Present while startup owns a durable record that must survive until dispatch completes. */
       readonly claimPath?: string;
     };
 
 const quitResumeClaimPath = (path: string) => `${path}.claimed`;
 
-/** Persist before reconciliation; return any intent that must stay in memory. */
 export const persistCrashResumeRecord = (input: {
   readonly path: string;
   readonly record: QuitResumeRecord;
@@ -463,10 +384,6 @@ export const persistCrashResumeRecord = (input: {
     ),
   );
 
-/**
- * `absent` when there is no file, `unavailable` when I/O could not establish its
- * contents, and `invalid` only after a successful read proves it is not a record.
- */
 export const readQuitResumeRecord = (
   path: string,
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
@@ -508,7 +425,6 @@ export const readQuitResumeRecord = (
     );
   });
 
-/** Read the record that must suppress generic crash capture during startup. */
 export const readPendingQuitResumeRecord = (
   path: string,
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
@@ -525,12 +441,7 @@ const isExpiredQuitResumeClaim = (read: QuitResumeRecordRead, nowMs: number): bo
   return Number.isFinite(recordedAtMs) && nowMs - recordedAtMs > QUIT_RESUME_CLAIM_MAX_AGE_MS;
 };
 
-/**
- * Take durable ownership of whatever record is at `path`. A fresh record is
- * atomically renamed to a stable claimed path; a claim left by a crashed startup
- * is reused. The claimed file is deliberately retained until resume dispatch is
- * complete. Deterministic command IDs make a crash retry idempotent.
- */
+/** A fresh record is renamed atomically to a stable claim kept until dispatch completes; deterministic command ids make retries idempotent. */
 export const claimQuitResumeRecord = (
   path: string,
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
@@ -560,8 +471,6 @@ export const claimQuitResumeRecord = (
       return { ...previousClaim, claimPath: claimedPath };
     }
 
-    // A file at the original path was written after the earlier claim. Move it
-    // over the claim atomically, even when it records a choice not to resume.
     const claimed = yield* fs.rename(path, claimedPath).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
@@ -578,10 +487,6 @@ export const claimQuitResumeRecord = (
     return read.kind === "absent" ? read : { ...read, claimPath: claimedPath };
   });
 
-/**
- * Remove the record only if it is still the one with `recordId`: a newer quit
- * may have replaced it in the meantime and must keep its own record.
- */
 const clearQuitResumeRecordIfOwned = (path: string, recordId: string) =>
   Effect.gen(function* () {
     const current = yield* readQuitResumeRecord(path);
@@ -592,14 +497,7 @@ const clearQuitResumeRecordIfOwned = (path: string, recordId: string) =>
     return true;
   });
 
-/**
- * RPC body: record first (failure fails the call so the renderer can fall back to
- * a plain interrupt) and immediately arm the abandon sweep — if this process is
- * still running `QUIT_RESUME_ABANDON_AFTER_MS` later, the quit was cancelled and
- * the record is dropped. Then interrupt every recorded thread. Interrupt failures
- * are logged, not surfaced — the record is already durable and the restart
- * reconciliation heals any turn the interrupt did not reach.
- */
+/** Record first so a failure lets the renderer fall back; interrupt failures are only logged since restart reconciliation heals them. */
 export const prepareQuitResume = (input: {
   readonly request: OrchestrationPrepareQuitResumeInput;
   readonly recordPath: string;
@@ -611,8 +509,7 @@ export const prepareQuitResume = (input: {
   readonly abandonAfter?: Duration.Input;
 }): Effect.Effect<OrchestrationPrepareQuitResumeResult, unknown, FileSystem.FileSystem> =>
   Effect.gen(function* () {
-    // Stamp before the snapshot: anything that completes after the snapshot is
-    // then provably "completed since the record" for the resume precondition.
+    // Stamp before the snapshot so anything completing after it is provably completed since the record.
     const now = new Date().toISOString();
     const readModel = yield* input.getReadModel();
     const running = buildQuitResumeRecord({
@@ -622,8 +519,6 @@ export const prepareQuitResume = (input: {
       now,
     });
     const resume = input.request.resume !== false;
-    // An empty, durable record distinguishes an intentional stop from a crash,
-    // including when shutdown beats the provider interrupt.
     const record = resume ? running : { ...running, threads: [] };
     yield* persistQuitResumeRecord({ path: input.recordPath, record });
     yield* Effect.logInfo("recorded running chats for resume after quit", {
@@ -643,14 +538,10 @@ export const prepareQuitResume = (input: {
       Effect.catchCause((cause) =>
         Effect.logWarning("quit-resume abandon sweep failed", { recordId: record.recordId, cause }),
       ),
-      // Detached on purpose: the sweep must outlive this request. If the process
-      // exits first (the normal quit), the fiber simply dies with it.
       Effect.forkDetach,
     );
 
-    // The durable write is the RPC acknowledgement contract. Interrupts are
-    // best-effort and must not make the renderer miss its bounded quit wait;
-    // process shutdown itself will stop any provider command that remains live.
+    // The durable write is the RPC ack; interrupts are best-effort and must not make the renderer miss its bounded quit wait.
     yield* Effect.forEach(
       running.threads,
       (entry) =>
@@ -681,20 +572,13 @@ export const prepareQuitResume = (input: {
     };
   });
 
-/**
- * Boot-time claim. Must run before commands are admitted so no quit prepared by
- * a freshly connected client can interleave with it; cheap when there is nothing
- * to resume (one `exists` probe). Never fails — resuming is best-effort.
- */
+/** Run before commands are admitted so a new client's quit cannot interleave; never fails, since resuming is best-effort. */
 export const claimQuitResumeRecordAtStartup: Effect.Effect<
   QuitResumeRecordRead,
   never,
   ServerConfig | FileSystem.FileSystem
 > = Effect.gen(function* () {
   const config = yield* ServerConfig;
-  // Claim before dispatching. A crash mid-dispatch leaves the stable claim for
-  // an idempotent retry on the next startup. An unreadable claim is terminal and
-  // is removed so it does not get re-parsed on every later boot.
   const claimed = yield* claimQuitResumeRecord(config.quitResumeStatePath);
   if (claimed.kind === "unavailable") {
     yield* Effect.logWarning("retaining an unreadable quit-resume claim for a later startup", {
@@ -724,11 +608,7 @@ export const claimQuitResumeRecordAtStartup: Effect.Effect<
   ),
 );
 
-/**
- * Boot-time consumer of a claimed record. Runs once after restart reconciliation
- * has settled the orphaned turns. Every failure is contained and logged —
- * resuming must never affect server startup.
- */
+/** Every failure is contained and logged; resuming must never affect server startup. */
 export const resumeQuitInterruptedChats = (
   claimed: QuitResumeRecordRead,
 ): Effect.Effect<void, never, OrchestrationEngineService | FileSystem.FileSystem> =>
@@ -775,8 +655,6 @@ export const resumeQuitInterruptedChats = (
             }),
           ),
           Effect.as(true),
-          // The decider re-checks the resume precondition atomically; a rejection
-          // here means the thread moved on between the plan and the dispatch.
           Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
             Effect.logInfo("quit-resume turn was not accepted", {
               threadId: command.threadId,

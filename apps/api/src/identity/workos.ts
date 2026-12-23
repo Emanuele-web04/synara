@@ -1,13 +1,3 @@
-// FILE: identity/workos.ts
-// Purpose: The WorkOS AuthKit implementation of the identity adapter seam —
-// access-token verification against the JWKS, user lookup, the Magic Auth
-// and PKCE grants, and organization membership. Everything
-// WorkOS-specific lives here: wire shapes, refusal spellings, error classes.
-// Nothing outside this module (and config plumbing) may name WorkOS.
-// Layer: API identity (implementation)
-// Depends on: jose (JWKS + JWT verification), WorkOS User Management REST API,
-// interfaces.ts (the seam), orgProvisioning.ts (org resolution + cache).
-
 import type { AccountSsoProvider } from "@synara/contracts";
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { WorkosApiConfig } from "../config";
@@ -29,6 +19,7 @@ import {
   invalidateOrgCacheForOrganization,
   listUserOrganizations,
 } from "./orgProvisioning";
+import { isAccessTokenAgeAcceptable } from "./sessionRevocationWindow";
 
 type WorkosUserResponse = {
   id: string;
@@ -38,63 +29,32 @@ type WorkosUserResponse = {
   profile_picture_url?: string | null;
 };
 
-/**
- * The two fields of the OIDC metadata document this service reads. WorkOS
- * serves it per client id, and it is the only authority on both values: `iss`
- * is scoped to the *environment's* client id, which differs from the app's
- * whenever the AuthKit application is not the environment default.
- */
+/** WorkOS serves this per client id; iss is scoped to the environment's client id, which differs from the app's for non-default AuthKit apps. */
 type OidcMetadata = {
   issuer?: unknown;
   jwks_uri?: unknown;
 };
 
-/**
- * How long the metadata fetch may take before it is abandoned. Without this a
- * connection that is accepted and then stalls leaves the memoized promise
- * pending forever, and every verification queues behind it — the cache is only
- * evicted on rejection, so a hang would never resolve itself.
- */
+/** Without a timeout a stalled connection leaves the memoized promise pending forever, as the cache is only evicted on rejection. */
 const DISCOVERY_TIMEOUT_MS = 10_000;
 
 /**
- * Per-attempt deadline on cheap, idempotent WorkOS calls — discovery, `/me`,
- * user and organization lookups. A connection that is accepted and then
- * stalls would otherwise pin the Hono request (and any WebSocket RPC behind
- * it) forever. Timeouts surface as a 504 IdentityProviderError — a provider
- * fault, retryable, never a refusal of whatever credential the call carried.
+ * Without a deadline a stalled connection would pin the request forever;
+ * timeouts become a retryable 504 provider fault, never a credential refusal.
  */
 export const WORKOS_REQUEST_TIMEOUT_MS = 15_000;
 
-/**
- * Deadline on credential grants, including Magic Auth and the PKCE code exchange. Deliberately
- * much longer than
- * {@link WORKOS_REQUEST_TIMEOUT_MS}: these calls spend a single-use
- * credential, so aborting one that the provider goes on to complete leaves
- * the user with a consumed code and an error for a sign-in that actually
- * succeeded — a slow provider must not cause us to abandon a credential we
- * may already have spent. A cheap lookup can afford to fail fast; a grant
- * cannot.
- */
+/** Grants spend a single-use credential: aborting one the provider completes leaves the user with a consumed code and an error. */
 export const WORKOS_GRANT_TIMEOUT_MS = 45_000;
 
-// WorkOS returns the same rotated pair for a replay within 30 seconds, and
-// answers short-lived refresh contention with a 429 to back off from briefly.
-// Every attempt of one refresh fits inside this budget, so a replay always
-// lands in that grace. https://workos.com/docs/authkit/session-resilience
+// WorkOS returns the same rotated pair for a replay within 30 s and 429s on contention; https://workos.com/docs/authkit/session-resilience
 const REFRESH_REPLAY_BUDGET_MS = 25_000;
-/** One attempt's deadline, so a hung first attempt still leaves room to replay. */
 const REFRESH_ATTEMPT_MS = 10_000;
-/**
- * Backoff between attempts: 250ms doubling to 4s, ±20% jitter. The cap keeps a
- * provider that stays down or rate limited to about eight calls per refresh.
- */
+/** Backoff 250ms doubling to 4s with ±20% jitter; the cap keeps a down or rate-limited provider to about eight calls per refresh. */
 const REFRESH_RETRY_BASE_MS = 250;
 const REFRESH_RETRY_MAX_MS = 4_000;
-/** A replay with less time than this left could not get an answer back. */
 const REFRESH_MIN_ATTEMPT_MS = 500;
 
-/** Provider timeouts (504), interrupted responses (502), contention (429) and faults are retryable. */
 function isRetryableRefreshFailure(error: unknown): boolean {
   return (
     error instanceof IdentityProviderError &&
@@ -117,11 +77,6 @@ type VerificationKeys = {
   jwks: JWTVerifyGetKey;
 };
 
-/**
- * A membership as the User Management API returns it. `organization_name` is
- * served alongside the id, which is the only reason listing memberships is one
- * request rather than one plus a fan-out over the Organizations API.
- */
 type WorkosMembershipWire = {
   organization_id?: unknown;
   organization_name?: unknown;
@@ -140,14 +95,7 @@ type WorkosOrganizationWire = {
 /** How many memberships one listing request asks for. WorkOS caps it at 100. */
 const MEMBERSHIP_PAGE_LIMIT = 100;
 
-/**
- * Reads one membership off the wire, refusing anything unusable. Skipping a
- * malformed row would be the tempting choice, but a membership list is an
- * authorization input: a partial list silently narrows what the caller can
- * see, and an empty one makes the service provision a duplicate personal
- * organization. Failing the request is the recoverable outcome; quietly
- * dropping a row is not.
- */
+/** A malformed row fails the request: a partial list narrows access and an empty one provisions a duplicate personal org. */
 function toOrganization(entry: unknown): OrganizationRef {
   if (typeof entry !== "object" || entry === null) {
     throw new IdentityProviderError(
@@ -161,17 +109,10 @@ function toOrganization(entry: unknown): OrganizationRef {
   }
   return {
     orgId,
-    // Falls back to the id so the field is always displayable. An unnamed
-    // organization is not a reason to hide it from the workspace picker.
     orgName: typeof orgName === "string" && orgName.trim().length > 0 ? orgName : orgId,
   };
 }
 
-/**
- * The WorkOS `ip_address`/`user_agent` fields for an authenticate call, from
- * the sanitized request context. Forwarded so WorkOS's own risk controls see
- * the caller, not this proxy; absent fields are simply omitted.
- */
 function contextFields(context: AuthRequestContext | undefined): Record<string, string> {
   return {
     ...(context?.ipAddress ? { ip_address: context.ipAddress } : {}),
@@ -179,16 +120,7 @@ function contextFields(context: AuthRequestContext | undefined): Record<string, 
   };
 }
 
-/**
- * The WorkOS error spellings this service knows about, for logging ONLY.
- * The `code`/`error` fields of a refusal are free-form provider strings, and
- * on a credential route a hostile or buggy upstream could put a submitted
- * secret in them — so an unclassified refusal's log line carries an internal
- * label from this allowlist, never the raw field. Classification for
- * behavior lives in the classifiers above; this list exists so an operator
- * can still tell refusal families apart in production without any provider
- * string reaching a log.
- */
+/** For logging only: free-form provider strings could echo a submitted secret, so logs carry labels from this allowlist, never the raw field. */
 const LOGGABLE_REFUSAL_SPELLINGS: ReadonlySet<string> = new Set([
   "email_verification_required",
   "sso_required",
@@ -213,7 +145,6 @@ const LOGGABLE_REFUSAL_SPELLINGS: ReadonlySet<string> = new Set([
   "access_denied",
 ]);
 
-/** An allowlisted label for a provider field value: the value itself only when recognized. */
 function loggableRefusalLabel(value: unknown): string {
   if (typeof value !== "string") return "-";
   return LOGGABLE_REFUSAL_SPELLINGS.has(value) ? value : "unrecognized";
@@ -227,17 +158,8 @@ function fullName(user: WorkosUserResponse): string | undefined {
 }
 
 /**
- * Which classified failure, if any, a Magic Auth grant refusal describes.
- *
- * WorkOS is not consistent about where the reason lives: authentication
- * errors carry a `code` while OAuth-shaped refusals carry an `error`, with
- * the HTTP status not reliably distinguishing them. Both are checked, and an
- * unrecognised body yields `undefined` so the caller reports an upstream
- * fault rather than guessing "wrong code".
- *
- * The credential this grant authenticates with is the emailed one-time code,
- * so the OAuth `invalid_grant` / `invalid_credentials` spellings mean "the
- * code was refused" here — retryable in place, unlike the expired spellings.
+ * WorkOS puts the reason in code or error inconsistently, so check both;
+ * invalid_grant and invalid_credentials mean the emailed code was refused.
  */
 export function classifyMagicAuthFailure(raw: unknown): AuthFailureReason | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
@@ -245,54 +167,31 @@ export function classifyMagicAuthFailure(raw: unknown): AuthFailureReason | unde
   const code = typeof body.code === "string" ? body.code : undefined;
   const error = typeof body.error === "string" ? body.error : undefined;
 
-  // Defensive: Magic Auth implicitly verifies the email, so this challenge
-  // should never arrive on this grant — if WorkOS answers it anyway it is
-  // classified and surfaced as a terse dead-end.
+  // Magic Auth implicitly verifies the email, so this challenge should never arrive; if it does it surfaces as a terse dead-end.
   if (code === "email_verification_required") return "email_verification_required";
-  // Domain policy, not a credential outcome: the email's domain has an SSO
-  // connection, so WorkOS refuses non-SSO authentication for it
-  // categorically. "Use your company sign-on" is the only actionable answer,
-  // and it reveals domain policy, not account existence.
   if (error === "sso_required" || code === "sso_required") return "sso_required";
   if (error === "organization_authentication_methods_required") return "sso_required";
-  // The caller belongs to several organizations and WorkOS wants a choice
-  // made. V1 fails closed on this rather than picking one or 502ing.
   if (error === "organization_selection_required" || code === "organization_selection_required") {
     return "organization_selection_required";
   }
-  // A refused code that may be retried in place.
   if (code === "invalid_one_time_code" || code === "invalid_code") {
     return "invalid_verification_code";
   }
   if (error === "invalid_grant" || code === "invalid_credentials") {
     return "invalid_verification_code";
   }
-  // Spent or expired; only a resend recovers.
   if (code === "one_time_code_expired" || code === "magic_auth_expired") {
     return "verification_expired";
   }
   return undefined;
 }
 
-/**
- * Synara's provider vocabulary → WorkOS's `provider` parameter on
- * `GET /user_management/authorize`. The only place the WorkOS spellings
- * exist; the wire and the seam speak Synara's own names.
- */
 const WORKOS_AUTHORIZE_PROVIDERS: Record<AccountSsoProvider, string> = {
   google: "GoogleOAuth",
   apple: "AppleOAuth",
   github: "GitHubOAuth",
 };
 
-/**
- * Which classified failure a refusal of the *authorization-code grant*
- * describes. The credential here is the authorization code (bound to the
- * PKCE verifier): `invalid_grant` means it is spent, expired, or never ours,
- * and only starting the sign-in over recovers — the same recovery as an
- * expired emailed code, so it shares that classification. The multi-org and
- * verification refusals keep their usual meanings.
- */
 export function classifyAuthorizationCodeFailure(raw: unknown): AuthFailureReason | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const body = raw as Record<string, unknown>;
@@ -303,17 +202,11 @@ export function classifyAuthorizationCodeFailure(raw: unknown): AuthFailureReaso
   if (error === "organization_selection_required" || code === "organization_selection_required") {
     return "organization_selection_required";
   }
-  // A spent, expired, or foreign code — or a failed PKCE proof. Dead either
-  // way; only a fresh authorization recovers.
   if (error === "invalid_grant" || code === "invalid_grant") return "verification_expired";
   return undefined;
 }
 
-/**
- * The token pair, read off the authenticate response. Decoded rather than
- * cast: a shape change must fail loudly here instead of persisting
- * `undefined` as somebody's access token.
- */
+/** Decoded rather than cast so a shape change fails loudly instead of persisting undefined as an access token. */
 function toAuthTokens(raw: unknown): AuthTokens {
   if (typeof raw !== "object" || raw === null) {
     throw new IdentityProviderError(502, "WorkOS authenticate returned a non-object body");
@@ -341,32 +234,17 @@ function toAuthTokens(raw: unknown): AuthTokens {
   };
 }
 
-/**
- * The raw WorkOS organization calls, exposed alongside the seam adapters so
- * this implementation's own tests (and cross-checking assertions) can talk to
- * WorkOS directly. Not part of the seam: nothing outside identity/ may
- * depend on it.
- */
 export type WorkosOrganizationsApi = {
   listUserOrganizationMemberships(userId: string): Promise<OrganizationRef[]>;
   createOrganization(name: string): Promise<OrganizationRef>;
   createOrganizationMembership(orgId: string, userId: string): Promise<void>;
 };
 
-/**
- * Both halves of the WorkOS provider — the verifier and the grant issuer —
- * built together because they share one HTTP client and one config. The
- * device-credential store and environment registry are deliberately not
- * built here: they are database-owned and provider-independent, so the
- * generic factory constructs them.
- */
 export function createWorkosIdentityProvider(config: WorkosApiConfig): {
   verifier: AccountIdentityVerifier;
   grants: EnvironmentGrantIssuer;
   organizations: WorkosOrganizationsApi;
 } {
-  // Migration pairs keep database/grant ownership stable; all upstream calls
-  // still use Production IDs and all tokens still require its exact client/issuer.
   const usersToWorkos = new Map(Object.entries(config.workosIdentityMap?.users ?? {}));
   const orgsToWorkos = new Map(Object.entries(config.workosIdentityMap?.organizations ?? {}));
   const usersToSynara = new Map(
@@ -382,16 +260,12 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     return { ...tokens, user: { ...tokens.user, id: synaraUser(tokens.user.id) } };
   };
   /**
-   * Resolved on first verification and kept for the process lifetime. The
-   * promise itself is what is cached, so concurrent first requests share one
-   * discovery fetch instead of racing N of them; a failed attempt is dropped
-   * so a transient outage does not poison the process forever.
+   * The promise is cached so concurrent first requests share one discovery fetch;
+   * a failed attempt is dropped so an outage does not poison the process.
    */
   let verificationKeys: Promise<VerificationKeys> | undefined;
 
   async function discoverVerificationKeys(): Promise<VerificationKeys> {
-    // Nothing to discover when the operator pinned both — a stand-in or a
-    // custom auth domain never has to be reachable at the metadata path.
     if (config.workosIssuer && config.workosJwksUrl) {
       return {
         issuer: config.workosIssuer,
@@ -418,16 +292,12 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
 
     const issuer = config.workosIssuer ?? metadata.issuer;
     const jwksUrl = config.workosJwksUrl ?? metadata.jwks_uri;
-    // Verification without a trusted issuer would accept tokens minted for any
-    // other tenancy that shares a JWKS, so an unusable document is fatal
-    // rather than a reason to relax the check.
+    // Without a trusted issuer verification would accept tokens from any tenancy sharing the JWKS, so an unusable document is fatal.
     if (typeof issuer !== "string" || typeof jwksUrl !== "string") {
       throw new Error(
         `WorkOS OIDC metadata from ${url} is missing issuer or jwks_uri; set WORKOS_ISSUER and WORKOS_JWKS_URL to override`,
       );
     }
-    // Built once so the key set is cached across requests rather than
-    // refetched per verification; jose refreshes it on an unknown `kid`.
     return { issuer, jwks: createRemoteJWKSet(new URL(jwksUrl)) };
   }
 
@@ -446,13 +316,8 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
   const grantTimeoutMs = config.workosGrantTimeoutMs ?? WORKOS_GRANT_TIMEOUT_MS;
 
   /**
-   * `fetch` with a per-attempt deadline. A connection that is accepted and
-   * then stalls must fail this one call, not pin the request behind it
-   * forever. On timeout, throws a 504 {@link IdentityProviderError} — a
-   * provider fault, retryable, never a refusal of whatever credential the
-   * call carried — whose message names only the path, since request fields
-   * on credential paths include the secret. `timeoutMs` defaults to the
-   * cheap-call deadline; grant-consuming calls pass the longer grant one.
+   * A stalled connection must fail this call with a retryable 504 naming only the path,
+   * since request fields on credential paths include the secret.
    */
   async function fetchWithDeadline(
     url: string,
@@ -483,7 +348,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
         timeoutMs,
       );
       if (response.ok) {
-        // The fetch signal also bounds response-body reads.
         const raw: unknown = await response.json();
         const tokens = synaraTokens(raw);
         const echoed = (raw as Record<string, unknown>).organization_id;
@@ -495,8 +359,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
         };
       }
 
-      // The allowlisted OAuth refusal proves the token is spent, revoked, or
-      // no longer scoped to an allowed workspace. Never expose its raw body.
       if (response.status === 400) {
         const raw: unknown = await response.json().catch(() => null);
         if (
@@ -541,28 +403,11 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     return response.json();
   }
 
-  /**
-   * A WorkOS call whose request or response contains a credential (the
-   * emailed one-time code, or the pending authentication token).
-   *
-   * Deliberately not `workosFetch`: that helper puts the upstream response
-   * body into the thrown error's message, and WorkOS echoes offending fields
-   * in validation errors — so a mistyped code could end up in an error
-   * string, and from there in a log. Nothing thrown from here carries any part
-   * of the request or the response.
-   *
-   * Returns the parsed body on success; throws {@link IdentityAuthError} for
-   * a classified refusal and a bare {@link IdentityProviderError} otherwise.
-   */
+  /** Not workosFetch: it puts the upstream body in the error message and WorkOS echoes offending fields, so a mistyped code could reach a log. */
   async function sensitiveFetch(
     path: string,
     body: Record<string, string>,
-    // Each grant brings its own classifier: the same OAuth spellings mean
-    // different things per grant, but the no-leak handling of the request
-    // and response is identical.
     classify: (raw: unknown) => AuthFailureReason | undefined,
-    // Grant-consuming calls pass the longer grant deadline; a call that only
-    // mints a challenge keeps the cheap-call default.
     timeoutMs?: number,
   ): Promise<unknown> {
     const response = await fetchWithDeadline(
@@ -581,17 +426,10 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
 
     if (response.ok) return response.json();
 
-    // Read the failure only to classify it. The parsed value is never
-    // returned or attached to an error.
     const raw = await response.json().catch(() => null);
     const failure = classify(raw);
     if (failure) throw new IdentityAuthError(failure);
-    // An unclassified refusal becomes an opaque 502 to the caller, so this
-    // line is the only place its identity survives. Log the status plus
-    // allowlisted labels ONLY: the code fields are free-form provider
-    // strings, and on a credential route an unexpected upstream could echo
-    // the submitted secret into them — so anything not on the known-spelling
-    // list logs as "unrecognized", never verbatim.
+    // Log status plus allowlisted labels only: on a credential route upstream could echo the submitted secret into the code fields.
     const refusal = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
     console.error(
       `[api] unclassified WorkOS auth failure: status=${response.status}` +
@@ -612,10 +450,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       const response = (await workosFetch(
         `/user_management/organization_memberships?user_id=${encodeURIComponent(workosUser(userId))}&limit=${MEMBERSHIP_PAGE_LIMIT}${after ? `&after=${encodeURIComponent(after)}` : ""}`,
       )) as WorkosMembershipListWire;
-      // A 200 without a `data` array is not an empty membership list, it is an
-      // answer this service does not understand — and reading it as "no
-      // organizations" would both hide the caller's hosts and provision them
-      // a second personal workspace.
       if (!Array.isArray(response.data)) {
         throw new IdentityProviderError(502, "WorkOS membership listing returned no data array");
       }
@@ -682,7 +516,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
         },
       );
       if (!response.ok) {
-        // Never echo the provider body or the session identifier.
         throw new IdentityProviderError(response.status, "Account session revocation failed");
       }
     },
@@ -695,8 +528,7 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
         try {
           return await jwks(...args);
         } catch (error) {
-          // A successful key lookup can reject an unknown/ambiguous key or algorithm. A
-          // failed key service says nothing about the caller's credentials.
+          // A failed key service says nothing about the caller's credentials, unlike an unknown or ambiguous key or algorithm.
           if (
             error instanceof joseErrors.JWKSNoMatchingKey ||
             error instanceof joseErrors.JWKSMultipleMatchingKeys ||
@@ -708,20 +540,17 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       };
       const { payload } = await jwtVerify(token, verifiedKey, { issuer });
       const { sub, sid, org_id: orgId, client_id: clientId } = payload;
-      // One WorkOS environment serves one issuer across every AuthKit
-      // application in it, all sharing a JWKS — so signature, expiry and
-      // issuer all pass for a token minted for a *sibling* application.
-      // `client_id` is the only claim that says the token was meant for us.
-      // Absence is refused as firmly as a mismatch: a token that cannot be
-      // shown to belong to this application is not one to authorize against.
+      // One WorkOS environment shares issuer and JWKS across AuthKit apps, so client_id is the only claim showing the token was meant for us.
       if (clientId !== config.workosClientId) {
         throw new Error("Access token was not issued for this application");
       }
-      // A WorkOS access token always carries both; anything else is not one,
-      // and treating it as authenticated would lose the session identity that
-      // logout and session listing depend on.
       if (typeof sub !== "string" || typeof sid !== "string") {
         throw new Error("Access token is missing the sub or sid claim");
+      }
+      // The fence is only sound if no earlier token still verifies;
+      // token lifetime is a provider setting, so bound the age here instead of trusting exp.
+      if (!isAccessTokenAgeAcceptable(payload.iat)) {
+        throw new Error("Access token is older than the accepted age");
       }
       // `org_id` is genuinely optional — a device-grant token has none — so its
       // absence is a routing fact for the caller, not a verification failure.
@@ -776,9 +605,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       const budget = Math.min(grantTimeoutMs, REFRESH_REPLAY_BUDGET_MS);
       const deadline = performance.now() + budget;
       let attemptMs = Math.min(budget, REFRESH_ATTEMPT_MS);
-      // Replays carry the exact same request. Each retry waits longer and
-      // stops once the budget cannot fit another attempt; the last provider
-      // failure is what the route maps to its answer.
       for (let attempt = 1; ; attempt++) {
         try {
           return await exchangeRefreshToken(request, attemptMs);
@@ -797,10 +623,7 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     },
 
     async createOtpChallenge({ email }) {
-      // The response contains the 6-digit code WorkOS just emailed — a
-      // credential. It is parsed allowlist-style right here: only the address
-      // echo and expiry ever leave this function, and the raw body is never
-      // logged, thrown, or returned.
+      // The response contains the emailed code: only the address echo and expiry leave this function, and the raw body is never logged.
       const raw = await sensitiveFetch(
         "/user_management/magic_auth",
         { email },
@@ -827,22 +650,16 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
           code,
           email,
           client_id: config.workosClientId,
-          // Confidential-client: WorkOS requires the secret, which is why
-          // this call runs here rather than in the app.
           client_secret: config.workosApiKey,
           ...contextFields(context),
         },
         classifyMagicAuthFailure,
-        // Grant-consuming: the emailed code is single-use.
         grantTimeoutMs,
       );
       return synaraTokens(raw);
     },
 
     buildAuthorizeUrl({ provider, redirectUri, codeChallenge, state }) {
-      // The hosted authorize endpoint, deep-linked to the chosen provider.
-      // PKCE (S256) because the requesting client is public — the verifier
-      // never appears here, only its one-way challenge.
       const params = new URLSearchParams({
         client_id: config.workosClientId,
         redirect_uri: redirectUri,
@@ -863,23 +680,16 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
           code,
           code_verifier: codeVerifier,
           client_id: config.workosClientId,
-          // Proxied like every other grant so the vendor stays off the client
-          // wire; the PKCE verifier is the proof of possession, the secret
-          // authenticates this service.
           client_secret: config.workosApiKey,
           ...contextFields(context),
         },
         classifyAuthorizationCodeFailure,
-        // Grant-consuming: the authorization code is single-use.
         grantTimeoutMs,
       );
       return synaraTokens(raw);
     },
 
     describeInstanceAuth() {
-      // Deprecated-but-present: every provider call is proxied now, and
-      // Synara's own clients ignore these — only clients from before the
-      // proxy cutover still poll WorkOS directly with them.
       return {
         authMode: "workos",
         clientId: config.workosClientId,
@@ -893,8 +703,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       const memberships = await ensurePersonalOrg(
         { listUserOrganizationMemberships, createOrganization, createOrganizationMembership },
         session.userId,
-        // Cached identity is sufficient to read existing memberships. A new
-        // workspace needs a live user check before it can be created.
         options?.freshMembership
           ? email
           : async () => (await verifier.getUser(session.userId)).email,
@@ -911,9 +719,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     },
 
     async countOrganizationMembers(orgId, atLeast) {
-      // The membership listing filtered by organization; asking for exactly
-      // `atLeast` rows answers "single-member or not" in one bounded request
-      // without paginating a large team.
       const response = (await workosFetch(
         `/user_management/organization_memberships?organization_id=${encodeURIComponent(workosOrg(orgId))}&limit=${Math.max(1, atLeast)}`,
       )) as WorkosMembershipListWire;
@@ -927,7 +732,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
     },
 
     async renameOrganization(orgId, name) {
-      // WorkOS models the rename as a full replacement (PUT).
       const response = (await workosFetch(
         `/organizations/${encodeURIComponent(workosOrg(orgId))}`,
         {
@@ -939,8 +743,6 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       if (typeof response.id !== "string" || response.id.length === 0) {
         throw new IdentityProviderError(502, "WorkOS organization update returned no id");
       }
-      // Membership lists carry the organization name, so they are stale the
-      // moment the rename lands — including the one this request populated.
       invalidateOrgCacheForOrganization(orgId);
       return {
         orgId: synaraOrg(response.id),

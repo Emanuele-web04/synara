@@ -21,13 +21,6 @@ describe("mergeComputerImageStreamStatus", () => {
   });
 });
 
-// Hook coverage for the disable path: the stills stream shares its canvas with
-// the preview tap, and the canvas never gets wiped — a held frame outlives
-// whichever source drew it until another frame paints over it. Uses the same
-// slot-tracked React harness as useComputerPreviewTap.test.ts, with the frame
-// source stubbed to capture its handlers so frames can be fed without a
-// WebSocket.
-
 const reactHarness = vi.hoisted(() => {
   interface EffectSlot {
     deps?: readonly unknown[];
@@ -143,7 +136,6 @@ function feedSequence(sequence: number): void {
   } as unknown as ComputerFrame);
 }
 
-/** The PNG decode awaits a mocked createImageBitmap; a few microtask turns settle it. */
 async function flushDecode(): Promise<void> {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
 }
@@ -191,8 +183,6 @@ describe("useComputerImageStream disable path", () => {
   it("leaves a canvas it never drew alone when disabled", () => {
     const { context, canvasRef } = createCanvas();
 
-    // The handoff shape: the stream was enabled while the tap owned the
-    // canvas, so no stills frame ever decoded before the tap took over.
     renderStream({ enabled: true, canvasRef });
     renderStream({ enabled: false, canvasRef });
 
@@ -219,11 +209,7 @@ describe("useComputerImageStream disable path", () => {
 
     renderStream({ enabled: false, canvasRef });
     expect(frameSourceHarness.close).toHaveBeenCalledOnce();
-    // The frame stays on the canvas: the tap or a re-subscribed stream paints
-    // over it, so clearing would only blank the preview in between.
     expect(context.clearRect).not.toHaveBeenCalled();
-    // The stream's own dims reset with the subscription — the card latches the
-    // last decoded size itself so the held frame's aspect survives.
     expect(renderStream({ enabled: false, canvasRef }).dimensions).toBeNull();
   });
 });

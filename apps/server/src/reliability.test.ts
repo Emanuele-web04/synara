@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReliabilityCode } from "@synara/contracts";
 import { reportReliabilityIssue } from "./reliability";
 
-// Vitest forks use process IPC too. Restore their descriptors before yielding
-// back to the runner, even when an assertion throws.
 function withIpc(isConnected: boolean, sendMessage: unknown, run: () => void): void {
   const connected = Object.getOwnPropertyDescriptor(process, "connected");
   const send = Object.getOwnPropertyDescriptor(process, "send");
@@ -57,7 +55,6 @@ describe("server reliability IPC", () => {
   });
 
   it("bounds repeating remote failures per code: peers every 30 s, host state every 10 min", async () => {
-    // A fresh module keeps this window state independent of other tests.
     vi.resetModules();
     const { reportReliabilityIssue: report } = await import("./reliability");
     const sendMessage = vi.fn();

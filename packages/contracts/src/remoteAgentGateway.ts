@@ -1,4 +1,3 @@
-/** Agent delegation over an already paired execution connection. No bearer tokens cross hosts. */
 import { Schema } from "effect";
 import { EnvironmentId, ProjectId, ThreadId, TurnId, TrimmedNonEmptyString } from "./baseSchemas";
 import { ProviderKind, RuntimeMode } from "./orchestration";
@@ -30,7 +29,6 @@ export const RemoteAgentResult = Schema.Struct({
 });
 export type RemoteAgentResult = typeof RemoteAgentResult.Type;
 
-/** Remote caller policy has no local project or worktree path to inherit. */
 export type RemoteAgentCallerPolicy = {
   readonly runtimeMode: typeof RuntimeMode.Type;
   readonly envMode: "local" | "worktree";

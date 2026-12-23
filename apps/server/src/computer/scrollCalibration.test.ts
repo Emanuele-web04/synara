@@ -54,7 +54,6 @@ function ihdr(
   return chunk("IHDR", data);
 }
 
-/** Filter-0 rows only, which is all the decoder has to survive here. */
 function encodePng(
   width: number,
   height: number,
@@ -81,7 +80,6 @@ function grayPng(width: number, height: number, luma: Uint8Array): Buffer {
   return encodePng(width, height, 0, luma);
 }
 
-/** Deterministic per-pixel noise: dense vertical structure for the correlator. */
 function noise(width: number, height: number, seed: number): Uint8Array {
   const pixels = new Uint8Array(width * height);
   let state = seed >>> 0;
@@ -92,10 +90,6 @@ function noise(width: number, height: number, seed: number): Uint8Array {
   return pixels;
 }
 
-/**
- * A window onto a taller page, so a shift shows content that really exists
- * rather than blank filler — which is what a scroll does.
- */
 async function pageWindow(
   page: Uint8Array,
   width: number,
@@ -120,15 +114,12 @@ describe("decodePngLuma", () => {
   });
 
   it("converts RGB samples to luma", async () => {
-    // Pure red, green, blue, then white: the coefficients are visible directly.
     const samples = Uint8Array.of(255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255);
     const decoded = await decodePngLuma(encodePng(4, 1, 2, samples));
     expect(Array.from(decoded?.luma ?? [])).toEqual([76, 149, 29, 255]);
   });
 
   it("retains the previous scanline across repeated Up-filtered rows", async () => {
-    // Each row contains its filter and two gray samples. The middle rows repeat
-    // the first, and the final Up row adds one to 40 and subtracts one from 150.
     const raw = Buffer.from([0, 40, 150, 2, 0, 0, 2, 0, 0, 2, 1, 255]);
     const bytes = Buffer.concat([
       PNG_SIGNATURE,
@@ -141,8 +132,6 @@ describe("decodePngLuma", () => {
   });
 
   it("survives every scanline filter", async () => {
-    // Filters are chosen per row by the encoder in the wild; the decoder has to
-    // undo all five, and Paeth is the one with a spec-exact tie rule.
     const width = 6;
     const height = 5;
     const stride = width * 3;
@@ -150,8 +139,6 @@ describe("decodePngLuma", () => {
     const raw = Buffer.alloc((stride + 1) * height);
     const previous = new Uint8Array(stride);
     for (let row = 0; row < height; row += 1) {
-      // Filter 0 on the first row, then 1..4: encoding with the same predictors
-      // the decoder implements, so a mismatch shows up as wrong pixels.
       const filter = row === 0 ? 0 : row;
       raw[row * (stride + 1)] = filter;
       for (let index = 0; index < stride; index += 1) {
@@ -188,7 +175,6 @@ describe("decodePngLuma", () => {
 
   it("declines what it does not decode instead of throwing", async () => {
     const luma = noise(4, 4, 7);
-    // Interlaced, 16-bit, and palette are all legal PNG and all unsupported.
     await expect(
       decodePngLuma(encodePng(4, 4, 0, luma, { interlace: 1 })),
     ).resolves.toBeUndefined();
@@ -207,8 +193,6 @@ describe("decodePngLuma", () => {
   it("declines malformed bytes instead of throwing", async () => {
     await expect(decodePngLuma(new Uint8Array(0))).resolves.toBeUndefined();
     await expect(decodePngLuma(Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9))).resolves.toBeUndefined();
-    // A valid header whose pixel data is not deflate: inflate throws, and the
-    // measurement has to degrade rather than fail the scroll that already ran.
     const badIdat = Buffer.concat([
       PNG_SIGNATURE,
       ihdr(4, 4, 8, 0),
@@ -216,7 +200,6 @@ describe("decodePngLuma", () => {
       chunk("IEND", Buffer.alloc(0)),
     ]);
     await expect(decodePngLuma(badIdat)).resolves.toBeUndefined();
-    // Truncated mid-chunk.
     await expect(decodePngLuma(badIdat.subarray(0, 20))).resolves.toBeUndefined();
   });
 });
@@ -248,8 +231,6 @@ describe("estimateVerticalTravel", () => {
   const page = noise(width, height + 300, 20_260_822);
 
   it("recovers a downward scroll as positive travel", async () => {
-    // Positive delta_y moves content up the screen: the after capture shows what
-    // was 37 rows further down the page, so after[i] === before[i + 37].
     const before = (await pageWindow(page, width, height, 150))!;
     const after = (await pageWindow(page, width, height, 187))!;
     expect(estimateVerticalTravel(before, after)).toBe(37);
@@ -263,8 +244,6 @@ describe("estimateVerticalTravel", () => {
 
   it("requires substantial shared content before learning a large scroll", async () => {
     const before = (await pageWindow(page, width, height, 0))!;
-    // The central 320-row band needs at least 128 matching rows. Both offsets
-    // have an exact match, but the second leaves too little shared content.
     const enoughOverlap = (await pageWindow(page, width, height, 192))!;
     const tooLittleOverlap = (await pageWindow(page, width, height, 193))!;
     expect(estimateVerticalTravel(before, enoughOverlap)).toBe(192);
@@ -277,10 +256,6 @@ describe("estimateVerticalTravel", () => {
   });
 
   it("refuses a shifted pair whose best alignment is still a poor match", async () => {
-    // The live footer-alias case: when the true shift lies outside the search
-    // range, repetitive content can still produce a relative winner. A real
-    // alignment of lossless captures is near-exact, so a winner that differs
-    // this much from its counterpart rows is a coincidence, not a match.
     const before = (await pageWindow(page, width, height, 150))!;
     const after = {
       ...before,
@@ -323,8 +298,6 @@ describe("ScrollGearingStore", () => {
     expect(store.plan("w1", 400)).toBe(400);
     expect(store.plan(undefined, -250)).toBe(-250);
     expect(store.plan("w1", 0)).toBe(0);
-    // `has` distinguishes "assumed 1" from "measured 1": only a measured window
-    // may skip the probe leg.
     expect(store.has("w1")).toBe(false);
     expect(store.has(undefined)).toBe(false);
     store.learn("w1", 100, 100);
@@ -336,18 +309,15 @@ describe("ScrollGearingStore", () => {
     const store = new ScrollGearingStore();
     const device = 7;
 
-    // First scroll: nothing known, so the request goes out as-is and overshoots.
     const firstInjected = store.plan("browser", 400);
     expect(firstInjected).toBe(400);
     store.learn("browser", firstInjected, firstInjected * device);
     expect(store.gearing("browser")).toBe(7);
 
-    // Second scroll: the same request now travels what was asked for.
     const secondInjected = store.plan("browser", 400);
     expect(secondInjected).toBeCloseTo(400 / 7, 6);
     expect(secondInjected * device).toBeCloseTo(400, 6);
 
-    // And a matching observation leaves the estimate where it is.
     store.learn("browser", secondInjected, secondInjected * device);
     expect(store.gearing("browser")).toBeCloseTo(7, 6);
   });
@@ -362,16 +332,11 @@ describe("ScrollGearingStore", () => {
 
   it("drops samples that cannot mean anything", async () => {
     const store = new ScrollGearingStore();
-    // The page hit its edge.
     store.learn("w1", 400, 0);
-    // The correlator locked onto the wrong feature.
     store.learn("w1", 400, -2_800);
-    // Too small an injection to measure.
     store.learn("w1", 20, 140);
-    // Beyond any toolkit's conversion.
     store.learn("w1", 400, 400_000);
     store.learn("w1", 400, 4);
-    // No window, no learning.
     store.learn(undefined, 400, 2_800);
     expect(store.gearing("w1")).toBe(1);
     expect(store.plan("w1", 400)).toBe(400);
@@ -397,7 +362,6 @@ describe("ScrollGearingStore", () => {
     expect(store.gearing("w1")).toBe(7);
     expect(store.gearing("w64")).toBe(7);
 
-    // Re-measuring a known window keeps its place rather than taking a new one.
     store.learn("w1", 400, 2_800);
     store.learn("w65", 400, 2_800);
     expect(store.gearing("w1")).toBe(1);
@@ -421,7 +385,6 @@ it("yields while reconstructing large captures and reuses an intermediate decode
     expect(decodePngLuma(bytes)).toBe(first);
     const image = await first;
     expect(image?.width).toBe(1536);
-    // Inflation alone yields once. Scanline reconstruction must yield repeatedly.
     expect(turns).toBeGreaterThan(10);
     expect(await decodePngLuma(bytes)).toBe(image);
   } finally {

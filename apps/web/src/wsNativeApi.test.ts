@@ -1,8 +1,3 @@
-// FILE: wsNativeApi.test.ts
-// Purpose: Verifies the WebSocket-backed NativeApi adapter and push listener fanout.
-// Layer: Web transport tests
-// Depends on: wsTransport mock plus contracts channel constants.
-
 import {
   ApprovalRequestId,
   CommandId,
@@ -253,10 +248,20 @@ describe("wsNativeApi", () => {
     const cursors = await import("./threadDetailResumeCursors");
     const thread = ThreadId.makeUnsafe("same-thread");
     cursors.setThreadDetailResumeCursor(thread, 42);
-    transportInstances[0]!.options.onGenerationChanged?.();
-    expect(cursors.getThreadDetailResumeCursor(thread)).toBe(42);
-    transportInstances[1]!.options.onGenerationChanged?.();
-    expect(cursors.getThreadDetailResumeCursor(thread)).toBeUndefined();
+    const { onExecutionGenerationChanged } = await import("./wsNativeApi");
+    const onChanged = vi.fn();
+    const unsubscribe = onExecutionGenerationChanged(onChanged);
+    try {
+      transportInstances[0]!.options.onGenerationChanged?.();
+      expect(cursors.getThreadDetailResumeCursor(thread)).toBe(42);
+      expect(onChanged).not.toHaveBeenCalled();
+      transportInstances[1]!.options.onGenerationChanged?.();
+      expect(cursors.getThreadDetailResumeCursor(thread)).toBeUndefined();
+      expect(onChanged).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      cursors.resetThreadDetailResumeCursorsForTests();
+    }
     Reflect.deleteProperty(getWindowForTest(), "frameElement");
   });
 
@@ -515,8 +520,6 @@ describe("wsNativeApi", () => {
       projectId,
     });
 
-    // The dialog's cleanup fires while the panel still holds a subscription —
-    // the transport stream must stay up.
     await api.projectAgent.unsubscribe({ projectId });
     expect(unsubscribeProjectAgentEventsMock).not.toHaveBeenCalled();
 
@@ -663,7 +666,6 @@ describe("wsNativeApi", () => {
         ...(input === undefined ? [] : [input]),
       );
     }
-    // Connect carries its own deadline: a transport race plus a handshake.
     await api.hosts.connect?.({ hostId: "host_1" });
     expect(requestMock).toHaveBeenLastCalledWith(
       WS_METHODS.hostsConnect,

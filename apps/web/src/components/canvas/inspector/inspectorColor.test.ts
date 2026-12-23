@@ -40,7 +40,6 @@ describe("colour spaces", () => {
         expect(back.a).toBe(color.a);
       }
     }
-    // White and black sit at the area's corners; greys keep the picker's hue.
     expect(rgbaToOkhsv({ r: 255, g: 255, b: 255, a: 1 }, 120)).toEqual({
       h: 120,
       s: 0,

@@ -1,7 +1,3 @@
-// FILE: piSdkImports.ts
-// Purpose: Loads the SDK from the Pi CLI selected for a provider instance.
-// Layer: Provider runtime support
-
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,9 +30,7 @@ async function readPiManifest(packageDir: string): Promise<string | undefined> {
     if (manifest.name === PI_AGENT_PACKAGE && typeof manifest.bin?.pi === "string") {
       return resolve(packageDir, manifest.bin.pi);
     }
-  } catch {
-    // This candidate directory is not the selected Pi package.
-  }
+  } catch {}
   return undefined;
 }
 
@@ -57,7 +51,6 @@ async function readBunShimTarget(binaryPath: string): Promise<string | undefined
   const data = await readFile(sidecar);
   if (data.length !== info.size) return;
   const flags = data.readUInt16LE(data.length - 2);
-  // Bun's v5 .bunx format stores a UTF-16LE path followed by a quoted terminator.
   if (flags >>> 4 !== 2739) return;
   const hasShebang = (flags & 4) !== 0;
   if (hasShebang && data.length < 16) return;
@@ -76,8 +69,6 @@ async function readBunShimTarget(binaryPath: string): Promise<string | undefined
   return resolve(dirname(binaryPath), "..", target);
 }
 
-// The official POSIX launcher selects a release through current-version.
-// Read that same metadata without running a wrapper or guessing an SDK root.
 async function findManagedPiPackageDir(launcher: string): Promise<string | undefined> {
   const installDir = join(dirname(dirname(launcher)), "install");
   const marker = JSON.parse(await readFile(join(installDir, "managed-install.json"), "utf8")) as {
@@ -99,7 +90,6 @@ async function findManagedPiPackageDir(launcher: string): Promise<string | undef
   }
 
   const current = await readFile(join(installDir, "current-version"), "utf8");
-  // The installer's release metadata requires a version, not an arbitrary path.
   const version = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\n/u.exec(current)?.[1];
   if (!version) return undefined;
   const modules = join(installDir, "releases", version, "node_modules");
@@ -112,7 +102,6 @@ async function findManagedPiPackageDir(launcher: string): Promise<string | undef
 
 async function findPiPackageDir(binaryPath: string): Promise<string | undefined> {
   const realBinaryPath = await realpath(binaryPath);
-  // npm and Bun on Unix normally link directly to the package's declared bin.
   if (/\.exe$/iu.test(realBinaryPath)) {
     const target = await readBunShimTarget(realBinaryPath);
     const resolvedTarget = target && (await realpath(target).catch(() => undefined));
@@ -134,7 +123,6 @@ async function findPiPackageDir(binaryPath: string): Promise<string | undefined>
     return findManagedPiPackageDir(realBinaryPath);
   }
 
-  // npm's Windows .cmd and text shims refer to their target relative to the bin directory.
   const shim = script.replaceAll("\\", "/");
   const binaryDir = dirname(realBinaryPath);
   for (const root of [
@@ -158,7 +146,6 @@ async function findPiPackageDir(binaryPath: string): Promise<string | undefined>
   return undefined;
 }
 
-/** No Pi executable was found, as opposed to one that is present but unusable. */
 export class PiNotInstalledError extends Error {
   override readonly name = "PiNotInstalledError";
 }
@@ -183,8 +170,6 @@ export async function resolvePiInstallation(
       PI_AGENT_PACKAGE,
       pathToFileURL(join(packageDir, "package.json")).href,
     );
-    // Resolve Pi AI from the coding agent, so it can have a private dependency.
-    // Health checks use the same graph without evaluating any SDK modules.
     await Promise.all(
       [
         agentEntry,

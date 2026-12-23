@@ -149,7 +149,6 @@ describe("BackendSupervisionPolicy mid-session migration recovery", () => {
       kind: "recover-migration",
     });
     expect(policy.hasPromptedMigrationRecovery).toBe(true);
-    // The marker is still on disk, but the prompt must not be shown again.
     expect(failure(policy, { migrationRecoveryMarkerPresent: true })).toMatchObject({
       kind: "retry",
       delayMs: 500,

@@ -24,7 +24,6 @@ const successResponse: OutboundHttpResponse = {
   url: "https://chatgpt.com/backend-api/transcribe",
 };
 
-/** A discovery child that only reports the exit a test chooses to emit. */
 class FakeDiscoveryChild extends EventEmitter {
   readonly pid = 4242;
   exitCode: number | null = null;
@@ -82,7 +81,6 @@ describe("voice discovery teardown", () => {
     expect(signalOwnedChildProcess).toHaveBeenCalledWith(child, "SIGTERM", "win32");
     expect(child.kill).not.toHaveBeenCalled();
 
-    // The teardown is not done until the child's exit is observed.
     await new Promise((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
 
@@ -110,7 +108,6 @@ describe("voice discovery teardown", () => {
     vi.advanceTimersByTime(1_000);
     expect(signalOwnedChildProcess).toHaveBeenLastCalledWith(child, "SIGKILL", "win32");
 
-    // A child that never reports exit must not hold the voice message open.
     vi.advanceTimersByTime(5_000);
     await stopping;
     vi.useRealTimers();

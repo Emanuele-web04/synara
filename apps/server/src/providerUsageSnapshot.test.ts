@@ -1,7 +1,3 @@
-// FILE: providerUsageSnapshot.test.ts
-// Purpose: Verifies provider usage scans stay bounded for large local archives.
-// Layer: Server provider usage tests
-
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  clearIdleProviderUsageCaches,
   loadLocalProviderUsageLines,
   readClaudeUsageSamples,
   readCodexSessionSummary,
@@ -43,6 +40,8 @@ async function makeSessionFile(contents: string, name = "rollout.jsonl"): Promis
 }
 
 afterEach(async () => {
+  clearIdleProviderUsageCaches();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
@@ -121,8 +120,6 @@ function assistantLine(input: {
 
 describe("readClaudeUsageSamples", () => {
   it("reads samples from the transcript stream without readFile", async () => {
-    // A record carrying no session or message id falls back to its line number, so the
-    // blank line has to keep its place in the count for that key to stay stable.
     const file = await makeSessionFile(
       [
         JSON.stringify({ type: "user", timestamp: "2026-08-14T09:00:00.000Z" }),
@@ -190,7 +187,6 @@ describe("readClaudeUsageSamples", () => {
         model: null,
       },
     ]);
-    // The 64 KiB prompt record has no usage key, so it is never decoded or parsed.
     const transcriptParses = parse.mock.calls.filter(
       ([text]) => typeof text === "string" && text.includes("2026-08-14T"),
     );
@@ -198,8 +194,6 @@ describe("readClaudeUsageSamples", () => {
   });
 
   it("parses records that span reads of the shared read buffer", async () => {
-    // The first record ends just before the 64 KiB read boundary, so each assistant
-    // record that follows starts in one read and ends in the next.
     const filler = JSON.stringify({ type: "user", message: { content: "" } });
     const first = filler.replace('""', `"${"x".repeat(65_500 - filler.length)}"`);
     const assistant = (index: number) =>
@@ -284,7 +278,6 @@ function totalTokens(samples: ReadonlyArray<{ totalTokens: number }>): number {
   return samples.reduce((total, sample) => total + sample.totalTokens, 0);
 }
 
-// Bumps mtime past filesystem timestamp granularity so a rewrite is always observable.
 async function touchLater(file: string): Promise<void> {
   const later = new Date(Date.now() + 5_000);
   await fs.utimes(file, later, later);
@@ -305,9 +298,27 @@ describe("readRecentClaudeUsageSamples", () => {
     expect(second).toEqual(first);
   });
 
+  it("keeps unchanged transcripts warm until five minutes after the last scan", async () => {
+    const { root, projectDir } = await makeProjectsRoot();
+    await fs.writeFile(path.join(projectDir, "a.jsonl"), line(1, 60, "m1"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = await readRecentClaudeUsageSamples(root);
+    expect(totalTokens(first)).toBe(60);
+    const open = vi.spyOn(fs, "open");
+
+    vi.advanceTimersByTime(4 * 60_000);
+    expect(await readRecentClaudeUsageSamples(root)).toEqual(first);
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(await readRecentClaudeUsageSamples(root)).toEqual(first);
+    expect(open).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(await readRecentClaudeUsageSamples(root)).toEqual(first);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it("stops a cancelled read without caching its partial result", async () => {
     const { root, projectDir } = await makeProjectsRoot();
-    // Several read chunks, so the scan has more to read after the cancel.
     const records = Array.from({ length: 2_000 }, (_, index) => line(2, 1, `m${index}`)).join("");
     await fs.writeFile(path.join(projectDir, "a.jsonl"), records);
     const controller = new AbortController();
@@ -322,7 +333,6 @@ describe("readRecentClaudeUsageSamples", () => {
       readRecentClaudeUsageSamples(root, Date.now(), controller.signal),
     ).rejects.toMatchObject({ name: "AbortError" });
 
-    // A scan that ran to the end would have cached the transcript; this one stopped.
     vi.restoreAllMocks();
     const reopen = vi.spyOn(fs, "open");
     expect(totalTokens(await readRecentClaudeUsageSamples(root))).toBe(2_000);
@@ -336,7 +346,6 @@ describe("readRecentClaudeUsageSamples", () => {
     await fs.writeFile(file, prefix);
     await readRecentClaudeUsageSamples(root);
 
-    // The repeated m1 record is the SDK writing another content block of the same message.
     await fs.appendFile(file, line(2, 40, "m1") + line(1, 60, "m2"));
     await touchLater(file);
     const samples = await readRecentClaudeUsageSamples(root);
@@ -353,7 +362,6 @@ describe("readRecentClaudeUsageSamples", () => {
     await touchLater(file);
     expect(totalTokens(await readRecentClaudeUsageSamples(root))).toBe(7);
 
-    // A larger file whose first record keeps its length: only the new inode reveals the rewrite.
     const replacement = path.join(projectDir, "replacement.tmp");
     await fs.writeFile(replacement, line(1, 9, "m4") + line(1, 11, "m5"));
     await fs.rename(replacement, file);
@@ -424,7 +432,6 @@ describe("usage reads around server shutdown", () => {
     expect(open).not.toHaveBeenCalled();
     expect(readdir).not.toHaveBeenCalled();
 
-    // Nothing was cached for the refused read, so a restarted server reads the archive.
     resumeProviderUsageScans();
     const lines = await loadLocalProviderUsageLines({ provider: "claudeAgent", homeDir });
     expect(lines.length).toBeGreaterThan(0);

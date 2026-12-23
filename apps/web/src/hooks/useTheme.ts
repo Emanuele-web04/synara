@@ -1,8 +1,3 @@
-// FILE: useTheme.ts
-// Purpose: Persists the Codex-style theme store and projects the active pack into DOM CSS variables.
-// Layer: Web appearance state hook
-// Exports: useTheme for mode, resolved variant, theme-pack import/export, and active theme metadata.
-
 import { useEffect, useSyncExternalStore } from "react";
 import { readDesktopWindowTranslucency } from "../lib/desktopWindowTranslucency";
 import {
@@ -36,7 +31,6 @@ import {
 type ThemeSnapshot = {
   state: ThemeState;
   systemDark: boolean;
-  /** The desktop refused the last custom blur and fell back to vibrancy. */
   desktopBlurUnavailable: boolean;
 };
 
@@ -44,18 +38,11 @@ const STORAGE_KEY = "synara:theme";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
 let listeners: Array<() => void> = [];
-// Refreshed only when the store actually changes (a write, a cross-tab storage
-// event, or a media-query flip) so `getSnapshot` is a plain field read.
-// React re-reads the snapshot after a listener fires, which is exactly when
-// this cache is rebuilt, so the tearing guarantee holds. Reading and parsing
-// localStorage on every render of every theme consumer was measurable during
-// transcript streaming.
+// Refreshed only when the store changes so getSnapshot is a plain read; parsing localStorage per render was measurable while streaming.
 let currentSnapshot: ThemeSnapshot | null = null;
 let lastDesktopTheme: ThemeMode | null = null;
 let lastDesktopWindowMaterial: string | null = null;
 let desktopBlurUnavailable = false;
-
-// ─── Store wiring ─────────────────────────────────────────────────────────
 
 function emitChange() {
   refreshSnapshot();
@@ -100,8 +87,6 @@ function computeSnapshot(): ThemeSnapshot {
 
 function refreshSnapshot(): ThemeSnapshot {
   const next = computeSnapshot();
-  // Keep the previous object when nothing changed so consumers' memoization
-  // and `useSyncExternalStore` see a stable reference.
   if (
     currentSnapshot &&
     currentSnapshot.systemDark === next.systemDark &&
@@ -158,15 +143,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-// ─── DOM projection ───────────────────────────────────────────────────────
-
 function applyThemeState(state: ThemeState, suppressTransitions = false) {
   if (typeof document === "undefined" || typeof window === "undefined") {
     return;
   }
 
   const root = document.documentElement;
-  // Some server-rendered tests stub only the tiny DOM surface they need.
   if (
     typeof root.classList?.toggle !== "function" ||
     typeof root.style?.setProperty !== "function" ||
@@ -234,9 +216,7 @@ function syncDesktopTheme(theme: ThemeMode) {
   });
 }
 
-// Only the macOS desktop ("native" translucency) implements this. Without a chosen blur the
-// window keeps vibrancy, which is the desktop's "opaque" backing. A compositor-backed window
-// (Hyprland) is blurred by the compositor's own settings, so there is nothing to send.
+// Only the macOS desktop implements this; Hyprland's compositor blurs by its own settings, so there is nothing to send.
 function syncDesktopWindowMaterial(cssMaterial: WindowMaterial, blur: number | null) {
   const setWindowMaterial =
     readDesktopWindowTranslucency() === "native"
@@ -253,7 +233,6 @@ function syncDesktopWindowMaterial(cssMaterial: WindowMaterial, blur: number | n
   lastDesktopWindowMaterial = key;
   void setWindowMaterial({ material, blurRadius }).then(
     (applied) => {
-      // Vibrancy always applies; only a custom blur can be refused by the window server.
       const unavailable = material === "translucent" && !applied;
       if (lastDesktopWindowMaterial !== key || desktopBlurUnavailable === unavailable) return;
       desktopBlurUnavailable = unavailable;
@@ -267,12 +246,9 @@ function syncDesktopWindowMaterial(cssMaterial: WindowMaterial, blur: number | n
   );
 }
 
-// Apply immediately on module load to minimize flash before React mounts.
 if (typeof document !== "undefined") {
   applyThemeState(readStoredThemeState());
 }
-
-// ─── Public hook ──────────────────────────────────────────────────────────
 
 function setTheme(nextTheme: ThemeMode) {
   updateStoredThemeState((state) => ({
@@ -312,7 +288,6 @@ function setCodeThemeId(variant: ThemeVariant, codeThemeId: string) {
   updateStoredThemeState((state) => setThemeCodeThemeId(state, variant, codeThemeId));
 }
 
-/** Read at mutation time so every profile writer publishes the current selection. */
 export function readProfileThemeAccent() {
   return resolveProfileThemeAccent(readStoredThemeState());
 }
@@ -360,7 +335,6 @@ export function useTheme() {
       DEFAULT_THEME_STATE.translucency[variant],
     );
 
-  // Keep the DOM synced if something bypassed the immediate module-load apply.
   useEffect(() => {
     applyThemeState(snapshot.state);
   }, [snapshot.state]);

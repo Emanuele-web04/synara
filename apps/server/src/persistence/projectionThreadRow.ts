@@ -18,11 +18,7 @@ const decodePullRequestLinks = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(OrchestrationThreadPullRequestLink)),
 );
 
-// A value this build cannot fully decode (hand-edited database, a link shape from a newer build)
-// must neither fail the whole thread row, which would hide the thread from every snapshot, nor be
-// partially decoded: a partial list would be written back on the thread's next update and erase
-// the entries this build did not understand. It decodes as `null`, so readers fall back to the
-// legacy `lastKnownPr` slot and whole-row upserts keep the stored JSON untouched.
+// Undecodable values decode as null: failing the row hides the thread, and a partial decode would be written back and erase unknown entries.
 const PullRequestLinksJsonColumn = Schema.NullOr(Schema.String).pipe(
   Schema.decodeTo(Schema.NullOr(Schema.Array(OrchestrationThreadPullRequestLink)), {
     decode: SchemaGetter.transform((value) =>
@@ -32,10 +28,6 @@ const PullRequestLinksJsonColumn = Schema.NullOr(Schema.String).pipe(
   }),
 );
 
-/**
- * Links for a stored thread row. Rows the backfill never reached (or whose column could not be
- * parsed) fall back to the legacy single `lastKnownPr` slot, so readers never lose that PR.
- */
 export function resolveStoredPullRequestLinks(row: {
   readonly pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink> | null | undefined;
   readonly lastKnownPr: OrchestrationThreadPullRequest | null;
@@ -64,7 +56,6 @@ export const projectionThreadJsonFields = {
   ).pipe(Schema.withDecodingDefault(() => null)),
 };
 
-// Shell reads skip the three detail columns. Only snapshots add import provenance.
 export function projectionThreadColumns(sql: SqlClient.SqlClient) {
   const shell = sql`
     thread_id AS "threadId",

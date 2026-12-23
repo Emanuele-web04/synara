@@ -99,9 +99,6 @@ describe("ThreadGitMetadataReactor", () => {
   }) => {
     const runtimeEvents = Effect.runSync(PubSub.unbounded<ProviderRuntimeEvent>());
     const commands: OrchestrationCommand[] = [];
-    // One entry per reconciliation: the reactor dispatches the workspace patch
-    // (`thread.meta.update`) and the branch-discovered PR (`thread.pull-request.sync`) as
-    // adjacent commands; tests assert the combined outcome here and the split in `commands`.
     const reconciliations: Array<Record<string, unknown>> = [];
     const pullRequestLookups: string[] = [];
     const resolvedPullRequestReferences: string[] = [];
@@ -831,7 +828,6 @@ describe("ThreadGitMetadataReactor", () => {
         source: "created",
         pullRequest: { url: createdUrl },
       });
-      // Discovery clears branch-managed links when the checkout moves to another branch.
       expect(
         syncDiscoveredPullRequest(
           harness.threads.get(threadId)?.pullRequests,

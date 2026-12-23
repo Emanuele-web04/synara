@@ -1,9 +1,3 @@
-// FILE: ProviderDiscoveryService.test.ts
-// Purpose: Verifies the discovery service merges provider-native skills with the
-//          unified Synara catalog, filters user-disabled skills, and reports
-//          skill discovery as supported for every provider.
-// Layer: Server provider tests
-
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import * as os from "node:os";
@@ -39,6 +33,7 @@ import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
 import { ProviderDiscoveryService } from "../Services/ProviderDiscoveryService.ts";
 import { ProviderHealth } from "../Services/ProviderHealth.ts";
+import { RemoteModelCatalog, type RemoteModelCatalogShape } from "../remoteModelCatalog.ts";
 import { clearSkillsCatalogCacheForTests } from "../skillsCatalog.ts";
 import { ProviderDiscoveryServiceLive } from "./ProviderDiscoveryService.ts";
 
@@ -147,12 +142,16 @@ const runListModels = (input: {
 const runDiscovery = <A>(input: {
   adapter: Partial<ProviderAdapterShape<ProviderAdapterError>>;
   settings?: Partial<ServerSettings>;
+  remoteModelCatalog?: RemoteModelCatalogShape;
   effect: Effect.Effect<A, unknown, ProviderDiscoveryService>;
 }) => {
   const baseLayer = Layer.mergeAll(
     makeConfigLayer(),
     ServerSettingsService.layerTest(input.settings),
     makeRegistryLayer(input.adapter),
+    input.remoteModelCatalog
+      ? Layer.succeed(RemoteModelCatalog, input.remoteModelCatalog)
+      : Layer.empty,
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const testLayer = ProviderDiscoveryServiceLive.pipe(Layer.provideMerge(baseLayer));
   return Effect.runPromise(input.effect.pipe(Effect.provide(testLayer)) as Effect.Effect<A, never>);
@@ -234,6 +233,40 @@ describe("ProviderDiscoveryService.listSkills", () => {
     });
 
     expect(result.skills.map((skill) => skill.name)).toEqual(["portable"]);
+  });
+});
+
+describe("ProviderDiscoveryService remote model catalog", () => {
+  it("adds remote Claude entries discovery missed and refreshes the catalog on demand", async () => {
+    const refreshes: boolean[] = [];
+    const result = await runDiscovery({
+      adapter: {
+        listModels: () =>
+          Effect.succeed({
+            models: [{ slug: "opus", resolvedModel: "claude-opus-5-5", name: "Opus 5.5" }],
+            source: "sdk",
+          } satisfies ProviderListModelsResult),
+      },
+      remoteModelCatalog: {
+        modelsFor: (provider, { refresh }) =>
+          Effect.sync(() => {
+            refreshes.push(refresh);
+            return provider === "claudeAgent"
+              ? [
+                  { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
+                  { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
+                ]
+              : [];
+          }),
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        return yield* discovery.listModels({ provider: "claudeAgent", refresh: "now" });
+      }),
+    });
+
+    expect(result.models.map((model) => model.slug)).toEqual(["opus", "claude-opus-5-6"]);
+    expect(refreshes).toEqual([true]);
   });
 });
 
@@ -827,15 +860,12 @@ describe("ProviderDiscoveryService.listModels", () => {
     expect(first.cached).toBe(false);
     expect(adapterCalls).toBe(1);
 
-    // The write daemon flushes asynchronously; wait for the snapshot to land.
     const deadline = Date.now() + 5_000;
     while (!existsSync(catalogPath) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     expect(existsSync(catalogPath)).toBe(true);
 
-    // A second service over the same stateDir is a restart: it must answer from
-    // the persisted snapshot instead of paying discovery again.
     const second = await Effect.runPromise(
       Effect.gen(function* () {
         const discovery = yield* ProviderDiscoveryService;
@@ -849,7 +879,6 @@ describe("ProviderDiscoveryService.listModels", () => {
 
   it("ignores a malformed persisted catalog and re-discovers", async () => {
     const catalogPath = path.join(baseDir, "userdata", "provider-models", "catalogs.json");
-    // Private mode: atomicWrite refuses group/other-writable parents.
     await mkdir(path.dirname(catalogPath), { recursive: true, mode: 0o700 });
     await writeFile(catalogPath, "{not-json", "utf8");
 

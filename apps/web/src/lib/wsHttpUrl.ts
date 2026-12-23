@@ -30,7 +30,6 @@ function ownsExecutionResources(
   );
 }
 
-/** Capture once before preparing files; cancellation must use the same owning frame. */
 export function captureExecutionResourceRequester(): WorkspaceResourceRequester {
   const frame = readWorkspaceFrame();
   const context = readExecutionContext();
@@ -74,7 +73,6 @@ export function isDesktopFrameResourceUrl(rawUrl: string | undefined): boolean {
   }
 }
 
-/** A logical resource URL is data, not an iframe navigation or a caller-selected host. */
 function resourceFromDesktopFrameUrl(rawUrl: string): RemoteResource {
   const context = readExecutionContext();
   const frame = readWorkspaceFrame();
@@ -153,17 +151,7 @@ export function resolveExecutionResource(resource: RemoteResource): string {
   return url.toString();
 }
 
-// FILE: wsHttpUrl.ts
-// Purpose: Resolves server HTTP URLs from the active WebSocket bridge so desktop <img>/download
-// requests carry the same legacy startup token already used for the WS connection.
-// Layer: Web utility
-// Exports: resolveWsHttpUrl, toAttachmentPreviewUrl
-
-// Build a fully-qualified HTTP URL for `rawPath` against the same server the WS connection uses.
-// On desktop the page is served from a custom protocol scheme, so <img>/<a download> with a
-// relative path never reaches the server. We mirror the WS host and forward the legacy token
-// query param so authenticated GET routes (attachments, local-image, …) can authorize the
-// request without touching cookies.
+// Desktop serves the page from a custom protocol, so relative paths never reach the server; forward the legacy token for authenticated GETs.
 export function resolveWsHttpUrl(
   rawPath: string,
   options: { readonly requireBackend?: boolean } = {},
@@ -179,9 +167,7 @@ export function resolveWsHttpUrl(
       : typeof envWsUrl === "string" && envWsUrl.length > 0
         ? envWsUrl
         : null;
-  // A mutation must not POST to the packaged app document when its backend
-  // disappears. GET callers can still render while that backend reconnects;
-  // the desktop protocol refuses their API paths instead of serving the SPA.
+  // A mutation must not POST to the packaged app document when its backend disappears.
   const resolveFallback = (): string => {
     if (!options.requireBackend) return new URL(rawPath, window.location.origin).toString();
     try {
@@ -189,9 +175,7 @@ export function resolveWsHttpUrl(
       if (absoluteUrl.protocol === "http:" || absoluteUrl.protocol === "https:") {
         return absoluteUrl.toString();
       }
-    } catch {
-      // Relative resource paths still require a real backend origin below.
-    }
+    } catch {}
     if (!window.desktopBridge) {
       const browserUrl = new URL(rawPath, window.location.origin);
       if (browserUrl.protocol === "http:" || browserUrl.protocol === "https:") {
@@ -227,10 +211,6 @@ export function resolveWsHttpUrl(
 
 const MANAGED_ATTACHMENT_ID_PATTERN = /^att_v2_[0-9a-f]{32}$/;
 
-/**
- * The small transcript copy of a sent image. Only managed attachments can have
- * one; a host without it serves the original for the same request.
- */
 export function toAttachmentThumbnailUrl(attachmentId: string): string | undefined {
   if (!MANAGED_ATTACHMENT_ID_PATTERN.test(attachmentId)) return undefined;
   if (readExecutionContext()?.remote) {

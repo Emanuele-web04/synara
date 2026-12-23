@@ -191,8 +191,6 @@ describe("AcpCoreRuntimeEvents", () => {
     });
   });
 
-  // An approval whose request type has no renderable kind never reaches the user,
-  // so every remaining ACP tool kind has to land on the canonical tool approval.
   it.each(["search", "fetch", "think", "other", "unknown"] as const)(
     "maps the %s ACP permission kind to a canonical tool approval",
     (kind) => {

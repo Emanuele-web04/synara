@@ -49,11 +49,7 @@ const EMPTY_PLUGINS_RESULT: ProviderListPluginsResult = {
   cached: false,
 };
 
-// The server admits at most two expensive reads at once, and agent discovery
-// uses the same budget. Keep model discovery to one request at a time so opening
-// the provider picker cannot reject most catalogs before their CLIs even run.
-// Foreground requests may move ahead of queued warming, but never interrupt the
-// discovery that already owns the single model slot.
+// The server admits two expensive reads at once and agent discovery shares that budget; one model request at a time avoids rejections.
 type ProviderModelDiscoveryPriority = "background" | "prefetch" | "foreground";
 
 interface ProviderModelDiscoveryTask {
@@ -68,7 +64,6 @@ interface ProviderModelDiscoveryTask {
 }
 
 const providerModelDiscoveryQueue: ProviderModelDiscoveryTask[] = [];
-// Each selected pane owns a separate lease, released on selection change or unmount.
 const foregroundModelDiscoveryOwners = new Set<readonly unknown[]>();
 let providerModelDiscoveryRunning = false;
 let providerModelDiscoveryPriorityOrder = 0;
@@ -79,9 +74,7 @@ const PROVIDER_MODEL_DISCOVERY_PRIORITY_RANK: Record<ProviderModelDiscoveryPrior
   foreground: 2,
 };
 
-// The queue slot is single and discovery runs over IPC into CLI subprocesses
-// that can hang indefinitely. Without a bound, one stuck provider discovery
-// starves every other provider's catalog loads.
+// The queue slot is single and CLI subprocesses can hang indefinitely; without a bound one stuck discovery starves every catalog.
 const PROVIDER_MODEL_DISCOVERY_TIMEOUT_MS = 90_000;
 
 function queryKeysMatch(left: readonly unknown[], right: readonly unknown[]): boolean {
@@ -140,9 +133,7 @@ function drainProviderModelDiscoveryQueue(): void {
       providerModelDiscoveryRunning = false;
       drainProviderModelDiscoveryQueue();
     };
-    // Let React Query settle and enqueue an interactive follow-up before the
-    // next speculative catalog takes the slot. Promise settlement alone is
-    // earlier than the refresh caller's continuation, even on success.
+    // Promise settlement is earlier than the refresh caller's continuation; let React Query enqueue a follow-up before the next prefetch.
     if (hasForegroundProviderModelDiscovery(task.queryKey)) {
       setTimeout(releaseSlot, 0);
     } else {
@@ -176,9 +167,6 @@ export function prioritizeProviderModelDiscovery(
   for (const task of providerModelDiscoveryQueue) {
     const matches = queryKeysMatch(task.queryKey, queryKey);
     if (!matches && priority === "prefetch" && task.priority === "prefetch") {
-      // Only the newest hover target remains prefetch-priority. Foreground
-      // catalogs are not exclusive: split-view panes can observe distinct
-      // selected providers at the same time.
       task.priority = "background";
     } else if (matches) {
       if (
@@ -187,8 +175,6 @@ export function prioritizeProviderModelDiscovery(
       ) {
         task.priority = priority;
       }
-      // A newly selected pane goes first without demoting catalogs selected
-      // in other active panes below speculative prefetch work.
       task.priorityOrder = ++providerModelDiscoveryPriorityOrder;
     }
   }
@@ -241,9 +227,7 @@ function requireDiscoveredModels(
   result: ProviderListModelsResult,
   previous: ProviderListModelsResult | undefined,
 ): ProviderListModelsResult {
-  // Initial degraded discovery can still expose an adapter's usable static
-  // fallback. During a background refresh, however, keep a previously good
-  // dynamic catalog and let React Query retry the transient failure.
+  // Initial degraded discovery can expose a usable static fallback; during a background refresh keep the good dynamic catalog and retry.
   if (result.error && previous && !previous.error && previous.models.length > 0) {
     throw new Error(result.error);
   }
@@ -277,8 +261,7 @@ export const providerDiscoveryQueryKeys = {
     instanceId: ProviderInstanceId | null = null,
   ) =>
     ["provider-discovery", "commands", provider, instanceId, cwd, agentDir, connectionKey] as const,
-  // The skill list is query-independent (filtering is client-side), so the key
-  // deliberately excludes the typed filter to avoid a refetch per keystroke.
+  // The skill list is query-independent (filtering is client-side), so the key excludes the typed filter to avoid a refetch per keystroke.
   skills: (
     provider: ProviderKind,
     cwd: string | null,
@@ -359,8 +342,7 @@ export function providerComposerCapabilitiesQueryOptions(
   provider: ProviderKind,
   instanceId?: ProviderInstanceId | null,
 ) {
-  // The default instance shares the provider-level key so new-thread prefetches
-  // (which warm by provider) serve the composer's first read.
+  // The default instance shares the provider-level key so new-thread prefetches serve the composer's first read.
   const keyInstanceId = instanceId && instanceId !== provider ? instanceId : null;
   return queryOptions({
     queryKey: providerDiscoveryQueryKeys.composerCapabilities(provider, keyInstanceId),
@@ -409,9 +391,6 @@ export function providerSkillsQueryOptions(input: {
   });
 }
 
-// Unified cross-provider skills catalog (settings page); not filtered by toggles.
-// Keep prior data during refetches so Settings does not flicker back to "Scanning..."
-// while the server refreshes filesystem discovery in the background.
 export function skillsCatalogQueryOptions(input?: { cwd?: string | null; enabled?: boolean }) {
   const cwd = input?.cwd ?? null;
   return queryOptions({
@@ -433,7 +412,6 @@ export function providerCommandsQueryOptions(input: {
   threadId?: string | null;
   binaryPath?: string | null;
   serverUrl?: string | null;
-  // Undefined means "not applicable" (non-OpenCode providers); the body normalizes it.
   experimentalWebSockets?: boolean | undefined;
   agentDir?: string | null;
   enabled?: boolean;
@@ -442,8 +420,7 @@ export function providerCommandsQueryOptions(input: {
     binaryPath: input.binaryPath ?? null,
     serverUrl: input.serverUrl ?? null,
     experimentalWebSockets: input.experimentalWebSockets ?? null,
-    // A Claude session fixes its Artifact opt-in at spawn, so two threads can report
-    // different commands and `artifacts` states; other providers answer per workspace.
+    // A Claude session fixes its Artifact opt-in at spawn, so two threads can report different commands and artifacts states.
     threadId: input.provider === "claudeAgent" ? (input.threadId ?? null) : null,
   });
   return queryOptions({
@@ -474,9 +451,7 @@ export function providerCommandsQueryOptions(input: {
     },
     enabled: (input.enabled ?? true) && input.cwd !== null,
     staleTime: 30_000,
-    // Keeps the menu populated while refetching. `artifacts` is dropped because the
-    // previous entry can belong to another Claude thread, whose session may have a
-    // different Artifact opt-in; the warning waits for this thread's own answer.
+    // artifacts is dropped because the previous entry can belong to another Claude thread with a different opt-in; wait for this thread.
     placeholderData: (previous) => {
       if (!previous) return EMPTY_COMMANDS_RESULT;
       const { artifacts: _previousArtifacts, ...rest } = previous;
@@ -485,12 +460,6 @@ export function providerCommandsQueryOptions(input: {
   });
 }
 
-/**
- * True only while the first real models fetch is still outstanding.
- * Once discovery settles — with a catalog OR a failure (e.g. missing Cursor
- * CLI, #103) — background refetches must not re-blank the composer picker,
- * and a failed provider must not park the model control on a skeleton.
- */
 export function isInitialModelDiscoveryPending(query: {
   readonly isLoading: boolean;
   readonly isFetching: boolean;
@@ -513,8 +482,7 @@ export function providerModelsQueryOptions(input: {
   enabled?: boolean;
   priority?: ProviderModelDiscoveryPriority | undefined;
 }) {
-  // OMP's and Antigravity's catalogs are account-global, not project-scoped. Share the
-  // query across projects while retaining the binary, agent directory and account keys.
+  // OMP and Antigravity catalogs are account-global, so share the query across projects while keeping binary, agent dir and account keys.
   const cwd =
     input.provider === "omp" || input.provider === "antigravity" ? null : (input.cwd ?? null);
   const queryKey = providerDiscoveryQueryKeys.models(
@@ -554,12 +522,7 @@ export function providerModelsQueryOptions(input: {
         },
       ),
     enabled: input.enabled ?? true,
-    // Cached catalogs paint immediately while stale entries revalidate in the
-    // background. Droid discovery starts a disposable ACP session, so retain its
-    // longer cache and never repeat that work merely because the window regained focus.
-    // The transport already exhausted its bounded in-place admission retries.
-    // Repeating that budget here multiplies a saturated startup into 39–52
-    // probes per catalog and keeps the serialized discovery slot occupied.
+    // The transport already exhausted its in-place retries; repeating them here multiplies a saturated startup into 39-52 probes per catalog.
     retry: (failureCount, error) =>
       !isRpcCapacityExceededError(error) &&
       failureCount < providerModelDiscoveryRetry(input.provider),
@@ -570,11 +533,6 @@ export function providerModelsQueryOptions(input: {
         return 30_000;
       return input.provider === "omp" ? 60_000 : false;
     },
-    // The server caches catalogs (30min fresh, then stale-while-revalidate,
-    // persisted across restarts), so a refetch is a cheap RPC — but there is no
-    // value in asking more often than the cache can change. Changes to paths,
-    // endpoints, or cwd select a new key; CLI/account changes at the same paths
-    // become visible on revalidation.
     staleTime:
       input.provider === "devin"
         ? (query) => (query.state.data?.error ? 0 : 15 * 60_000)
@@ -583,28 +541,12 @@ export function providerModelsQueryOptions(input: {
           : input.provider === "omp"
             ? 30_000
             : 15 * 60_000,
-    // Devin deliberately returns a usable static catalog when CLI discovery
-    // fails. Keep it visible, but retry while observed instead of treating the
-    // degraded result as fresh — a failed refresh retains healthy data, so the
-    // query error must also keep recovery polling alive.
-    // Droid discovery starts a disposable ACP session, so it must not refetch
-    // on focus. OMP discovery is a cheap `omp models` subprocess (server-cached
-    // 5min), so it refetches on focus and, where the renderer's timers allow,
-    // on an interval while observed to pick up catalog changes.
+    // Devin returns a static catalog when discovery fails, so retry while observed; Droid must not refetch on focus; OMP is cheap and may poll.
     ...(input.provider === "droid" ? { refetchOnWindowFocus: false } : {}),
     ...(input.provider === "omp"
       ? { refetchOnWindowFocus: true, refetchIntervalInBackground: true }
       : {}),
-    // Retain catalogs a full day — the server serves them stale-while-revalidate
-    // for the same window, so an idle reopen paints instantly instead of
-    // skeletoning while the (cache-answered) refetch lands.
     gcTime: 24 * 60 * 60_000,
-    // OMP has no static model fallback, so masking its first `omp models` fetch
-    // with an empty placeholder would surface a false "No matches" during the
-    // ~3s discovery. Omit placeholderData for OMP so React Query reports a
-    // genuine `isLoading` pending state and the catalog renders the loading
-    // skeleton instead. Other providers keep the placeholder to suppress
-    // refetch flicker against their static catalogs.
     ...(input.provider !== "omp"
       ? { placeholderData: (previous) => previous ?? EMPTY_MODELS_RESULT }
       : {}),
@@ -635,9 +577,7 @@ export function providerAgentsQueryOptions(input: {
       });
     },
     enabled: input.enabled ?? true,
-    // Claude can answer "pending" while its SDK fills the agent inventory in
-    // the background. Retry that temporary result while the picker is observed;
-    // only completed catalogs should keep the longer freshness window.
+    // Claude answers "pending" while its SDK fills the agent inventory in the background; retry only that result and keep completed ones fresh.
     staleTime: (query) => (query.state.data?.source === "pending" ? 0 : 15 * 60_000),
     refetchInterval: (query) => (query.state.data?.source === "pending" ? 30_000 : false),
     placeholderData: (previous) => previous ?? EMPTY_AGENTS_RESULT,

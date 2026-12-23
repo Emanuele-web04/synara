@@ -1,12 +1,5 @@
-// FILE: ComposerDelegatedThreadsCapsule.tsx
-// Purpose: Capsule above the composer while threads this chat created are still at work:
-//          their provider logos side by side, each with its status dot, and "2 threads".
-//          A click opens every created thread as a row above it; a row opens its thread.
-// Layer: Chat composer UI
-// Exports: ComposerDelegatedThreadsCapsule
-
 import type { ThreadId } from "@synara/contracts";
-import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
+import { modelSelectionDisplayName } from "@synara/shared/model";
 import { useMemo } from "react";
 
 import { useTranslation } from "~/i18n";
@@ -35,7 +28,6 @@ type DelegatedThreadEntry = {
   readonly status: DelegatedThreadStatus | null;
 };
 
-/** The popover's rows. Mounted only while it is open, so its clock ticks only then. */
 function DelegatedThreadsPopoverRows({
   threads,
   onOpenThread,
@@ -56,11 +48,7 @@ function DelegatedThreadsPopoverRows({
             detail={thread.summary.latestReplyPreview ?? null}
             provider={modelSelection.provider}
             status={thread.status}
-            model={
-              formatModelDisplayName(
-                storedModelDisplaySlug(modelSelection.model, modelSelection.provider),
-              ) ?? modelSelection.model
-            }
+            model={modelSelectionDisplayName(modelSelection)}
             elapsed={elapsedMs === null ? null : formatClockDuration(elapsedMs)}
             onOpen={() => onOpenThread(thread.threadId)}
           />
@@ -90,14 +78,12 @@ export function ComposerDelegatedThreadsCapsule({
   const activeThreads = threads.filter((thread) => isDelegatedThreadActive(thread.status));
   const countsLabel = useDelegatedThreadCountsLabel(activeThreads.map((thread) => thread.status));
 
-  // Shown only while a created thread runs or waits on the reader.
   if (activeThreads.length === 0) {
     return null;
   }
   return (
     <ComposerCapsulePopover
       icon={<DelegatedThreadLogoStack threads={activeThreads} size="mini" max={3} />}
-      // The dots on the logos show what each one is doing; the counts are spoken only.
       label={
         <>
           {t("chat:delegatedThreads_count", { count: activeThreads.length })}
@@ -109,7 +95,6 @@ export function ComposerDelegatedThreadsCapsule({
     >
       {(close) => (
         <DelegatedThreadsPopoverRows
-          // The live ones first, then the rest of the wave in creation order.
           threads={[
             ...activeThreads,
             ...threads.filter((thread) => !isDelegatedThreadActive(thread.status)),

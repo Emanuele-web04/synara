@@ -33,7 +33,6 @@ vi.mock("./threadRetention", async () => {
   };
 });
 
-// CLI fixtures never contact a deployment; policy has separate real HTTP integration tests.
 vi.mock("./remoteBillingPolicy", () => ({
   startRemoteBillingPolicy: vi.fn(async () => ({ stop: async () => {}, refresh: async () => {} })),
   recordRemoteBillingPolicyHint: vi.fn(async () => {}),
@@ -84,7 +83,6 @@ function permissionMode(filePath: string): number {
   return fs.statSync(filePath).mode & 0o777;
 }
 
-// Shared service layer used by this CLI test suite.
 const testLayer = Layer.mergeAll(
   Layer.succeed(CliConfig, {
     cwd: "/tmp/synara-test-workspace",
@@ -403,7 +401,6 @@ it.layer(testLayer)("server CLI command", (it) => {
       assert.equal(resolvedConfig?.remoteBillingPolicyRequired, true);
       assert.equal(resolvedConfig?.desktopShutdownToken, "shutdown-token");
       assert.equal(resolvedConfig?.migrationDivergenceConsent, "migration-consent");
-      // Explicit SSH forwarding remains independent of managed Cloudflare access.
       assert.equal(resolvedConfig?.sshForwardPort, 4777);
       assert.equal(resolvedConfig?.autoBootstrapProjectFromCwd, false);
       assert.equal(resolvedConfig?.logProviderEvents, false);
@@ -869,15 +866,11 @@ it.layer(testLayer)("server CLI command", (it) => {
     Effect.gen(function* () {
       yield* runCli(["--port", "70000"]);
 
-      // effect/unstable/cli renders help/errors for parse failures and returns success.
       assert.equal(start.mock.calls.length, 0);
       assert.equal(stop.mock.calls.length, 0);
     }),
   );
 
-  // `synara auth` with a stored session must never send the stored token to a
-  // DIFFERENT service: a conflicting explicit --account-url fails before any
-  // request is made, pointing at `synara auth logout`.
   it.effect("refuses `synara auth` against a URL conflicting with the stored session", () =>
     Effect.gen(function* () {
       const homeDir = makeTempHome("synara-main-auth-conflict-");
@@ -907,10 +900,6 @@ it.layer(testLayer)("server CLI command", (it) => {
     }),
   );
 
-  // With a stored session and NO explicit URL anywhere, `synara auth` resolves
-  // the persisted accountUrl instead of failing "not configured". The session
-  // proves the URL requirement is satisfied from the file even when the host
-  // link still needs to be completed.
   it.effect("lets `synara auth` use the persisted accountUrl with no env or flag", () =>
     Effect.gen(function* () {
       const homeDir = makeTempHome("synara-main-auth-persisted-");

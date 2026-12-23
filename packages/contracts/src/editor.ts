@@ -1,8 +1,3 @@
-// FILE: editor.ts
-// Purpose: Define editor ids and launch metadata shared by the client and server.
-// Layer: Shared contracts
-// Exports: EDITORS, EditorId, OpenInEditorInput
-
 import { Schema } from "effect";
 import { TrimmedNonEmptyString } from "./baseSchemas";
 
@@ -241,11 +236,7 @@ export const EDITORS = [
     launchStyle: "line-column",
   },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
-  // Opens the target with the OS default handler (e.g. Preview for PDFs on macOS,
-  // the registered default viewer on Windows/Linux). Launched via the cross-platform
-  // `open` package server-side, so it has no commands/macApplications of its own and
-  // is intentionally excluded from `resolveAvailableEditors` — surfaces that want it
-  // (the PDF viewer) opt in explicitly rather than cluttering the code-editor menu.
+  // Opens with the OS default handler via the open package; excluded from resolveAvailableEditors so the code-editor menu stays clean.
   { id: "system-default", label: "Default app", commands: null, launchStyle: "direct-path" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 

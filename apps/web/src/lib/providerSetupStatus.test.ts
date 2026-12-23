@@ -1,6 +1,10 @@
 import type { ServerProviderStatus } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
-import { providerAccountStatusSummary, providerSetupStatusLabel } from "./providerSetupStatus";
+import {
+  canStartAccountSignIn,
+  providerAccountStatusSummary,
+  providerSetupStatusLabel,
+} from "./providerSetupStatus";
 
 const connected: ServerProviderStatus = {
   provider: "opencode",
@@ -86,4 +90,22 @@ describe("providerAccountStatusSummary", () => {
       }).detail,
     ).toBe("Run codex login.");
   });
+});
+
+it("limits the unavailable sign-in exception to enabled signed-out Antigravity accounts", () => {
+  const agy: ServerProviderStatus = {
+    ...connected,
+    provider: "antigravity",
+    driver: "antigravity",
+    available: false,
+    authStatus: "unauthenticated",
+    status: "warning",
+  };
+  expect(canStartAccountSignIn(agy, true)).toBe(true);
+  expect(canStartAccountSignIn(agy, false)).toBe(false);
+  expect(canStartAccountSignIn({ ...agy, enabled: false }, true)).toBe(false);
+  expect(canStartAccountSignIn({ ...agy, installed: false }, true)).toBe(false);
+  expect(canStartAccountSignIn({ ...agy, authStatus: "unknown" }, true)).toBe(false);
+  expect(canStartAccountSignIn({ ...agy, driver: "codex", provider: "codex" }, true)).toBe(false);
+  expect(canStartAccountSignIn(undefined, true)).toBe(true);
 });

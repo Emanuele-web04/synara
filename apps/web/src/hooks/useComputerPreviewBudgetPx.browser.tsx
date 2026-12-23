@@ -23,18 +23,15 @@ it("re-renders only when the preview budget changes, not on every column resize"
     await expect.poll(() => renders.at(-1)).toBe(400);
     renders.length = 0;
 
-    // A sidebar slide: every width here leaves the compact card at its 400px cap.
     for (const width of [1300, 1150, 1000, 950]) {
       column.style.width = `${width}px`;
       await nextFrames();
     }
     expect(renders).toEqual([]);
 
-    // Narrow enough to shrink the card, so the observer is live and the budget follows.
     column.style.width = "800px";
     await expect.poll(() => renders).toEqual([256]);
 
-    // The docked Environment panel's inset leaves the card its 200px floor.
     await view.rerender(<Probe environmentInsetPx={312} />);
     await expect.poll(() => renders.at(-1)).toBe(200);
   } finally {

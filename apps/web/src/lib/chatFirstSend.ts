@@ -78,8 +78,6 @@ export function resolveFirstSendTarget(input: {
     };
   }
 
-  // Group chats never leave their group container: a picked folder stays attached to the
-  // thread as its workspace root instead of becoming (or joining) a Projects entry.
   if (isGroupContainer) {
     return {
       kind: "current",
@@ -87,8 +85,6 @@ export function resolveFirstSendTarget(input: {
     };
   }
 
-  // Home-chat folder mentions intentionally escape the generic-chat workspace and become
-  // normal projects.
   if (!selectedWorkspaceRoot) {
     if (!chatWorkspaceRoot) {
       return {

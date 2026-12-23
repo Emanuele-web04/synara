@@ -1,9 +1,4 @@
 import { executionStorage } from "./lib/hosts/executionStorage";
-// FILE: rightDockStore.ts
-// Purpose: Persist the tabbed right-dock state (open panes + active tab) per host: a chat
-//          thread, or the GitHub inbox (GITHUB_INBOX_DOCK_HOST_ID).
-// Layer: UI state store
-// Exports: dock store hook, per-thread selector, and stable default snapshot.
 
 import type { ThreadId } from "@synara/contracts";
 import { create } from "zustand";
@@ -43,7 +38,6 @@ interface RightDockStore {
   ) => void;
   toggleTerminalPane: (threadId: RightDockHostId) => void;
   closePane: (threadId: RightDockHostId, paneId: string) => void;
-  /** Remove a pane during background cleanup while preserving dock visibility. */
   removePane: (threadId: RightDockHostId, paneId: string) => void;
   movePane: (threadId: RightDockHostId, paneId: string, overPaneId: string) => void;
   setActivePane: (threadId: RightDockHostId, paneId: string) => void;
@@ -69,12 +63,25 @@ interface RightDockStore {
   clearThreadDockState: (threadId: ThreadId) => void;
 }
 
-// Frozen shared snapshot: it is handed back from `selectRightDockState` for any
-// thread without persisted dock state, so it must stay a stable, immutable
-// reference (transitions always build new objects rather than mutating it).
+// Frozen shared fallback returned for every thread without persisted state, so it must stay a stable immutable reference.
 const DEFAULT_RIGHT_DOCK_STATE = createDefaultRightDockState();
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE);
 Object.freeze(DEFAULT_RIGHT_DOCK_STATE.panes);
+
+export interface RightDockVisibility {
+  readonly open: boolean;
+  readonly readOpen: () => boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
+const hostedDocks = new Map<RightDockHostId, RightDockVisibility>();
+
+export function registerDockVisibility(threadId: RightDockHostId, visibility: RightDockVisibility) {
+  hostedDocks.set(threadId, visibility);
+  return () => {
+    if (hostedDocks.get(threadId) === visibility) hostedDocks.delete(threadId);
+  };
+}
 
 function commit(
   set: (fn: (store: RightDockStore) => Partial<RightDockStore>) => void,
@@ -83,14 +90,17 @@ function commit(
   transform: (state: RightDockThreadState) => RightDockThreadState,
 ): void {
   const previous = get().dockStateByThreadId[threadId] ?? DEFAULT_RIGHT_DOCK_STATE;
-  const next = transform(previous);
-  if (next === previous) {
-    return;
-  }
+  // Slash commands and links can open a tab even when the regular chat already has its dock open.
+  const host = hostedDocks.get(threadId);
+  const open = host?.readOpen() ?? previous.open;
+  const shown = open === previous.open ? previous : { ...previous, open };
+  const next = transform(shown);
+  if (next === shown) return;
+  if (host && next.open !== open) host.setOpen(next.open);
   set((store) => ({
     dockStateByThreadId: {
       ...store.dockStateByThreadId,
-      [threadId]: next,
+      [threadId]: host && next.open !== previous.open ? { ...next, open: previous.open } : next,
     },
   }));
 }
@@ -144,8 +154,6 @@ export const useRightDockStore = create<RightDockStore>()(
     {
       name: RIGHT_DOCK_STORAGE_KEY,
       storage: createJSONStorage(() => executionStorage),
-      // Validate persisted panes on rehydrate so a stale/unknown pane kind from
-      // an older app version can never crash the dock during render.
       merge: (persisted, current) => ({
         ...current,
         dockStateByThreadId: sanitizeRightDockStateByThreadId(
@@ -157,8 +165,6 @@ export const useRightDockStore = create<RightDockStore>()(
 );
 
 export function selectRightDockState(threadId: RightDockHostId | null) {
-  // Keep the fallback snapshot stable so React does not observe phantom store
-  // changes while mounting a thread that has no persisted dock state yet.
   return (store: RightDockStore) =>
     (threadId ? store.dockStateByThreadId[threadId] : undefined) ?? DEFAULT_RIGHT_DOCK_STATE;
 }

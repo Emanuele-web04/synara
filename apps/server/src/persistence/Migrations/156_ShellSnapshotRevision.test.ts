@@ -1,8 +1,3 @@
-/**
- * Verifies that the shell snapshot revision migration only adds its counter and triggers:
- * existing session and import rows survive it, the counter moves only on a real change of
- * the session activity pair or any import provenance write, and replaying it keeps the count.
- */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -45,7 +40,6 @@ it.effect("adds the shell snapshot revision counter without touching existing da
     );
     assert.deepEqual(yield* revision, [0]);
 
-    // The clamp is a MAX: one that leaves the pair as it was does not count.
     yield* sql`UPDATE projection_thread_sessions
       SET last_activity_at = MAX(COALESCE(last_activity_at, ${at(0)}), ${at(0)})`;
     assert.deepEqual(yield* revision, [0]);
@@ -53,7 +47,6 @@ it.effect("adds the shell snapshot revision counter without touching existing da
     assert.deepEqual(yield* revision, [1]);
     yield* sql`UPDATE projection_thread_sessions SET last_progress_at = ${at(1)}`;
     assert.deepEqual(yield* revision, [2]);
-    // Other session columns move a projection cursor instead.
     yield* sql`UPDATE projection_thread_sessions SET status = 'idle'`;
     assert.deepEqual(yield* revision, [2]);
 
@@ -69,7 +62,6 @@ it.effect("adds the shell snapshot revision counter without touching existing da
     yield* sql`DELETE FROM project_import_origins WHERE source_key = 'source-2'`;
     assert.deepEqual(yield* revision, [5]);
 
-    // A bump commits or rolls back with the write that caused it.
     const rolledBack = yield* sql
       .withTransaction(
         sql`UPDATE projection_thread_sessions SET last_activity_at = ${at(3)}`.pipe(
@@ -80,7 +72,6 @@ it.effect("adds the shell snapshot revision counter without touching existing da
     assert.equal(rolledBack, "rollback");
     assert.deepEqual(yield* revision, [5]);
 
-    // Replaying keeps the count and the single row.
     yield* migration;
     assert.deepEqual(yield* revision, [5]);
     assert.ok(

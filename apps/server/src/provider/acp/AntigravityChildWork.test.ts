@@ -1,4 +1,3 @@
-// Verifies the local record boundary for child ownership and linked profile paths.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, FileSystem } from "effect";
 import { symlink } from "node:fs/promises";

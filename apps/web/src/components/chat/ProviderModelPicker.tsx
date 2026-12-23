@@ -1,8 +1,3 @@
-// FILE: ProviderModelPicker.tsx
-// Purpose: Renders the composer provider/model menu and supports controlled opening for shortcuts.
-// Layer: Chat composer presentation
-// Depends on: provider availability metadata, shared menu primitives, and picker trigger styling.
-
 import {
   type ModelSlug,
   type ProviderInstanceId,
@@ -76,10 +71,15 @@ function isAvailableProviderOption(option: (typeof PROVIDER_OPTIONS)[number]): o
   return option.available;
 }
 
-export function resolveLiveProviderAvailability(provider: ServerProviderStatus | undefined): {
+interface ProviderAvailability {
   disabled: boolean;
   label: string | null;
-} {
+  needsSignIn?: boolean;
+}
+
+export function resolveLiveProviderAvailability(
+  provider: ServerProviderStatus | undefined,
+): ProviderAvailability {
   if (!provider) {
     return {
       disabled: true,
@@ -87,20 +87,18 @@ export function resolveLiveProviderAvailability(provider: ServerProviderStatus |
     };
   }
 
-  if (!provider.available) {
-    return {
-      disabled: true,
-      label:
-        provider.authStatus === "unauthenticated"
-          ? t("chat:providerModelPicker_signIn")
-          : t("chat:providerModelPicker_unavailable"),
-    };
-  }
-
   if (provider.authStatus === "unauthenticated") {
     return {
       disabled: true,
       label: t("chat:providerModelPicker_signIn"),
+      needsSignIn: true,
+    };
+  }
+
+  if (!provider.available) {
+    return {
+      disabled: true,
+      label: t("chat:providerModelPicker_unavailable"),
     };
   }
 
@@ -128,11 +126,6 @@ function isUnsupportedProviderInstanceStatus(status: ServerProviderStatus): bool
 
 export const AVAILABLE_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter(isAvailableProviderOption);
 
-// Removes user-hidden providers from a provider option list while always
-// preserving any providers the caller marks as protected (the active and
-// locked provider for the current thread). Without that carve-out, hiding the
-// provider you're already using would erase the entry that lets you switch
-// away from it.
 function filterProviderOptionsByVisibility<T extends { value: ProviderKind }>(
   options: ReadonlyArray<T>,
   hiddenProviders: ReadonlySet<ProviderKind>,
@@ -146,8 +139,6 @@ function filterProviderOptionsByVisibility<T extends { value: ProviderKind }>(
   );
 }
 
-// Providers the picker may offer: installed ones in the user's order, minus hidden
-// providers, always keeping the active/locked provider reachable.
 export function resolveVisibleProviderOptions(input: {
   provider: ProviderKind;
   lockedProvider: ProviderKind | null;
@@ -238,7 +229,6 @@ function resolveModelOptionsForProviderInstance(input: {
   );
 }
 
-// Keeps persisted favorite model keys stable while preserving the user's order.
 function toggleFavoriteModelKey(
   current: ReadonlyArray<string>,
   provider: FavoriteModelProvider,
@@ -319,23 +309,15 @@ type ProviderModelMenuItemsProps = {
     model: ModelSlug,
     instanceId?: ProviderInstanceId,
   ) => void;
-  // Invoked after a model selection commits so callers can close ancestor
-  // menus and refocus the composer.
   onAfterSelection?: () => void;
 };
 
-// Renders only the popup body of the provider/model picker. Designed to be
-// dropped into any shared picker popup or submenu so the same selection logic can
-// be reused by the standalone picker and the combined composer trait picker.
 export const ProviderModelMenuItems = function ProviderModelMenuItems(
   props: ProviderModelMenuItemsProps,
 ) {
   const { t } = useTranslation();
 
   const { onAfterSelection } = props;
-  // Opening provider settings is navigation: dismiss first so the panel does not stay
-  // open over the route it just pushed (the navigation subscription would also catch it,
-  // but this keeps the close tied to the click that caused it).
   const openProviderSettings = () => {
     onAfterSelection?.();
     appHistory.push("/settings?section=providers");
@@ -432,10 +414,7 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
     (provider: ProviderKind): ProviderInstanceId => {
       const instances = getProviderInstances(provider);
       if (activeProvider === provider) {
-        // The active instance id is identity-bearing. Keep a removed id selected
-        // so callers can present an explicit missing state instead of making a
-        // healthy sibling look selected while the saved value still points at
-        // the removed account.
+        // Keep a removed instance id selected so callers show a missing state, not a healthy sibling that looks selected.
         return selectedProviderInstanceId;
       }
       return (
@@ -459,9 +438,7 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
   );
 
   const resolveInstanceAvailability = useCallback(
-    (
-      instance: ProviderModelPickerInstance,
-    ): { disabled: boolean; label: string | null; identity: string | null } => {
+    (instance: ProviderModelPickerInstance): ProviderAvailability & { identity: string | null } => {
       const status = findProviderStatusForInstance({
         providers: props.providers,
         provider: instance.provider,
@@ -477,7 +454,7 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
   );
 
   const resolveProviderOptionAvailability = useCallback(
-    (provider: ProviderKind): { disabled: boolean; label: string | null } => {
+    (provider: ProviderKind): ProviderAvailability => {
       const instanceAvailabilities = getProviderInstances(provider).map(
         resolveInstanceAvailability,
       );
@@ -511,8 +488,6 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
 
   const handleInstanceChange = (provider: ProviderKind, instanceId: ProviderInstanceId) => {
     if (props.disabled || !instanceId) return;
-    // Choosing an OMP account is not a model choice. Preserve opaque selectors
-    // and stale role keys for explicit selection/validation in that account.
     if (provider === "omp" && activeProvider === provider) {
       props.onProviderModelChange(provider, props.model, instanceId);
       return;
@@ -551,8 +526,6 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
           value={selectedInstanceId}
           onValueChange={(value) => {
             if (props.disabled || !value) return;
-            // The radio group also reports the checked row. Re-picking the active
-            // account dismisses without selecting a fallback when its model is missing.
             if (provider === activeProvider && value === selectedInstanceId) {
               onAfterSelection?.();
             } else {
@@ -610,7 +583,6 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
     setFavoriteModelSlugs((current) => toggleFavoriteModelKey(current, provider, instanceId, slug));
   };
 
-  // `instanceId` pins the list to one account; without it the provider's selected one.
   const renderModelRadioGroup = (
     provider: ProviderKind,
     instanceId: ProviderInstanceId = getSelectedInstanceIdForProvider(provider),
@@ -793,7 +765,6 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
         const OptionIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[option.value];
         const accounts = getProviderInstances(option.value).filter((instance) => instance.enabled);
         if (props.showProviderInstanceChoices !== false && accounts.length > 1) {
-          // Several accounts: each is its own entry, like another provider would be.
           return accounts.map((account) => {
             const accountAvailability = resolveInstanceAvailability(account);
             const accountLabel = providerAccountQualifiedLabel(option.label, account.label);
@@ -814,7 +785,7 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
               </span>
             );
             if (accountAvailability.disabled) {
-              const canOpenProviderSettings = accountAvailability.label === "Sign in";
+              const canOpenProviderSettings = accountAvailability.needsSignIn === true;
               return (
                 <MenuItem
                   key={account.instanceId}
@@ -852,7 +823,7 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
         }
         const availability = resolveProviderOptionAvailability(option.value);
         if (availability.disabled) {
-          const canOpenProviderSettings = availability.label === "Sign in";
+          const canOpenProviderSettings = availability.needsSignIn === true;
           return (
             <MenuItem
               key={option.value}
@@ -967,7 +938,6 @@ type ProviderModelPickerProps = {
   showProviderInstanceChoices?: boolean;
   activeProviderIconClassName?: string;
   compact?: boolean;
-  // Icon-only trigger for narrow composers; the model name moves to title/sr-only.
   hideLabel?: boolean;
   disabled?: boolean;
   open?: boolean;
@@ -1014,7 +984,6 @@ export const ProviderModelPicker = function ProviderModelPicker(props: ProviderM
             instance.provider === activeProvider &&
             instance.instanceId === (props.selectedProviderInstanceId ?? activeProvider),
         );
-  // The model alone does not say which account runs it once a provider has several.
   const selectedAccountHasSiblings =
     selectedAccount !== undefined &&
     (props.providerInstances ?? []).some(
@@ -1065,16 +1034,11 @@ export const ProviderModelPicker = function ProviderModelPicker(props: ProviderM
     scheduleSelectionCommitted();
   };
 
-  // Navigation is a dismissal: an in-app route change while the panel is open (the
-  // "Add providers" row, a back gesture, a deep link) must not leave it floating over
-  // the new route. Both pushes and pops arrive on the same subscription.
   useEffect(() => {
     if (!isMenuOpen) return;
     return appHistory.subscribe(() => setMenuOpen(false));
   }, [isMenuOpen, setMenuOpen]);
 
-  // A picker that becomes disabled (the thread starts running, an approval opens) closes
-  // instead of leaving an inert panel the user cannot dismiss by picking anything.
   useEffect(() => {
     if (isMenuOpen && props.disabled) setMenuOpen(false);
   }, [isMenuOpen, props.disabled, setMenuOpen]);
@@ -1090,7 +1054,6 @@ export const ProviderModelPicker = function ProviderModelPicker(props: ProviderM
           <ProviderIcon
             aria-hidden="true"
             className={cn(
-              // opacity-100 opts out of the Button base's [&_svg]:opacity-80 dimming.
               "size-3.5 shrink-0 opacity-100",
               providerIconClassName(activeProvider, "text-muted-foreground"),
               props.activeProviderIconClassName,

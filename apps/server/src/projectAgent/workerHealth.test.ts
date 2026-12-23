@@ -52,8 +52,6 @@ describe("worker health", () => {
     expect(isWorkerAlertEvent("worker.disconnected")).toBe(true);
     expect(isWorkerAlertEvent("worker.never-started")).toBe(true);
     expect(isWorkerAlertEvent("worker.tool-overtime")).toBe(true);
-    // Request-side waiting signals (provider raised them) alert; the
-    // response-requested event types fire when the USER answers — not alerts.
     expect(isWorkerAlertEvent("approval.requested")).toBe(true);
     expect(isWorkerAlertEvent("user-input.requested")).toBe(true);
     expect(isWorkerAlertEvent("thread.approval-response-requested")).toBe(false);

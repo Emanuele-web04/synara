@@ -1,8 +1,3 @@
-// FILE: theme.logic.ts
-// Purpose: Owns the Codex-style theme model, share-string parsing, and derived CSS token math.
-// Layer: Web appearance domain logic
-// Exports: Theme types, normalization helpers, import/export utilities, and CSS variable builders.
-
 import {
   DESKTOP_WINDOW_BLUR_RADIUS_MAX,
   DESKTOP_WINDOW_BLUR_RADIUS_MIN,
@@ -13,11 +8,11 @@ import {
   normalizeFontFamilyCssValue,
   normalizeMonospaceFontFamilyCssValue,
 } from "../lib/fontFamily";
+import { linearToOklab, linearToSrgb, oklabToLinear, srgbToLinear } from "../lib/oklab";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ThemeVariant = "light" | "dark";
 export type WindowMaterial = "opaque" | "translucent";
-/** Which surfaces a translucent shell lets the desktop through: `none` when it is opaque. */
 export type WindowTranslucencyScope = "none" | "sidebar" | "window";
 
 export interface ThemeFonts {
@@ -46,23 +41,9 @@ export interface ThemePack {
   theme: ChromeTheme;
 }
 
-/**
- * How see-through the translucent shell is. Kept beside the theme pack rather than in it,
- * so Codex share strings keep their format. Only applies when `opaqueWindows` is off.
- */
 export interface WindowTranslucency {
-  /** Glass fill strength, WINDOW_TRANSLUCENCY_OPACITY_MIN to 100 (solid tint). */
   opacity: number;
-  /**
-   * Desktop blur radius behind the window in points, DESKTOP_WINDOW_BLUR_RADIUS_MIN to
-   * DESKTOP_WINDOW_BLUR_RADIUS_MAX.
-   * `null` keeps the macOS vibrancy material instead of a custom blur.
-   */
   blur: number | null;
-  /**
-   * Limit the glass to the sidebar (and the rail layout's shell band) and keep the route
-   * content opaque. Off by default to share one translucent fill across the whole window.
-   */
   sidebarOnly: boolean;
 }
 
@@ -70,7 +51,6 @@ export interface ThemeState {
   chromeThemes: Record<ThemeVariant, ChromeTheme>;
   codeThemeIds: Record<ThemeVariant, string>;
   mode: ThemeMode;
-  /** Ignore the theme pack's custom UI font and let the native system stack apply. */
   systemUiFont: boolean;
   translucency: Record<ThemeVariant, WindowTranslucency>;
 }
@@ -170,15 +150,19 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const THEME_SHARE_PREFIX = "codex-theme-v1:";
 const CONTRAST_CURVE_BELOW_BASELINE = 0.7;
 const CONTRAST_CURVE_ABOVE_BASELINE = 2;
-// Keep Codex's original curve anchors even though Synara presets start at zero.
-// This makes the new default render exactly like manually moving the old slider to zero.
+// Keep Codex's original curve anchors even though Synara presets start at zero, so the default matches the old slider at zero.
 const CONTRAST_CURVE_BASELINE: Record<ThemeVariant, number> = {
   dark: 60,
   light: 45,
 };
-// Normalized strength of Codex's default light contrast (45 on the slider): the lowest the
-// light tertiary text tone goes.
 const LIGHT_TERTIARY_CONTRAST_FLOOR = CONTRAST_CURVE_BASELINE.light / 100;
+// Pure neutral gray reads warm next to a warm accent, so secondary text gets a faint cool OKLab shift that fades with the ink's own chroma.
+const GRAY_INK_COOL_SHIFT = { a: -0.003, b: -0.016 };
+const GRAY_INK_OWN_HUE_CHROMA = 0.03;
+// Below this lightness sRGB cannot show the shift, so a near-black ink is lifted to it.
+const GRAY_INK_MIN_LIGHTNESS = 0.16;
+const GRAY_INK_GAMUT_LIGHTNESS_STEP = 0.002;
+const GRAY_INK_GAMUT_MAX_STEPS = 60;
 const SURFACE_UNDER_BASE_ALPHA: Record<ThemeVariant, number> = {
   dark: 0.16,
   light: 0.04,
@@ -231,15 +215,11 @@ const CODE_THEME_SEED_PATCH_METADATA: Partial<
     light: { contrast: true, fonts: { code: true, ui: true }, opaqueWindows: true },
   },
   synara: {
-    // Selecting Synara explicitly applies the complete Codex-based preset, including
-    // its native fonts and translucent material, rather than retaining Linear's style.
     dark: { contrast: true, fonts: { code: true, ui: true }, opaqueWindows: true },
     light: { contrast: true, fonts: { code: true, ui: true }, opaqueWindows: true },
   },
 };
 
-// Mirror the packaged Codex catalog closely enough that share-string validation
-// can preserve the "known theme + variant availability" behavior.
 export const CODE_THEME_OPTIONS: readonly CodeThemeOption[] = [
   { id: "absolutely", label: "Absolutely", variants: ["light", "dark"] },
   { id: "ayu", label: "Ayu", variants: ["dark"] },
@@ -300,39 +280,26 @@ export const DEFAULT_CHROME_THEME_BY_VARIANT: Record<ThemeVariant, ChromeTheme> 
   },
 };
 
-// Full-window glass defaults shared by light and dark themes.
 export const DEFAULT_WINDOW_TRANSLUCENCY_BY_VARIANT: Record<ThemeVariant, WindowTranslucency> = {
   dark: { opacity: 90, blur: 64, sidebarOnly: false },
   light: { opacity: 90, blur: 64, sidebarOnly: false },
 };
 
-/** Thinnest glass fill: below this the window reads as see-through rather than as glass. */
 export const WINDOW_TRANSLUCENCY_OPACITY_MIN = 15;
 
-/** Where the blur slider rests while the vibrancy material is in use; roughly its frosting. */
 export const VIBRANCY_EQUIVALENT_BLUR_RADIUS = 30;
 
-// The rail layout's shell tint scales with the sidebar opacity from its original values
-// (dark 72% -> 64%, light 38% -> 82%), so both surfaces move together.
 const RAIL_SHELL_OPACITY_RATIO_BY_VARIANT: Record<ThemeVariant, number> = {
   dark: 64 / 72,
   light: 82 / 38,
 };
 
-// Whole-window glass: raised chrome (composers, docked panels, cards, controls) is a denser
-// pane of the elevated tone over the body's coat. Its fill tracks the coat's opacity from a
-// floor, so it keeps its contrast against the window at every slider position. Light themes
-// run thinner: their elevated tone is white, and a white pane reads as solid at a fill a dark
-// pane of the same strength does not.
+// Light themes run thinner: their elevated tone is white, and a white pane reads as solid at a fill a dark pane does not.
 const RAISED_GLASS_OPACITY_BY_VARIANT: Record<ThemeVariant, { floor: number; ratio: number }> = {
   dark: { floor: 10, ratio: 0.5 },
   light: { floor: 4, ratio: 0.3 },
 };
 
-// Floating overlays (menus, pickers, popovers, tooltips, toasts) share the composer's material
-// so the whole UI reads as one. Off a whole-window glass shell that is the composer's own fill
-// (`--composer-glass-opacity` in index.css) over a backdrop blur; on one it is the raised tint,
-// with the page cut out from under the overlay instead of blurred (see glassOverlayCutout.ts).
 const OVERLAY_OPACITY = 55;
 
 export const DEFAULT_THEME_STATE: ThemeState = {
@@ -348,8 +315,6 @@ export const DEFAULT_THEME_STATE: ThemeState = {
   mode: "system",
   translucency: DEFAULT_WINDOW_TRANSLUCENCY_BY_VARIANT,
 };
-
-// ─── Theme catalog helpers ────────────────────────────────────────────────
 
 export function isThemeMode(value: unknown): value is ThemeMode {
   return value === "light" || value === "dark" || value === "system";
@@ -379,8 +344,6 @@ export function normalizeCodeThemeId(
     typeof codeThemeId === "string" ? codeThemeId.trim().toLowerCase() : "";
   return isCodeThemeAvailable(normalizedCodeThemeId, variant) ? normalizedCodeThemeId : fallback;
 }
-
-// ─── Theme normalization ──────────────────────────────────────────────────
 
 export function normalizeThemeFonts(value: unknown): ThemeFonts {
   const fonts = isRecord(value) ? value : {};
@@ -476,8 +439,7 @@ function hasStoredCustomUiFont(state: Record<string, unknown>): boolean {
 }
 
 export function normalizeThemeState(value: unknown): ThemeState {
-  // Missing fields in an existing store keep the old Codex defaults. Only a missing
-  // store or an explicit reset opts into the new Synara defaults.
+  // Missing fields in an existing store keep the old Codex defaults; only a missing store or explicit reset opts into the Synara defaults.
   const state = isRecord(value) ? value : {};
   const codeThemeIds = isRecord(state.codeThemeIds) ? state.codeThemeIds : {};
   const chromeThemes = isRecord(state.chromeThemes) ? state.chromeThemes : {};
@@ -507,8 +469,6 @@ export function normalizeThemeState(value: unknown): ThemeState {
       ),
     },
     mode: isThemeMode(state.mode) ? state.mode : DEFAULT_THEME_STATE.mode,
-    // Preserve the UI font older theme states already rendered. New/default states use the
-    // native stack, while an explicit preference always wins after the first save.
     systemUiFont:
       typeof state.systemUiFont === "boolean" ? state.systemUiFont : !hasStoredCustomUiFont(state),
     translucency: {
@@ -536,8 +496,6 @@ export function parseStoredThemeState(rawValue: string | null | undefined): Them
 export function serializeThemeState(state: ThemeState): string {
   return JSON.stringify(state);
 }
-
-// ─── Share-string import / export ─────────────────────────────────────────
 
 export function createThemeShareString(variant: ThemeVariant, pack: ThemePack): string {
   return `${THEME_SHARE_PREFIX}${JSON.stringify({
@@ -616,8 +574,6 @@ export function updateThemePackFromShareString(
     },
   };
 }
-
-// ─── Granular pack mutators ───────────────────────────────────────────────
 
 export function updateChromeTheme(
   state: ThemeState,
@@ -795,7 +751,6 @@ export function resolveThemePack(state: ThemeState, variant: ThemeVariant): Them
   };
 }
 
-/** Publish the raw chrome accent for both appearances, normalized to six-digit hex. */
 export function resolveProfileThemeAccent(state: ThemeState): { light: string; dark: string } {
   return {
     light: resolveThemePack(state, "light").theme.accent,
@@ -819,8 +774,6 @@ export function areThemePacksEqual(left: ThemePack, right: ThemePack): boolean {
   );
 }
 
-// ─── Theme derivation ─────────────────────────────────────────────────────
-
 export function resolveThemeVariant(mode: ThemeMode, systemDark: boolean): ThemeVariant {
   if (mode === "system") {
     return systemDark ? "dark" : "light";
@@ -832,7 +785,6 @@ export function buildThemeCssVariables(
   pack: ThemePack,
   variant: ThemeVariant,
   options?: {
-    /** How the desktop window backs glass; null or absent for an opaque window. */
     windowTranslucency?: DesktopWindowTranslucency | null;
     systemUiFont?: boolean;
     translucency?: WindowTranslucency;
@@ -841,10 +793,7 @@ export function buildThemeCssVariables(
   const resolvedTokens = buildResolvedThemeTokens(pack, variant);
   const codexVariables = resolvedTokens.codexVariables;
   const readCodexVariable = (name: string) => getRequiredVariable(codexVariables, name);
-  // The translucent shell needs something blurring the desktop behind the window: macOS
-  // vibrancy, or the Hyprland compositor. Elsewhere (Windows, other Linux sessions, the
-  // browser) the window is opaque, and a translucent shell would leave the transparent body
-  // and backdrop-filter surfaces bleeding through and (on fractional DPI) rendering blurry.
+  // A translucent shell needs macOS vibrancy or Hyprland blur; elsewhere it would bleed through and render blurry on fractional DPI.
   const material: WindowMaterial =
     options?.windowTranslucency != null && !pack.theme.opaqueWindows ? "translucent" : "opaque";
   const warningColor = WARNING_COLOR_BY_VARIANT[variant];
@@ -853,17 +802,10 @@ export function buildThemeCssVariables(
   const translucencyScope: WindowTranslucencyScope =
     material === "opaque" ? "none" : translucency.sidebarOnly ? "sidebar" : "window";
   const wholeWindowGlass = translucencyScope === "window";
-  // Codex paints the app sidebar with the PRIMARY surface (--color-background-surface,
-  // mapped through --color-token-side-bar-background), not the darker "under" surface.
-  // The under-surface is reserved for the window body behind the content (see
-  // --app-shell-background / --background). Sourcing the sidebar from the primary
-  // surface keeps its pure color matching Codex in both light and dark.
+  // Codex paints the sidebar with the primary surface, not the darker under surface, which is reserved for the window body.
   const sidebarSurface = readCodexVariable("--color-background-surface");
   const settingsSurface = readCodexVariable("--color-background-surface");
   const contentSurface = readCodexVariable("--color-background-surface");
-  // The glass fill at the chosen opacity. Dark themes deepen it toward black so it reads
-  // as charcoal glass. Keep the defaults in sync with the `:root` / `.dark` fallbacks in
-  // index.css.
   const glassSurface =
     variant === "dark"
       ? `color-mix(in srgb, color-mix(in srgb, ${sidebarSurface} 80%, black) ${translucentOpacity}%, transparent)`
@@ -872,7 +814,6 @@ export function buildThemeCssVariables(
     variant === "dark"
       ? readCodexVariable("--color-background-control-opaque")
       : "color-mix(in oklab, var(--color-background-control) 90%, transparent)";
-  // Floating surfaces share the composer's fill, tracking the coat on whole-window glass.
   const raisedGlass = RAISED_GLASS_OPACITY_BY_VARIANT[variant];
   const raisedGlassOpacity = Math.round(raisedGlass.floor + translucentOpacity * raisedGlass.ratio);
   const raisedGlassSurface = `color-mix(in srgb, var(--popover) ${raisedGlassOpacity}%, transparent)`;
@@ -885,9 +826,6 @@ export function buildThemeCssVariables(
     variant,
     resolvedTokens.computed.panel,
   );
-  // Shared surface for the user message bubble and fenced code blocks so both
-  // read as the same "input/source" affordance inside the transcript. Sourced
-  // from the user-message token so code blocks pick up the bubble's color.
   const chatCodeSurface = readCodexVariable("--color-background-user-message");
   const appVariables: Record<string, string> = {
     "--accent": readCodexVariable("--color-background-accent"),
@@ -896,61 +834,36 @@ export function buildThemeCssVariables(
       material === "translucent"
         ? "transparent"
         : readCodexVariable("--color-background-surface-under"),
-    // Whole-window glass: the body carries the ONE translucent coat for the entire window,
-    // and the sidebar, rail shell, and route surfaces above it go clear. Painting the fill
-    // per surface instead would stack it wherever surfaces nest (route wrapper + chat view)
-    // and turn those regions nearly opaque.
+    // Whole-window glass: the body carries the one coat; painting per surface would stack it where surfaces nest and turn them nearly opaque.
     "--app-window-background": wholeWindowGlass
       ? glassSurface
       : material === "translucent"
         ? "transparent"
         : readCodexVariable("--color-background-surface-under"),
-    // Route content surfaces (chat column, route wrappers, dock body); see
-    // `.app-content-surface` in index.css.
     "--app-content-surface": wholeWindowGlass ? "transparent" : contentSurface,
-    // Rail layout shell (top strip + rail): a solid tone on opaque windows, a sheer tint
-    // over the desktop blur so the glass still shows through (see index.css rail rules).
-    // Light keeps a denser tint so the shell stays a light grey over bright wallpapers.
     "--app-rail-shell-opacity": wholeWindowGlass
       ? "0%"
       : material === "translucent"
         ? `${Math.min(100, Math.round(translucentOpacity * RAIL_SHELL_OPACITY_RATIO_BY_VARIANT[variant]))}%`
         : "100%",
     "--app-composer-focus-border": composerFocusBorder,
-    // Raised-chrome fill over the body's coat when the whole window is glass. Empty elsewhere,
-    // which leaves each surface's own fill in charge (see `.app-glass-raised` in index.css).
     "--app-glass-raised-surface": wholeWindowGlass ? raisedGlassSurface : "",
-    // Frosted blur only when the shell is translucent. On an opaque
-    // shell this promotes the surface to a GPU layer that Chromium rasterizes at
-    // the wrong scale on fractional DPI (Windows), so text reads blurry until a
-    // repaint. Keep it "none" on opaque windows.
-    // NOTE: this gates window-vibrancy frosting only. The composer's own glass
-    // (`.chat-composer-surface`, index.css) frosts page content, not the window
-    // material, so — like the floating menus — it stays on across platforms.
+    // Opaque shells promoted to a GPU layer get rasterized at the wrong scale on fractional DPI (Windows), so blur stays off there.
     "--app-composer-picker-backdrop-filter": material === "translucent" ? "blur(32px)" : "none",
     "--app-composer-picker-surface": composerPickerMenuSurface,
     "--app-overlay-surface": overlaySurface,
-    // The coat an overlay sits on once the page is cut out from under it. Whole-window glass
-    // already paints it on the body; sidebar-only glass has no body coat, so the overlay
-    // carries it itself and looks the same over the sidebar and over the content.
+    // Sidebar-only glass has no body coat, so the overlay carries it to look the same over the sidebar and the content.
     "--app-overlay-backing": translucencyScope === "sidebar" ? glassSurface : "",
     "--app-chat-code-surface": chatCodeSurface,
     "--app-user-message-background": chatCodeSurface,
-    // Settings mirrors the chat surface (opaque --color-background-surface) so every
-    // settings element reads as outline-only. With an opaque page there is nothing to
-    // frost, so we skip the backdrop blur (and its compositing cost) entirely.
     "--app-settings-backdrop-filter": "none",
-    // Sidebar-only glass: the sidebar paints the fill so the desktop shows through it (the
-    // desktop blur itself is set natively). Whole-window glass: the body already paints it.
     "--app-sidebar-surface":
       translucencyScope === "sidebar"
         ? glassSurface
         : wholeWindowGlass
           ? "transparent"
           : sidebarSurface,
-    // Sidebar icon chips need a fill of their own so overlapping chips stay separated.
     "--app-sidebar-chip-surface": translucencyScope === "none" ? sidebarSurface : glassSurface,
-    // Matches the chat surface exactly: opaque unless the whole window is glass.
     "--app-settings-surface": wholeWindowGlass ? "transparent" : settingsSurface,
     "--background": readCodexVariable("--color-background-surface-under"),
     "--border": readCodexVariable("--color-border"),
@@ -961,8 +874,6 @@ export function buildThemeCssVariables(
     "--destructive-foreground": pack.theme.surface,
     "--foreground": readCodexVariable("--color-text-foreground"),
     "--info": pack.theme.accent,
-    // Keep legacy app-level "info" consumers on Codex's accent-text path so
-    // links, file labels, and similar affordances inherit the real light/dark logic.
     "--info-foreground": readCodexVariable("--color-text-accent"),
     "--input": readCodexVariable("--color-background-control-opaque"),
     "--muted": readCodexVariable("--color-background-elevated-secondary"),
@@ -977,7 +888,6 @@ export function buildThemeCssVariables(
     "--sidebar": readCodexVariable("--color-background-surface"),
     "--sidebar-accent": readCodexVariable("--color-background-button-secondary-hover"),
     "--sidebar-accent-active": readCodexVariable("--color-background-button-secondary-hover"),
-    // Selected sidebar row shares the user-message bubble gray so it pairs with the theme.
     "--sidebar-selected": chatCodeSurface,
     "--sidebar-accent-foreground": readCodexVariable("--color-text-foreground"),
     "--sidebar-border": readCodexVariable("--color-border"),
@@ -985,8 +895,7 @@ export function buildThemeCssVariables(
     "--success": pack.theme.semanticColors.diffAdded,
     "--success-foreground": pack.theme.surface,
     "--theme-font-code-family": normalizeMonospaceFontFamilyCssValue(pack.theme.fonts.code) ?? "",
-    // Empty string → the applier removes the property, so the base -apple-system stack
-    // (SF Pro on macOS) takes over when the user prefers the native font.
+    // An empty string makes the applier remove the property so the native -apple-system stack takes over.
     "--theme-font-ui-family": options?.systemUiFont
       ? ""
       : (normalizeFontFamilyCssValue(pack.theme.fonts.ui) ?? ""),
@@ -1040,6 +949,7 @@ function buildComputedTheme(theme: ChromeTheme, variant: ThemeVariant) {
     contrast,
     editorBackground:
       variant === "light" ? mixRgb(surface, WHITE, 0.12) : mixRgb(surface, ink, 0.07),
+    grayInk: buildGrayInk(ink),
     ink,
     surface,
     surfaceUnder: buildSurfaceUnder(theme, surface, ink, variant),
@@ -1091,8 +1001,6 @@ function buildCodexCssVariables(
     "--color-background-panel": panelBackground,
     "--color-background-surface": theme.theme.surface,
     "--color-background-surface-under": theme.surfaceUnder,
-    // The user message bubble has always reused the subtle secondary surface
-    // (theme ink at ~4% over the background); keep it sourced from there.
     "--color-background-user-message": derivedTokens.buttonSecondaryBackground,
     "--color-border": derivedTokens.border,
     "--color-border-opaque": derivedTokens.borderOpaque,
@@ -1120,8 +1028,7 @@ function buildCodexCssVariables(
     "--color-text-button-tertiary": derivedTokens.textButtonTertiary,
     "--color-text-foreground": derivedTokens.textForeground,
     "--color-text-foreground-secondary": derivedTokens.textForegroundSecondary,
-    // Codex's everyday secondary text (`--color-text-secondary`): ink at a fixed 65%.
-    "--color-text-secondary": formatRgba(theme.ink, 0.65),
+    "--color-text-secondary": formatRgba(theme.grayInk, 0.65),
     "--color-text-foreground-tertiary": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlack": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlue": theme.theme.accent,
@@ -1146,7 +1053,6 @@ function buildCodexCssVariables(
 }
 
 function buildTerminalAnsiGreen(diffAddedColor: string): string {
-  // Terminal success green should read calmer than diff decorations on a white shell.
   return mixHex(diffAddedColor, "#000000", 0.18);
 }
 
@@ -1258,7 +1164,6 @@ function getRequiredVariable(variables: Record<string, string>, name: string): s
 }
 
 function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
-  // Mirrors Codex Electron's light chrome derivation from chrome-theme-C3NmvE0H.js.
   const controlBase = mixRgb(theme.surface, WHITE, 0.09 + theme.contrast * 0.04);
   const elevatedSecondaryBase = mixRgb(theme.surface, WHITE, 0.08 + theme.contrast * 0.08);
   const elevatedPrimaryBase = mixRgb(theme.surface, WHITE, 0.16 + theme.contrast * 0.12);
@@ -1275,12 +1180,7 @@ function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
       theme.theme.accent,
       0.12 + theme.contrast * 0.045,
     ),
-    // Light borders run slightly stronger than Codex's base derivation so the chat
-    // seam (--color-border) and chat/header dividers (--color-border-light) read
-    // clearly on white surfaces. Keep the bump small; don't exceed borderHeavy.
     border: formatRgba(theme.ink, 0.09 + theme.contrast * 0.04),
-    // The border composited onto the surface: lines that cross or meet (the tool-call
-    // branches) keep one even tone instead of darkening where they overlap.
     borderOpaque: formatOpaqueRgb(
       mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.09 + theme.contrast * 0.04),
     ),
@@ -1306,27 +1206,23 @@ function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     elevatedSecondaryOpaque: formatOpaqueRgb(elevatedSecondaryBase),
     iconAccent: theme.theme.accent,
     iconPrimary: theme.theme.ink,
-    iconSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    iconTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    iconSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    iconTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     simpleScrim: formatRgba(BLACK, 0.08 + theme.contrast * 0.04),
     textAccent: theme.theme.accent,
     textButtonPrimary: theme.theme.surface,
     textButtonSecondary: theme.theme.ink,
-    textButtonTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    textButtonTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     textForeground: theme.theme.ink,
-    textForegroundSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    // Tool-call rows, "Worked for" and other chrome labels: never lighter than Codex's
-    // default contrast gives, so they stay legible while the surfaces keep the lighter
-    // low-contrast look.
+    textForegroundSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
     textForegroundTertiary: formatRgba(
-      theme.ink,
+      theme.grayInk,
       0.45 + Math.max(theme.contrast, LIGHT_TERTIARY_CONTRAST_FLOOR) * 0.1,
     ),
   };
 }
 
 function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
-  // Mirrors Codex Electron's dark chrome derivation from chrome-theme-C3NmvE0H.js.
   const controlBase = mixRgb(theme.surface, theme.ink, 0.06 + theme.contrast * 0.05);
   const focusBase = mixRgb(theme.accent, WHITE, 0.3 + theme.contrast * 0.15);
   const elevatedPrimaryBase = mixRgb(theme.surface, theme.ink, 0.08 + theme.contrast * 0.08);
@@ -1336,19 +1232,13 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     accentBackgroundActive: mixHex("#000000", theme.theme.accent, 0.22 + theme.contrast * 0.12),
     accentBackgroundHover: mixHex("#000000", theme.theme.accent, 0.21 + theme.contrast * 0.1),
     border: formatRgba(theme.ink, 0.1 + theme.contrast * 0.04),
-    // The border composited onto the surface: lines that cross or meet (the tool-call
-    // branches) keep one even tone instead of darkening where they overlap.
     borderOpaque: formatOpaqueRgb(
       mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.1 + theme.contrast * 0.04),
     ),
-    // Opaque, as in the light derivation: at 0.63 alpha a 2px focus ring drew under 3:1
-    // against the surface for darker accents (the Codex blue reads 2.56:1).
+    // Opaque, as in light: at 0.63 alpha a 2px focus ring drew under 3:1 against darker accents (the Codex blue reads 2.56:1).
     borderFocus: formatOpaqueRgb(focusBase),
     borderHeavy: formatRgba(theme.ink, 0.16 + theme.contrast * 0.06),
     borderLight: formatRgba(theme.ink, 0.06 + theme.contrast * 0.02),
-    // High-contrast primary button (white-on-dark) mirroring the light-mode
-    // derivation (bg = ink, text = surface). Intentionally diverges from Codex
-    // Electron's dark elevated primary so the primary action reads as filled.
     buttonPrimaryBackground: theme.theme.ink,
     buttonPrimaryBackgroundActive: formatRgba(theme.ink, 0.07 + theme.contrast * 0.05),
     buttonPrimaryBackgroundHover: formatRgba(theme.ink, 0.04 + theme.contrast * 0.03),
@@ -1372,21 +1262,47 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     ),
     iconAccent: formatOpaqueRgb(focusBase),
     iconPrimary: formatRgba(theme.ink, 0.82 + theme.contrast * 0.14),
-    iconSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    iconTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    iconSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    iconTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     simpleScrim: formatRgba(theme.ink, 0.08 + theme.contrast * 0.04),
-    // Codex brightens dark accent affordances through the same focus mix used
-    // for the border, rather than using the raw accent directly.
     textAccent: formatOpaqueRgb(focusBase),
     textButtonPrimary: theme.theme.surface,
-    // Full ink, as in the light derivation and the stylesheet default: a mix towards the
-    // surface left secondary button labels near 3:1 on dark themes.
+    // Full ink: a mix towards the surface left secondary button labels near 3:1 on dark themes.
     textButtonSecondary: theme.theme.ink,
-    textButtonTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    textButtonTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
     textForeground: theme.theme.ink,
-    textForegroundSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    textForegroundTertiary: formatRgba(theme.ink, 0.42 + theme.contrast * 0.13),
+    textForegroundSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
+    textForegroundTertiary: formatRgba(theme.grayInk, 0.42 + theme.contrast * 0.13),
   };
+}
+
+function buildGrayInk(ink: RgbColor): RgbColor {
+  const lab = linearToOklab({
+    r: srgbToLinear(ink.red / 255),
+    g: srgbToLinear(ink.green / 255),
+    b: srgbToLinear(ink.blue / 255),
+  });
+  const strength = Math.max(0, 1 - Math.hypot(lab.a, lab.b) / GRAY_INK_OWN_HUE_CHROMA);
+  if (strength === 0) {
+    return ink;
+  }
+
+  const a = lab.a + GRAY_INK_COOL_SHIFT.a * strength;
+  const b = lab.b + GRAY_INK_COOL_SHIFT.b * strength;
+  let lightness = lab.l + Math.max(0, GRAY_INK_MIN_LIGHTNESS - lab.l) * strength;
+  let linear = oklabToLinear({ a, b, l: lightness });
+  // A near-white ink has no room for more blue: darken it to fit the gamut, since clipping would bend the hue toward cyan.
+  for (
+    let step = 0;
+    step < GRAY_INK_GAMUT_MAX_STEPS && Math.max(linear.r, linear.g, linear.b) > 1;
+    step += 1
+  ) {
+    lightness -= GRAY_INK_GAMUT_LIGHTNESS_STEP;
+    linear = oklabToLinear({ a, b, l: lightness });
+  }
+
+  const toByte = (value: number) => Math.round(linearToSrgb(Math.min(1, Math.max(0, value))) * 255);
+  return { blue: toByte(linear.b), green: toByte(linear.g), red: toByte(linear.r) };
 }
 
 function buildSurfaceUnder(
@@ -1436,8 +1352,6 @@ function normalizeContrastStrength(value: number, variant: ThemeVariant): number
 
   return baselineRatio + (curvedValue - baselineRatio) * CONTRAST_CURVE_ABOVE_BASELINE;
 }
-
-// ─── Parsing helpers ──────────────────────────────────────────────────────
 
 function parseThemeSharePayload(value: unknown): ThemeSharePayload {
   if (!isRecord(value)) {
@@ -1575,8 +1489,6 @@ function normalizeFontSelection(value: unknown): string | null {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-// ─── Color math ───────────────────────────────────────────────────────────
 
 function parseHexColor(value: string): RgbColor {
   const hexValue = value.slice(1);

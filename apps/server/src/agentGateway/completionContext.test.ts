@@ -29,7 +29,6 @@ describe("delegated result context", () => {
     ];
     const blocks = renderDelegatedResults(results, 16_000);
     expect(blocks.join("").length).toBeLessThanOrEqual(16_000);
-    // Every result still arrives, identifiable and readable in full on request.
     for (const [index, block] of blocks.entries()) {
       const id = index === 9 ? "short" : `long-${index}`;
       const parsed = JSON.parse(block.slice(block.indexOf("{"))) as {

@@ -1,9 +1,3 @@
-// FILE: ConnectionsSettingsPanel.tsx
-// Purpose: The Connections pane — three tabs: devices that control this computer,
-//          computers this one controls, and SSH.
-// Layer: Settings UI components
-// Exports: ConnectionsSettingsPanel
-
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -25,6 +19,8 @@ import { ConnectionsThisComputer } from "./ConnectionsThisComputer";
 import { ConnectionsSshHosts } from "./ConnectionsSshHost";
 import { SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { SYNARA_PLAN_SECTION_ID } from "./BillingSettingsPanel";
+import { t } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 type ConnectionsTab = "this" | "others" | "ssh";
 
@@ -54,34 +50,57 @@ export function ConnectionsSettingsPanel({
 
   if (capability?.remoteConnections !== true)
     return (
-      <SettingsSection title="Connections">
+      <SettingsSection title={t("settings:connections")}>
         <SettingsListRow
-          title="Unavailable in this build"
+          title={t("settings:unavailableInThisBuild")}
           description={
             capability?.remoteUnavailableReason ??
-            "Update the local controller to manage remote access."
+            t("settings:updateTheLocalControllerToManageRemoteAccess")
           }
         />
       </SettingsSection>
     );
 
-  const signedIn = account.me !== null;
-  if (!signedIn)
+  if (account.signedOut === true)
     return (
-      <SettingsSection title="Connections">
+      <SettingsSection title={t("settings:connections")}>
         <SettingsListRow
-          title="Sign in to connect your devices"
-          description="Use the same account on this computer and on the devices that control it."
+          title={t("settings:signInToConnectYourDevices")}
+          description={t("settings:useTheSameAccountOnThisComputerAnd")}
           actions={
             <Button size="xs" shape="capsule" onClick={openSignIn}>
-              Sign in
+              {t("settings:signIn")}
             </Button>
           }
         />
       </SettingsSection>
     );
+  if (account.me === null)
+    return (
+      <SettingsSection title={t("settings:connections")}>
+        <SettingsListRow
+          title={
+            account.statusUnavailable
+              ? t("settings:yourAccountIsUnavailable")
+              : t("settings:checkingYourAccount")
+          }
+          description={
+            account.statusUnavailable
+              ? t("settings:synaraCouldNotCheckYourSignInStatus")
+              : t("settings:reachingYourAccount")
+          }
+          actions={
+            account.statusUnavailable ? (
+              <Button size="xs" shape="capsule" onClick={() => void account.refetchStatus?.()}>
+                {t("settings:retry")}
+              </Button>
+            ) : undefined
+          }
+        />
+      </SettingsSection>
+    );
 
-  const computerNoun = isMacNavigatorPlatform() ? "Mac" : "computer";
+  const computerNoun = isMacNavigatorPlatform() ? "Mac" : t("settings:computerNoun");
   const canViewProPlans =
     billingEnabled &&
     !billing.isError &&
@@ -129,7 +148,6 @@ export function ConnectionsSettingsPanel({
 function ConnectionsSsh() {
   const navigate = useNavigate();
   const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
-  // Remote releases publish no SSH runtime; the server refuses SSH setup there too.
   const showSshSetup =
     !!window.desktopBridge &&
     flavor !== "remote" &&
@@ -138,8 +156,8 @@ function ConnectionsSsh() {
     <SettingsSection title="SSH">
       {showSshSetup ? <ConnectionsSshHosts /> : null}
       <SettingsListRow
-        title="Link a headless machine"
-        description="A machine without a browser prints a short code. Enter it here to link it to your account."
+        title={t("settings:linkAHeadlessMachine")}
+        description={t("settings:aMachineWithoutABrowserPrintsAShort")}
         actions={
           <Button
             size="xs"
@@ -147,18 +165,17 @@ function ConnectionsSsh() {
             variant="subtle"
             onClick={() => void navigate({ to: "/link" })}
           >
-            Enter a code
+            {t("settings:enterACode")}
           </Button>
         }
       />
       <SettingsListRow
-        title="Port forwarding"
+        title={t("settings:portForwarding")}
         description={
-          <>
-            Start Synara on the remote machine with{" "}
-            <code className="font-mono text-ui-sm text-foreground">--ssh-forward-port</code>, then
-            forward that port over SSH. Synara does not set up SSH keys or routes for you.
-          </>
+          <Translation
+            message="settings:portForwardingDescription"
+            components={{ code: <code className="font-mono text-ui-sm text-foreground" /> }}
+          />
         }
       />
     </SettingsSection>

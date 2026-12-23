@@ -14,7 +14,6 @@ export function createPinnedShardSequencer(
 
       const pinnedShard = (file: TestSpecification) =>
         pins[relative(config.root, file.moduleId).split(sep).join("/")];
-      // Replace the native placement only for pinned files, once per file.
       return [
         ...native.filter((file) => pinnedShard(file) === undefined),
         ...files.filter((file) => pinnedShard(file) === index),

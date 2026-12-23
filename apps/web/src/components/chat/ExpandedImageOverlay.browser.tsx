@@ -14,6 +14,7 @@ import { toAttachmentPreviewUrl } from "~/lib/wsHttpUrl";
 import { NATIVE_SURFACE_OCCLUSION_SYNC_EVENT } from "~/lib/nativeSurfaceOcclusion";
 import { ExpandedImageOverlay } from "./ExpandedImageOverlay";
 import { useExpandedImagePreview } from "./useExpandedImagePreview";
+import { PortalContainerProvider } from "../ui/portalContainer";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 vi.mock("~/lib/hosts/executionContext", async (importOriginal) => ({
@@ -34,7 +35,6 @@ const imageBytes = new Uint8Array(
 const imageResponse = () =>
   new Response(imageBytes.slice(), { headers: { "Content-Type": "image/png" } });
 
-/** Keep the real typed parent/child request path while substituting only host HTTP responses. */
 function remoteCapability(fetchResponse: typeof fetch) {
   const controller = {
     environmentId: EnvironmentId.makeUnsafe("controller"),
@@ -137,6 +137,88 @@ describe("ExpandedImageOverlay", () => {
 
   afterEach(() => {
     document.body.innerHTML = "";
+  });
+
+  it("covers the whole window from inside a clipped, scaled pane when portaled to the body", async () => {
+    const screen = await render(
+      <div
+        data-testid="scaled-pane"
+        style={{
+          width: 200,
+          height: 150,
+          overflow: "hidden",
+          transform: "scale(0.5)",
+          contain: "paint",
+        }}
+      >
+        <ExpandedImageOverlay
+          expandedImage={{ images: [{ src: inlineImage, name: "Pane image" }], index: 0 }}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          portalToBody
+        />
+      </div>,
+    );
+    try {
+      const overlay = await page.getByRole("dialog", { name: "Expanded image preview" }).element();
+      expect(overlay.closest('[data-testid="scaled-pane"]')).toBeNull();
+      expect(overlay.parentElement).toBe(document.body);
+      const box = overlay.getBoundingClientRect();
+      expect(box.width).toBe(window.innerWidth);
+      expect(box.height).toBe(window.innerHeight);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("keeps a mini chat preview and its keyboard shortcuts in the owning window", async () => {
+    function Preview() {
+      const preview = useExpandedImagePreview();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              preview.setExpandedImage({
+                images: [
+                  { src: inlineImage, name: "First" },
+                  { src: inlineImage, name: "Second" },
+                ],
+                index: 0,
+              })
+            }
+          >
+            Show preview
+          </button>
+          <ExpandedImageOverlay
+            expandedImage={preview.expandedImage}
+            onClose={preview.closeExpandedImage}
+            onNavigate={preview.navigateExpandedImage}
+            portalToBody
+          />
+        </>
+      );
+    }
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const child = frame.contentWindow!;
+    const body = child.document.body;
+    const screen = await render(
+      <PortalContainerProvider container={body}>
+        <Preview />
+      </PortalContainerProvider>,
+    );
+    try {
+      await page.getByRole("button", { name: "Show preview" }).click();
+      expect(body.querySelector('[role="dialog"]')?.parentElement).toBe(body);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      child.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      await expect.poll(() => body.querySelector("img")?.alt).toBe("Second");
+      child.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await expect.poll(() => body.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await screen.unmount();
+      frame.remove();
+    }
   });
 
   it("signals native surfaces when the overlay opens and closes", async () => {

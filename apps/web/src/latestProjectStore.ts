@@ -30,8 +30,7 @@ export const useLatestProjectStore = create<LatestProjectStore>()(
     {
       name: LATEST_PROJECT_STORAGE_KEY,
       storage: createJSONStorage(() => executionStorage),
-      // Guard against a corrupt persisted value (non-string) reaching consumers
-      // that treat it as a project id.
+      // Guard against a corrupt persisted non-string value reaching consumers that treat it as a project id.
       merge: (persisted, current) => {
         const persistedId = (persisted as { latestProjectId?: unknown } | undefined)
           ?.latestProjectId;

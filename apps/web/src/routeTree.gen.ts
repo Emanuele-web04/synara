@@ -17,6 +17,7 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatPluginsRouteImport } from './routes/_chat.plugins'
 import { Route as ChatMatesRouteImport } from './routes/_chat.mates'
 import { Route as ChatLinkRouteImport } from './routes/_chat.link'
+import { Route as ChatInfinityRouteImport } from './routes/_chat.infinity'
 import { Route as ChatInboxRouteImport } from './routes/_chat.inbox'
 import { Route as ChatAutomationsRouteImport } from './routes/_chat.automations'
 import { Route as ChatThreadIdRouteImport } from './routes/_chat.$threadId'
@@ -71,6 +72,11 @@ const ChatMatesRoute = ChatMatesRouteImport.update({
 const ChatLinkRoute = ChatLinkRouteImport.update({
   id: '/link',
   path: '/link',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatInfinityRoute = ChatInfinityRouteImport.update({
+  id: '/infinity',
+  path: '/infinity',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatInboxRoute = ChatInboxRouteImport.update({
@@ -160,6 +166,7 @@ export interface FileRoutesByFullPath {
   '/$threadId': typeof ChatThreadIdRoute
   '/automations': typeof ChatAutomationsRouteWithChildren
   '/inbox': typeof ChatInboxRoute
+  '/infinity': typeof ChatInfinityRoute
   '/link': typeof ChatLinkRoute
   '/mates': typeof ChatMatesRoute
   '/plugins': typeof ChatPluginsRoute
@@ -183,6 +190,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/$threadId': typeof ChatThreadIdRoute
   '/inbox': typeof ChatInboxRoute
+  '/infinity': typeof ChatInfinityRoute
   '/link': typeof ChatLinkRoute
   '/mates': typeof ChatMatesRoute
   '/plugins': typeof ChatPluginsRoute
@@ -209,6 +217,7 @@ export interface FileRoutesById {
   '/_chat/$threadId': typeof ChatThreadIdRoute
   '/_chat/automations': typeof ChatAutomationsRouteWithChildren
   '/_chat/inbox': typeof ChatInboxRoute
+  '/_chat/infinity': typeof ChatInfinityRoute
   '/_chat/link': typeof ChatLinkRoute
   '/_chat/mates': typeof ChatMatesRoute
   '/_chat/plugins': typeof ChatPluginsRoute
@@ -237,6 +246,7 @@ export interface FileRouteTypes {
     | '/$threadId'
     | '/automations'
     | '/inbox'
+    | '/infinity'
     | '/link'
     | '/mates'
     | '/plugins'
@@ -260,6 +270,7 @@ export interface FileRouteTypes {
   to:
     | '/$threadId'
     | '/inbox'
+    | '/infinity'
     | '/link'
     | '/mates'
     | '/plugins'
@@ -285,6 +296,7 @@ export interface FileRouteTypes {
     | '/_chat/$threadId'
     | '/_chat/automations'
     | '/_chat/inbox'
+    | '/_chat/infinity'
     | '/_chat/link'
     | '/_chat/mates'
     | '/_chat/plugins'
@@ -367,6 +379,13 @@ declare module '@tanstack/react-router' {
       path: '/link'
       fullPath: '/link'
       preLoaderRoute: typeof ChatLinkRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/infinity': {
+      id: '/_chat/infinity'
+      path: '/infinity'
+      fullPath: '/infinity'
+      preLoaderRoute: typeof ChatInfinityRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/inbox': {
@@ -513,6 +532,7 @@ interface ChatRouteChildren {
   ChatThreadIdRoute: typeof ChatThreadIdRoute
   ChatAutomationsRoute: typeof ChatAutomationsRouteWithChildren
   ChatInboxRoute: typeof ChatInboxRoute
+  ChatInfinityRoute: typeof ChatInfinityRoute
   ChatLinkRoute: typeof ChatLinkRoute
   ChatMatesRoute: typeof ChatMatesRoute
   ChatPluginsRoute: typeof ChatPluginsRoute
@@ -536,6 +556,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatThreadIdRoute: ChatThreadIdRoute,
   ChatAutomationsRoute: ChatAutomationsRouteWithChildren,
   ChatInboxRoute: ChatInboxRoute,
+  ChatInfinityRoute: ChatInfinityRoute,
   ChatLinkRoute: ChatLinkRoute,
   ChatMatesRoute: ChatMatesRoute,
   ChatPluginsRoute: ChatPluginsRoute,

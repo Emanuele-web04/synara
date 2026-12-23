@@ -1,4 +1,3 @@
-// Oversized fenced blocks retain their source without synchronous highlighting.
 import { render } from "vitest-browser-react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -36,9 +35,7 @@ it("shows new streaming code while the next worker result is pending", async () 
         <ChatMarkdown text={block(nextCode)} cwd={undefined} isStreaming findQuery="currentLine" />,
       );
 
-      await expect
-        .poll(() => postMessage.mock.calls[0]?.[0])
-        .toMatchObject({ code: `${nextCode}\n` });
+      await expect.poll(() => postMessage.mock.calls[0]?.[0]).toMatchObject({ code: nextCode });
       expect(document.querySelector(".chat-markdown-codeblock pre")?.textContent).toContain(
         nextCode,
       );

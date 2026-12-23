@@ -1,26 +1,18 @@
-// FILE: GitHubItemHeader.tsx
-// Purpose: The header a GitHub item's detail opens with, the same for pull requests and issues:
-//          a state pill (its chevron opens the host's state menu) beside "repo #n"; the large
-//          title; author, time, and (pull requests) head to base; then the labels. The actions
-//          (and, on a narrow window, the back control) live in the page's top bar. Hosts that
-//          show the detail as a page use it (the inbox); the chat dock keeps its compact header.
-// Layer: Pull request presentation
-// Exports: GitHubItemHeader, GitHubItemHeaderItem, GitHubItemBackButton
-
-import type {
-  GitHubIssueDetail,
-  GitPullRequestMergeability,
-  PullRequestDetail,
+import {
+  PULL_REQUEST_TITLE_MAX_LENGTH,
+  type GitHubIssueDetail,
+  type GitPullRequestMergeability,
+  type PullRequestDetail,
 } from "@synara/contracts";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import { IconButton } from "~/components/ui/icon-button";
 import { Menu, MenuTrigger } from "~/components/ui/menu";
-import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon } from "~/lib/icons";
+import { useCommitDraft, useCommitDraftBlurHandlers } from "~/lib/automationInlineDraft";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, PencilIcon } from "~/lib/icons";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
-import { GitHubLabelChips } from "./GitHubLabelChips";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestMetaLine } from "./PullRequestMetaLine";
 import {
@@ -33,8 +25,9 @@ import {
   resolveIssueStatePresentation,
   resolvePrStatePresentation,
 } from "./pullRequestStatePresentation";
-import { PR_FINE_TEXT_CLASS_NAME, PR_META_TEXT_CLASS_NAME } from "./pullRequestText";
+import { PR_BODY_TEXT_CLASS_NAME, PR_QUIET_INK_CLASS_NAME } from "./pullRequestText";
 import { useTranslation } from "~/i18n";
+import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
 
 type HeaderFields =
   | "number"
@@ -46,7 +39,6 @@ type HeaderFields =
   | "updatedAt"
   | "labels";
 
-/** What the header shows, from either detail. Pull request detail carries no assignees. */
 export type GitHubItemHeaderItem =
   | ({
       kind: "pullRequest";
@@ -57,7 +49,79 @@ export type GitHubItemHeaderItem =
       HeaderFields | "state" | "stateReason" | "assignees"
     >);
 
-/** Returns a narrow layout from the detail to the list; leads the detail page's top bar. */
+const MIDDLE_TRUNCATION_TAIL_LENGTH = 6;
+
+export function MiddleTruncatedText({ text, className }: { text: string; className?: string }) {
+  if (text.length <= MIDDLE_TRUNCATION_TAIL_LENGTH * 2) {
+    return (
+      <span className={cn("min-w-0 truncate", className)} title={text}>
+        {text}
+      </span>
+    );
+  }
+  return (
+    <span className={cn("flex min-w-0", className)} title={text}>
+      <span className="min-w-0 truncate">{text.slice(0, -MIDDLE_TRUNCATION_TAIL_LENGTH)}</span>
+      <span className="shrink-0">{text.slice(-MIDDLE_TRUNCATION_TAIL_LENGTH)}</span>
+    </span>
+  );
+}
+
+const TITLE_TEXT_CLASS_NAME =
+  "text-[1.5rem] leading-[1.25] font-semibold tracking-tight break-words";
+
+const trimTitle = (value: string) => value.trim();
+const titleError = (value: string) => (value.length === 0 ? "empty" : null);
+
+function GitHubItemTitleField({
+  title,
+  onCommit,
+  onDone,
+}: {
+  title: string;
+  onCommit: (title: string) => void;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation();
+  const draft = useCommitDraft({
+    value: title,
+    onCommit,
+    validate: titleError,
+    normalize: trimTitle,
+  });
+  const { onBlur, revertAndBlur } = useCommitDraftBlurHandlers(draft);
+  return (
+    <textarea
+      autoFocus
+      rows={1}
+      value={draft.draft}
+      maxLength={PULL_REQUEST_TITLE_MAX_LENGTH}
+      aria-label={t("git:pullRequestTitle")}
+      aria-invalid={draft.error !== null || undefined}
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => draft.setDraft(event.target.value.replace(/\s*\n\s*/g, " "))}
+      onBlur={() => {
+        onBlur();
+        onDone();
+      }}
+      onKeyDown={(event) => {
+        if (isImeComposingKeyEvent(event.nativeEvent)) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          revertAndBlur(event.currentTarget);
+        }
+      }}
+      className={cn(
+        TITLE_TEXT_CLASS_NAME,
+        "font-system-ui field-sizing-content -mx-2 -my-1 min-w-0 flex-1 resize-none rounded-lg bg-foreground/4 px-2 py-1 text-foreground outline-none ring-1 ring-[color:var(--color-border)] focus-visible:ring-ring",
+      )}
+    />
+  );
+}
+
 export function GitHubItemBackButton({
   onBack,
   className,
@@ -83,14 +147,16 @@ export function GitHubItemBackButton({
 export function GitHubItemHeader({
   item,
   stateMenu,
+  onRenameTitle,
   className,
 }: {
   item: GitHubItemHeaderItem;
-  /** The entries of the state pill's menu (Draft / Ready for review). Absent: a plain pill. */
   stateMenu?: ReactNode;
+  onRenameTitle?: ((title: string) => void) | undefined;
   className?: string;
 }) {
   const { t, formatLocale } = useTranslation();
+  const [editingTitle, setEditingTitle] = useState(false);
 
   const state =
     item.kind === "pullRequest"
@@ -102,7 +168,7 @@ export function GitHubItemHeader({
               state={item.state}
               isDraft={item.isDraft}
               mergeability={item.mergeability}
-              className="size-3.5"
+              className="size-4"
             />
           ),
         }
@@ -110,17 +176,13 @@ export function GitHubItemHeader({
           word: t(ISSUE_STATE_SHORT_LABEL_KEYS[resolveIssueStatePresentation(item).shortLabel]),
           colorClass: resolveIssueStatePresentation(item).colorClass,
           glyph: (
-            <IssueStateGlyph
-              state={item.state}
-              stateReason={item.stateReason}
-              className="size-3.5"
-            />
+            <IssueStateGlyph state={item.state} stateReason={item.stateReason} className="size-4" />
           ),
         };
   const repositoryName = item.repository.split("/").pop() ?? item.repository;
   const pillClassName = cn(
-    PR_META_TEXT_CLASS_NAME,
-    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 font-medium",
+    PR_BODY_TEXT_CLASS_NAME,
+    "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 font-medium",
     "bg-[color-mix(in_srgb,currentColor_12%,transparent)]",
     state.colorClass,
   );
@@ -131,7 +193,7 @@ export function GitHubItemHeader({
     </>
   );
   return (
-    <header className={cn("shrink-0 pb-4", className)}>
+    <header className={cn("shrink-0 pb-6", className)}>
       <div className="flex min-w-0 items-center gap-2">
         {stateMenu ? (
           <Menu>
@@ -143,7 +205,7 @@ export function GitHubItemHeader({
               )}
             >
               {pillContent}
-              <ChevronDownIcon aria-hidden className="size-3" />
+              <ChevronDownIcon aria-hidden className="size-3.5" />
             </MenuTrigger>
             <ComposerPickerMenuPopup align="start" side="bottom" className="w-48 min-w-48">
               {stateMenu}
@@ -153,39 +215,55 @@ export function GitHubItemHeader({
           <span className={pillClassName}>{pillContent}</span>
         )}
         <span
-          className={cn(PR_META_TEXT_CLASS_NAME, "min-w-0 truncate text-muted-foreground")}
+          className={cn(PR_BODY_TEXT_CLASS_NAME, "min-w-0 truncate text-muted-foreground")}
           title={item.repository}
         >
           {repositoryName} #{item.number}
         </span>
       </div>
-      {/* Large heading: one of the two places a fixed size is allowed. */}
-      <h1 className="mt-3 text-[1.75rem] leading-tight font-semibold tracking-tight break-words">
-        {item.title}
-      </h1>
-      <PullRequestMetaLine
-        className={cn(PR_META_TEXT_CLASS_NAME, "mt-3 flex-wrap text-muted-foreground")}
-      >
-        <PullRequestActorLabel actor={item.author} className="font-medium text-foreground" />
-        <span title={new Date(item.createdAt).toLocaleString(formatLocale)}>
+      <div className="mt-4 flex min-w-0 items-start gap-3">
+        {onRenameTitle && editingTitle ? (
+          <GitHubItemTitleField
+            title={item.title}
+            onCommit={onRenameTitle}
+            onDone={() => setEditingTitle(false)}
+          />
+        ) : (
+          <h1 className={cn(TITLE_TEXT_CLASS_NAME, "min-w-0 flex-1")}>{item.title}</h1>
+        )}
+        {onRenameTitle ? (
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            label={t("git:editTitle")}
+            tooltip={t("git:editTitle")}
+            className={cn("mt-0.5 shrink-0 text-muted-foreground", editingTitle && "invisible")}
+            onClick={() => setEditingTitle(true)}
+          >
+            <PencilIcon />
+          </IconButton>
+        ) : null}
+      </div>
+      <PullRequestMetaLine className={cn(PR_BODY_TEXT_CLASS_NAME, "mt-3", PR_QUIET_INK_CLASS_NAME)}>
+        <PullRequestActorLabel
+          actor={item.author}
+          className="shrink-0 gap-2 font-medium text-foreground"
+          avatarClassName="size-6 text-ui-2xs"
+        />
+        <span
+          className="shrink-0 whitespace-nowrap"
+          title={new Date(item.createdAt).toLocaleString(formatLocale)}
+        >
           {formatRelativeTimeAgo(item.createdAt, undefined, formatLocale, t)}
         </span>
         {item.kind === "pullRequest" ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span
-              className={cn(PR_FINE_TEXT_CLASS_NAME, "min-w-0 truncate")}
-              title={item.headBranch}
-            >
-              {item.headBranch}
-            </span>
-            <ArrowRightIcon aria-hidden className="size-3.5 shrink-0" />
-            <span className={cn(PR_FINE_TEXT_CLASS_NAME, "shrink-0")}>{item.baseBranch}</span>
+          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+            <MiddleTruncatedText text={item.headBranch} />
+            <ArrowRightIcon aria-hidden className="size-4 shrink-0" />
+            <span className="shrink-0">{item.baseBranch}</span>
           </span>
         ) : null}
       </PullRequestMetaLine>
-      {item.kind === "pullRequest" && item.labels.length > 0 ? (
-        <GitHubLabelChips labels={item.labels} className="mt-3 flex-wrap" />
-      ) : null}
     </header>
   );
 }

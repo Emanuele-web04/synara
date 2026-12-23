@@ -4,22 +4,27 @@ import { mergeConfig } from "vite";
 
 import appConfig from "../vite.config";
 
-export default mergeConfig(appConfig, {
+// The app's chunk groups are rooted at its own entry, which no harness page loads.
+const { build: _appBuild, ...harnessBase } = appConfig;
+
+export default mergeConfig(harnessBase, {
   resolve: {
-    alias: {
-      // Production-mode React with the Profiler enabled, so harness runs can report
-      // real commit counts/durations without dev-build overhead skewing timings.
-      "react-dom/client": "react-dom/profiling",
-    },
+    // Profiling React logs every component render, which distorts frame timings.
+    alias:
+      process.env.SYNARA_PERF_REACT_PROFILING === "0"
+        ? {}
+        : { "react-dom/client": "react-dom/profiling" },
   },
   build: {
     emptyOutDir: true,
     outDir: path.join(os.tmpdir(), "synara-perf-dist"),
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: path.resolve(import.meta.dirname, "index.html"),
         pipeline: path.resolve(import.meta.dirname, "pipeline.html"),
+        infinity: path.resolve(import.meta.dirname, "infinity.html"),
         concurrent: path.resolve(import.meta.dirname, "concurrent.html"),
+        scroll: path.resolve(import.meta.dirname, "scroll.html"),
       },
     },
   },

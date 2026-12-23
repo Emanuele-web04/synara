@@ -7,7 +7,6 @@ describe("cancelTurnAndWait", () => {
   it("keeps cleanup running when Stop overtakes a prompt before dispatch", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        // The adapter's prompt guard interrupts this child if Stop won the race.
         const promptFiber = yield* Effect.interrupt.pipe(
           Effect.forkChild({ startImmediately: true }),
         );

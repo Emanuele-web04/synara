@@ -98,6 +98,12 @@ Synara applies Oh My Pi's model and thinking choices through ACP session configu
 
 Synara does not currently classify Oh My Pi as supporting native live-turn steering.
 
+## Approve a plan
+
+Choose **Approve and execute** in the active Oh My Pi approval form to continue in the same turn. The composer returns to Default. **Refine plan** keeps the thread in Plan mode. Typing approval in chat, cancelling or answering an expired request does not authorize implementation.
+
+Source evidence: Synara v2.4.0 `apps/server/src/provider/Layers/OmpAdapter.ts`.
+
 ## Updating
 
 Use Oh My Pi's supported update path, then restart Synara. Create a new task after an update that changes ACP configuration, model discovery, authentication, or autonomy modes.

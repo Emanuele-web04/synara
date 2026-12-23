@@ -1,12 +1,3 @@
-// FILE: scripts/fake-workos.ts
-// Purpose: Runs the test double from src/testing/fakeWorkos.ts as a standalone
-// dev server, so a full in-app sign-in flow can be exercised without a WorkOS
-// account. The authorize page self-approves as the dev user and OTP codes are
-// printed to stdout, which is what makes the flow headless — there is no
-// hosted page to click through and no inbox to read.
-// Layer: API dev tooling (never imported by the service)
-// Depends on: src/testing/fakeWorkos.ts.
-
 import { startFakeWorkos } from "../src/testing/fakeWorkos";
 
 const DEFAULT_PORT = 8790;
@@ -84,20 +75,12 @@ async function main(): Promise<void> {
     port: options.port,
     clientId: options.clientId,
     accessTokenTtl: options.accessTokenTtl,
-    // Stands in for a human finishing the hosted provider page: the SSO
-    // authorize endpoint 302s straight back to the loopback listener with a
-    // fresh code, signed in as the dev user.
     autoApproveAuthorizeAs: DEV_USER_EMAIL,
-    // Stands in for the inbox: the code real WorkOS would email is printed
-    // here, for the operator at this terminal to type into the dialog.
     onMagicAuth(email, code) {
       process.stdout.write(`  → OTP for ${email}: ${code}\n`);
     },
   });
 
-  // Joined up front, since the dev user is known. With none configured the
-  // user belongs to nothing, which is what makes the API's lazy provisioning
-  // the default path exercised.
   if (options.preCreateOrganizations.length > 0) {
     const user = workos.addUser({ email: DEV_USER_EMAIL, first_name: "Dev", last_name: "User" });
     for (const name of options.preCreateOrganizations) {

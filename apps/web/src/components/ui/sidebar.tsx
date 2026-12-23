@@ -27,22 +27,9 @@ const SIDEBAR_WIDTH_MOBILE = "calc(100vw - var(--spacing(3)))";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH = 16 * 16;
 
-/**
- * Soft "drawer" easing for the offcanvas open/close slide, overriding the shell's
- * default `duration-200 ease-linear` (which reads as stepped on wide surfaces). It
- * front-loads the motion and settles softly. Apply to BOTH the sliding container
- * (Sidebar `className`) and the layout `gapClassName` so they animate in lockstep.
- * Shared by the thread sidebar (left) and the right dock so the two slides match.
- * No standing `will-change`: Chromium promotes the layer while the transition runs, and a
- * permanent hint keeps the panel's text rasterized at the old scale after a display or
- * zoom change, so the sidebar stayed blurry until restart.
- */
+/** No standing will-change: it keeps text rasterized at the old scale after a display or zoom change, leaving the sidebar blurry. */
 const SIDEBAR_OFFCANVAS_MOTION_CLASS = "duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]";
 
-/**
- * Suppresses the slide entirely — for first mount or a reposition/remount where
- * animating from the old geometry would look wrong. `!` beats the base duration/ease.
- */
 const SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS = "transition-none! duration-0!";
 
 export type SidebarContextProps = {
@@ -102,7 +89,6 @@ function useSidebar() {
   return context;
 }
 
-/** Like {@link useSidebar}, but returns `null` outside a SidebarProvider instead of throwing. */
 function useOptionalSidebar(): SidebarContextProps | null {
   return React.useContext(SidebarContext);
 }
@@ -120,15 +106,12 @@ function SidebarProvider({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Embedded workspace panes share their controller's sidebar, including mobile controls. */
   controls?: SidebarContextProps | null;
 }) {
   const defaultOpen = defaultOpenProp ?? true;
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
 
-  // This is the internal state of the sidebar.
-  // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen);
   const open = openProp ?? _open;
   const setOpen = React.useCallback(
@@ -143,13 +126,10 @@ function SidebarProvider({
     [setOpenProp, open],
   );
 
-  // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
   }, [isMobile, setOpen]);
 
-  // We add a state so that we can do data-state="expanded" or "collapsed".
-  // This makes it easier to style the sidebar with Tailwind classes.
   const state = open ? "expanded" : "collapsed";
 
   const contextValue = React.useMemo<SidebarContextProps>(
@@ -169,7 +149,7 @@ function SidebarProvider({
     <SidebarContext.Provider value={controls ?? contextValue}>
       <div
         className={cn(
-          "group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar",
+          "group/sidebar-wrapper flex min-h-svh w-full [&:has(>[data-variant=inset])]:bg-sidebar",
           className,
         )}
         data-slot="sidebar-wrapper"
@@ -188,9 +168,6 @@ function SidebarProvider({
   );
 }
 
-// Resolves user-facing resizable options into concrete bounds, or null when resizing
-// is unavailable (mobile / non-collapsible / disabled). Shared by Sidebar and the
-// detached content-seam rail so both agree on identical resize behavior.
 function resolveSidebarResizable(
   resizable: boolean | SidebarResizableOptions,
   { collapsible, isMobile }: { collapsible: "offcanvas" | "icon" | "none"; isMobile: boolean },
@@ -208,11 +185,6 @@ function resolveSidebarResizable(
   };
 }
 
-// Supplies the per-instance sidebar context (side + resolved resize options) to a
-// SidebarRail rendered OUTSIDE its <Sidebar> — e.g. the content-seam rail, which must
-// stack above the chat card. Without this the detached rail has no resize config and
-// silently degrades to toggle-only (the "can't drag" regression). Provide the SAME
-// `resizable`/`side` here as on the matching <Sidebar>. Must be used inside a SidebarProvider.
 function SidebarInstanceProvider({
   side,
   resizable,
@@ -259,7 +231,6 @@ function Sidebar({
   gapClassName?: string;
   innerClassName?: string;
   transparentSurface?: boolean;
-  /** Desktop rail belongs to the outer shell, outside the clipped content surface. */
   rail?: React.ReactNode;
 }) {
   const { t } = useTranslation();
@@ -328,8 +299,7 @@ function Sidebar({
     );
   }
 
-  // The mobile branch already follows the controller viewport. CSS breakpoints here
-  // would hide a desktop dock when its embedded workspace is narrower than the window.
+  // The mobile branch follows the controller viewport; CSS breakpoints would hide a desktop dock when its workspace is narrower than the window.
   return (
     <SidebarInstanceContext.Provider value={instanceContextValue}>
       <div
@@ -340,7 +310,6 @@ function Sidebar({
         data-state={state}
         data-variant={variant}
       >
-        {/* This is what handles the sidebar gap on desktop */}
         <div
           className={cn(
             "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear motion-reduce:transition-none",
@@ -355,21 +324,15 @@ function Sidebar({
         />
         <div
           className={cn(
-            // The offcanvas slide animates translate (compositor; the property Tailwind's
-            // translate-x utilities set, which `transform` does not cover) instead of left/right
-            // (layout): a fixed panel relayouts its whole subtree per frame otherwise,
-            // which read as a janky close on heavy sidebar content. The gap still
-            // animates width — reserving layout is its job — but its subtree is empty.
+            // Animate translate (compositor) instead of left/right (layout), which relayouts the fixed panel's subtree every frame.
             "fixed inset-y-0 z-0 flex h-svh w-(--sidebar-width) transition-[left,right,width,translate] duration-200 ease-linear motion-reduce:transition-none",
             side === "left"
               ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
               : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
-            // Adjust the padding for floating and inset variants.
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : cn(
                   "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
-                  // Skip container border when innerClassName provides its own
                   !transparentSurface &&
                     "group-data-[side=left]:border-r group-data-[side=right]:border-l",
                 ),
@@ -378,14 +341,10 @@ function Sidebar({
           data-slot="sidebar-container"
           {...props}
         >
-          {/* The inner surface is the safe place for visual skinning. The outer shell owns
-              fixed positioning, width transitions, and the resize rail hit area. */}
           <div
             className={cn(
               "relative z-0 flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
-              // Slid off-screen, the panel stays mounted: hiding it takes its controls out of
-              // the tab order and the accessibility tree. Visibility flips after the slide
-              // when closing and at once when opening; the rail outside stays reachable.
+              // The off-screen panel stays mounted but invisible, so its controls leave the tab order; visibility flips after the slide when closing.
               "transition-[visibility] duration-200 group-data-[collapsible=offcanvas]:invisible motion-reduce:transition-none",
               !transparentSurface && "bg-sidebar",
               innerClassName,
@@ -406,8 +365,6 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
   const { t } = useTranslation();
 
   const { toggleSidebar, isMobile, open, openMobile } = useSidebar();
-  // The glyph shows the sidebar's current state: a full left column while it is open, a
-  // slim handle once it is collapsed.
   const SidebarStateIcon = (isMobile ? openMobile : open) ? LayoutLeftIcon : LayoutAlignLeftIcon;
 
   return (
@@ -429,11 +386,6 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
   );
 }
 
-// Desktop headers lose access to the in-sidebar trigger after an off-canvas close,
-// so this companion control reuses the same trigger and only appears when hidden.
-// Traffic-light clearance is owned solely by the host header's
-// DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS gutter — this control adds no offset of
-// its own, so the toggle sits at the same x whether the sidebar is open or closed.
 function SidebarHeaderTrigger({
   className,
   onClick,
@@ -452,8 +404,7 @@ function clampSidebarWidth(width: number, options: SidebarResolvedResizableOptio
   return Math.max(options.minWidth, Math.min(width, options.maxWidth));
 }
 
-// Measure proposed widths without the layout gap's open/close animation masking overflow.
-// The host probe resets its proposed width before returning; settle that reset before restoring motion.
+// Measure widths without the gap's open/close animation masking overflow; settle the probe's width reset before restoring motion.
 function probeSidebarWidth(wrapper: HTMLElement, probe: () => boolean): boolean {
   const gap = wrapper.querySelector<HTMLElement>("[data-slot='sidebar-gap']");
   if (!gap) return probe();
@@ -477,7 +428,6 @@ function SidebarRail({
   onPointerUp,
   ...props
 }: React.ComponentProps<"button"> & {
-  /** `content-seam` sits on the chat column edge above the card; `sidebar-shell` stays on the sidebar container. */
   placement?: "sidebar-shell" | "content-seam";
 }) {
   const { t } = useTranslation();
@@ -696,7 +646,6 @@ function SidebarRail({
       sidebarRoot
         .querySelector<HTMLElement>("[data-slot='sidebar-container']")
         ?.getBoundingClientRect().width ?? clampedWidth;
-    // Restoring a persisted resize obeys the same host bounds as dragging it.
     if (
       !probeSidebarWidth(
         wrapper,
@@ -736,19 +685,12 @@ function SidebarRail({
       className={cn(
         isContentSeam
           ? [
-              /* Resize hit-area on the chat card seam. The visible divider is the card's
-                 border-inline edge (follows the rounded corner); hovering this rail
-                 intensifies that border via :has() in index.css — no overlay line here.
-                 This rail lives OUTSIDE <Sidebar>, so `in-data-[side]` cursor variants
-                 never match (no [data-side] ancestor). Set the cursor directly:
-                 `col-resize` (the ↔ handle) when resizing is available — matching the
-                 body cursor used during the drag — else `pointer` for the toggle. */
+              /* This rail lives outside <Sidebar>, so in-data-[side] cursor variants never match; set the cursor directly. */
               "absolute inset-y-0 z-[25] hidden w-4 sm:flex",
               canResize ? "cursor-col-resize" : "cursor-pointer",
               side === "left" ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2",
             ]
           : [
-              /* Legacy: rail anchored to the sidebar shell (right dock, etc.). */
               "-translate-x-1/2 group-data-[side=left]:-right-4 absolute inset-y-0 z-20 hidden w-4 transition-all ease-linear after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] after:-translate-x-1/2 after:bg-transparent after:transition-colors hover:after:bg-sidebar-border group-data-[side=right]:left-0 sm:flex [[data-collapsible=offcanvas][data-state=collapsed]_&]:pointer-events-none",
               "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
               "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
@@ -786,8 +728,6 @@ function SidebarInset({
   return (
     <main
       className={cn(
-        // Keep caller layout classes on the outer shell so route-level height and
-        // overflow constraints still apply after the inner-surface refactor.
         "relative flex min-h-0 min-w-0 w-full flex-1 flex-col bg-transparent",
         "md:peer-data-[variant=sidebar]:peer-data-[side=left]:peer-data-[state=expanded]:-ms-[var(--sidebar-width)]",
         "md:peer-data-[variant=sidebar]:peer-data-[side=left]:peer-data-[state=expanded]:w-[calc(100%+var(--sidebar-width))]",
@@ -798,8 +738,6 @@ function SidebarInset({
       data-slot="sidebar-inset"
       {...props}
     >
-      {/* Inner surface lives inside the content-box so rounded corners
-          and bg are visible even when padding offsets the sidebar area. */}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col text-inherit",
@@ -906,7 +844,6 @@ function SidebarGroupAction({ className, render, ...props }: useRender.Component
   const defaultProps = {
     className: cn(
       "absolute top-3.5 right-3 flex aspect-square w-5 items-center justify-center rounded-lg p-0 text-sidebar-foreground outline-hidden ring-ring/60 transition-transform hover:bg-[var(--sidebar-accent)] focus-visible:ring-1 [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0",
-      // Increases the hit area of the button on mobile.
       "after:-inset-2 after:absolute md:after:hidden",
       "group-data-[collapsible=icon]:hidden",
       className,
@@ -990,9 +927,7 @@ function SidebarMenuButton({
   tooltip?: string | React.ComponentProps<typeof TooltipPopup>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const isActive = isActiveProp ?? false;
-  // `variant`/`size` come from cva's VariantProps, whose types admit an explicit
-  // `null` (meaning "use the cva defaultVariants"). Only `undefined` may fall back
-  // here, so `??` would not preserve behavior.
+  // cva VariantProps admit an explicit null meaning defaults; only undefined may fall back, so ?? would change behavior.
   const variant = variantProp === undefined ? "default" : variantProp;
   const size = sizeProp === undefined ? "default" : sizeProp;
   const { isMobile, state } = useSidebar();
@@ -1063,8 +998,6 @@ function SidebarMenuSkeleton({
   showIcon?: boolean;
 }) {
   const showIcon = showIconProp ?? false;
-  // Random width between 50 to 90%, chosen once per mount so the bar doesn't
-  // jitter on re-renders (lazy state init keeps the impure call out of render).
   const [width] = React.useState(() => `${Math.floor(Math.random() * 40) + 50}%`);
 
   return (

@@ -5,8 +5,6 @@ import { inlineVisualQueryOptions } from "~/lib/providerReactQuery";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { ensureNativeApi } from "~/nativeApi";
 
-// Both the card and the dock read the same immutable HTML. An account change
-// drops the managed preview, while an ordinary local website stays available.
 export function useArtifactPage(
   threadId: ThreadId,
   artifactId: string,
@@ -35,7 +33,8 @@ export function useArtifactPage(
       return { html: result.html, title: result.title };
     },
     enabled: enabled && !local && (granted || !!access?.signedIn),
-    gcTime: 0,
+    // The scope key already isolates accounts and revisions; keep rendered HTML warm across scrolls instead of refetching and retranspiling.
+    gcTime: 5 * 60_000,
     staleTime: Infinity,
     retry: false,
   });

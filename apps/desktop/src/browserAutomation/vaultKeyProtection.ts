@@ -59,9 +59,9 @@ async function readPrivate(path: string, max: number): Promise<Buffer | null> {
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > max) throw new Error("Invalid vault key file.");
-      const buffer = Buffer.alloc(max + 1);
+      const buffer = Buffer.alloc(Math.min(stat.size, max) + 1);
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > max) {
+      if (bytesRead > max || bytesRead > stat.size) {
         buffer.fill(0);
         throw new Error("Invalid vault key file.");
       }
@@ -76,7 +76,23 @@ async function readPrivate(path: string, max: number): Promise<Buffer | null> {
   }
 }
 
-/** The same data key is wrapped by a master-derived key and, optionally, the OS key store. */
+async function existsPrivateFile(path: string, max: number): Promise<boolean> {
+  try {
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > max) throw new Error("Invalid vault key file.");
+      return true;
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
+      return false;
+    throw error;
+  }
+}
+
 export class VaultKeyProtection {
   private envelope: Envelope | null = null;
   private key: Buffer | null = null;
@@ -116,7 +132,7 @@ export class VaultKeyProtection {
     }
     const legacy = await readPrivate(join(this.directory, "vault.key"), 32);
     if (legacy && legacy.length !== 32) throw new Error("Invalid legacy vault key.");
-    if (!legacy && (await readPrivate(join(this.directory, "vault.enc"), 32 * 1024 * 1024))) {
+    if (!legacy && (await existsPrivateFile(join(this.directory, "vault.enc"), 32 * 1024 * 1024))) {
       throw new Error("Vault key is missing; refusing to replace existing credentials.");
     }
     this.key = legacy ?? randomBytes(32);

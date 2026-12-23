@@ -248,7 +248,6 @@ describe("Betterwright runtime errors", () => {
       },
     ],
     [
-      // A computed key can be page data: the engine message must not carry it.
       "page.evaluate: TypeError: Cannot read properties of null (reading 'hunter42')",
       {
         name: "TypeError",

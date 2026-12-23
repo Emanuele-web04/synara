@@ -1,14 +1,3 @@
-// FILE: AppTour.tsx
-// Purpose: The app tour: the workspace dims, the real control a step is about gets a
-//          ring, and a step card with a small animated scene floats beside it. Next,
-//          Back, the dots and ← → walk the steps; ✕, Escape or a click outside ends it.
-// Layer: Root web overlay (mounted by FeatureTourDialog, which owns when it runs)
-// Exports: AppTour
-//
-// The card is a modal Base UI dialog positioned beside its anchor, so focus is trapped
-// and restored like every other dialog. The spotlight is that dialog's backdrop: a
-// rounded hole cut with a spread shadow, gliding between anchors.
-
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
   useEffect,
@@ -27,7 +16,7 @@ import { useTranslation } from "~/i18n";
 import { XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { AppTourPreview } from "./AppTourPreview";
-import { APP_TOUR_ANCHOR_ATTRIBUTE, APP_TOUR_STEPS, type AppTourStep } from "./content";
+import { APP_TOUR_ANCHOR_ATTRIBUTE, type AppTourStep } from "./content";
 import { placeTourCard, resolveTourSteps, type TourRect } from "./logic";
 
 const CARD_WIDTH = 340;
@@ -35,16 +24,10 @@ const CARD_HEIGHT_ESTIMATE = 330;
 const VIEWPORT_MARGIN = 12;
 const SPOTLIGHT_PADDING = 5;
 const CARET_SIZE = 10;
-/** The card's hero band height (`min-h-36`); a caret beside it takes the band's tint. */
 const CARD_BAND_HEIGHT = 144;
 const GLIDE_CLASS_NAME = "duration-[420ms] ease-[cubic-bezier(0.2,0.8,0.2,1)]";
 
-/**
- * The first control carrying the step's anchor that the reader can actually see (the rail
- * and panel can both carry one). Its center must be inside the window and hit the control:
- * a collapsed sidebar stays laid out, slid off canvas or under the rail. Run before the
- * tour's own overlay mounts, which would otherwise win every hit test.
- */
+/** A collapsed sidebar stays laid out, slid off canvas or under the rail, so the anchor's center must be in the window and hit the control. */
 function findVisibleAnchor(anchor: string): HTMLElement | null {
   for (const element of document.querySelectorAll<HTMLElement>(
     `[${APP_TOUR_ANCHOR_ATTRIBUTE}="${anchor}"]`,
@@ -72,14 +55,12 @@ function sameRect(a: TourRect | null, b: TourRect | null) {
   );
 }
 
-/** Tracks the anchor's box while the step shows: resizes, scrolls, and layout shifts. */
 function useAnchorRect(element: HTMLElement | null): TourRect | null {
   const [measured, setMeasured] = useState<{ element: HTMLElement; rect: TourRect } | null>(null);
   useLayoutEffect(() => {
     if (!element) return;
     element.scrollIntoView({ block: "nearest", inline: "nearest" });
     const measure = () => {
-      // A control that remounted mid-step keeps the ring where it last was.
       if (!element.isConnected) return;
       const box = element.getBoundingClientRect();
       const rect = { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -117,32 +98,34 @@ function useViewport() {
   return viewport;
 }
 
-export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () => void }) {
+interface AppTourProps {
+  open: boolean;
+  steps: readonly AppTourStep[];
+  onDismiss: () => void;
+  /** Runs instead of `onDismiss` for the last step's button and for a press on the ringed control. */
+  finish?: { readonly label: string; readonly run: () => void };
+}
+
+export function AppTour({ open: wantsOpen, steps, onDismiss, finish }: AppTourProps) {
   const { t } = useTranslation();
-  // Startup surfaces share one slot so the tour never stacks on an announcement. Replays
-  // are deliberate and may run after a startup handoff.
-  const { open } = useAnnouncementSheetSlot(props.open, props.replay);
+  const { open } = useAnnouncementSheetSlot(wantsOpen, true);
   const [entries, setEntries] = useState<ReadonlyArray<{ step: AppTourStep; anchored: boolean }>>(
     [],
   );
   const [anchors, setAnchors] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
   const [index, setIndex] = useState(0);
-  // Steps are resolved two frames after the tour opens, so a replay that just left Settings
-  // finds the workspace mounted: hidden rail items and a collapsed sidebar's controls are
-  // skipped, and with no controls on screen at all the cards are centered instead. Entries outlive a close so the card can
-  // play its exit; `resolved` keeps a reopen from flashing the previous step.
   const [resolved, setResolved] = useState(false);
   useEffect(() => {
     if (!open) return;
     let frame = window.requestAnimationFrame(() => {
       frame = window.requestAnimationFrame(() => {
         const found = new Map<string, HTMLElement>();
-        for (const step of APP_TOUR_STEPS) {
+        for (const step of steps) {
           const element = findVisibleAnchor(step.anchor);
           if (element) found.set(step.anchor, element);
         }
         setAnchors(found);
-        setEntries(resolveTourSteps(APP_TOUR_STEPS, (anchor) => found.has(anchor)));
+        setEntries(resolveTourSteps(steps, (anchor) => found.has(anchor)));
         setIndex(0);
         setResolved(true);
       });
@@ -151,7 +134,7 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
       window.cancelAnimationFrame(frame);
       setResolved(false);
     };
-  }, [open]);
+  }, [open, steps]);
 
   const entry = entries[Math.min(index, entries.length - 1)];
   const showing = open && resolved && entry !== undefined;
@@ -172,7 +155,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
     observer.observe(card);
     return () => observer.disconnect();
   }, [showing, entry]);
-  // Position changes glide only after the first placement, so opening never slides in.
   const [glide, setGlide] = useState(false);
   useEffect(() => {
     if (!showing) return;
@@ -202,7 +184,7 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
   const total = entries.length;
   const last = index >= total - 1;
   const go = (next: number) => setIndex(Math.max(0, Math.min(total - 1, next)));
-  const advance = () => (last ? props.onDismiss() : go(index + 1));
+  const advance = () => (last ? (finish?.run ?? onDismiss)() : go(index + 1));
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
@@ -217,15 +199,18 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
     <Dialog
       open={showing}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) props.onDismiss();
+        if (!nextOpen) onDismiss();
       }}
     >
       <DialogPortal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none">
           {spotlight ? (
             <span
+              onClick={finish?.run}
+              data-tour-spotlight=""
               className={cn(
                 "absolute rounded-[12px] motion-reduce:transition-none",
+                finish && "cursor-pointer",
                 glide && cn("transition-[left,top,width,height]", GLIDE_CLASS_NAME),
               )}
               style={{
@@ -280,7 +265,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
                 <XIcon />
               </DialogPrimitive.Close>
 
-              {/* The copy below remounts per step; this stable region announces the move. */}
               <p aria-live="polite" aria-atomic="true" className="sr-only">
                 {t("onboarding:appTourStepOf", { current: index + 1, total })}
                 {": "}
@@ -329,7 +313,9 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
                   </Button>
                 ) : null}
                 <Button size="sm" onClick={advance}>
-                  {last ? t("onboarding:appTourDone") : t("onboarding:common_next")}
+                  {last
+                    ? (finish?.label ?? t("onboarding:appTourDone"))
+                    : t("onboarding:common_next")}
                 </Button>
               </div>
             </div>
@@ -340,7 +326,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
   );
 }
 
-/** A small notch on the card's facing edge, pointing at the anchor. */
 function Caret(props: {
   side: "right" | "bottom" | "left" | "top" | "center";
   offset: number;

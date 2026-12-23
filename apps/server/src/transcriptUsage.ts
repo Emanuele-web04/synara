@@ -1,11 +1,3 @@
-// FILE: transcriptUsage.ts
-// Purpose: Reads the usage and turns Claude Code, Codex and Antigravity keep in their own
-// session files (~/.claude/projects, ~/.codex/sessions, agy's conversation databases) for
-// Usage → Analytics' "This Mac" scope, with a per-file cache: unchanged files are not
-// opened again and grown session files are read from where the last read stopped.
-// Layer: server usage reading (node:fs). Parsing lives in transcriptUsageParsers.ts and
-// antigravityConversationUsage.ts.
-
 import type { Dirent, Stats } from "node:fs";
 import fs from "node:fs/promises";
 import nodePath from "node:path";
@@ -29,27 +21,29 @@ import {
 const FILE_READ_CONCURRENCY = 8;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
-// A longer line is skipped. Usage and prompt lines are small; giant lines are
-// tool output.
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
-// Bytes before the resume point that must still match for a grown file to be
-// read from there; a rotated or rewritten file changes them.
 const GUARD_BYTES = 64;
-// Records kept across reads. Past this, older files are read again on the next
-// request, which costs time, never correctness.
-const MAX_CACHED_RECORDS = 400_000;
+const MAX_CACHED_RECORDS = 100_000;
+const IDLE_CACHE_TTL_MS = 5 * 60_000;
+const registeredCacheClearers = new Set<WeakRef<() => void>>();
+
+export function clearIdleTranscriptUsageCaches(): void {
+  for (const ref of registeredCacheClearers) {
+    const clear = ref.deref();
+    if (!clear) {
+      registeredCacheClearers.delete(ref);
+      continue;
+    }
+    clear();
+  }
+}
 
 export interface TranscriptRoot {
   readonly provider: TranscriptProvider;
   readonly path: string;
-  /** Managed account homes inside this flavor’s state directory. */
   readonly accountHomes?: boolean;
 }
 
-/**
- * Claude Code's projects folder, Codex's session folders and agy's conversations under
- * this home, including the Claude and agy homes Synara keeps for other accounts.
- */
 export function defaultTranscriptRoots(
   homeDir: string,
   stateDir?: string,
@@ -83,7 +77,6 @@ interface TranscriptFile {
   readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
-  /** Antigravity: the database and its write-ahead log, which holds the newest rows. */
   readonly fingerprint: string;
 }
 
@@ -91,27 +84,21 @@ interface CachedTranscript {
   readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
-  /** Just past the last newline read; a grown file resumes here. */
   readonly offset: number;
   readonly guardHash: number;
   readonly guardLength: number;
   readonly codexState: CodexTranscriptState | null;
   readonly records: ReadonlyArray<TranscriptRecord>;
-  /** Records from a last line without its newline yet; read again next time. */
   readonly tailRecords: ReadonlyArray<TranscriptRecord>;
 }
 
 export interface TranscriptScan {
-  /** Records per file, in path order, not yet de-duplicated across files. */
   readonly files: ReadonlyArray<ReadonlyArray<TranscriptRecord>>;
-  /** Per file, the agy conversation ID; null for other providers' files. */
   readonly sessionIds?: ReadonlyArray<string | null>;
 }
 
 export interface TranscriptUsageReader {
-  /** Records from every session file written at or after `sinceMs`. */
   readonly scan: (sinceMs: number) => Promise<TranscriptScan>;
-  /** Records of the agy conversations with these IDs that exist on this machine. */
   readonly readAntigravityConversations?: (
     conversationIds: ReadonlySet<string>,
   ) => Promise<ReadonlyMap<string, ReadonlyArray<TranscriptRecord>>>;
@@ -134,7 +121,6 @@ async function readDirectory(path: string): Promise<ReadonlyArray<Dirent> | null
   }
 }
 
-/** Every `.jsonl` under `root`, subagent folders included. Null when `root` is missing. */
 async function listJsonlFiles(root: string): Promise<ReadonlyArray<string> | null> {
   const top = await readDirectory(root);
   if (top === null) return null;
@@ -142,7 +128,6 @@ async function listJsonlFiles(root: string): Promise<ReadonlyArray<string> | nul
   const walk = async (directory: string, entries: ReadonlyArray<Dirent>) => {
     for (const entry of entries) {
       const child = nodePath.join(directory, entry.name);
-      // Symlinks are not followed, so a link cannot loop the walk.
       if (entry.isDirectory()) {
         const nested = await readDirectory(child);
         if (nested) await walk(child, nested);
@@ -155,7 +140,6 @@ async function listJsonlFiles(root: string): Promise<ReadonlyArray<string> | nul
   return found;
 }
 
-/** Every agy conversation database under one root. */
 async function listConversationFiles(root: TranscriptRoot): Promise<ReadonlyArray<string>> {
   const directories: string[] = [];
   if (root.accountHomes) {
@@ -185,11 +169,6 @@ function intern(pool: Map<string, string>, value: string): string {
   return value;
 }
 
-/**
- * Reads one session file from where the cached read stopped (or from the start),
- * streaming so a multi-hundred-megabyte session never sits in memory whole.
- * Returns null when the file cannot be read, which is not cached.
- */
 async function readTranscript(
   file: TranscriptFile,
   base: CachedTranscript | null,
@@ -276,7 +255,6 @@ async function readTranscript(
     };
 
     if (stats.size > start) {
-      // Keep the stream and resume guard on the same file, even after rotation.
       const stream = handle.createReadStream({
         start,
         end: stats.size - 1,
@@ -303,8 +281,7 @@ async function readTranscript(
         append(chunk.subarray(lineStart));
         position += chunk.length;
       }
-      // A last line without its newline counts now but is read again later,
-      // with a copy of the state so the committed state stays at `offset`.
+      // A last line without its newline counts now but is read again later, with a state copy so committed state stays at `offset`.
       const tail = takePending();
       if (tail) keep(parse(tail, codexState ? { ...codexState } : null), tailRecords);
     }
@@ -360,6 +337,24 @@ export function makeTranscriptUsageReader(
   const cache = new Map<string, CachedTranscript>();
   const conversations = new Map<string, CachedConversation>();
   const strings = new Map<string, string>();
+  let idleEvictTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearCaches = () => {
+    if (idleEvictTimer !== null) {
+      clearTimeout(idleEvictTimer);
+      idleEvictTimer = null;
+    }
+    cache.clear();
+    conversations.clear();
+    strings.clear();
+  };
+  registeredCacheClearers.add(new WeakRef(clearCaches));
+
+  const scheduleIdleEviction = () => {
+    if (idleEvictTimer !== null) clearTimeout(idleEvictTimer);
+    idleEvictTimer = setTimeout(clearCaches, IDLE_CACHE_TTL_MS);
+    idleEvictTimer.unref();
+  };
 
   const listFiles = async (providers?: ReadonlySet<TranscriptProvider>) => {
     const paths: Array<{ provider: TranscriptProvider; path: string }> = [];
@@ -387,8 +382,7 @@ export function makeTranscriptUsageReader(
         const fingerprint = `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
         return { ...entry, ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs, fingerprint };
       }
-      // New rows sit in the write-ahead log until agy checkpoints it; ctime catches a
-      // database put back with its old mtime.
+      // New rows sit in the write-ahead log until agy checkpoints it; ctime catches a database put back with its old mtime.
       const wal = await fileStats(`${entry.path}-wal`);
       return {
         ...entry,
@@ -403,7 +397,6 @@ export function makeTranscriptUsageReader(
       .toSorted((left, right) => left.path.localeCompare(right.path));
   };
 
-  /** Null when the database cannot be read right now. */
   const readConversation = async (file: TranscriptFile) => {
     const cached = conversations.get(file.path);
     if (cached?.fingerprint === file.fingerprint) return cached.records;
@@ -415,7 +408,6 @@ export function makeTranscriptUsageReader(
       conversations.delete(file.path);
       return null;
     }
-    // A conversation's records already share its few model and folder strings.
     conversations.set(file.path, { fingerprint: file.fingerprint, records });
     return records;
   };
@@ -440,7 +432,6 @@ export function makeTranscriptUsageReader(
     return recordsOf(entry);
   };
 
-  /** Drops deleted files, then keeps the newest files up to the record cap. */
   const prune = (files: ReadonlyArray<TranscriptFile>, scope: "all" | "agy" = "all") => {
     const kept = new Set<string>();
     let total = 0;
@@ -464,8 +455,6 @@ export function makeTranscriptUsageReader(
     if (cache.size === 0 && conversations.size === 0) strings.clear();
   };
 
-  // One read at a time, so overlapping requests share the cache instead of
-  // reading the same files twice.
   let pending: Promise<unknown> = Promise.resolve();
   const queue = <A>(work: () => Promise<A>): Promise<A> => {
     const run = pending.then(work);
@@ -479,6 +468,7 @@ export function makeTranscriptUsageReader(
       const inWindow = files.filter((file) => file.mtimeMs >= sinceMs);
       const perFile = await mapWithConcurrency(inWindow, FILE_READ_CONCURRENCY, readCached);
       prune(files);
+      scheduleIdleEviction();
       return {
         files: perFile,
         sessionIds: inWindow.map((file) =>
@@ -492,9 +482,6 @@ export function makeTranscriptUsageReader(
       const found = new Map<string, ReadonlyArray<TranscriptRecord>>();
       if (conversationIds.size === 0) return found;
       const files = await listFiles(new Set(["antigravity"]));
-      // A conversation copied into another account's home is still one conversation. One
-      // without usage (unreadable, or in a format this reader does not know) is left out,
-      // so Synara's own figures still count it.
       for (const file of files) {
         const id = nodePath.basename(file.path, ".db");
         if (!conversationIds.has(id) || found.has(id)) continue;

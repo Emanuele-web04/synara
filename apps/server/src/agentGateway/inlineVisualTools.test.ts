@@ -117,7 +117,6 @@ describe("synara_show_visual", () => {
   it.effect("refuses invalid input before storing anything", () =>
     withTools(({ appended, call, storedFiles }) =>
       Effect.gen(function* () {
-        // 100k three-byte characters stay under a character limit but exceed 256 KiB.
         const oversized = `<p>${"€".repeat(100_000)}</p>`;
         for (const [args, message] of [
           [{ title: "Big", html: oversized }, "the limit is 256 KiB"],
@@ -125,6 +124,7 @@ describe("synara_show_visual", () => {
           [{ title: "t".repeat(121), html: html("x") }, "at most 120 characters"],
           [{ title: "Blank", html: "   " }, '"html" must be a non-empty HTML document'],
           [{ title: "Height", html: html("x"), height: "tall" }, '"height" must be a number'],
+          [{ title: "Sub", html: html("x"), subtitle: "Q3" }, '"subtitle" and "footnote" go with'],
         ] as const) {
           const result = yield* call(args);
           assert.isTrue(result.isError, JSON.stringify(args).slice(0, 80));
@@ -141,6 +141,8 @@ describe("synara_show_visual", () => {
       Effect.gen(function* () {
         const result = yield* call({
           title: "Latency",
+          subtitle: " main vs\nthis branch ",
+          footnote: "M4 Max, 5 runs",
           blocks: [
             { type: "stats", items: [{ label: "p95", value: " 120 ms ", trend: "down" }] },
             {
@@ -170,11 +172,12 @@ describe("synara_show_visual", () => {
               ],
             },
           ],
+          subtitle: "main vs this branch",
+          footnote: "M4 Max, 5 runs",
         });
         assert.equal(appended[0]?.payload.format, "components");
         assert.equal(appended[0]?.payload.byteLength, Buffer.byteLength(stored ?? "", "utf8"));
-        // Stats tile plus two bars and the gap between them.
-        assert.equal(appended[0]?.payload.height, 88 + 16 + 56);
+        assert.equal(appended[0]?.payload.height, 52 + 20 + 36 + 88 + (56 + 32));
       }),
     ),
   );
@@ -192,6 +195,21 @@ describe("synara_show_visual", () => {
           [{ title: "None" }, 'exactly one of "blocks" or "html"'],
           [{ title: "Empty", blocks: [] }, "at least 1"],
           [{ title: "Unknown", blocks: [{ type: "pie" }] }, "Block types: markdown"],
+          [
+            {
+              title: "Leads",
+              blocks: [
+                {
+                  type: "stats",
+                  items: [
+                    { label: "A", value: "1", lead: true },
+                    { label: "B", value: "2", lead: true },
+                  ],
+                },
+              ],
+            },
+            "only one stats item can be lead\n  at blocks[0]",
+          ],
           [
             {
               title: "Ragged",
@@ -315,8 +333,6 @@ describe("synara_show_visual", () => {
         failAppend.current = false;
         const shown = yield* call({ title: "Kept", html: html("kept") });
         const { visualId } = JSON.parse(text(shown)) as { visualId: string };
-        // An identical retry reuses the id; its failure must not delete the
-        // page the first, successful call already shows.
         failAppend.current = true;
         const retry = yield* call({ title: "Kept", html: html("kept") });
         assert.isTrue(retry.isError);
@@ -341,9 +357,7 @@ describe("synara_show_visual", () => {
         const overLimit = yield* call({ title: "One more", html: html("more") });
         assert.isTrue(overLimit.isError);
         assert.include(text(overLimit), `already shows ${INLINE_VISUALS_PER_TURN_LIMIT} visuals`);
-        // A retry of an already shown visual is still answered at the cap.
         assert.isNotTrue((yield* call({ title: "Same", html: html("same") })).isError);
-        // The cap is per turn.
         const nextTurn = yield* call(
           { title: "One more", html: html("more") },
           makeContext({ callerTurnId: "turn-2" }),

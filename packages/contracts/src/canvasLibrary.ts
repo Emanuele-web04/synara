@@ -1,5 +1,6 @@
 import { Schema } from "effect";
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
+import { ArtifactId } from "./artifact";
+import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas";
 import {
   DesignFrame,
   DesignFrameHeight,
@@ -14,15 +15,11 @@ import {
   DesignLayerTree,
   DesignViewport,
 } from "./designCanvas";
+import { InlineVisualActivityPayload } from "./inlineVisual";
 
 export const CanvasId = DesignFrameId;
-/**
- * The stable refusal every canvas RPC, stream and agent tool answers without Synara Pro
- * (`WsRpcError.code` on the wire, the gateway error's message for agents).
- */
 export const DESIGN_CANVAS_PRO_REQUIRED_CODE = "PRO_REQUIRED";
 export const DESIGN_CANVAS_PRO_REQUIRED_MESSAGE = "Synara Design requires Synara Alto (Pro).";
-/** The camera a new page starts with; a page still at it has never been placed. */
 export const CANVAS_DEFAULT_VIEWPORT: DesignViewport = { x: 64, y: 80, zoom: 0.5 };
 export const CANVAS_MAX_PAGES = 32;
 export const CANVAS_MAX_COMMENT_THREADS = 200;
@@ -44,19 +41,13 @@ export const CanvasCommentMessage = Schema.Struct({
   author: CanvasCommentAuthor,
   text: CommentText,
   createdAt: Schema.String,
-  /** When its author last edited it. */
   editedAt: Schema.optional(Schema.String),
 });
 export type CanvasCommentMessage = typeof CanvasCommentMessage.Type;
-/** A comment thread pinned to a point inside a frame, optionally to one of its layers. */
 export const CanvasCommentThread = Schema.Struct({
   id: CanvasId,
   frameId: DesignFrameId,
   layerId: Schema.NullOr(DesignLayerId),
-  /**
-   * Pin offset in frame pixels: from the layer's top-left corner when layerId is set, so the
-   * pin moves with that layer, otherwise from the frame's top-left corner.
-   */
   x: Coordinate,
   y: Coordinate,
   status: Schema.Literals(["open", "resolved"]),
@@ -66,26 +57,19 @@ export const CanvasCommentThread = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(CANVAS_MAX_COMMENT_MESSAGES),
   ),
-  /**
-   * When the user last opened the thread: replies after it are unread
-   * (unread state is per thread). Absent: every reply by someone else is unread.
-   */
   readAt: Schema.optional(Schema.String),
 });
 export type CanvasCommentThread = typeof CanvasCommentThread.Type;
 
-/** An export row: a format, a size ("2x", "512w", "512h", "1080p"), a file suffix. */
 export const CanvasExportFormat = Schema.Literals(["png", "jpg", "webp", "avif", "pdf"]);
 export type CanvasExportFormat = typeof CanvasExportFormat.Type;
 export const CanvasExportEntry = Schema.Struct({
   format: CanvasExportFormat,
   scale: Schema.String.check(Schema.isPattern(/^(?:\d+(?:\.\d+)?|\.\d+)(?:x|w|h|p)$/)),
   suffix: Schema.String.check(Schema.isMaxLength(60)),
-  /** PDF only. */
   quality: Schema.optional(Schema.Literals(["high", "medium", "low"])),
 });
 export type CanvasExportEntry = typeof CanvasExportEntry.Type;
-/** "frame:<frameId>" or "layer:<frameId>:<layerId>". */
 export const CanvasExportKey = Schema.String.check(
   Schema.isPattern(
     /^(?:frame:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}|layer:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79})$/,
@@ -93,11 +77,7 @@ export const CanvasExportKey = Schema.String.check(
 );
 const CanvasExportEntries = Schema.Array(CanvasExportEntry).check(Schema.isMaxLength(20));
 
-/**
- * The icons a page can wear in the page list (Synara's own set, drawn with its Central icons).
- * Writes must name one of these; a stored page keeps any key of the same shape, so a newer
- * client's icon never makes the work unreadable here (it shows the default icon instead).
- */
+/** A stored page keeps any key of the same shape, so a newer client's icon never makes the work unreadable (default icon shown). */
 export const CANVAS_PAGE_ICONS = [
   "pen",
   "bezier",
@@ -118,10 +98,6 @@ export const CANVAS_PAGE_ICONS = [
 export const CanvasPageIcon = Schema.Literals(CANVAS_PAGE_ICONS);
 export type CanvasPageIcon = typeof CanvasPageIcon.Type;
 const StoredPageIcon = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/));
-/**
- * A page's canvas colour: `#rrggbb` or `#rrggbbaa`, lowercase. Absent, the
- * canvas shows the theme's own canvas colour.
- */
 export const CanvasPageColor = Schema.String.check(
   Schema.isPattern(/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/),
 );
@@ -133,28 +109,17 @@ export const CanvasPage = Schema.Struct({
   viewport: DesignViewport,
   frames: Schema.Array(DesignFrame).check(Schema.isMaxLength(48)),
   comments: Schema.Array(CanvasCommentThread).check(Schema.isMaxLength(CANVAS_MAX_COMMENT_THREADS)),
-  /** Export rows saved on frames and layers, on each node. */
   exportSettings: Schema.optional(Schema.Record(CanvasExportKey, CanvasExportEntries)),
-  /** The page list's icon for this page; absent shows the default page icon. */
   icon: Schema.optional(StoredPageIcon),
-  /** The canvas colour behind this page's frames; absent uses the theme's canvas colour. */
   color: Schema.optional(CanvasPageColor),
 });
 export type CanvasPage = typeof CanvasPage.Type;
-/** At most this many dividers in one work's page list. */
 export const CANVAS_MAX_PAGE_DIVIDERS = CANVAS_MAX_PAGES;
-/**
- * A separator line in the page list. It has no canvas, so nothing can
- * be drawn on it, and it is not a page: page lists, agents and exports never see it as one.
- * It sits right above `beforePageId`, or after the last page when that is null; dividers
- * naming the same page keep their array order.
- */
 export const CanvasPageDivider = Schema.Struct({
   id: CanvasId,
   beforePageId: Schema.NullOr(CanvasId),
 });
 export type CanvasPageDivider = typeof CanvasPageDivider.Type;
-/** The frame a work shows as its library thumbnail (its cover). */
 export const CanvasWorkCover = Schema.Struct({ pageId: CanvasId, frameId: DesignFrameId });
 export type CanvasWorkCover = typeof CanvasWorkCover.Type;
 export const CanvasImageMimeType = Schema.Literals([
@@ -164,7 +129,6 @@ export const CanvasImageMimeType = Schema.Literals([
   "image/gif",
 ]);
 export const CANVAS_MAX_ASSET_BYTES = 2_097_152;
-/** Base64 of at most one asset's bytes. */
 const AssetData = Schema.String.check(
   Schema.isMaxLength(2_796_204),
   Schema.isPattern(/^[A-Za-z0-9+/]+={0,2}$/),
@@ -177,7 +141,6 @@ const AssetFields = {
   sizeBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CANVAS_MAX_ASSET_BYTES })),
   width: Schema.optional(Schema.Int),
   height: Schema.optional(Schema.Int),
-  /** Present for catalog fonts: the family designs name, plus its @font-face descriptors. */
   font: Schema.optional(
     Schema.Struct({
       family: Title,
@@ -187,16 +150,8 @@ const AssetFields = {
     }),
   ),
 };
-/**
- * An asset with its bytes, as an import, a paste or a font download hands it to the store.
- * Version 2 work documents kept assets inline in this shape.
- */
 export const CanvasAssetUpload = Schema.Struct({ ...AssetFields, data: AssetData });
 export type CanvasAssetUpload = typeof CanvasAssetUpload.Type;
-/**
- * A work's asset: metadata and the SHA-256 of its bytes. The bytes live in a
- * content-addressed file beside the library and load with `canvas.getAsset`.
- */
 export const CanvasAsset = Schema.Struct({ ...AssetFields, sha256: AssetSha256 });
 export type CanvasAsset = typeof CanvasAsset.Type;
 export const CanvasAssetInput = Schema.Struct({ workId: CanvasId, assetId: CanvasId });
@@ -208,7 +163,6 @@ export const CanvasAssetData = Schema.Struct({
   data: AssetData,
 });
 export type CanvasAssetData = typeof CanvasAssetData.Type;
-/** A clipboard can only refer to the exact bytes originally copied from this work. */
 export const CanvasClipboardAssetSource = Schema.Struct({
   workId: CanvasId,
   assets: Schema.Array(Schema.Struct({ id: CanvasId, sha256: AssetSha256 })).check(
@@ -230,7 +184,6 @@ const ResourceFields = {
   updatedAt: Schema.String,
   archivedAt: Schema.NullOr(Schema.String),
 };
-/** Version 3 keeps asset bytes out of the document; version 2 documents are read and upgraded. */
 export const CanvasWork = Schema.Struct({
   ...ResourceFields,
   version: Schema.Literal(3),
@@ -245,14 +198,9 @@ export const CanvasWork = Schema.Struct({
   chats: Schema.Array(
     Schema.Struct({ threadId: ThreadId, pageId: CanvasId, usedAt: Schema.String }),
   ).check(Schema.isMaxLength(200)),
-  /** Separators in the page list; absent when there are none (older readers see nothing new). */
   dividers: Schema.optional(
     Schema.Array(CanvasPageDivider).check(Schema.isMaxLength(CANVAS_MAX_PAGE_DIVIDERS)),
   ),
-  /**
-   * The frame the library shows for this work. While it names no existing frame (its frame
-   * was deleted) the library falls back to the first frame, as when it is absent.
-   */
   cover: Schema.optional(CanvasWorkCover),
 });
 export type CanvasWork = typeof CanvasWork.Type;
@@ -283,7 +231,6 @@ export const CanvasWorkSummary = Schema.Struct({
   pageCount: Schema.Int,
   frameCount: Schema.Int,
   preview: Schema.NullOr(CanvasFramePreview),
-  /** The fonts and images the preview frame uses, so its thumbnail renders as on the canvas. */
   previewAssets: Schema.optional(Schema.Array(CanvasAsset).check(Schema.isMaxLength(192))),
 });
 export type CanvasWorkSummary = typeof CanvasWorkSummary.Type;
@@ -304,6 +251,45 @@ export const CanvasListResult = Schema.Struct({
   total: Schema.Int,
 });
 export type CanvasListResult = typeof CanvasListResult.Type;
+const ChatMediaFields = {
+  threadId: ThreadId,
+  threadTitle: Schema.String,
+  updatedAt: IsoDateTime,
+};
+export const CanvasArtifactItem = Schema.Struct({
+  ...ChatMediaFields,
+  kind: Schema.Literal("artifact"),
+  id: ArtifactId,
+  visual: InlineVisualActivityPayload,
+});
+export type CanvasArtifactItem = typeof CanvasArtifactItem.Type;
+export const CanvasAttachmentItem = Schema.Struct({
+  ...ChatMediaFields,
+  kind: Schema.Literals(["image", "pdf"]),
+  id: TrimmedNonEmptyString,
+  title: Schema.String,
+});
+export type CanvasAttachmentItem = typeof CanvasAttachmentItem.Type;
+export const CanvasMediaItem = Schema.Union([CanvasArtifactItem, CanvasAttachmentItem]);
+export type CanvasMediaItem = typeof CanvasMediaItem.Type;
+export const CanvasMediaKind = Schema.Literals(["artifact", "image", "pdf"]);
+export type CanvasMediaKind = typeof CanvasMediaKind.Type;
+/** Without a kind the list also holds canvas works, newest first across every kind. */
+export const CanvasLibraryItemsInput = Schema.Struct({
+  kind: Schema.optional(CanvasMediaKind),
+  search: CanvasListInput.fields.search,
+  offset: CanvasListInput.fields.offset,
+  limit: CanvasListInput.fields.limit,
+});
+export type CanvasLibraryItemsInput = typeof CanvasLibraryItemsInput.Type;
+export const CanvasLibraryItem = Schema.Union([CanvasWorkSummary, CanvasMediaItem]);
+export type CanvasLibraryItem = typeof CanvasLibraryItem.Type;
+export const CanvasLibraryItemsResult = Schema.Struct({
+  items: Schema.Array(CanvasLibraryItem),
+  total: Schema.Int,
+  unavailableIds: Schema.Array(Schema.String),
+});
+export type CanvasLibraryItemsResult = typeof CanvasLibraryItemsResult.Type;
 export const CanvasWorkInput = Schema.Struct({ workId: CanvasId });
 export type CanvasWorkInput = typeof CanvasWorkInput.Type;
 export const CanvasPageInput = Schema.Struct({ workId: CanvasId, pageId: CanvasId });
@@ -321,18 +307,11 @@ export const CanvasResourceUpdateInput = Schema.Struct({
   folderId: Schema.optional(Schema.NullOr(CanvasId)),
   archived: Schema.optional(Schema.Boolean),
   projectId: Schema.optional(Schema.NullOr(ProjectId)),
-  /** A work's library thumbnail frame; null goes back to the first frame. */
   cover: Schema.optional(Schema.NullOr(CanvasWorkCover)),
 });
 export type CanvasResourceUpdateInput = typeof CanvasResourceUpdateInput.Type;
 export const CanvasDuplicateInput = Schema.Struct({ workId: CanvasId, id: CanvasId, title: Title });
 export type CanvasDuplicateInput = typeof CanvasDuplicateInput.Type;
-/**
- * Page list changes. `move` takes a page or a divider and puts it before another page or
- * divider (`beforeId: null` puts it last). Dividers are added before an item (null: last),
- * `set_icon` with null puts a page back on the default icon, and `set_color` with null puts its
- * canvas back on the theme's colour.
- */
 export const CanvasPageChangeInput = Schema.Struct({
   workId: CanvasId,
   operation: Schema.Union([
@@ -377,9 +356,7 @@ export const CanvasFrameLayoutPatch = Schema.Struct({
   height: Schema.optional(DesignFrameHeight),
   title: Schema.optional(Title),
   remove: Schema.optional(Schema.Boolean),
-  /** Hides or shows the frame on the canvas (layers panel eye). */
   hidden: Schema.optional(Schema.Boolean),
-  /** Locks or unlocks the frame on the canvas (layers panel lock). */
   locked: Schema.optional(Schema.Boolean),
 });
 export type CanvasFrameLayoutPatch = typeof CanvasFrameLayoutPatch.Type;
@@ -388,12 +365,7 @@ export const CanvasPageLayoutInput = Schema.Struct({
   pageId: CanvasId,
   viewport: Schema.optional(DesignViewport),
   frames: Schema.optional(Schema.Array(CanvasFrameLayoutPatch).check(Schema.isMaxLength(48))),
-  /**
-   * The page's frames in their new paint order, back to front (a layers panel reorder).
-   * Frames it leaves out keep their relative order after the listed ones.
-   */
   order: Schema.optional(Schema.Array(DesignFrameId).check(Schema.isMaxLength(48))),
-  /** Replaces the export rows of each listed node; null or [] removes them. */
   exportSettings: Schema.optional(
     Schema.Array(
       Schema.Struct({ key: CanvasExportKey, entries: Schema.NullOr(CanvasExportEntries) }),
@@ -413,16 +385,11 @@ export const CanvasEditLayersInput = Schema.Struct({
   edit: DesignLayersEditInput,
 });
 export type CanvasEditLayersInput = typeof CanvasEditLayersInput.Type;
-/** Exact frame restore for undo: frames come back with their IDs, layers and placement. */
 export const CanvasRestoreFramesInput = Schema.Struct({
   workId: CanvasId,
   pageId: CanvasId,
   frames: Schema.Array(DesignFrame).check(Schema.isMaxLength(48)),
   removeFrameIds: Schema.Array(DesignFrameId).check(Schema.isMaxLength(48)),
-  /**
-   * Comment threads that come back with restored frames (the undo of a frame delete, which
-   * deleted them). Threads whose frame is not on the page, or whose ID is taken, are skipped.
-   */
   comments: Schema.optional(
     Schema.Array(CanvasCommentThread).check(Schema.isMaxLength(CANVAS_MAX_COMMENT_THREADS)),
   ),
@@ -467,20 +434,17 @@ export const CanvasCommentChangeInput = Schema.Struct({
       y: Coordinate,
     }),
     Schema.Struct({ type: Schema.Literal("delete"), threadId: CanvasId }),
-    /** Rewrites one of the caller's own messages. */
     Schema.Struct({
       type: Schema.Literal("edit_message"),
       threadId: CanvasId,
       messageId: CanvasId,
       text: CommentText,
     }),
-    /** Deletes one of the caller's own replies (the first message is the thread: delete that). */
     Schema.Struct({
       type: Schema.Literal("delete_message"),
       threadId: CanvasId,
       messageId: CanvasId,
     }),
-    /** The user has read the thread up to now. */
     Schema.Struct({ type: Schema.Literal("mark_read"), threadId: CanvasId }),
   ]),
 });
@@ -498,7 +462,6 @@ export type CanvasImportImageInput = typeof CanvasImportImageInput.Type;
 export const CanvasFontFamily = Schema.Struct({
   family: Schema.String,
   category: Schema.String,
-  /** Weights available for upright text; variable families report their axis range. */
   weights: Schema.Array(Schema.Int),
   italic: Schema.Boolean,
   variable: Schema.Boolean,
@@ -506,7 +469,6 @@ export const CanvasFontFamily = Schema.Struct({
 export type CanvasFontFamily = typeof CanvasFontFamily.Type;
 export const CanvasFontCatalog = Schema.Struct({
   families: Schema.Array(CanvasFontFamily),
-  /** False when the catalog could not be fetched; installed work fonts still render. */
   available: Schema.Boolean,
 });
 export type CanvasFontCatalog = typeof CanvasFontCatalog.Type;
@@ -516,7 +478,6 @@ export const CanvasAddFontInput = Schema.Struct({
 });
 export type CanvasAddFontInput = typeof CanvasAddFontInput.Type;
 
-/** Thread activity kind for the per-turn chat card; its payload is CanvasTurnActivityPayload. */
 export const CANVAS_TURN_ACTIVITY_KIND = "canvas.turn";
 export const CanvasTurnActivityPayload = Schema.Struct({
   workId: CanvasId,
@@ -525,7 +486,6 @@ export const CanvasTurnActivityPayload = Schema.Struct({
 });
 export type CanvasTurnActivityPayload = typeof CanvasTurnActivityPayload.Type;
 
-/** What one agent turn changed on one work, shown as a chat card and restorable. */
 export const CanvasTurnActivity = Schema.Struct({
   threadId: ThreadId,
   turnId: Schema.String,
@@ -555,22 +515,13 @@ export const CanvasRestoreTurnInput = Schema.Struct({
 });
 export type CanvasRestoreTurnInput = typeof CanvasRestoreTurnInput.Type;
 
-/** A layer edit as the server applied it, for clients holding the frame's previous revision. */
 export const CanvasFrameDelta = Schema.Struct({
   operations: Schema.Array(DesignLayerAppliedEdit).check(Schema.isMaxLength(100)),
-  /** The frame's style after the edit; absent when it has none. */
   style: Schema.optional(DesignFrameStyle),
   lastLayerEdit: DesignLayerEditReceipt,
 });
 export type CanvasFrameDelta = typeof CanvasFrameDelta.Type;
 
-/**
- * A committed change. Without a scope anything may have changed (a new subscription, lost
- * events, a folder archive). `library` changes only the list and folders. `work` changes one
- * work: its `updatedAt` after and before the commit order the events, and a layer edit names
- * its page, frame and new revision with an optional delta. A client applies the delta only
- * when it holds exactly the previous state; otherwise it refetches that one work.
- */
 export const CanvasChangedEvent = Schema.Struct({
   type: Schema.Literal("changed"),
   scope: Schema.optional(Schema.Literals(["library", "work"])),
@@ -585,26 +536,14 @@ export const CanvasChangedEvent = Schema.Struct({
 });
 export type CanvasChangedEvent = typeof CanvasChangedEvent.Type;
 
-/**
- * What an agent did to the layers an activity event names: read them, wrote new ones, edited
- * existing ones or deleted them.
- */
 export const CanvasAgentActivityKind = Schema.Literals(["read", "write", "edit", "delete"]);
 export type CanvasAgentActivityKind = typeof CanvasAgentActivityKind.Type;
-/** Layer IDs an activity event lists per frame; more are left out. */
 export const CANVAS_ACTIVITY_MAX_LAYERS = 200;
-/** At most this many layers per measure request, and styles for at most this many. */
 export const CANVAS_MEASURE_MAX_LAYERS = 3000;
 export const CANVAS_MEASURE_MAX_STYLED_LAYERS = 20;
 
-/** Invalidations, optionally with a delta: one notification also covers dropped predecessors. */
 export const CanvasStreamEvent = Schema.Union([
   CanvasChangedEvent,
-  /**
-   * Frames (and layers) an agent is working on right now; the badge expires on its own.
-   * Without `kind` the event is a write, as older servers sent it. An `ended` event says
-   * the thread's turn ended: drop its activity on this page.
-   */
   Schema.Struct({
     type: Schema.Literal("activity"),
     workId: CanvasId,
@@ -613,7 +552,6 @@ export const CanvasStreamEvent = Schema.Union([
     threadId: ThreadId,
     expiresAt: Schema.String,
     kind: Schema.optional(CanvasAgentActivityKind),
-    /** Per frame of `frameIds`, the layers involved; a frame left out means the whole frame. */
     layerIds: Schema.optional(
       Schema.Record(
         DesignFrameId,
@@ -622,10 +560,6 @@ export const CanvasStreamEvent = Schema.Union([
     ),
     ended: Schema.optional(Schema.Boolean),
   }),
-  /**
-   * An agent asked for a screenshot (or, with `measure`, for layer boxes); any connected
-   * editor client may answer it. `maxSide` caps the image and is ignored when measuring.
-   */
   Schema.Struct({
     type: Schema.Literal("render"),
     requestId: CanvasId,
@@ -633,15 +567,11 @@ export const CanvasStreamEvent = Schema.Union([
     pageId: CanvasId,
     frameId: Schema.NullOr(DesignFrameId),
     maxSide: Schema.Int.check(Schema.isBetween({ minimum: 64, maximum: 4096 })),
-    /** Crop the frame to this layer's box (needs `frameId`). */
     layerId: Schema.optional(DesignLayerId),
-    /** Image pixels per design pixel, still capped by `maxSide`. */
     scale: Schema.optional(Schema.Literals([1, 2])),
-    /** Answer with the boxes of these layers of `frameId` instead of an image. */
     measure: Schema.optional(
       Schema.Struct({
         layerIds: Schema.Array(DesignLayerId).check(Schema.isMaxLength(CANVAS_MEASURE_MAX_LAYERS)),
-        /** Also report computed styles (for at most CANVAS_MEASURE_MAX_STYLED_LAYERS). */
         styles: Schema.optional(Schema.Boolean),
       }),
     ),
@@ -649,7 +579,6 @@ export const CanvasStreamEvent = Schema.Union([
 ]);
 export type CanvasStreamEvent = typeof CanvasStreamEvent.Type;
 
-/** A layer's border box in frame pixels as an open window laid it out. */
 export const CanvasMeasuredLayer = Schema.Struct({
   id: DesignLayerId,
   x: Schema.Finite,
@@ -674,7 +603,6 @@ export const CanvasSubmitRenderInput = Schema.Struct({
       height: Schema.Int,
     }),
     Schema.Struct({ error: Schema.String.check(Schema.isMaxLength(500)) }),
-    /** The answer to a `measure` request. */
     Schema.Struct({
       layers: Schema.Array(CanvasMeasuredLayer).check(
         Schema.isMaxLength(CANVAS_MEASURE_MAX_LAYERS),
@@ -686,7 +614,6 @@ export type CanvasSubmitRenderInput = typeof CanvasSubmitRenderInput.Type;
 export const CanvasSubmitRenderResult = Schema.Struct({ accepted: Schema.Boolean });
 export type CanvasSubmitRenderResult = typeof CanvasSubmitRenderResult.Type;
 
-/** What the user has selected on the canvas shown beside a chat; sent with that chat's turns. */
 export const CanvasChatSelectionInput = Schema.Struct({
   threadId: ThreadId,
   workId: CanvasId,

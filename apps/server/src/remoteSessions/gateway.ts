@@ -84,21 +84,14 @@ export class RemoteConnectionGateway {
       15_000,
     );
     handshakeTimer.unref();
-    // A terminal close is not replayed to listeners attached after credential
-    // verification. Observe it before the first handshake await, and make the
-    // same listener own any registry entry created later.
+    // A terminal close is not replayed to later listeners; observe it before the first handshake await.
     socket.on("close", () => {
       socketClosed = true;
       clearTimeout(handshakeTimer);
       removeSession?.();
       removeSession = undefined;
     });
-    // Handshake frames are processed STRICTLY SERIALLY. `ws` delivers every
-    // frame in a TCP segment synchronously, so an async-per-frame handler
-    // would let two `session_authorize` frames both observe state ===
-    // "authorize" before either reassigns it — each verifying (distinct DPoP
-    // jtis defeat the replay cache) and each bridging the same socket, which
-    // registers the forwarder twice and duplicates every subsequent RPC.
+    // ws delivers frames synchronously, so handle handshake frames serially or two authorize frames both bridge the socket.
     let handshake: Promise<void> = Promise.resolve();
     socket.on("message", (raw, binary) => {
       if (state === "bridged" || socketClosed) return;
@@ -117,6 +110,15 @@ export class RemoteConnectionGateway {
         if (state === "bridged" || socketClosed) return;
         try {
           const frame = parseFrame(raw);
+          let peer: {
+            readonly userId: string;
+            readonly deviceJkt: string;
+            readonly trustGeneration: number;
+            readonly expiresAtSeconds: number;
+          };
+          let issuedCredential:
+            | { readonly credential: string; readonly expiresAtSeconds: number }
+            | undefined;
           if (
             state === "mint" &&
             frame.v === 1 &&
@@ -136,28 +138,47 @@ export class RemoteConnectionGateway {
             return;
           }
           if (
-            frame.v !== 1 ||
-            frame.type !== "session_authorize" ||
-            typeof frame.credential !== "string" ||
-            typeof frame.dpop !== "string"
+            state === "mint" &&
+            frame.v === 2 &&
+            frame.type === "mint_and_authorize" &&
+            typeof frame.request === "string"
           ) {
-            throw new Error(
-              state === "mint"
-                ? "expected mint_request or session_authorize frame"
-                : "expected session_authorize frame",
-            );
+            const minted = await this.options.mintService.mint(frame.request);
+            peer = {
+              userId: minted.userId,
+              deviceJkt: minted.deviceJkt,
+              trustGeneration: minted.trustGeneration,
+              expiresAtSeconds: minted.expiresAtSeconds,
+            };
+            issuedCredential = {
+              credential: minted.credential,
+              expiresAtSeconds: minted.expiresAtSeconds,
+            };
+          } else {
+            if (
+              frame.v !== 1 ||
+              frame.type !== "session_authorize" ||
+              typeof frame.credential !== "string" ||
+              typeof frame.dpop !== "string"
+            ) {
+              throw new Error(
+                state === "mint"
+                  ? "expected mint_request or session_authorize frame"
+                  : "expected session_authorize frame",
+              );
+            }
+            peer = await verifySessionCredential({
+              credential: frame.credential,
+              dpop: frame.dpop,
+              identity: this.options.identity,
+              environmentId: this.options.environmentId,
+              keyGeneration: this.options.keyGeneration,
+              expectedHtu: this.options.presentationHtu ?? "synara://remote/session",
+              expectedHtm: "CONNECT",
+              replayCache: this.#dpopReplays,
+            });
+            await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           }
-          const peer = await verifySessionCredential({
-            credential: frame.credential,
-            dpop: frame.dpop,
-            identity: this.options.identity,
-            environmentId: this.options.environmentId,
-            keyGeneration: this.options.keyGeneration,
-            expectedHtu: this.options.presentationHtu ?? "synara://remote/session",
-            expectedHtm: "CONNECT",
-            replayCache: this.#dpopReplays,
-          });
-          await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           if (socketClosed || socket.readyState !== WebSocket.OPEN) return;
           const id = randomUUID();
           removeSession = this.options.sessions.add({
@@ -167,8 +188,7 @@ export class RemoteConnectionGateway {
             via,
             close: (code, reason) => socket.close(code, reason),
           });
-          // Registration precedes the second trust read: a revoke racing the
-          // first read either closes this entry or is observed before bridging.
+          // Registration precedes the second trust read, so a revoke racing the first read closes this entry or is seen before bridging.
           await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           if (socketClosed || socket.readyState !== WebSocket.OPEN) return;
           state = "bridged";
@@ -198,9 +218,7 @@ export class RemoteConnectionGateway {
             removeSession = undefined;
             return;
           }
-          // Do not invite application traffic until the ordinary local WS path is
-          // ready to receive it. Otherwise a fast peer can race the async token
-          // issuance/local connection setup and lose its first RPC frame.
+          // Do not invite traffic until the local WS path is ready, or a fast peer can lose its first RPC frame during async setup.
           clearTimeout(handshakeTimer);
           socket.send(
             JSON.stringify({
@@ -208,6 +226,12 @@ export class RemoteConnectionGateway {
               type: "session_ready",
               compatibility: negotiated.compatibility,
               environmentId: this.options.environmentId,
+              ...(issuedCredential
+                ? {
+                    credential: issuedCredential.credential,
+                    expiresAtSeconds: issuedCredential.expiresAtSeconds,
+                  }
+                : {}),
             }),
           );
         } catch (error) {

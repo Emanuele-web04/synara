@@ -1,5 +1,3 @@
-// FILE: worktreeDependencyClone.ts
-// Purpose: Plan and safely publish APFS dependency snapshots for new Git worktrees.
 import { constants as fsConstants } from "node:fs";
 import * as nodeFs from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -10,24 +8,7 @@ import { isContainedPath } from "../workspace/realPathContainment.ts";
 
 import type { WorktreeDependencySeedResult } from "./Services/GitCore.ts";
 
-/**
- * Copy-on-write dependency seeding for new worktrees.
- *
- * A fresh worktree has no `node_modules`, so every agent workspace starts by
- * reinstalling dependencies. On APFS a whole directory tree can be cloned in a
- * single `clonefile(2)` call: the clone shares disk blocks with the source and
- * only diverges where a file is later written, so this avoids recopying file data.
- *
- * Seeding is best effort and conservative:
- * - macOS only. Node cannot clone directories (`copyFile` returns ENOSYS) and
- *   per-file clones (`cp -c`, `ditto --clone`) are slower than a warm install,
- *   so the one-call directory clone runs through JXA, which ships with macOS.
- * - Only when every tracked lockfile in the new worktree is byte-identical to
- *   the source checkout's, so the cloned tree matches what the branch expects.
- * - Only publishes to Git-ignored paths. Links that cannot move safely skip a tree.
- * - Never replaces an existing directory, and never fails worktree creation:
- *   callers treat the result as a hint and fall back to today's behaviour.
- */
+/** macOS APFS clonefile seeding; best effort, never replaces existing directories or fails worktree creation */
 
 export const DEPENDENCY_LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "bun.lock",
@@ -38,30 +19,23 @@ export const DEPENDENCY_LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "yarn.lock",
 ]);
 
-/** Git pathspecs that list the manifests and lockfiles this module reads. */
 export const DEPENDENCY_CLONE_PATHSPECS: ReadonlyArray<string> = [
   ":(glob)**/package.json",
   ...[...DEPENDENCY_LOCKFILE_NAMES].map((name) => `:(glob)**/${name}`),
 ];
 
 const DEPENDENCY_DIRECTORY_NAME = "node_modules";
-// Tool caches inside node_modules may key entries by absolute path. They are
-// rebuilt on demand, so the clone drops them rather than reuse stale entries.
-const CLONED_CACHE_DIRECTORIES = [".cache", ".vite"];
+// Tool caches inside node_modules may key entries by absolute path and rebuild on demand, so the clone drops them.
+export const CLONED_CACHE_DIRECTORIES = [".cache", ".vite"];
 const MAX_CLONED_DIRECTORIES = 256;
 const MAX_LOCKFILES = 256;
 const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const MAX_TOTAL_LOCKFILE_BYTES = 32 * 1024 * 1024;
 const MAX_WORKTREE_INCLUDE_BYTES = 64 * 1024;
-// Subprocesses share one deadline so seeding cannot delay a normal install indefinitely.
 const SEED_TIMEOUT_MS = 30_000;
-// Walking a large staged tree for links is single-threaded per `find`; a few in
-// parallel over disjoint subtrees cut the walk roughly in half on the Synara repo.
 const MAX_LINK_SCAN_PROCESSES = 8;
-// Bound per-directory expansion and the combined argv of each worker.
 const MAX_LINK_SCAN_EXPANSION = 4096;
 const MAX_LINK_SCAN_ARG_BYTES = 64 * 1024;
-// The unexpanded roots have filesystem-bounded paths and there are at most 256.
 const MAX_UNSPLIT_ROOTS_PER_SCAN = 32;
 
 export interface DependencyClonePair {
@@ -93,7 +67,6 @@ async function hasPhysicalParent(filePath: string): Promise<boolean> {
   return (await nodeFs.realpath(parent).catch(() => null)) === parent;
 }
 
-// Read from a checked descriptor with a fixed upper bound, including if the file grows.
 async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buffer | null> {
   if (!(await hasPhysicalParent(filePath)) || !(await lstatOrNull(filePath))?.isFile()) return null;
   try {
@@ -121,11 +94,6 @@ async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buff
   }
 }
 
-/**
- * Decide which dependency directories to clone. `trackedPaths` are the
- * worktree's tracked manifests and lockfiles, relative and `/`-separated, as
- * listed by `git ls-files` with {@link DEPENDENCY_CLONE_PATHSPECS}.
- */
 export async function planDependencyClones(input: {
   readonly sourceRoot: string;
   readonly worktreeRoot: string;
@@ -177,8 +145,7 @@ export async function planDependencyClones(input: {
       hasPhysicalParent(source),
       hasPhysicalParent(target),
     ]);
-    // A symlinked node_modules would clone the link, not the tree, and an
-    // existing target belongs to someone else.
+    // A symlinked node_modules would clone the link, not the tree, and an existing target belongs to someone else.
     if (sourceParent && targetParent && sourceEntry?.isDirectory() && targetEntry === null) {
       pairs.push({ source, target });
     }
@@ -187,7 +154,6 @@ export async function planDependencyClones(input: {
   return pairs.length > 0 ? { kind: "clone", pairs } : { kind: "skip", reason: "nothing-to-clone" };
 }
 
-// Batch each native operation. clonefile preserves links inside the tree.
 const JXA_FILE_OPERATIONS = `
 function run(argv) {
   var operation = argv[0];
@@ -239,7 +205,7 @@ async function ignoredTargets(
   signal?: AbortSignal,
 ): Promise<DependencyClonePair[]> {
   const relativePaths = pairs.map((pair) => nodePath.relative(worktreeRoot, pair.target) + "/");
-  // Like workspace discovery, check ignore rules without running fsmonitor hooks.
+  // Check ignore rules without running fsmonitor hooks, as workspace discovery does
   const result = await runProcess(
     "git",
     [
@@ -269,13 +235,6 @@ type StagedClone = DependencyClonePair & { readonly stagingPath: string };
 const readDirectoryOrNull = (directory: string) =>
   nodeFs.readdir(directory, { withFileTypes: true }).catch(() => null);
 
-/**
- * Split staged trees into disjoint subtrees for parallel `find` runs: each tree's
- * children, with child directories expanded one more level (a package manager's
- * store such as `.bun` or `.pnpm` holds most of the tree). Every path below a
- * root is covered by exactly one returned path, and a root that cannot be read
- * is returned whole so `find` reports it as before.
- */
 async function splitLinkScanPaths(roots: ReadonlyArray<string>): Promise<string[]> {
   const paths: string[] = [];
   await Promise.all(
@@ -328,7 +287,6 @@ async function listSymbolicLinks(
       },
     );
   }
-  // Paths are absolute, so `find` never reads one as an option or expression.
   const results = await Promise.all(
     groups.map((group) =>
       runProcess("/usr/bin/find", ["-P", ...group, "-type", "l", "-print0"], {
@@ -340,7 +298,6 @@ async function listSymbolicLinks(
   return results.flatMap((result) => result.stdout.split("\0").filter(Boolean));
 }
 
-// Inspect the snapshot, but compare each link at its original and final location.
 async function inspectStagedLinks(
   roots: { sourceRoot: string; worktreeRoot: string; stagingRoot: string },
   trees: ReadonlyArray<StagedClone>,
@@ -369,8 +326,7 @@ async function inspectStagedLinks(
           return;
         }
 
-        // A parent component after a named entry can traverse a symlink before
-        // climbing. Lexical normalization cannot prove where that path ends.
+        // A parent component after a named entry can traverse a symlink before climbing; lexical normalization cannot prove where it ends.
         const parts = contents.split(nodePath.sep);
         const firstNamedPart = parts.findIndex(
           (part) => part !== "" && part !== "." && part !== "..",
@@ -430,8 +386,6 @@ async function inspectStagedLinks(
           );
           requiredTrees.get(tree.target)!.add(required);
         }
-        // Both endpoints must exist without symlink redirection. For another
-        // dependency tree, check its private snapshot before either publishes.
         const [physicalOriginal, physicalDestination] = await Promise.all([
           nodeFs.realpath(original).catch(() => null),
           nodeFs.realpath(destination).catch(() => null),
@@ -445,8 +399,7 @@ async function inspectStagedLinks(
   return { unsafe, requiredTrees };
 }
 
-// The rollback fingerprint would see cloned files selected by .worktreeinclude.
-// Only root-anchored literals let us prove disjointness without a staged checkout.
+// The rollback fingerprint would see cloned files selected by .worktreeinclude; only root-anchored literals prove disjointness.
 async function worktreeIncludesAllowSeeding(
   worktreeRoot: string,
   pairs: ReadonlyArray<DependencyClonePair>,
@@ -480,14 +433,12 @@ async function worktreeIncludesAllowSeeding(
   return true;
 }
 
-/** Stage and validate privately, then publish without replacing any existing target. */
 export async function cloneWorktreeDependencies(input: {
   readonly sourceRoot: string;
   readonly worktreeRoot: string;
   readonly trackedPaths: ReadonlyArray<string>;
   readonly cloneDirectories?: CloneDirectories;
   readonly signal?: AbortSignal | undefined;
-  /** Called once, only when there is something to clone, right before the clone starts. */
   readonly onCloneStart?: () => void;
 }): Promise<DependencyCloneResult> {
   const deadline = AbortSignal.timeout(SEED_TIMEOUT_MS);
@@ -536,7 +487,6 @@ export async function cloneWorktreeDependencies(input: {
     const publish = complete
       .filter((tree) => !unsafe.has(tree.stagingPath))
       .map((tree) => ({ source: tree.stagingPath, target: tree.target }));
-    // Drop path-keyed caches in staging, where cleanup can only touch our own clone.
     await Promise.all(
       publish.flatMap((pair) =>
         CLONED_CACHE_DIRECTORIES.map((cache) =>
@@ -544,13 +494,11 @@ export async function cloneWorktreeDependencies(input: {
         ),
       ),
     );
-    // The worktree's ignore rules can change while the clone is being prepared.
     const stillIgnored =
       publish.length > 0 ? await ignoredTargets(worktreeRoot, publish, signal) : [];
     const published = new Set<string>();
     let pending = stillIgnored;
-    // Publish shared stores first. A failed rename, omitted store, or cycle leaves
-    // its dependent trees private, so an ordinary install can populate them.
+    // Publish shared stores first; a failed one leaves dependents private so a normal install can fill them
     while (pending.length > 0) {
       signal.throwIfAborted();
       const ready = pending.filter((pair) =>

@@ -1,10 +1,3 @@
-// FILE: MascotPicker.tsx
-// Purpose: A mate's look: one row of shapes in the chosen color, one row of colors. Shared by the
-//          mate sheet (edit) and the New mate steps. Each row is a radio group: Tab reaches the
-//          chosen one, the arrow keys move the choice (Synara's useRadioGroupKeyboardNav).
-// Layer: SynMate editor UI
-// Exports: MascotPicker
-
 import {
   MATE_MASCOT_COLORS,
   MATE_MASCOT_SHAPES,
@@ -18,11 +11,9 @@ import { useTranslation } from "~/i18n";
 import { MateMascot as MascotGlyph } from "../kit/Mascot";
 import { mascotTone } from "../kit/mascotTones";
 
-/** Every shape a mate may take: all but SynMate's own. */
 const PICKER_SHAPES = MATE_MASCOT_SHAPES.filter((shape) => shape !== "synara");
 const COLOR_KEYS = ["blue", "orange", "green", "purple", "red", "teal", "yellow", "gray"] as const;
 
-/** The roving tab stop: the chosen item, or the first one when the choice is not in the row. */
 function tabStop<T extends string>(values: readonly T[], value: T, item: T, tabIndex: number) {
   if (values.includes(value)) return tabIndex;
   return item === values[0] ? 0 : -1;
@@ -35,7 +26,6 @@ export function MascotPicker({
 }: {
   readonly mascot: MateMascot;
   readonly onChange: (mascot: MateMascot) => void;
-  /** The New mate step, where the look is the choice: bigger faces and colors, more room. */
   readonly large?: boolean;
 }) {
   const { t } = useTranslation();

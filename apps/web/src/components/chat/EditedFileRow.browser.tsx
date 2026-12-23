@@ -1,7 +1,3 @@
-// FILE: EditedFileRow.browser.tsx
-// Purpose: Verify changed-file review/open actions remain independent, accessible, and path-safe.
-// Layer: Browser UI test
-
 import "../../index.css";
 
 import type { EditorId, NativeApi } from "@synara/contracts";
@@ -87,9 +83,7 @@ function editedFileRow(props: {
         workspaceRoot={props.workspaceRoot}
         keybindings={[]}
         availableEditors={AVAILABLE_EDITORS}
-        resolvedTheme="light"
         fontSize={13}
-        withFirstReset
         onReview={props.onReview ?? vi.fn()}
       />
     </TestProviders>
@@ -143,8 +137,6 @@ describe("EditedFileRow", () => {
     expect(onReview).toHaveBeenCalledTimes(1);
 
     await openButton.click();
-    // The primary action opens the preferred editor, never the in-app viewer.
-    // With no stored preference the first catalog editor available wins (Cursor).
     expect(openInEditor).toHaveBeenCalledExactlyOnceWith(
       "/workspace/synara/apps/web/src/components/chat/EditedFileRow.tsx",
       "cursor",

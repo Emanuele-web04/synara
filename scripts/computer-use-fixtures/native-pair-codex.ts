@@ -37,7 +37,6 @@ function toolLabel(item: Record<string, unknown>): string | undefined {
     if (neutralItems.has(item.type)) return undefined;
     if (otherTools.has(item.type)) return item.type;
   }
-  // An unrecognized item cannot establish exclusive use of the selected route.
   return "unknown_tool";
 }
 
@@ -154,8 +153,6 @@ export async function runInstalledTrial(options: {
       trace.approvalRequestsObserved = (trace.approvalRequestsObserved ?? 0) + 1;
     }
     if (event.type === "thread.started" && start === null) return;
-    // Keep only sanitized fields while the first turn's clock origin is unknown.
-    // The final pass converts receipt times, including setup events, to offsets.
     const ms = now;
     if (event.type === "turn.completed" || event.type === "turn.failed") {
       if (!openTurn) {

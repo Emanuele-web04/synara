@@ -1,10 +1,3 @@
-// FILE: fixedShortcuts.ts
-// Purpose: The chords no keybinding can take: text editing in every field, the system's
-//   own, and the few Synara handles itself before any binding is looked up. The handlers
-//   for Synara's chords match through this table, and the shortcut editor refuses every
-//   entry, so what the editor allows and what actually fires cannot drift apart.
-// Layer: Keyboard shortcuts
-
 import type { KeybindingShortcut, KeybindingWhenNode } from "@synara/contracts";
 
 import {
@@ -21,9 +14,7 @@ export type FixedShortcutId = "navigation.back" | "navigation.forward" | "termin
 export interface FixedShortcut {
   readonly id?: FixedShortcutId;
   readonly shortcut: KeybindingShortcut;
-  /** Completes "⌘P …" in the editor's message. */
   readonly reason: string;
-  /** Holds the chord only while this is true, as a binding's `when` would. */
   readonly whenAst?: KeybindingWhenNode;
   readonly platform?: "mac" | "other";
 }
@@ -43,7 +34,6 @@ function chord(key: string, modifiers: Partial<Omit<KeybindingShortcut, "key">> 
 const alt = { modKey: false, altKey: true };
 
 export const FIXED_SHORTCUTS: readonly FixedShortcut[] = [
-  // Text editing, in every field.
   { shortcut: chord("c"), reason: "is reserved for Copy" },
   { shortcut: chord("v"), reason: "is reserved for Paste" },
   { shortcut: chord("x"), reason: "is reserved for Cut" },
@@ -62,11 +52,9 @@ export const FIXED_SHORTCUTS: readonly FixedShortcut[] = [
   { shortcut: chord("arrowleft"), reason: "moves back one word", platform: "other" },
   { shortcut: chord("arrowright"), reason: "moves forward one word", platform: "other" },
   { shortcut: chord("backspace"), reason: "deletes the previous word", platform: "other" },
-  // The system's own.
   { shortcut: chord("q"), reason: "is reserved by macOS for Quit", platform: "mac" },
   { shortcut: chord("h"), reason: "is reserved by macOS for Hide", platform: "mac" },
   { shortcut: chord("m"), reason: "is reserved by macOS for Minimize", platform: "mac" },
-  // Synara's own, handled before any binding.
   { shortcut: chord(","), reason: "always opens Settings" },
   { shortcut: chord("/"), reason: "always opens the keybindings sheet" },
   {
@@ -101,7 +89,6 @@ export const FIXED_SHORTCUTS: readonly FixedShortcut[] = [
   },
 ];
 
-/** The fixed chords that exist on `platform`. */
 export function fixedShortcutsForPlatform(platform: string): FixedShortcut[] {
   const isMac = isMacPlatform(platform);
   return FIXED_SHORTCUTS.filter(
@@ -109,14 +96,12 @@ export function fixedShortcutsForPlatform(platform: string): FixedShortcut[] {
   );
 }
 
-/** Whether a key press is the fixed chord `id` on `platform`. */
 export function matchesFixedShortcut(
   event: ShortcutEventLike,
   id: FixedShortcutId,
   platform = navigator.platform,
   context?: Partial<ShortcutMatchContext>,
 ): boolean {
-  // A surface that handles this press itself (the canvas's ⌘[ / ⌘]) keeps it.
   if (isShortcutClaimed(event)) return false;
   const whenContext: ShortcutMatchContext = {
     terminalFocus: false,

@@ -1,5 +1,3 @@
-// Exercises the singleton profile sync with real React effects, theme storage,
-// and account mutations; only the native account transport is substituted.
 import type { AccountMe, AccountStatus, AccountUpdateProfileInput } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
@@ -42,15 +40,12 @@ const me = (): AccountMe => ({
     themeAccent: { light: "#0169cc", dark: "#0169cc" },
   },
 });
-// The hook debounces theme writes by 500 ms on setTimeout; advance a faked clock past it instead
-// of sleeping. Polling and rendering keep their real timers.
 const settleDebounce = () => vi.advanceTimersByTimeAsync(700);
 
 function Probe() {
   const nextAccount = useAccount();
   const nextTheme = useTheme();
   useProfileThemeAccentSync(nextAccount);
-  // Publish to the test after commit; assigning module variables during render is impure.
   useLayoutEffect(() => {
     account = nextAccount;
     theme = nextTheme;

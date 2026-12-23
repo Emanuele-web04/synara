@@ -10,7 +10,6 @@ import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/Pro
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import { ToolInputError } from "./toolInput.ts";
 
-/** A message the user wrote (not one an agent, automation or another mate dispatched). */
 export function isHumanMessage(message: OrchestrationMessage): boolean {
   return (
     message.role === "user" &&
@@ -18,12 +17,6 @@ export function isHumanMessage(message: OrchestrationMessage): boolean {
   );
 }
 
-/**
- * The user's own message sent into a running turn that something else started (an automation
- * check-in, a report, a recap): a human message that joined the turn instead of starting one,
- * written while it ran. The user wrote it, so it stands behind the turn's work from then on; the
- * latest one wins. Null when the user wrote nothing into the turn.
- */
 export function humanMessageSteeredIntoTurn(
   messages: readonly OrchestrationMessage[],
   turn: {
@@ -33,8 +26,6 @@ export function humanMessageSteeredIntoTurn(
     readonly completedAt: string | null;
   },
 ): OrchestrationMessage | null {
-  // Only a message sent into the running turn counts (it joined the turn: startsNewTurn false),
-  // written after the message that started it; a human message merely bound to the turn does not.
   const pending = messages.find((message) => message.id === turn.pendingMessageId);
   const from = Math.max(
     Date.parse(turn.requestedAt),
@@ -52,25 +43,16 @@ export function humanMessageSteeredIntoTurn(
   );
 }
 
-/**
- * SynMate provenance: the human messages a delegation or report message stands for; null for
- * ordinary messages.
- */
 export type HubWorkDelegatedSources = (
   messageId: string,
 ) => Effect.Effect<readonly HubWorkSourceMessage[] | null, unknown>;
 
-/** Resolve provenance from durable human messages, never from model-supplied text. */
 export function resolveHubWorkSource(input: {
   readonly snapshotQuery: Pick<ProjectionSnapshotQueryShape, "getThreadDetailById">;
   readonly projectionTurns?: Pick<ProjectionTurnRepositoryShape, "getByTurnId">;
   readonly callerThreadId: string;
   readonly callerTurnId: string | null;
   readonly contextMessageIds?: readonly string[];
-  /**
-   * SynMate provenance: a delegation or report message from another mate stands for the human
-   * messages that authorized it. Returns null for ordinary messages.
-   */
   readonly delegatedSources?: HubWorkDelegatedSources;
 }) {
   return Effect.gen(function* () {
@@ -105,8 +87,6 @@ export function resolveHubWorkSource(input: {
       turn.value.turnId === input.callerTurnId
         ? turn.value.pendingMessageId
         : null;
-    // A turn something else started (a check-in, a report) that the user then wrote into stands
-    // for what the user wrote.
     const pending = messages.find((message) => message.id === pendingMessageId);
     const steered =
       pending && !isHumanMessage(pending) && Option.isSome(turn)
@@ -124,8 +104,6 @@ export function resolveHubWorkSource(input: {
                 input.callerTurnId !== null,
             ),
           ];
-    // SynMate: a delegation message in this thread stands for the human messages behind it, so
-    // those messages' own ids (from another mate's thread) select them too.
     const carriedSources = new Map<string, HubWorkSourceMessage>();
     if (ids && input.delegatedSources && selected.some((message) => !message)) {
       for (const message of messages) {

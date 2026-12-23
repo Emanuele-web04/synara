@@ -1,8 +1,3 @@
-// FILE: ShortcutsDialog.tsx
-// Purpose: Render a context-aware keyboard shortcuts reference as a slim, app-style dialog with search.
-// Layer: Chat shell overlay
-// Depends on: shared dialog UI, shortcut label builder, and current project script metadata.
-
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -22,6 +17,7 @@ import {
   type ShortcutSheetContext,
   type ShortcutSheetSection,
 } from "../shortcutsSheet";
+import { INFINITY_ON } from "~/betaFeatures";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import type { ProjectScript } from "../types";
 import { useTranslation } from "~/i18n";
@@ -37,9 +33,6 @@ export default function ShortcutsDialog(props: {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-xl">
-        {/* Query state lives below DialogPopup, which unmounts its children on
-            close — every open starts with an empty search and fresh focus,
-            with no reset effect. */}
         <ShortcutsDialogContent
           keybindings={props.keybindings}
           projectScripts={props.projectScripts}
@@ -62,7 +55,6 @@ function ShortcutsDialogContent(props: {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Autofocus the search input so the user can type immediately after Mod+/.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
@@ -73,7 +65,6 @@ function ShortcutsDialogContent(props: {
     };
   }, []);
 
-  // The canvas's own keys are listed only where this host serves the canvas (Synara Pro).
   const canvas = useDesignCanvasAccess() === "granted";
   const sections = buildShortcutSheetSections({
     keybindings: props.keybindings,
@@ -81,6 +72,7 @@ function ShortcutsDialogContent(props: {
     platform: props.platform,
     context: props.context,
     canvas,
+    infinity: INFINITY_ON,
   });
   const filteredSections = filterShortcutSheetSections(sections, query);
   const hasResults = filteredSections.some((section) => section.entries.length > 0);
@@ -162,9 +154,16 @@ function ShortcutSection({
             key={entry.id}
             className="group flex items-center justify-between gap-4 rounded-md px-3 py-1.5 hover:bg-muted/60"
           >
-            <span className="min-w-0 truncate text-ui leading-snug text-foreground">
-              {entry.label}
-            </span>
+            {entry.note ? (
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-ui leading-snug text-foreground">{entry.label}</span>
+                <span className="text-ui-xs leading-snug text-muted-foreground">{entry.note}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 truncate text-ui leading-snug text-foreground">
+                {entry.label}
+              </span>
+            )}
             <ShortcutKbd shortcutLabel={entry.shortcutLabel} groupClassName="shrink-0" />
           </li>
         ))}

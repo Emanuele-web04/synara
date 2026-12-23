@@ -8,9 +8,6 @@ import { chromium, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { workspaceRpc } from "./harness/rpc";
 
-// Opt-in against an isolated dev server whose Codex provider is harness/codexFixture.mjs.
-// Canvas content is created only through the real provider-authenticated MCP route; the
-// browser drives the real UI. Nothing in the app is mocked.
 const origin = process.env.SYNARA_E2E_DESIGN_ORIGIN;
 
 type Step = { name: string; arguments: Record<string, unknown>; expectedError?: string };
@@ -30,10 +27,6 @@ type WorkspaceRpc = Awaited<ReturnType<typeof workspaceRpc>>;
 const json = (result: McpResult) => JSON.parse(result.body.result.content[0]!.text!);
 const mutationId = () => `m_${randomUUID().replaceAll("-", "")}`;
 
-/**
- * A project and a chat whose fixture agent runs real turns: each `turn` makes the given MCP
- * tool calls, in order, through the provider-authenticated gateway, then settles the turn.
- */
 async function startAgentThread(rpc: WorkspaceRpc, home: string) {
   const projectId = randomUUID();
   const workspaceRoot = path.join(home, `project-${projectId.slice(0, 8)}`);
@@ -67,7 +60,6 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       .filter((line) => line.includes('"kind":"completed"')).length;
   const completedBefore = await completedTurns();
   let turns = 0;
-  /** One real agent turn whose fixture provider calls the given MCP tools in order. */
   const turn = async (steps: Step[]): Promise<McpResult[]> => {
     const file = path.join(home, "mcp-fixture-results.json");
     await fs.rm(file, { force: true });
@@ -109,7 +101,6 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       )
       .toBe(true);
     const results = JSON.parse(await fs.readFile(file, "utf8")) as McpResult[];
-    // The next turn starts only after the fixture settles this one.
     turns++;
     await expect
       .poll(completedTurns, { timeout: 15_000 })
@@ -140,7 +131,6 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
   return { threadId, turn };
 }
 
-/** A headless Chromium on the isolated web app, with first-run announcements dismissed. */
 async function launchCanvasBrowser(home: string) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
@@ -148,7 +138,7 @@ async function launchCanvasBrowser(home: string) {
     reducedMotion: "reduce",
   });
   await context.addInitScript(
-    `localStorage.setItem('synara:project-import-announcement:v1', ${JSON.stringify(JSON.stringify([path.join(home, "worktrees")]))}); localStorage.setItem('synara:feature-tour:since-0.9.2:v1', ${JSON.stringify(JSON.stringify([path.join(home, "worktrees")]))});`,
+    `localStorage.setItem('synara:project-import-announcement:v1', ${JSON.stringify(JSON.stringify([path.join(home, "worktrees")]))}); localStorage.setItem('synara:feature-tour:since-0.9.2:v1', ${JSON.stringify(JSON.stringify([path.join(home, "worktrees")]))}); localStorage.setItem('synara:infinity-announcement:v1', '{"acknowledged":true}');`,
   );
   const page = await context.newPage();
   const errors: string[] = [];
@@ -174,7 +164,6 @@ it.skipIf(!origin)(
     const { threadId, turn } = await startAgentThread(rpc, home);
     const readWork = (workId: string) => rpc.request<CanvasWork>("canvas.get", { workId });
 
-    // A recorder for any network request a design might try to make.
     const outbound: string[] = [];
     const recorder = createServer((request, response) => {
       outbound.push(request.url ?? "");
@@ -218,7 +207,6 @@ it.skipIf(!origin)(
     const heading = page.frames[0]!.layers.nodes.find(
       (node) => node.type === "element" && node.tag === "h1",
     )!;
-    // Stylesheet rules were inlined by specificity; the 600px media query did not apply.
     expect(heading.type === "element" && heading.attributes.style).toContain("font-size:44px");
     expect(page.frames[0]!.style).toContain("Georgia");
     const hostileHtml = JSON.stringify(page.frames[1]!.layers);
@@ -229,17 +217,14 @@ it.skipIf(!origin)(
 
     const { browser, page: page_, errors } = await launchCanvasBrowser(home);
     try {
-      // 1. The agent's turn shows one canvas card in the chat; Open shows it beside the chat.
       await page_.goto(`${web}/${threadId}`);
       const card = page_.locator(`[data-canvas-turn-card="${workId}"]`);
       await card.waitFor({ timeout: 45_000 });
       expect(await card.count()).toBe(1);
       await expect.poll(() => card.textContent()).toContain("Created 2 frames");
       await card.getByRole("button", { name: "Open", exact: true }).click();
-      // The first open compiles the canvas chunk in a cold dev server.
       await frameHost(page_, "landing").waitFor({ timeout: 90_000 });
       await frameHost(page_, "hostile").waitFor();
-      // Frames render natively in shadow roots; the layer model is the DOM.
       await expect
         .poll(() =>
           frameHost(page_, "landing").evaluate(
@@ -248,7 +233,6 @@ it.skipIf(!origin)(
         )
         .toBe("Made by an agent");
 
-      // 2. Isolation: no script, no network, no escape from the frame, no host variables.
       const isolation = await frameHost(page_, "hostile").evaluate((host) => {
         const win = globalThis as any;
         const overlay = host.shadowRoot!.querySelector('[data-probe="overlay"]')!;
@@ -276,11 +260,9 @@ it.skipIf(!origin)(
       expect(isolation.links).toBe(0);
       expect(isolation.overlayWithinFrame).toBe(true);
       expect(isolation.outsideIsDesign).toBe(false);
-      // var(--background) from the design must not resolve to Synara's theme value.
       expect(isolation.paragraphColor).toBe("rgb(0, 0, 0)");
       expect(isolation.hostBackgroundVar).not.toBe("");
 
-      // 3. Screenshot tool: the open window rasterizes the frame for the agent.
       const shot = await turn([
         {
           name: "synara_screenshot_canvas",
@@ -290,7 +272,6 @@ it.skipIf(!origin)(
       const image = shot[1]!.body.result.content.find((item) => item.type === "image");
       expect(image?.data?.length ?? 0).toBeGreaterThan(1000);
 
-      // 4. Expand to the full layout: chat on the left, canvas, inspector.
       await page_.getByRole("button", { name: "Open full size" }).click();
       await page_.waitForURL(new RegExp(`/canvas/${workId}`));
       expect(new URL(page_.url()).searchParams.get("chat")).toBe(threadId);
@@ -299,8 +280,6 @@ it.skipIf(!origin)(
       await page_.getByRole("treeitem", { name: /Landing/ }).waitFor();
       await page_.getByRole("tab", { name: "Chat" }).click();
 
-      // 5. Selection: a scoped click lands on the frame's top-level layer, Cmd/Ctrl
-      // goes deepest; a double-click on text edits it in place.
       const viewport = page_.locator("[data-canvas-viewport]");
       await viewport.focus();
       const h1Box = await frameHost(page_, "landing").evaluate((host) => {
@@ -334,7 +313,6 @@ it.skipIf(!origin)(
         })
         .toBe(true);
 
-      // 6. Undo is the user's own history.
       await viewport.focus();
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
       await expect
@@ -345,7 +323,6 @@ it.skipIf(!origin)(
         )
         .toBe(true);
 
-      // 6b. Text color from the inspector: the user's edit writes the heading's inline style.
       await page_.keyboard.down(mod);
       await page_.mouse.click(h1Box.x, h1Box.y);
       await page_.keyboard.up(mod);
@@ -369,8 +346,6 @@ it.skipIf(!origin)(
           ),
         )
         .toBe("rgb(194, 65, 12)");
-      // 6c. Export: the section starts empty, + saves the default 2x row on the
-      // layer, and Export writes a 2x PNG of just that layer.
       await page_.getByRole("button", { name: "Add Export", exact: true }).first().click();
       await expect
         .poll(async () => Object.values((await readWork(workId)).pages[0]!.exportSettings ?? {}))
@@ -398,8 +373,6 @@ it.skipIf(!origin)(
       await viewport.focus();
       await page_.keyboard.press("Escape");
 
-      // 6d. Flow drag: the paragraph moves above the heading inside its layout, and
-      // one undo puts it back.
       const sectionOrder = async () => {
         const frame = (await readWork(workId)).pages[0]!.frames[0]!;
         const section = frame.layers.nodes.find(
@@ -435,8 +408,6 @@ it.skipIf(!origin)(
       await viewport.focus();
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
       await expect.poll(sectionOrder).toEqual(["h1", "p", "span"]);
-      // The server holds the undo before this window has drawn it: wait for the DOM too, or
-      // the heading's position below would still be the paragraph's.
       await expect
         .poll(() =>
           frameHost(page_, "landing").evaluate((host) =>
@@ -447,7 +418,6 @@ it.skipIf(!origin)(
         )
         .toEqual(["h1", "p", "span"]);
 
-      // 6e. The layer menu: right-click the heading and duplicate it.
       const headingCount = async () =>
         (await readWork(workId)).pages[0]!.frames[0]!.layers.nodes.filter(
           (node) => node.type === "element" && node.tag === "h1",
@@ -466,7 +436,6 @@ it.skipIf(!origin)(
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
       await expect.poll(headingCount).toBe(1);
 
-      // 7. Frame drag moves and persists; cursor-anchored zoom keeps the point under the cursor.
       const before = (await frameHost(page_, "landing").boundingBox())!;
       const label = page_.locator('[data-canvas-frame-label="landing"]');
       const labelBox = (await label.boundingBox())!;
@@ -493,7 +462,6 @@ it.skipIf(!origin)(
       expect((anchor.x - zoomed.x) / zoomed.width).toBeCloseTo(0.3, 2);
       expect((anchor.y - zoomed.y) / zoomed.height).toBeCloseTo(0.4, 2);
 
-      // 8. Comments: pin a thread on a layer; the agent reads, replies and resolves it.
       await page_.keyboard.press("c");
       const pin = await frameHost(page_, "landing").evaluate((host) => {
         const rect = host.shadowRoot!.querySelector("p")!.getBoundingClientRect();
@@ -524,7 +492,6 @@ it.skipIf(!origin)(
         .poll(async () => (await readWork(workId)).pages[0]!.comments[0]!.status)
         .toBe("resolved");
 
-      // 9. Agent revision of an existing view keeps identity and placement; restore undoes it.
       work = await readWork(workId);
       page = work.pages[0]!;
       const frame = page.frames[0]!;
@@ -560,7 +527,6 @@ it.skipIf(!origin)(
         )
         .toBe("Revised by the agent");
 
-      // 9b. Restore from the turn's chat card puts that frame back as it was before the turn.
       await page_
         .locator(`[data-canvas-turn-card="${workId}"]`)
         .last()
@@ -582,8 +548,6 @@ it.skipIf(!origin)(
         )
         .toBe("Made by an agent");
 
-      // 10. Recovery after reopening: frames and positions come back, and the page's stored
-      // camera is untouched (panning and zooming stay in this client's own camera).
       const camera = (await readWork(workId)).pages[0]!.viewport;
       await page_.reload();
       await frameHost(page_, "landing").waitFor({ timeout: 30_000 });
@@ -601,7 +565,6 @@ it.skipIf(!origin)(
   240_000,
 );
 
-/** The golden-sequence card: Card → heading, text, Actions → Primary and Secondary buttons. */
 const GOLDEN_CARD_HTML =
   '<div data-name="Card" style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:12px;background:#f4f4f5">' +
   "<h2>Pro plan</h2><p>Everything in Basic, plus unlimited projects.</p>" +
@@ -621,7 +584,6 @@ it.skipIf(!origin)(
     const readFrame = async () =>
       (await rpc.request<CanvasWork>("canvas.get", { workId })).pages[0]!.frames[0]!;
 
-    // 1. A new 390×320 frame and one write of the whole card.
     const built = await turn([
       { name: "synara_create_canvas", arguments: { id: workId, title: "Golden sequence" } },
       {
@@ -651,7 +613,6 @@ it.skipIf(!origin)(
         },
       },
     ]);
-    // 8 elements, plus the 4 text layers their labels hold.
     const inserted = json(built[3]!);
     expect(inserted).toMatchObject({ frameId: "card", revision: 2, dropped: [] });
     expect(inserted.createdNodeIds).toHaveLength(12);
@@ -662,11 +623,9 @@ it.skipIf(!origin)(
       )!;
     const primary = named("Primary");
 
-    // 2. The window the user has open on that work.
     const { browser, page: window_, errors } = await launchCanvasBrowser(home);
     const restyleId = mutationId();
     const deltas: string[] = [];
-    /** Agent activity the window was told about for this work: kinds, and "ended". */
     const activity: string[] = [];
     let workReads = 0;
     window_.on("websocket", (socket) => {
@@ -692,10 +651,8 @@ it.skipIf(!origin)(
           ),
         )
         .toBe(true);
-      // Keep a reference to every node the window rendered for the frame.
       const rendered = await frameHost(window_, "card").evaluate((host) => {
         const win = globalThis as any;
-        // The renderer's root: the shadow root holds the frame stylesheet, then this div.
         const root = [...host.shadowRoot!.children].find(
           (child: any) => child.localName === "div",
         )!;
@@ -712,8 +669,6 @@ it.skipIf(!origin)(
       expect(rendered.elements).toHaveLength(8);
       expect(rendered.texts).toBe(4);
 
-      // 3. One agent turn: read the tree, find the button, a batch with an unknown layer
-      // (the whole batch is refused and the error names the operation), the restyle alone without a revision, the tree again and a screenshot of it.
       workReads = 0;
       const restyle = {
         "background-color": "#174039",
@@ -763,13 +718,11 @@ it.skipIf(!origin)(
       expect(treeBefore).toContain("measured by an open Synara window");
       expect(treeBefore).toMatch(new RegExp(`button "Primary" ${primary.id} \\d+×\\d+`));
       expect(treeAfter).toContain("revision 3, 12 layers");
-      // Same layers, IDs, order, parents and measured sizes: only the revision moved.
       expect(treeAfter.split("\n").slice(1)).toEqual(treeBefore.split("\n").slice(1));
       expect(json(edited[2]!)).toMatchObject({
         total: 1,
         matches: [{ frameId: "card", layerId: primary.id, tag: "button" }],
       });
-      // The refused batch left nothing behind: the restyle alone is revision 3.
       expect(json(edited[4]!)).toMatchObject({ revision: 3, createdNodeIds: [], dropped: [] });
       const image = edited[6]!.body.result.content.find((item) => item.type === "image");
       expect(image?.data?.length ?? 0).toBeGreaterThan(500);
@@ -778,8 +731,6 @@ it.skipIf(!origin)(
         Buffer.from(image!.data!, "base64"),
       );
 
-      // 4. The stored model: every layer kept its ID, order, parent and content; only the
-      // button's style changed.
       const after = await readFrame();
       expect(after.revision).toBe(3);
       expect(after.layers.roots).toEqual(before.layers.roots);
@@ -801,8 +752,6 @@ it.skipIf(!origin)(
         expect(style).toContain("color:#ffffff");
       }
 
-      // 5. The open window patched the button in place: every node it rendered before the
-      // turn is the same DOM object after it, and the event that told it carried the delta.
       await expect
         .poll(() =>
           frameHost(window_, "card").evaluate(
@@ -817,7 +766,6 @@ it.skipIf(!origin)(
       const identity = await frameHost(window_, "card").evaluate((host) => {
         const win = globalThis as any;
         const golden = win.__golden;
-        // The renderer's root: the shadow root holds the frame stylesheet, then this div.
         const root = [...host.shadowRoot!.children].find(
           (child: any) => child.localName === "div",
         )!;
@@ -845,10 +793,8 @@ it.skipIf(!origin)(
       );
       expect(identity.texts).toBe(true);
       expect(deltas.length).toBeGreaterThan(0);
-      // The reads and the edit showed as agent activity, cleared when the turn ended.
       expect(activity).toEqual(expect.arrayContaining(["read", "edit"]));
       await expect.poll(() => activity.includes("ended"), { timeout: 10_000 }).toBe(true);
-      // A record of the run beside the screenshots, for review.
       await fs.writeFile(
         path.join(home, "golden-report.json"),
         JSON.stringify(
@@ -859,7 +805,6 @@ it.skipIf(!origin)(
             treeAfter,
             deltaEvents: deltas.length,
             activity,
-            // The window's work reads during the turn: its answers to render and measure requests.
             workReads,
           },
           null,

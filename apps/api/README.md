@@ -78,8 +78,10 @@ period end (the grace keeps paying subscribers' pages up while a renewal webhook
 lands; revocations still apply at once). The page read never calls
 Polar: it uses the ledger that webhooks and signed-in reconciles keep current,
 so a lapsed subscription hides the page without changing the owner's stored
-visibility, and resubscribing restores it. Private profiles (including the
-onboarding handle setup) never need a subscription.
+visibility, and resubscribing restores it. `GET /profiles` applies the same
+rules to every public profile and returns handles only, for the profiles sitemap;
+it answers 404 unless the caller sends `PROFILE_PROXY_SECRET`. Private profiles
+(including the onboarding handle setup) never need a subscription.
 
 ### Billing status and host polling
 
@@ -244,11 +246,38 @@ separately. IDs and redemption history do not transfer between environments.
 | Code                             | `SYNARABETA50QA` in sandbox only; select a separate production campaign deliberately.                 |
 | Maximum redemptions per customer | `1`.                                                                                                  |
 
+For time-limited complimentary accounts, set the API container variable
+`ALTO_COMPLIMENTARY_ACCESS` to the lowercase SHA-256 hex digest of the exact
+verified WorkOS user ID (UTF-8, no newline), a colon and an ISO UTC expiry
+including milliseconds. Keep the value out of Git. On Cloudflare, preserve
+the other application environment variables during a managed rollout. Separate entries with commas without spaces. Append to preserve existing grants.
+Remove just the matching entry to revoke one grant, or unset the variable to revoke all.
+
+The server checks expiry on each access decision. Polar remains authoritative
+for actual subscriptions. The grant creates no subscription or renewal and
+blocks new Synara checkout attempts while active. Previously issued links
+remain payable on Polar until they expire.
+
 Polar supports one-time recurring discounts and product restrictions; see
 [discounts](https://polar.sh/docs/features/discounts) and the
-[discount API](https://polar.sh/docs/api-reference/discounts/update). Monthly
-checkout allows the customer to enter a code on Polar's hosted page; annual
-checkout disallows codes. The [checkout API](https://polar.sh/docs/api-reference/checkouts/create-session)
+[discount API](https://polar.sh/docs/api-reference/discounts/update). Plan switching defaults to off. Set
+`POLAR_PLAN_SWITCH_USER_ID` to one verified WorkOS user ID for a limited test.
+Verify that authenticated `GET /api/v1/billing/status` returns the
+`X-Synara-Plan-Switch: enabled` response header for the test account and
+`disabled` for another account before creating a checkout. The header reports
+eligibility for new sessions, not the contents of a previously issued link.
+Set `POLAR_PLAN_SWITCH_ENABLED=true` to enable it for everyone. To roll back,
+remove the user ID and set the flag to false. Already issued Polar links may
+still offer both plans until they expire.
+
+For enabled accounts, new sessions include both products, with the requested plan first. When a
+customer returns through Synara and selects another plan, the API updates the
+same open Polar session. It enables codes for monthly and clears discounts and
+disables codes for annual. Polar's product restriction is essential because a
+customer can also change the selection directly on the hosted page. The
+original product and attempt stay bound through subscription metadata even
+when the purchased plan changes. Existing single-product sessions cannot add a
+plan and must expire or fail before switching. The [checkout API](https://polar.sh/docs/api-reference/checkouts/create-session)
 provides `allow_discount_codes`; Synara does not accept client-selected discount
 IDs or override the amount. No additional promo-code field is needed in Settings.
 
@@ -835,7 +864,7 @@ trusting an instance against real WorkOS, confirm by hand:
 | `WORKOS_ISSUER`                                                                                   | no           | discovered (`issuer`)    | Expected `iss` claim. Set only for a custom auth domain.                                                                                             |
 | `IDENTITY_PROVIDER`                                                                               | no           | `workos`                 | `dev` selects the offline dev identity provider. Refused with `NODE_ENV=production` or a set `WORKOS_API_KEY`.                                       |
 | `TRUSTED_PROXY_HOPS`                                                                              | no           | `0`                      | Proxies trusted to append to `x-forwarded-for`. `0` (no proxy) keys rate limits on the socket; Railway and similar TLS-terminating proxies need `1`. |
-| `PROFILE_PROXY_SECRET`                                                                            | no           | unset                    | Shared secret from the profiles SSR deployment; when matched, public-profile rate limits key on the forwarded viewer IP. Keying only, not auth.      |
+| `PROFILE_PROXY_SECRET`                                                                            | no           | unset                    | Shared secret from the profiles SSR deployment. A match keys rate limits on the forwarded viewer IP and unlocks the `GET /profiles` list.            |
 | `TEST_DATABASE_URL`                                                                               | tests        | —                        | Database the Vitest suites use. Without it they skip.                                                                                                |
 
 A missing required variable fails the boot with an explicit
@@ -902,10 +931,12 @@ Provider references: [connections](https://supabase.com/docs/guides/database/con
 [Data API settings](https://supabase.com/docs/guides/api/securing-your-api),
 [RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
 
-Host polling keeps its authorization and notification cadence. To limit database
-egress, proof verification projects only identity and heartbeat fields under the
-existing row lock, and skips the heartbeat UPDATE while that locked timestamp is
-less than a minute old. Authorization reads all three bounded revocation sources
+Host polling keeps its authorization and notification cadence. Read-only polls
+compare the last verified host identity, public key, generation and visibility
+with the current database row. A match returns only the heartbeat. A mismatch
+requires a full identity read. Every request still verifies the proof, and a
+failed database check cannot authorize a request. Mutations retain the host
+row lock. Authorization reads all three bounded revocation sources
 in one statement, retaining pending-delivery precedence on equal timestamps and
 requiring acknowledgements even beyond ordinary event retention. The
 authorization snapshot reads the owner's membership live; the watch poll takes
@@ -958,8 +989,8 @@ egress, so the hot paths are built to make few round trips and to hold no
 connection while a provider answers:
 
 - **Read-only host polls** (`GET /hosts/:id/authorization`,
-  `GET /hosts/:id/live-activities`) verify the host proof with one plain
-  `SELECT`; `last_seen_at` is written at most once a minute. Every route that
+  `GET /hosts/:id/live-activities`) normally verify the host proof with one
+  `SELECT`. A changed host needs a second read. `last_seen_at` is written at most once a minute. Every route that
   changes state, signs or issues something keeps the transaction and
   `FOR UPDATE` on the host row.
 - **Authorization snapshot**: the live membership read and the revocation query
@@ -968,14 +999,20 @@ connection while a provider answers:
 - **Billing reconcile**: the stored authorization is one read-only statement
   for 30 seconds. After that the provider is asked first, outside any
   transaction. Under the per-user lock, a refresh locks an existing ledger row
-  directly and checks for erasure again. A missing row or erasure intent goes
+  directly and checks for erasure again. When the provider inputs still match,
+  the lock query returns only a confirmation. A successful update returns
+  just the stored expiry and uses its write values for the remaining fields.
+  A missing row or erasure intent goes
   through initialization so the deletion fence is preserved. The snapshot is
   applied only if its inputs still match, otherwise the service re-evaluates
   access under the lock. Concurrent
   checks for one user queue in the process and share the result. Webhook
   flush, checkout, portal and erasure cleanup take the same queue; they still
   call the provider under the lock.
-- **Push delivery** reads membership and billing before the row transaction.
+- **Automatic Inbox sync** locks the source for its ID and name and writes
+  the recap without returning the payload. Explicit saves still return the saved recap.
+- **Push delivery** omits host-only recipient proofs and skips encrypted previews
+  for destinations that cannot use them. It reads membership and billing before the row transaction.
   Each read is used only within two seconds of its own answer; an older one
   (a slow sibling read, a wait for a connection) is made again inside the
   transaction. The send and its bookkeeping stay in the row-locked
@@ -992,7 +1029,12 @@ then carries a `Server-Timing` header and the process logs one `[api-perf]`
 JSON line a minute with, per route pattern and status class: count, latency
 p50/p95/max, database round trips and time, pool wait, outbound calls by
 provider, and bytes. Only route patterns, provider labels and numbers are
-recorded.
+recorded. `dbResponseBytes` totals the PostgreSQL socket bytes read during
+queries in the window, or is null when the counter is unavailable. Sort by this
+field to find expensive routes. Compare representative windows at similar
+traffic levels with [Shared Pooler Egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress)
+in Supabase Usage. HTTP bytes and PostgreSQL response bytes are separate, and
+neither measures the organization's total billed egress.
 
 `bun run scripts/measure-perf.ts public` times unauthenticated endpoints from
 the caller's machine; `bun run scripts/measure-perf.ts tail` aggregates live

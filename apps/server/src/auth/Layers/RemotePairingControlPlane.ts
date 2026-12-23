@@ -21,7 +21,6 @@ const failed = (cause: unknown) =>
   new AuthControlPlaneError({ message: "Remote pairing operation failed.", cause });
 const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
-/** The remote purpose shares the existing control plane, with a separate secret policy. */
 export function makeRemotePairingControlPlane(
   repository: RemotePairingRepositoryShape,
 ): AuthControlPlaneShape["remotePairing"] {

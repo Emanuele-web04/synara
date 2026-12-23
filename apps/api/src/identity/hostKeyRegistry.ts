@@ -38,27 +38,18 @@ function deviceCodeHash(deviceCode: string): string {
   return createHash("sha256").update(deviceCode).digest("hex");
 }
 
-/**
- * Expired challenges are swept opportunistically, but rows that still carry
- * a device code are kept for a grace period: a polling CLI whose code just
- * expired must be told `challenge_expired`, and deleting the row would turn
- * that into a misleading `challenge_consumed`.
- */
+/** Rows with a device code keep a grace period so a polling CLI is told challenge_expired, not a misleading challenge_consumed. */
 const EXPIRED_CHALLENGE_GRACE_MS = 60 * 60 * 1000;
 function expiredCleanupCutoff(): Date {
   return new Date(Date.now() - EXPIRED_CHALLENGE_GRACE_MS);
 }
 
-// Link-time appVersion was not refreshed on upgrade. Keep every registration
-// seen on or after the day Remote Connections shipped in Synara 1.5.0.
+// Link-time appVersion was not refreshed on upgrade; keep every registration since Remote Connections shipped in Synara 1.5.0.
 const FIRST_STABLE_REMOTE_DAY = new Date("2026-11-10T00:00:00Z");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Grace period before cleaning up a legacy Remote entry with a current replacement. */
 export const SUPERSEDED_HOST_IDLE_MS = 7 * DAY_MS;
-/** Longer grace period for legacy Remote entries that still advertise a managed tunnel. */
 export const ABANDONED_HOST_IDLE_MS = 30 * DAY_MS;
-/** Hosts unlinked per maintenance pass, oldest silence first. */
 export const STALE_HOST_SWEEP_BATCH = 25;
 
 /** Machine name as reinstalls report it: case-insensitive, mDNS `.local` suffix ignored. */
@@ -66,12 +57,10 @@ function normalizedHostName(name: AnyPgColumn) {
   return sql`regexp_replace(lower(${name}), '\\.local$', '')`;
 }
 
-/** The pre-Stable Remote channel this maintenance sweep is migrating. */
 function isLegacyRemoteHost(appVersion: AnyPgColumn) {
   return sql`coalesce(${appVersion}, '') ~ '^1[.]0[.]6-remote[.][0-9]+$'`;
 }
 
-/** The one row→HostRecord projection, shared with the route layer. */
 export function hostRecordFromRow(row: HostRecord): HostRecord {
   return {
     id: row.id,
@@ -87,7 +76,6 @@ export function hostRecordFromRow(row: HostRecord): HostRecord {
 type LinkFailure = { ok: false; error: HostAuthDomainError };
 const failed = (error: HostAuthDomainError): LinkFailure => ({ ok: false, error });
 
-/** Route-layer dispatch check; the parse itself lives in withAuthenticatedHost. */
 export function isHostProofAuthorization(authorization: string | undefined | null): boolean {
   return HOST_PROOF_SCHEME.test(authorization ?? "");
 }
@@ -98,11 +86,6 @@ type UnlinkScope =
   | { hostIds: readonly string[] }
   | { environmentId: string; ownerUserId: string; excludeHostId: string };
 
-/**
- * The one unlink mutation: key cleared + discoverability off + generation
- * bump + host_unlinked event, atomically. Every unlink path must go through
- * here so a host can never end up half-unlinked.
- */
 async function unlinkHostRows(
   tx: {
     update: NodePgDatabase<typeof schema>["update"];
@@ -144,14 +127,7 @@ async function unlinkHostRows(
 export function createHostKeyRegistry(
   db: NodePgDatabase<typeof schema>,
   apiIssuer: string,
-  /**
-   * Whether the org has more than one member. ADR 0002 requires consent
-   * BEFORE a machine is reachable by a team, so a host linked into a shared
-   * workspace starts private and the owner opts in; a personal workspace —
-   * the overwhelmingly common case — stays frictionless. Absent or failing,
-   * we fail closed (start private): the recoverable outcome is a toggle, the
-   * unrecoverable one is silent org-wide code execution.
-   */
+  /** Fail closed (start private) for a shared org or a failing probe: ADR 0002 requires consent before a team can reach a machine. */
   isSharedWorkspace?: (orgId: string) => Promise<boolean>,
 ): HostKeyRegistry {
   async function initialDiscoverability(orgId: string): Promise<boolean> {
@@ -177,7 +153,6 @@ export function createHostKeyRegistry(
   };
   type HostProofRow = HostRecord & { lastSeenAt: Date };
 
-  /** The proof's claims, checked against the route before any database work. */
   function parseHostProof(authorization: string | undefined | null, expectedHostId: string) {
     const match = authorization ? /^HostProof\s+(.+)$/i.exec(authorization) : null;
     const proof = match?.[1];
@@ -194,7 +169,6 @@ export function createHostKeyRegistry(
     return { proof, claims };
   }
 
-  /** Signature, issuer, audience, age and key generation against the stored row. */
   async function verifyHostProof(
     proof: string,
     claims: typeof HostProofClaims.Type,
@@ -221,11 +195,35 @@ export function createHostKeyRegistry(
     return row;
   }
 
-  // Fleet hosts poll proof-authed routes constantly; rewriting the row each
-  // time is pure MVCC churn. One-minute granularity is plenty for a
-  // historical-metadata column, and actions that update the row anyway
-  // (replaceEndpoints) carry their own fresh lastSeenAt.
+  // Fleet hosts poll constantly; rewriting the row each time is MVCC churn, so lastSeenAt has one-minute granularity.
   const LAST_SEEN_GRANULARITY_MS = 60_000;
+
+  const proofHints = new Map<string, HostRecord>();
+  const MAX_PROOF_HINTS = 1024;
+
+  async function readProofRow(id: string): Promise<HostProofRow | undefined> {
+    const hint = proofHints.get(id);
+    if (hint?.publicKeyJwk) {
+      const [match] = await db
+        .select({ lastSeenAt: hosts.lastSeenAt })
+        .from(hosts)
+        .where(
+          and(
+            eq(hosts.id, id),
+            eq(hosts.ownerUserId, hint.ownerUserId),
+            eq(hosts.ownerOrgId, hint.ownerOrgId),
+            eq(hosts.environmentId, hint.environmentId),
+            eq(hosts.publicKeyJwk, hint.publicKeyJwk),
+            eq(hosts.keyGeneration, hint.keyGeneration),
+            eq(hosts.discoverable, hint.discoverable),
+          ),
+        );
+      if (match) return { ...hint, ...match };
+      proofHints.delete(id);
+    }
+    const [row] = await db.select(hostProofColumns).from(hosts).where(eq(hosts.id, id)).limit(1);
+    return row;
+  }
 
   async function withAuthenticatedHost<T>(
     authorization: string | undefined | null,
@@ -244,8 +242,6 @@ export function createHostKeyRegistry(
         .for("update");
       const row = await verifyHostProof(proof, claims, selected);
       const now = new Date();
-      // The row is still locked, so this decision cannot race another heartbeat.
-      // Avoid a database round trip even when the conditional UPDATE would do nothing.
       if (row.lastSeenAt.getTime() < now.getTime() - LAST_SEEN_GRANULARITY_MS) {
         await tx.update(hosts).set({ lastSeenAt: now }).where(eq(hosts.id, row.id));
       }
@@ -253,23 +249,16 @@ export function createHostKeyRegistry(
     });
   }
 
-  /**
-   * The same verification without a transaction or row lock, for the
-   * read-only polls. It reads the last committed row, so a concurrent unlink
-   * or relink is ordered entirely before or after this read: the proof is
-   * checked against one consistent key and generation, never a mix.
-   */
   async function readAuthenticatedHost(
     authorization: string | undefined | null,
     expectedHostId: string,
   ): Promise<HostRecord> {
     const { proof, claims } = parseHostProof(authorization, expectedHostId);
-    const [selected] = await db
-      .select(hostProofColumns)
-      .from(hosts)
-      .where(eq(hosts.id, claims.sub))
-      .limit(1);
-    const row = await verifyHostProof(proof, claims, selected);
+    const row = await verifyHostProof(proof, claims, await readProofRow(claims.sub));
+    if (!proofHints.has(row.id)) {
+      if (proofHints.size >= MAX_PROOF_HINTS) proofHints.delete(proofHints.keys().next().value!);
+      proofHints.set(row.id, hostRecordFromRow(row));
+    }
     const now = new Date();
     const staleBefore = new Date(now.getTime() - LAST_SEEN_GRANULARITY_MS);
     if (row.lastSeenAt.getTime() < staleBefore.getTime()) {
@@ -445,19 +434,15 @@ export function createHostKeyRegistry(
         }
 
         await tx.execute(
-          // Linking is globally exclusive per machine identity, not merely
-          // per organization. Otherwise two cross-org completes can both
-          // observe the other's placeholder as unlinked and leave two live
-          // keys, violating the one-account-at-a-time invariant.
+          // Globally exclusive per machine identity: otherwise two cross-org completes could each see
+          // the other's placeholder as unlinked and leave two live keys.
           sql`SELECT pg_advisory_xact_lock(hashtextextended(${hostEnvironmentLockKey(environmentId)}, 0))`,
         );
         let target = challenge.hostId
           ? (await tx.select().from(hosts).where(eq(hosts.id, challenge.hostId)).limit(1))[0]
           : undefined;
-        // Deleting an explicitly selected host invalidates its outstanding challenge.
         if (challenge.hostId && !target)
           return failed(new HostAuthDomainError(409, "challenge_expired", "Start a new host link"));
-        // Device-code challenges leave the final environment selection to the host.
         target ??= (
           await tx
             .select()
@@ -498,13 +483,7 @@ export function createHostKeyRegistry(
         }
         if (!target) throw new Error("Host resolution returned no row");
 
-        // The one-machine-one-slot sweep is scoped to rows the SAME user
-        // owns. The environment id is self-asserted by the proof, so a
-        // cross-user sweep would let anyone who learns a visible
-        // environmentId force-unlink another user's host from an unrelated
-        // org. A machine re-linked under a different account leaves the old
-        // owner's row holding a key the machine no longer has — functionally
-        // dead, removed by the old owner via unlink/delete.
+        // Scoped to the same user: environment id is self-asserted, so a cross-user sweep would let anyone force-unlink another user's host.
         await unlinkHostRows(tx, {
           environmentId,
           ownerUserId: challenge.ownerUserId,
@@ -648,9 +627,6 @@ export function createHostKeyRegistry(
       const row = await db.transaction(async (tx) => {
         const [unlinked] = await unlinkHostRows(tx, { hostId });
         if (unlinked) return unlinked;
-        // No row updated means either the host is gone or it was already
-        // unlinked. Unlinking is idempotent: report the settled state rather
-        // than a spurious 404 or a second revocation event.
         const [existing] = await tx.select().from(hosts).where(eq(hosts.id, hostId)).limit(1);
         return existing;
       });
@@ -659,8 +635,6 @@ export function createHostKeyRegistry(
     },
 
     unlinkWithProof(authorization, hostId) {
-      // withAuthenticatedHost already refuses unlinked hosts, so a proof-
-      // authenticated caller always finds a linked row to unlink.
       return withAuthenticatedHost(authorization, hostId, async (tx) => {
         const [updated] = await unlinkHostRows(tx, { hostId });
         if (!updated) throw new HostAuthDomainError(404, "host_not_found", "Host not found");
@@ -673,7 +647,6 @@ export function createHostKeyRegistry(
       const supersededBefore = new Date(now - SUPERSEDED_HOST_IDLE_MS);
       const abandonedBefore = new Date(now - ABANDONED_HOST_IDLE_MS);
       const newer = alias(hosts, "newer");
-      // A legacy host without a replacement must still have a desired tunnel.
       const abandonedRule = and(
         lt(hosts.lastSeenAt, abandonedBefore),
         exists(
@@ -705,9 +678,7 @@ export function createHostKeyRegistry(
         ),
       );
       return db.transaction(async (tx) => {
-        // Row locks match the proof-authenticated paths. SKIP LOCKED leaves a
-        // host that is heartbeating or relinking right now to the next pass,
-        // and the lock re-checks the idle cutoff against its latest row.
+        // SKIP LOCKED leaves a host that is heartbeating or relinking now to the next pass; the lock re-checks the idle cutoff.
         const stale = await tx
           .select({ id: hosts.id, abandoned: sql<boolean>`coalesce(${abandonedRule}, false)` })
           .from(hosts)

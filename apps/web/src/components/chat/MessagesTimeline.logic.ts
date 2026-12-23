@@ -1,8 +1,3 @@
-// FILE: MessagesTimeline.logic.ts
-// Purpose: Owns row derivation and localized labels used by the transcript hot path.
-// Layer: Web chat presentation helpers
-// Exports: row derivation, structural sharing, copy/timer helpers
-
 import {
   type InlineVisualActivityPayload,
   type MessageId,
@@ -14,6 +9,8 @@ import {
 import { readInlineVisualEmbedIds } from "@synara/shared/inlineVisual";
 import { isLocalAbsolutePath } from "@synara/shared/path";
 import { t } from "~/i18n";
+import { registerIdleCacheReclaimer } from "~/lib/rendererIdleCacheRegistry";
+import { subscribeThreadDetailEvictions } from "~/threadDetailSubscriptionRetention";
 import { type TimelineEntry, type WorkLogEntry, formatElapsed } from "../../session-logic";
 import {
   isCodexRuntimeWarningType,
@@ -41,13 +38,10 @@ import {
 
 export const MAX_VISIBLE_WORK_LOG_ENTRIES = 6;
 
-// A "Show N more" toggle costs a row of its own, so hiding one or two rows
-// behind it saves nothing and only hides work. Lists collapse only when the
-// toggle would hide at least this many rows.
+const MAX_VISIBLE_INLINE_TOOL_ENTRIES = 4;
+
 export const MIN_HIDDEN_ROWS_TO_COLLAPSE = 3;
 
-// How many of `total` rows a list capped at `maxVisible` hides, or 0 when the
-// cap would hide too few rows to be worth a toggle.
 export function collapsibleHiddenRowCount(total: number, maxVisible: number): number {
   const hidden = Math.max(0, total - Math.max(0, maxVisible));
   return hidden >= MIN_HIDDEN_ROWS_TO_COLLAPSE ? hidden : 0;
@@ -61,16 +55,10 @@ export function canSubmitUserMessageEdit(input: {
   return (input.allowEmpty || input.draft.trim().length > 0) && !input.disabled;
 }
 
-// Ordered item folded into a settled turn's single turn header disclosure.
-// A turn can interleave tool work and intermediate assistant narration
-// (preambles), so the collapsed panel keeps both in chronological order.
 export type CollapsedTurnItem =
   | { kind: "work"; id: string; entry: WorkLogEntry }
   | { kind: "narration"; id: string; message: ChatMessage };
 
-// A settled turn's collapsed items re-chunked for rendering: consecutive
-// tool runs fold into one disclosure. Codex reasoning stays in order inside
-// the run while assistant messages and rich rows remain boundaries.
 export type CollapsedTurnChunk =
   | { kind: "item"; item: CollapsedTurnItem }
   | { kind: "tool-group"; id: string; entries: WorkLogEntry[] };
@@ -120,6 +108,26 @@ export function chunkCollapsedTurnItems(
   return chunks;
 }
 
+export type CollapsedTurnLine =
+  | { kind: "item"; item: CollapsedTurnItem }
+  | { kind: "group"; id: string; entries: WorkLogEntry[]; summary: ToolCallGroupSummary };
+
+export function collapsedTurnLines(
+  items: ReadonlyArray<CollapsedTurnItem>,
+  translate: typeof t = t,
+): CollapsedTurnLine[] {
+  return chunkCollapsedTurnItems(items).flatMap((chunk): CollapsedTurnLine[] => {
+    if (chunk.kind === "item") return [chunk];
+    const summary = summarizeToolCallGroup(chunk.entries, translate);
+    return summary
+      ? [{ kind: "group", id: chunk.id, entries: chunk.entries, summary }]
+      : chunk.entries.map((entry) => ({
+          kind: "item",
+          item: { kind: "work", id: entry.id, entry },
+        }));
+  });
+}
+
 export function chunkWorkEntries(entries: ReadonlyArray<WorkLogEntry>): WorkEntryChunk[] {
   return chunkCollapsedTurnItems(
     entries.map((entry) => ({ kind: "work" as const, id: entry.id, entry })),
@@ -132,18 +140,12 @@ export function chunkWorkEntries(entries: ReadonlyArray<WorkLogEntry>): WorkEntr
   });
 }
 
-// One renderable block of a work group: `summary` is non-null when the block
-// renders collapsed behind a "Ran N commands..." disclosure.
 export interface WorkEntryRenderPlanChunk {
   id: string;
   entries: WorkLogEntry[];
   summary: ToolCallGroupSummary | null;
 }
 
-// Plans a work group's entries block by block. Boundaries are the entries a
-// summary can never absorb — thinking/info narration, errors, rich cards — so
-// each tool run between boundaries folds independently into its summary.
-// Codex reasoning travels with the calls without contributing to tool counts.
 export function planWorkEntryRenderChunks(
   entries: ReadonlyArray<WorkLogEntry>,
 ): WorkEntryRenderPlanChunk[] {
@@ -154,7 +156,6 @@ export function planWorkEntryRenderChunks(
   );
 }
 
-// A folded chunk renders as one summary line instead of listing its rows.
 export function isFoldedWorkEntryChunk(chunk: WorkEntryRenderPlanChunk): boolean {
   return chunk.summary !== null;
 }
@@ -165,9 +166,6 @@ export interface CappedWorkEntryRenderPlan {
   hiddenEntryCount: number;
 }
 
-// Keeps collapsed summaries intact while bounding only the entries that still
-// render openly. Callers can exclude boundary/status rows from the budget when
-// those rows are rendered separately from tool calls.
 export function capOpenWorkEntryRenderChunks(
   chunks: ReadonlyArray<WorkEntryRenderPlanChunk>,
   options: {
@@ -212,9 +210,6 @@ export function capOpenWorkEntryRenderChunks(
   };
 }
 
-// The thread creations among a row's work entries, once per operation. Each renders as a
-// live card in the row that holds it: while the turn runs, after it stops, and in a
-// standalone work row when no assistant message follows the call.
 export function synaraThreadCreationsOf(
   entries: ReadonlyArray<WorkLogEntry>,
 ): NonNullable<WorkLogEntry["synaraThreadCreation"]>[] {
@@ -229,9 +224,6 @@ export function synaraThreadCreationsOf(
   ];
 }
 
-// Entries a standalone work row lists. Thread-creation milestones render as their card;
-// canvas milestones belong to the end-of-turn recap; handoff dividers and turn failures
-// render on their own.
 export function standaloneWorkGroupListEntries(
   entries: ReadonlyArray<WorkLogEntry>,
 ): WorkLogEntry[] {
@@ -248,24 +240,135 @@ function isGenericFileChangeEntry(entry: WorkLogEntry): boolean {
   return isFileChangeWorkLogEntry(entry) && (entry.changedFiles?.length ?? 0) === 0;
 }
 
-// Entries an assistant message's leading or inline work group lists, in order.
-// A file change without file names is dropped once the group holds one: the
-// turn's edited-files list names those files instead.
-export function inlineWorkGroupListEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
-  const displayEntries = entries.filter(
-    (entry) => !entry.synaraThreadCreation && !entry.canvasTurn,
-  );
-  const hasGenericFileChangeEntry = displayEntries.some(
+function inlineDisplayEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
+  return entries.filter((entry) => !entry.synaraThreadCreation && !entry.canvasTurn);
+}
+
+export function hasGenericFileChangeEntry(entries: ReadonlyArray<WorkLogEntry>): boolean {
+  return inlineDisplayEntries(entries).some(
     (entry) => entry.tone === "tool" && isGenericFileChangeEntry(entry),
   );
-  return hasGenericFileChangeEntry
+}
+
+export function inlineWorkGroupListEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
+  const displayEntries = inlineDisplayEntries(entries);
+  return hasGenericFileChangeEntry(entries)
     ? displayEntries.filter((entry) => !isGenericFileChangeEntry(entry))
     : displayEntries;
 }
 
-// What the working indicator wears for its claimed run: a call still running
-// (or the provider's newest activity status), both shimmering like "Thinking",
-// or the newest call when it failed, in the failure tone and still.
+export type WorkLine =
+  | { kind: "entry"; entry: WorkLogEntry }
+  | { kind: "group"; id: string; entries: WorkLogEntry[]; summary: ToolCallGroupSummary }
+  | { kind: "overflow"; hiddenCount: number };
+
+const entryLine = (entry: WorkLogEntry): WorkLine => ({ kind: "entry", entry });
+
+const isTool = (entry: WorkLogEntry) => entry.tone === "tool";
+
+function renderPlanLines(
+  plan: CappedWorkEntryRenderPlan,
+  showsEntry: (entry: WorkLogEntry) => boolean = () => true,
+): WorkLine[] {
+  const lines = plan.chunks.flatMap((chunk): WorkLine[] =>
+    chunk.summary
+      ? [{ kind: "group", id: chunk.id, entries: chunk.entries, summary: chunk.summary }]
+      : chunk.entries.filter(showsEntry).map(entryLine),
+  );
+  return plan.hasOverflow
+    ? [...lines, { kind: "overflow", hiddenCount: plan.hiddenEntryCount }]
+    : lines;
+}
+
+export function standaloneWorkLines(
+  entries: ReadonlyArray<WorkLogEntry>,
+  expanded: boolean,
+): WorkLine[] {
+  if (entries.length === 0) return [];
+  if (entries.every((entry) => entry.subagentRun)) {
+    return [entryLine(mergeSubagentRunEntries(entries))];
+  }
+  const plan = capOpenWorkEntryRenderChunks(planWorkEntryRenderChunks(entries), {
+    expanded,
+    maxVisibleEntries: MAX_VISIBLE_WORK_LOG_ENTRIES,
+    keep: "last",
+    shouldCapEntry: (entry) =>
+      !entry.computerControlDenied && !entry.computerSetupRequired && !entry.subagentRun,
+  });
+  if (plan.chunks.some(isFoldedWorkEntryChunk)) return renderPlanLines(plan);
+  const hiddenCount = collapsibleHiddenRowCount(entries.length, MAX_VISIBLE_WORK_LOG_ENTRIES);
+  if (hiddenCount === 0) return entries.map(entryLine);
+  return [
+    ...(expanded ? entries : entries.slice(-MAX_VISIBLE_WORK_LOG_ENTRIES)).map(entryLine),
+    { kind: "overflow", hiddenCount: expanded ? 0 : hiddenCount },
+  ];
+}
+
+export function inlineWorkLines(
+  entries: ReadonlyArray<WorkLogEntry>,
+  options: { expanded: boolean; keep: "first" | "last" },
+): WorkLine[] {
+  const listEntries = inlineWorkGroupListEntries(entries);
+  const listed = new Set(listEntries);
+  const displayEntries = inlineDisplayEntries(entries);
+  const toolEntries = displayEntries.filter(isTool);
+  const statusLines = displayEntries.filter((entry) => !isTool(entry)).map(entryLine);
+  const plan = capOpenWorkEntryRenderChunks(planWorkEntryRenderChunks(listEntries), {
+    ...options,
+    maxVisibleEntries: MAX_VISIBLE_INLINE_TOOL_ENTRIES,
+    shouldCapEntry: isTool,
+  });
+  if (plan.chunks.some(isFoldedWorkEntryChunk)) {
+    return listEntries.some(isTool)
+      ? [...renderPlanLines(plan, isTool), ...statusLines]
+      : statusLines;
+  }
+  const hiddenCount = collapsibleHiddenRowCount(
+    toolEntries.length,
+    MAX_VISIBLE_INLINE_TOOL_ENTRIES,
+  );
+  const capped = hiddenCount > 0 && !options.expanded;
+  const visibleToolLines = (
+    !capped
+      ? toolEntries
+      : options.keep === "last"
+        ? toolEntries.slice(-MAX_VISIBLE_INLINE_TOOL_ENTRIES)
+        : toolEntries.slice(0, MAX_VISIBLE_INLINE_TOOL_ENTRIES)
+  )
+    .filter((entry) => listed.has(entry))
+    .map(entryLine);
+  return visibleToolLines.length > 0 && hiddenCount > 0
+    ? [
+        ...visibleToolLines,
+        { kind: "overflow", hiddenCount: capped ? hiddenCount : 0 },
+        ...statusLines,
+      ]
+    : [...visibleToolLines, ...statusLines];
+}
+
+export function foldedTurnItems(
+  items: ReadonlyArray<CollapsedTurnItem> | undefined,
+  liveSubagentRunEntryIds: ReadonlySet<string> | undefined,
+): CollapsedTurnItem[] {
+  return (items ?? []).filter(
+    (item) =>
+      item.kind !== "work" ||
+      !(
+        item.entry.synaraThreadCreation ||
+        item.entry.canvasTurn ||
+        item.entry.computerSetupRequired ||
+        item.entry.computerControlDenied ||
+        isPinnedSubagentRunEntry(item.entry, liveSubagentRunEntryIds)
+      ),
+  );
+}
+
+export function turnHeaderShowsWithoutWork(header: TurnHeader | undefined): boolean {
+  return (
+    header !== undefined && (header.outcome !== "completed" || (header.resumedBy?.length ?? 0) > 0)
+  );
+}
+
 export type LiveToolCallTone = "running" | "status" | "failed";
 
 export interface LiveToolCallDisplay {
@@ -273,9 +376,6 @@ export interface LiveToolCallDisplay {
   tone: LiveToolCallTone;
 }
 
-// The work claimed by the working row. `chunkId` identifies the single entry
-// the indicator wears; every other entry of its run stays visible in history.
-// `display` is what the indicator shows for that entry; null reads "Thinking".
 export interface LiveToolCallTarget {
   groupId: string;
   chunkId: string;
@@ -283,10 +383,6 @@ export interface LiveToolCallTarget {
   display: LiveToolCallDisplay | null;
 }
 
-// Picks the indicator's line from the claimed run, oldest first. A running call
-// always wins, the newest one among parallel calls. Otherwise only the newest
-// entry speaks: a failed call, or a Codex activity status. A finished call
-// reads "Thinking": the agent is between calls.
 export function pickLiveToolCallDisplay(
   entries: ReadonlyArray<WorkLogEntry>,
 ): LiveToolCallDisplay | null {
@@ -303,8 +399,6 @@ function trailingToolRunTarget(
   groupId: string,
   entries: ReadonlyArray<WorkLogEntry>,
 ): LiveToolCallTarget | null {
-  // Codex announces a command before requesting approval and does not start it
-  // again after a grant. Claim that command while keeping the approval visible.
   const latest = entries.at(-1);
   if (latest?.grantedCommandApproval) {
     const requestIndex = latest.activityKind === "approval.resolved" ? -2 : -1;
@@ -334,18 +428,9 @@ function trailingToolRunTarget(
   }
   if (start === entries.length) return null;
   const display = pickLiveToolCallDisplay(entries.slice(start));
-  // The indicator wears only the call of the moment. The rest of the run stays
-  // in the transcript so its summary, details and reasoning remain one click
-  // away while the work runs; with nothing to wear the run stays whole and the
-  // indicator reads "Thinking".
   return display ? { groupId, chunkId: display.entry.id, entryOnly: true, display } : null;
 }
 
-// Resolves the run the working row claims, or null when there is none. Only a
-// transcript that ends in the working row qualifies, and only when the content
-// right above it is the live work group itself: assistant text, a visual or a
-// leading group (whose message text follows it) means the run already settled
-// into history.
 export function findLiveToolCallTarget(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): LiveToolCallTarget | null {
@@ -360,7 +445,6 @@ export function findLiveToolCallTarget(
     if (!hasWorkingRow) return null;
     if (row.kind === "work") {
       const entries = standaloneWorkGroupListEntries(row.groupedEntries);
-      // An all-subagent group renders as one merged card, never as tool rows.
       if (entries.every((entry) => entry.subagentRun)) return null;
       return trailingToolRunTarget(row.id, entries);
     }
@@ -375,9 +459,6 @@ export function findLiveToolCallTarget(
   return null;
 }
 
-// Removes the single entry the working indicator wears, so its group keeps the
-// rest of the run in history. `entryOnly` false keeps the old whole-run scope
-// for callers that need to hide an entire tail.
 export function withoutLiveToolCallRun(
   entries: WorkLogEntry[],
   chunkId: string | null,
@@ -389,11 +470,6 @@ export function withoutLiveToolCallRun(
   return entryOnly ? entries.toSpliced(runStart, 1) : entries.slice(0, runStart);
 }
 
-// The one "live tail" signal both work-group render sites read: the run the
-// working row claims. There is none without a working row (turn over, or
-// worktree setup replacing it), and none while the indicator reads anything
-// but "Thinking" (loading, startup, delivery checks, waiting on the user): the
-// run then renders settled in history, never as a second live line.
 export function resolveLiveTailClaim(
   rows: ReadonlyArray<MessagesTimelineRow>,
   indicatorReadsThinking: boolean,
@@ -403,8 +479,6 @@ export function resolveLiveTailClaim(
   return lastRow?.kind === "working" ? (lastRow.liveToolCall ?? null) : null;
 }
 
-// True when a standalone work row has nothing left to render because the
-// working indicator wears its only entry: it must not leave an empty padded gap.
 export function isWorkRowYieldedToLiveToolCall(
   row: MessagesTimelineRow,
   liveToolCall: Pick<LiveToolCallTarget, "groupId" | "chunkId" | "entryOnly"> | null,
@@ -424,17 +498,12 @@ export function isWorkRowYieldedToLiveToolCall(
   );
 }
 
-/** Provider-reported lifecycle of one turn, used for its settled header. */
 export interface TurnTiming {
   readonly startedAt: string | null;
   readonly completedAt: string | null;
-  /** The turn ended interrupted; the source may be unknown. */
   readonly interrupted: boolean;
-  /** A Stop request for this turn preceded its interrupted outcome. */
   readonly stoppedByUser?: boolean;
-  /** The provider ended the turn early (error, usage limit, crash). */
   readonly failed?: boolean;
-  /** Short reason for a provider-side interruption, when known. */
   readonly failureReason?: string | null;
 }
 
@@ -453,8 +522,6 @@ function nonEmptyString(value: unknown): string | null {
 
 const MAX_TURN_FAILURE_REASON_CHARS = 80;
 
-// A short, human reason for a provider-side interruption: well-known causes get
-// a fixed phrase, anything else its first line, clipped to sit in a header.
 export function summarizeTurnFailureReason(input: {
   errorCode?: string | null;
   message?: string | null;
@@ -475,9 +542,6 @@ export function summarizeTurnFailureReason(input: {
     : firstLine;
 }
 
-// Collects what the thread knows about each turn's real start, end and outcome.
-// Checkpoints carry earlier turns, the latest turn carries the live one, and the
-// turn lifecycle activities say which turns were stopped or failed.
 export function deriveTurnTimingByTurnId(input: {
   turnDiffSummaries: ReadonlyArray<Pick<TurnDiffSummary, "turnId" | "startedAt" | "completedAt">>;
   latestTurn: Pick<
@@ -560,7 +624,6 @@ export function deriveTurnTimingByTurnId(input: {
       });
     }
   }
-  // A runtime error the turn recovered from is not how it ended.
   for (const [turnId, state] of settledStateByTurnId) {
     const timing = timings.get(turnId);
     if (timing?.failed && state === "completed") {
@@ -599,11 +662,6 @@ function isSubagentRunWorkRow(entries: ReadonlyArray<WorkLogEntry>): boolean {
   return entries.length > 0 && entries.every((entry) => entry.subagentRun);
 }
 
-/**
- * A folded subagent row with a child still at work stays visible at the end
- * of its turn's answer until every child settles. `liveEntryIds` are the scanned cards
- * with a live row; a merged row is live when any of its launches is.
- */
 export function isPinnedSubagentRunEntry(
   entry: WorkLogEntry,
   liveEntryIds: ReadonlySet<string> | undefined,
@@ -628,7 +686,6 @@ const TURN_RESUMED_TASKS_MESSAGES = {
 } as const;
 
 // React callers pass their hook translator so the compiler observes locale changes.
-// Whole messages keep outcome grammar localizable without translating provider descriptions.
 export function formatTurnResumedBy(
   resumedBy: ReadonlyArray<TurnResumedBy>,
   translate: typeof t = t,
@@ -648,9 +705,6 @@ export function formatTurnResumedBy(
   );
 }
 
-// The text of a settled turn header, without the clock time or icon:
-// "Worked for 20s", "Stopped by you after 16s", "Interrupted after 16s · usage
-// limit reached", "Resumed: “Run delayed echo” finished · 3s".
 export function formatTurnHeaderLabel(
   header: Pick<TurnHeader, "elapsed" | "outcome" | "reason" | "resumedBy">,
   translate: typeof t = t,
@@ -693,22 +747,15 @@ interface TimelineDiffMessage {
   turnId?: TurnId | null;
 }
 
-/** A background task whose completion woke the agent into a new turn. */
 export interface TurnResumedBy {
   readonly description: string | null;
   readonly outcome: "finished" | "failed" | "stopped" | "updated";
 }
 
-/**
- * A settled turn's work label, with its final state and the background task
- * that woke the turn when one did.
- */
 export interface TurnHeader {
   readonly elapsed: string | null;
-  /** When the turn ended, for the clock time. */
   readonly endedAt: string | null;
   readonly outcome: "completed" | "stopped" | "interrupted";
-  /** Why the provider interrupted the turn, when known. */
   readonly reason: string | null;
   readonly resumedBy: ReadonlyArray<TurnResumedBy> | null;
 }
@@ -725,7 +772,6 @@ export type MessagesTimelineRow =
       id: string;
       createdAt: string;
       groupedEntries: WorkLogEntry[];
-      // Set on the last row of a stopped turn that has no settled header.
       turnEndMarker?: TurnEndMarker;
     }
   | {
@@ -739,32 +785,20 @@ export type MessagesTimelineRow =
       inlineWorkGroupId?: string;
       collapsedTurnItems?: CollapsedTurnItem[];
       connectorProposalIds?: string[];
-      // Set on the terminal assistant, or the request if an interrupted turn
-      // produced no assistant/work rows.
+      swarmIds?: string[];
       turnHeader?: TurnHeader;
-      // Set when a kept visual row opens the response and renders this header,
-      // so the header sits above the visuals and the answer instead of between.
       turnHeaderRowId?: string;
-      // Set on the last row of a stopped turn that has no settled header.
       turnEndMarker?: TurnEndMarker;
       durationStart: string;
       showAssistantCopyButton: boolean;
-      // Set on a terminal answer that a background task woke the agent to carry
-      // on; the woken response's final answer owns the time and at-rest actions.
       assistantResponseContinues?: true;
-      // On the reply's last answer: the whole reply's answers, for its copy action.
       assistantReplyCopyText?: string;
       assistantCopyStreaming: boolean;
       assistantTurnDiffSummary?: TurnDiffSummary | undefined;
-      // True while this row's turn is still running. The end-of-turn changes
-      // card (Undo / Review) is held back until the turn settles so it cannot
-      // pre-empt the composer's live changes strip mid-turn.
       assistantTurnInProgress?: boolean | undefined;
       revertTurnCount?: number | undefined;
     }
   | {
-      // One slice of a completed assistant message whose streamed text was
-      // interleaved with tool rows; rendered compactly at its own start time.
       kind: "message-segment";
       id: string;
       createdAt: string;
@@ -778,48 +812,33 @@ export type MessagesTimelineRow =
       proposedPlan: ProposedPlan;
     }
   | {
-      // An answered agent question shown as a question/answer exchange. Like
-      // the plan card it stays visible when the turn folds into the turn header.
       kind: "user-input";
       id: string;
       createdAt: string;
       entry: WorkLogEntry & { userInputExchange: ReadonlyArray<WorkLogUserInputExchangeItem> };
     }
   | {
-      // A visual the agent published with `synara_show_visual`. Like the plan
-      // card and answered questions it stays visible when the turn folds.
       kind: "inline-visual";
       id: string;
       createdAt: string;
       visual: InlineVisualActivityPayload;
       turnId?: TurnId;
-      // The settled terminal message whose turn header this row renders above
-      // its visual: set on the first visual a settled turn keeps.
       turnHeaderSource?: Extract<MessagesTimelineRow, { kind: "message" }>;
-      // Set when a stopped turn without a settled header ends on this visual.
       turnEndMarker?: TurnEndMarker;
     }
   | {
       kind: "working";
       id: string;
       createdAt: string | null;
-      // The live run the indicator claims, and the line it wears for it; see
-      // findLiveToolCallTarget. Its group leaves that run to the indicator.
       liveToolCall?: LiveToolCallTarget;
     }
   | {
-      // Live-turn header that mirrors the settled turn header ("Working 12s"
-      // + hairline), but is non-collapsible and counts up while the turn is
-      // still running. Sits at the top of the active turn.
       kind: "working-header";
       id: string;
       createdAt: string;
       resumedBy?: ReadonlyArray<TurnResumedBy> | null;
     }
   | {
-      // Transient "Preparing worktree..." step card shown during the New
-      // worktree first-send setup. `open` drives the shared disclosure close
-      // animation while the presentation hook keeps the row mounted.
       kind: "worktree-setup";
       id: string;
       steps: ReadonlyArray<WorktreeSetupStep>;
@@ -838,21 +857,14 @@ export interface ThreadFindJumpTarget {
   collapsedNarrationMessageId?: MessageId;
 }
 
-/**
- * Map a find match onto the row that currently owns it. Settled turns splice
- * earlier assistant messages out of the live list and fold them into the
- * terminal row's collapsed narration, so jumping by message id alone misses.
- */
 export function resolveWorkEntryJumpTarget(
   rows: readonly MessagesTimelineRow[],
   entryId: string,
 ): {
   rowIndex: number;
-  /** The rendered card's `data-subagent-run-card` id (a merged card wears its first launch's). */
   cardEntryId: string;
   expandCollapsedWorkMessageId?: MessageId;
 } | null {
-  // A merged subagent card answers for every launch folded into it.
   const matches = (entry: WorkLogEntry) =>
     entry.id === entryId || (entry.subagentRun?.entryIds ?? []).includes(entryId);
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
@@ -936,8 +948,6 @@ export function resolveThreadFindJumpTarget(
   return null;
 }
 
-// The row that renders a settled message's turn header, and so its folded
-// work: the message's own row, or the first visual its turn kept.
 function turnHeaderRowIndex(rows: readonly MessagesTimelineRow[], messageRowIndex: number): number {
   const row = rows[messageRowIndex];
   const headerRowId = row?.kind === "message" ? row.turnHeaderRowId : undefined;
@@ -969,12 +979,7 @@ export function normalizeCompactToolLabel(value: string): string {
   return normalizeCompactToolLabelValue(value);
 }
 
-// A single-line detail/command is collected whole when it reads as an
-// absolute path. A multi-line value is tool output, not a path, so only its
-// lines that are themselves bare absolute paths (e.g. `rg -l` results)
-// count; lines containing whitespace can't be told apart from prose or
-// command lines, and a blob that merely ends in a path must never become the
-// "known path" a file chip resolves to.
+// A multi-line value is tool output: only lines that are bare absolute paths count, so a blob ending in a path never becomes the known path.
 function collectWorkEntryPathCandidates(paths: Set<string>, value: string | undefined) {
   const trimmed = value?.trim();
   if (!trimmed) return;
@@ -1035,12 +1040,6 @@ function isVisibleGeneratedImageEntry(entry: WorkLogEntry): boolean {
   );
 }
 
-/**
- * Resolves the markdown body for an assistant row. A completed image-generation
- * work item is already visible non-text output, so an adjacent empty provider
- * message must not add the misleading "(empty response)" placeholder. Truly
- * empty settled turns retain the placeholder, and live empty text stays blank.
- */
 export function resolveAssistantMessageDisplayText(
   input: AssistantMessageDisplayInput,
 ): string | null {
@@ -1062,13 +1061,6 @@ export function resolveAssistantMessageDisplayText(
   return hasVisibleGeneratedImage ? null : "(empty response)";
 }
 
-/**
- * The assistant message each turn's diff anchors to: the last assistant message of
- * that turn, walked forward to the end of its user-delimited segment. One pass, and
- * `wantedTurnIds` keeps it to the turns that actually carry a diff summary, so a
- * caller can recompute the anchors on every streaming flush without a Map write per
- * assistant message.
- */
 export function resolveTurnDiffAnchors(
   messages: ReadonlyArray<TimelineDiffMessage>,
   wantedTurnIds?: ReadonlySet<string>,
@@ -1099,9 +1091,6 @@ export function resolveTurnDiffAnchors(
   return anchorByTurnId;
 }
 
-// Builds the "Files changed" lookup keyed by the last assistant row in the
-// user-visible response segment. Provider mini-turns can emit diffs before the
-// final answer, so the card follows the segment tail instead of the raw turn.
 export function buildTurnDiffSummaryByAssistantMessageId(input: {
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   messages: ReadonlyArray<TimelineDiffMessage>;
@@ -1127,12 +1116,6 @@ export function buildTurnDiffSummaryByAssistantMessageId(input: {
   return byMessageId;
 }
 
-/**
- * Everything the diff lookup is a function of, kept in the order it was derived in.
- * `summaries`, `terminalAssistantMessageIds`, and `checkpointTurnCounts` share an
- * index; a streaming chunk changes none of them, so an unchanged signature means the
- * previous lookup is still exact.
- */
 export interface TurnDiffSummaryIndex {
   readonly byAssistantMessageId: Map<MessageId, TurnDiffSummary>;
   readonly summaries: ReadonlyArray<TurnDiffSummary>;
@@ -1155,11 +1138,15 @@ function sameElements<T>(left: ReadonlyArray<T>, right: ReadonlyArray<T>): boole
   return true;
 }
 
-// One previous lookup per thread, so the reuse check below has something to compare
-// against without ChatView holding mutable state across renders. A miss only costs a
-// rebuild, so the bound is about holding summary references, not correctness.
 const turnDiffSummaryIndexByThreadId = new Map<ThreadId, TurnDiffSummaryIndex>();
 const MAX_CACHED_TURN_DIFF_SUMMARY_INDEXES = 8;
+
+subscribeThreadDetailEvictions((threadId) => {
+  turnDiffSummaryIndexByThreadId.delete(threadId);
+});
+registerIdleCacheReclaimer(() => {
+  turnDiffSummaryIndexByThreadId.clear();
+});
 
 function rememberTurnDiffSummaryIndex(
   threadId: ThreadId,
@@ -1176,13 +1163,6 @@ function rememberTurnDiffSummaryIndex(
   return index;
 }
 
-/**
- * `buildTurnDiffSummaryByAssistantMessageId` plus a signature kept per thread. A
- * streamed chunk only rewrites one assistant message's text, which nothing here reads,
- * so the map — and every row memo keyed on its identity — is reused until a turn's
- * diff, its inferred checkpoint count, or its terminal assistant message actually
- * changes.
- */
 export function deriveTurnDiffSummaryIndex(input: {
   threadId: ThreadId;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
@@ -1260,8 +1240,6 @@ const checkpointTurnCountsFor = (summary: TurnDiffSummary): number[] => {
   );
 };
 
-// Keeps multi-turn provider responses from losing earlier "Files changed" rows
-// when several turn-diff summaries anchor to the same final assistant message.
 function mergeTurnDiffSummaries(
   existing: TurnDiffSummary | undefined,
   next: TurnDiffSummary,
@@ -1325,12 +1303,6 @@ export function deriveTerminalAssistantMessageIds(
   return terminalAssistantMessageIds;
 }
 
-/**
- * Terminal assistant messages whose response a finished background task carried
- * on: the woken response reads as the same reply, so only the last response of
- * the chain ends with the copy/fork/pin/time row. A wake that has not produced
- * any assistant text yet leaves the previous footer in place.
- */
 export function deriveContinuedAssistantMessageIds(
   messages: ReadonlyArray<TimelineDurationMessage>,
   terminalAssistantMessageIds: ReadonlySet<string>,
@@ -1360,11 +1332,6 @@ export function deriveContinuedAssistantMessageIds(
   return continuedAssistantMessageIds;
 }
 
-/**
- * Copy text for a reply's last answer when background tasks carried the reply
- * on: every earlier answer of the reply, then its own, so one copy takes the
- * whole reply. Answers that a user message ended copy only themselves.
- */
 export function deriveReplyCopyTextByMessageId(
   messages: ReadonlyArray<Pick<TimelineDurationMessage, "id" | "role"> & { text?: string }>,
   terminalAssistantMessageIds: ReadonlySet<string>,
@@ -1395,12 +1362,11 @@ export function deriveReplyCopyTextByMessageId(
   return replyCopyTextByMessageId;
 }
 
-// Notices, handoff boundaries, and connector proposals stay visible in their
-// own rows when a turn's work is grouped or folded.
 export function isStandaloneWorkEntry(
   entry: Pick<
     WorkLogEntry,
     | "connectorProposalId"
+    | "swarmId"
     | "secretRequest"
     | "synaraWorkerNotice"
     | "matesNotice"
@@ -1414,6 +1380,7 @@ export function isStandaloneWorkEntry(
 ): boolean {
   return Boolean(
     entry.connectorProposalId ||
+    entry.swarmId ||
     entry.secretRequest ||
     entry.synaraWorkerNotice ||
     entry.matesNotice ||
@@ -1437,14 +1404,11 @@ export type MessagesTimelineRowsInput = {
   worktreeSetup: WorktreeSetupSnapshot | null;
   worktreeSetupOpen: boolean;
   activeTurnInProgress?: boolean;
-  // User setting: false keeps every finished turn expanded.
   collapseFinishedTurns?: boolean;
   activeTurnId?: TurnId | null | undefined;
   activeTurnStartedAt: string | null;
   turnDiffSummaryByAssistantMessageId: ReadonlyMap<MessageId, TurnDiffSummary>;
   revertTurnCountByUserMessageId: ReadonlyMap<MessageId, number>;
-  // Real per-turn start/end/outcome; settled headers fall back to message
-  // timestamps for turns missing here.
   turnTimingByTurnId?: ReadonlyMap<TurnId, TurnTiming>;
   conversationOnly?: boolean;
   embeddedVisualOwners?: ReadonlyMap<string, string>;
@@ -1455,8 +1419,6 @@ interface CachedTimelineRowsDerivation {
   readonly result: MessagesTimelineRow[];
 }
 
-// Keyed weakly by the derived timeline entries, so rows live exactly as long
-// as the thread detail they were built from.
 const timelineRowsDerivationCache = new WeakMap<
   ReadonlyArray<TimelineEntry>,
   CachedTimelineRowsDerivation
@@ -1503,8 +1465,7 @@ function rememberTimelineRowsDerivation(
   input: MessagesTimelineRowsInput,
   result: MessagesTimelineRow[],
 ): MessagesTimelineRow[] {
-  // Some callers hold the same map while updating its entries between flushes.
-  // Cache the values that produced these rows rather than the live map references.
+  // Some callers mutate the same map between flushes; cache the values that produced these rows, not the live map references.
   const snapshot: MessagesTimelineRowsInput = {
     ...input,
     turnDiffSummaryByAssistantMessageId: new Map(input.turnDiffSummaryByAssistantMessageId),
@@ -1519,14 +1480,9 @@ function rememberTimelineRowsDerivation(
 }
 
 type TimelineRowsRange = {
-  /** Entries this pass derives rows for; `startIndex` is their offset in the
-   *  caller's full entry list, so index-based rules stay absolute. */
   entries: ReadonlyArray<TimelineEntry>;
   startIndex: number;
-  /** Absolute index of the last user message in the full list. */
   lastUserMessageEntryIndex: number;
-  /** Every inline visual an assistant reply places, resolved over the entries
-   *  that can own one, so a slice sees the same ownership as the full list. */
   embeddedVisualOwners: ReadonlyMap<string, string>;
 };
 
@@ -1535,15 +1491,6 @@ type TimelineRowsRangeResult = {
   terminalAssistantMessageIds: ReadonlySet<string>;
 };
 
-// Derives transcript rows from timeline entries while keeping live narration and
-// tool rows in visual chronology. Work already waiting when assistant text
-// arrives renders above that text; trailing work renders below it.
-//
-// The range is a response-aligned slice: it starts at a user message (or at the
-// head of the list), so every pass below — reply grouping, duration clocks,
-// terminal answers, continuation chains — resolves identically to the same
-// entries inside the full list. `deriveMessagesTimelineRowsIncremental` relies
-// on that to rebuild only the live tail of a long thread.
 function buildTimelineRowsForRange(
   input: MessagesTimelineRowsInput,
   range: TimelineRowsRange,
@@ -1553,8 +1500,6 @@ function buildTimelineRowsForRange(
   const firstIndex = range.startIndex;
   const endIndex = firstIndex + entries.length;
   const embeddedVisualOwners = range.embeddedVisualOwners;
-  // A finished background task wakes the agent into a new response, so it ends
-  // the previous response and starts the next one's clock like a user message.
   const wakeIds = new Set<string>();
   const responseMessages = entries.flatMap(
     (entry): Array<TimelineDurationMessage & { text?: string }> => {
@@ -1635,10 +1580,6 @@ function buildTimelineRowsForRange(
         run.push({ entry: nextEntry.entry, id: nextEntry.id, createdAt: nextEntry.createdAt });
         cursor += 1;
       }
-      // Server-posted coordinator monitor rows keep their own work row: the
-      // leading/inline merges into an assistant message hide them on
-      // conversation-only surfaces, so they must never join a mergeable group.
-      // Background task completions do too: they separate two responses.
       for (const runEntry of run) {
         if (runEntry.entry.subagentRun) {
           flushPendingWorkGroup({ attachToPreviousAssistant: false });
@@ -1669,9 +1610,6 @@ function buildTimelineRowsForRange(
         }
         const inlineVisual = runEntry.entry.inlineVisual;
         if (inlineVisual) {
-          // A visual the reply places renders inside that message. One the
-          // running turn has not placed yet waits for its reply instead of
-          // showing above it and then jumping into the text.
           if (
             embeddedVisualOwners.has(inlineVisual.visualId) ||
             (input.activeTurnInProgress === true &&
@@ -1723,8 +1661,6 @@ function buildTimelineRowsForRange(
     }
 
     if (timelineEntry.kind === "proposed-plan") {
-      // A plan card is a visible mid-turn artifact. Keep adjacent work as its
-      // own row so final turn collapse can preserve the true chronology.
       flushPendingWorkGroup({ attachToPreviousAssistant: false });
       nextRows.push({
         kind: "proposed-plan",
@@ -1736,9 +1672,6 @@ function buildTimelineRowsForRange(
     }
 
     if (timelineEntry.kind === "message-segment") {
-      // Interleaved slice of assistant text, already alternating with the tool
-      // rows in timeline order. Do not merge pending work into it: segment
-      // boundaries ARE tool interventions, so each segment stands alone.
       flushPendingWorkGroup({ attachToPreviousAssistant: false });
       nextRows.push({
         kind: "message-segment",
@@ -1760,9 +1693,6 @@ function buildTimelineRowsForRange(
       flushPendingWorkGroup();
     }
 
-    // A reply the provider did not tag with a turn id belongs to the live turn
-    // when it follows the last user message; one tagged with another turn, or
-    // any reply while no turn id exists yet, keeps its settled chrome.
     const assistantTurnStillInProgress =
       message.role === "assistant" &&
       input.activeTurnInProgress === true &&
@@ -1797,23 +1727,17 @@ function buildTimelineRowsForRange(
     });
   }
 
-  // Keep any trailing work summary visually attached to the last answer so a
-  // completed chat does not end with a detached tool-log footer.
   flushPendingWorkGroup();
 
   return { rows: nextRows, terminalAssistantMessageIds };
 }
 
 type TimelineRowsFinishOptions = {
-  /** First row this pass owns; rows below it are settled and already final. */
   collapseFrom: number;
   terminalAssistantMessageIds: ReadonlySet<string>;
-  /** Terminal answer of the whole list when the derived range has none. */
   carriedTailTerminalAssistantMessageId?: string | null;
 };
 
-// Applies the passes that read the transcript as a whole: the live boundary,
-// the live status rows, settled-turn folding and the trailing live chrome.
 function finishTimelineRows(
   rawRows: MessagesTimelineRow[],
   input: MessagesTimelineRowsInput,
@@ -1824,8 +1748,6 @@ function finishTimelineRows(
 
   const liveBoundary = findLiveTurnHeaderInsertion(nextRows, input.activeTurnId ?? null);
   if (liveBoundary.resumedStartedAt) {
-    // Only live rows can carry `assistantTurnInProgress`, and a settled prefix
-    // is never live, so a reused prefix is left untouched.
     for (let index = collapseFrom; index < nextRows.length; index += 1) {
       const row = nextRows[index]!;
       if (
@@ -1849,8 +1771,6 @@ function finishTimelineRows(
     });
   }
 
-  // The trailing live status: "Thinking", or the call of the moment once the
-  // rows are final (see findLiveToolCallTarget below).
   if (input.isWorking && !(input.worktreeSetup && input.worktreeSetupOpen)) {
     nextRows.push({
       kind: "working",
@@ -1867,8 +1787,6 @@ function finishTimelineRows(
     collapseSettledTurns(nextRows, {
       terminalAssistantMessageIds: terminalIdsForFold,
       collapseWork: input.collapseFinishedTurns !== false,
-      // A turn folds when the agent's own turn ends. Background subagents that
-      // outlive it fold too; live ones stay at the end of the answer.
       activeTurnInProgress: input.activeTurnInProgress ?? false,
       activeTurnId: input.activeTurnId ?? null,
       activeResponseStartedAt: liveBoundary.resumedStartedAt,
@@ -1878,20 +1796,12 @@ function finishTimelineRows(
   }
 
   if (input.conversationOnly !== true && input.turnTimingByTurnId) {
-    // Per-turn bookkeeping: every turn's rows are inside one range, so the
-    // settled prefix carries the markers its own pass already placed.
     markInterruptedTurnsWithoutHeader(
       collapseFrom === 0 ? nextRows : nextRows.slice(collapseFrom),
       input.turnTimingByTurnId,
     );
   }
 
-  // The live turn wears a "Working 12s" header + hairline — the counting-up
-  // twin of a settled turn's header. It anchors to the top of the active turn
-  // (right after the user message that opened it, or the background task
-  // completion that woke it) and needs a real start time to count from; the
-  // trailing "Thinking" shimmer covers the gap before one exists. Inserted
-  // after collapse so folding is untouched.
   if (
     input.conversationOnly !== true &&
     input.isWorking &&
@@ -1913,7 +1823,6 @@ function finishTimelineRows(
   return nextRows;
 }
 
-// The chrome that only makes sense once the whole row list exists.
 function applyTimelineTailChrome(
   finishedRows: MessagesTimelineRow[],
   input: MessagesTimelineRowsInput,
@@ -1921,11 +1830,7 @@ function applyTimelineTailChrome(
   if (input.conversationOnly === true) {
     return finishedRows;
   }
-  // A finished background task already shows on its own row and in the header
-  // of the turn it woke ("Resumed: … finished"), so its completion line goes.
   const rows = finishedRows.filter((row) => !isBackgroundTaskCompletionRow(row));
-  // The working row claims the live run and wears its call of the moment; the
-  // run's group stops listing it until narration or text settles it back.
   const liveToolCall = findLiveToolCallTarget(rows);
   if (liveToolCall) {
     const workingIndex = rows.findLastIndex((row) => row.kind === "working");
@@ -1937,8 +1842,6 @@ function applyTimelineTailChrome(
   return rows;
 }
 
-// Derives the whole transcript: the reference implementation every incremental
-// derivation has to match row for row.
 export function deriveMessagesTimelineRows(
   input: MessagesTimelineRowsInput,
 ): MessagesTimelineRow[] {
@@ -1967,9 +1870,6 @@ function findLastUserMessageEntryIndex(entries: ReadonlyArray<TimelineEntry>): n
   );
 }
 
-// Where the settled prefix ends and the live tail starts: the last request, or
-// the live turn's own request when a queued message already follows it. The
-// live turn's chrome anchors to its request, so it must sit in the tail.
 function findSettledPrefixLength(
   entries: ReadonlyArray<TimelineEntry>,
   activeTurnId: TurnId | null,
@@ -1988,10 +1888,6 @@ function findSettledPrefixLength(
   );
 }
 
-// A native steer is a user message inside the turn it steers. Splitting there
-// would leave that turn's rows on both sides of the boundary, and the per-turn
-// passes (stop markers, folding) read a turn from one range only. Walk back to
-// the request that opened the turn.
 function findTurnOpeningRequestIndex(
   entries: ReadonlyArray<TimelineEntry>,
   requestIndex: number,
@@ -2018,34 +1914,13 @@ function findTurnOpeningRequestIndex(
   return openingIndex;
 }
 
-/**
- * Rows for the settled prefix of one transcript, kept between store flushes.
- *
- * Invariant: `rows` are exactly the rows `deriveMessagesTimelineRows` produces
- * for `entries` while the live tail keeps the shape it had when the cache was
- * written. A flush reuses them only after `timelinePrefixStillMatches` re-checks
- * every input the derivation read: the entries themselves, the turn diff and
- * revert counts travelling on the rows, per-turn timing, the flags that gate
- * live chrome, and the tail facts (which turn terminal is last, where the live
- * response clock starts). Anything that changes a settled row invalidates the
- * cache, and the prefix is derived again rather than patched.
- */
 export type MessagesTimelineRowsCache = {
-  /** Transcript the rows belong to; a different scope drops the cache. */
   scopeKey: string | undefined;
-  /** Entries the cached rows cover; they are where the live tail starts. */
   settledCount: number;
   entries: ReadonlyArray<TimelineEntry>;
   rows: MessagesTimelineRow[];
   turnTimings: ReadonlyMap<TurnId, TurnTiming | undefined>;
-  /**
-   * Whether any cached row carries a turn diff summary or revert count. When
-   * none does, the maps can only add chrome, which cannot be served from the
-   * cache — but a row that had chrome and is now gone must still be re-checked,
-   * so the fast path in `timelinePrefixStillMatches` is gated on this.
-   */
   hasChrome: boolean;
-  /** The last-answer terminal the prefix was folded against. */
   foldedWithTerminalAssistantMessageId: string | null;
   tailTerminalAssistantMessageId: string | null;
   embeddedVisualOwners: ReadonlyMap<string, string>;
@@ -2068,16 +1943,6 @@ export type MessagesTimelineRowsDerivation = {
   cache: MessagesTimelineRowsCache | null;
 };
 
-/**
- * Derives rows for a transcript that grows by a streaming tail, rebuilding only
- * the live response and reusing the settled prefix.
- *
- * The prefix is the entries before the last user message. A response boundary
- * restarts reply grouping, duration clocks, continuation chains and terminal
- * answers, so a prefix derived on its own produces the same rows it produces
- * inside the full list. Folding, turn markers and live chrome still run over the
- * assembled list; they start at the first live row.
- */
 export function deriveMessagesTimelineRowsIncremental(
   input: MessagesTimelineRowsInput,
   cache: MessagesTimelineRowsCache | null,
@@ -2116,7 +1981,6 @@ export function deriveMessagesTimelineRowsIncremental(
     tailBuilt.rows,
     tailBuilt.terminalAssistantMessageIds,
   );
-  // Adding or removing the tail's terminal can change how the last prefix turn folds.
   if (
     cache &&
     cache.tailTerminalAssistantMessageId === tailTerminalAssistantMessageId &&
@@ -2144,12 +2008,9 @@ export function deriveMessagesTimelineRowsIncremental(
       ...tailBuilt.terminalAssistantMessageIds,
     ]),
   });
-  // The live tail starts at its first entry's row, which no fold ever removes.
   const firstTailRow = tailBuilt.rows[0];
   const tailStart = firstTailRow ? finished.findIndex((row) => row === firstTailRow) : -1;
   const prefixRows = tailStart > 0 ? finished.slice(0, tailStart) : null;
-  // Live chrome that reached back into the prefix would be folded into the
-  // cache and painted twice; keep the rows and drop the cache instead.
   const cacheable =
     prefixRows !== null &&
     !prefixRows.some((row) => row.kind === "working" || row.kind === "working-header");
@@ -2191,8 +2052,6 @@ function cacheMatchesFlush(
 ): boolean {
   const cachedFlags = cache.flags;
   if (
-    // Rows derived for another transcript can never be served for this one,
-    // even when an identical entry list arrives (a sidechat copy, a fork).
     cache.scopeKey !== scopeKey ||
     cache.settledCount !== settledCount ||
     cache.entries[settledCount]?.createdAt !== input.timelineEntries[settledCount]?.createdAt ||
@@ -2210,7 +2069,6 @@ function cacheMatchesFlush(
   return timelinePrefixStillMatches(cache, input, settledCount, embeddedVisualOwners);
 }
 
-// Re-checks every input the cached prefix rows were derived from.
 function timelinePrefixStillMatches(
   cache: MessagesTimelineRowsCache,
   input: MessagesTimelineRowsInput,
@@ -2227,8 +2085,6 @@ function timelinePrefixStillMatches(
         return false;
       }
     }
-    // A live turn reaching back into the prefix owns rows there, and its live
-    // chrome would change under the cache.
     if (
       entry?.kind === "message" &&
       input.activeTurnId != null &&
@@ -2239,10 +2095,6 @@ function timelinePrefixStillMatches(
   }
   const diffSummaries = input.turnDiffSummaryByAssistantMessageId;
   const revertCounts = input.revertTurnCountByUserMessageId;
-  // Both sides have to be empty to skip the re-read: a prefix that never carried
-  // chrome still gains one when a summary or revert count arrives, and a prefix
-  // that did carry chrome loses it when the maps empty out. Skipping on either
-  // condition alone serves a row the full derivation would not produce.
   if (!cache.hasChrome && diffSummaries.size === 0 && revertCounts.size === 0) {
     return prefixTimingsStillMatch(cache, input);
   }
@@ -2250,8 +2102,6 @@ function timelinePrefixStillMatches(
     if (row.kind !== "message") continue;
     const message = row.message;
     if (message.role === "assistant") {
-      // A turn diff summary can land after the turn settled, and a revert
-      // rewrites the count on a request; both travel on the row.
       if (diffSummaries.get(message.id) !== row.assistantTurnDiffSummary) {
         return false;
       }
@@ -2306,9 +2156,6 @@ function sameTurnTiming(left: TurnTiming | undefined, right: TurnTiming | undefi
   );
 }
 
-// Identity first: entries are rebuilt every flush but keep the message and work
-// records they wrap. A record that changed shape fails the walk, so the prefix
-// is derived again instead of being reused against a changed row.
 function sameTimelineEntry(
   cached: TimelineEntry | undefined,
   next: TimelineEntry | undefined,
@@ -2351,10 +2198,6 @@ function sameShallowRecord(left: object, right: object): boolean {
   return true;
 }
 
-// A stopped turn opens with a "Stopped by you after Xs" header when it has a
-// final assistant message. One that was stopped before writing anything (or
-// with folding turned off) ends on its own rows, so its last row carries the
-// turn-end marker.
 function markInterruptedTurnsWithoutHeader(
   rows: MessagesTimelineRow[],
   turnTimingByTurnId: ReadonlyMap<TurnId, TurnTiming>,
@@ -2371,7 +2214,6 @@ function markInterruptedTurnsWithoutHeader(
         if (entry.turnId) lastRowIndexByTurnId.set(entry.turnId, index);
       }
     } else if (row.kind === "inline-visual" && row.turnId) {
-      // A visual published before the stop still belongs above the stop line.
       lastRowIndexByTurnId.set(row.turnId, index);
     } else if (
       row.kind === "message" &&
@@ -2388,6 +2230,12 @@ function markInterruptedTurnsWithoutHeader(
     if (!timing || (!timing.interrupted && !timing.failed) || headedTurnIds.has(turnId)) continue;
     const row = rows[index]!;
     if (row.kind !== "work" && row.kind !== "message" && row.kind !== "inline-visual") continue;
+    if (
+      row.kind === "work" &&
+      row.groupedEntries.some((entry) => entry.turnId === turnId && entry.turnFailure?.loginExpired)
+    ) {
+      continue;
+    }
     row.turnEndMarker = {
       elapsed:
         timing.startedAt && timing.completedAt
@@ -2397,8 +2245,6 @@ function markInterruptedTurnsWithoutHeader(
       reason: timing.failureReason ?? null,
     };
   }
-  // A request bound to a terminal turn is durable ownership evidence. A
-  // queued, unbound request or Stop intent alone must never acquire a header.
   for (const [turnId, index] of requestRowIndexByTurnId) {
     if (lastRowIndexByTurnId.has(turnId) || headedTurnIds.has(turnId)) continue;
     const timing = turnTimingByTurnId.get(turnId);
@@ -2425,12 +2271,6 @@ function earliestTimestamp(a: string, b: string): string {
   return bMs < aMs ? b : a;
 }
 
-// The live turn starts at the request that opened it, so its header slots in
-// right after it: requests queued behind the live turn stay below its work. A
-// turn with no request of its own that a background task woke starts at that
-// task's completion. A request not yet bound to its turn falls back to the
-// most recent user message. Absent any user message (degenerate transcripts)
-// the header leads the transcript so the "Working" copy is never lost.
 function findLiveTurnHeaderInsertion(
   rows: ReadonlyArray<MessagesTimelineRow>,
   activeTurnId: TurnId | null,
@@ -2456,8 +2296,6 @@ function findLiveTurnHeaderInsertion(
         row.message.turnId === activeTurnId,
     );
     if (requestIndex >= 0) {
-      // A completed answer before a newer notification proves a response
-      // boundary even when the provider reuses the original request's id.
       const precedingAssistant = rows
         .slice(requestIndex + 1, lastCompletionIndex)
         .findLast(
@@ -2486,14 +2324,10 @@ function findLiveTurnHeaderInsertion(
   return { index: lastRequestIndex + 1, resumedBy: null, resumedStartedAt: null };
 }
 
-// Returns the terminal assistant only when it is still the transcript tail.
-// A newer user message means the next turn has begun but has not produced text yet.
 function isBackgroundTaskCompletionRow(row: MessagesTimelineRow): boolean {
   return row.kind === "work" && row.groupedEntries.some(wakesAgent);
 }
 
-// A finished background task or Monitor event that woke the idle agent. One
-// that arrived mid-turn is ordinary work inside that turn.
 function wakesAgent(entry: WorkLogEntry): boolean {
   return Boolean(
     entry.backgroundTaskCompletion ||
@@ -2507,8 +2341,6 @@ function findTailTerminalAssistantMessageId(
 ): string | null {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    // A response woken by a background task has not produced its own terminal
-    // message yet; the previous response stays settled.
     if (isBackgroundTaskCompletionRow(row)) return null;
     if (row.kind !== "message") {
       continue;
@@ -2526,12 +2358,6 @@ const collectWorkItems = (entries: ReadonlyArray<WorkLogEntry>, into: CollapsedT
   }
 };
 
-// Post-pass: collapse each *settled* turn into a single turn header
-// disclosure on the turn's terminal assistant message. Unlike a per-message
-// collapse, this folds every non-terminal assistant narration (preambles) AND
-// the turn's tool work into one ordered group, so the transcript shows a single
-// toggle + the final answer per turn (Remodex-style). The live turn stays
-// expanded/inline so streaming output is never hidden behind a toggle.
 function collapseSettledTurns(
   rows: MessagesTimelineRow[],
   options: {
@@ -2541,8 +2367,6 @@ function collapseSettledTurns(
     activeTurnId: TurnId | null;
     activeResponseStartedAt: string | null;
     turnTimingByTurnId: ReadonlyMap<TurnId, TurnTiming> | undefined;
-    // Rows below this index are already collapsed and final: an incremental
-    // derivation reuses them instead of folding them again.
     fromIndex?: number;
   },
 ): void {
@@ -2552,9 +2376,7 @@ function collapseSettledTurns(
   const lastTerminalAssistantMessageId = activeTurnInProgress
     ? findTailTerminalAssistantMessageId(rows, terminalAssistantMessageIds)
     : null;
-  // The response boundary a turn's timing must not cross is the first user
-  // message or wake after it. Resolving one per terminal turned this pass
-  // quadratic on long threads, so it is resolved once for the whole list.
+  // Resolving a response boundary per terminal turn made this pass quadratic on long threads, so it is resolved once.
   const boundaryAtOrAfter = new Array<string | null>(rows.length);
   let nextBoundaryAt: string | null = null;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -2567,8 +2389,7 @@ function collapseSettledTurns(
     }
     boundaryAtOrAfter[index] = nextBoundaryAt;
   }
-  // Folded rows leave the list once, after every fold has run: splicing inside
-  // the loop shifted the indices the pass and the boundary table walk over.
+  // Folded rows leave the list once, after every fold: splicing inside the loop shifted the indices the pass walks.
   const foldedRowIndices = new Set<number>();
 
   for (let pass = rows.length - 1; pass >= fromIndex; pass -= 1) {
@@ -2577,10 +2398,7 @@ function collapseSettledTurns(
     if (row.kind !== "message" || row.message.role !== "assistant") continue;
     const message = row.message;
     if (message.asyncUserInput) continue;
-    // Only the terminal message of a turn owns the collapsed group.
     if (!terminalAssistantMessageIds.has(message.id)) continue;
-    // Never collapse the live turn: streaming text or the in-progress turn stays
-    // inline so the user sees output as it arrives.
     if (message.streaming) continue;
     const turnId = message.turnId ?? null;
     const turnIsActive =
@@ -2593,21 +2411,16 @@ function collapseSettledTurns(
         : message.id === lastTerminalAssistantMessageId);
     if (turnIsActive) continue;
 
-    // Scan back to the response boundary collecting rows to fold. Provider
-    // mini-turns can have distinct turnIds inside one assistant answer, so the
-    // user message boundary is the stable UI grouping point.
     const foldIndices: number[] = [];
     const recapIndices: number[] = [];
     const connectorProposalIds: string[] = [];
-    // Scanning backwards, so this ends as the earliest visual the turn keeps.
+    const swarmIds: string[] = [];
     let firstKeptVisual: Extract<MessagesTimelineRow, { kind: "inline-visual" }> | null = null;
     let wokenAt: string | null = null;
     let resumedBy: TurnResumedBy[] | null = null;
     let wakeEntries: WorkLogEntry[] = [];
     for (let scan = pass - 1; scan >= 0; scan -= 1) {
       const prev = rows[scan]!;
-      // The response started where a background task woke the agent; every
-      // completion that arrived together woke it.
       if (isBackgroundTaskCompletionRow(prev)) {
         wokenAt = prev.kind === "work" ? prev.createdAt : null;
         resumedBy = collectResumedBy(rows, scan);
@@ -2621,9 +2434,12 @@ function collapseSettledTurns(
           connectorProposalIds.push(connectorProposalId);
           continue;
         }
-        // Standalone rows stay visible without stopping the fold of nearby work.
-        // Subagent rows fold with the turn: the Environment panel and the
-        // Subagents dock list them; the ones still at work close the answer.
+        const swarmId = prev.groupedEntries[0]?.swarmId;
+        if (swarmId) {
+          recapIndices.push(scan);
+          swarmIds.push(swarmId);
+          continue;
+        }
         if (
           !isSubagentRunWorkRow(prev.groupedEntries) &&
           prev.groupedEntries.some(isStandaloneWorkEntry)
@@ -2637,10 +2453,6 @@ function collapseSettledTurns(
         foldIndices.push(scan);
         continue;
       }
-      // A settled assistant message whose streamed text interleaved with tool
-      // rows renders as message-segment slices. They are still this turn's
-      // narration, so they fold too instead of stranding everything earlier
-      // outside the disclosure.
       if (prev.kind === "message-segment" && !prev.message.streaming) {
         foldIndices.push(scan);
         continue;
@@ -2650,8 +2462,6 @@ function collapseSettledTurns(
         prev.kind === "user-input" ||
         prev.kind === "inline-visual"
       ) {
-        // The plan card, answered questions, and visuals stay visible, but they should not
-        // strand earlier narration/work outside the final turn header disclosure.
         if (prev.kind === "inline-visual") firstKeptVisual = prev;
         continue;
       }
@@ -2660,17 +2470,8 @@ function collapseSettledTurns(
     foldIndices.reverse();
 
     const collapsedItems: CollapsedTurnItem[] = [];
-    // The disclosure folds everything back to the user boundary, so "Worked
-    // for" must start where the folded segment starts. The terminal row's own
-    // durationStart advances past intermediate *completed* assistant messages
-    // (e.g. a failed attempt before a retry), which would report only the tail
-    // of the turn instead of the full run.
     let collapsedStart = row.durationStart;
-    // Provider mini-turns can split one answer across turn ids; the group runs
-    // from the earliest of their starts.
     const foldedTurnIds = new Set<TurnId>(turnId ? [turnId] : []);
-    // All slices of one segmented message share the same ChatMessage, so the
-    // message folds once (at its first slice) to keep narration identity stable.
     const foldedSegmentMessageIds = new Set<string>();
     for (const index of foldIndices) {
       const folded = rows[index]!;
@@ -2683,7 +2484,6 @@ function collapseSettledTurns(
       if (folded.kind === "work") {
         collapsedStart = earliestTimestamp(collapsedStart, folded.createdAt);
         if (isSubagentRunWorkRow(folded.groupedEntries)) {
-          // Adjacent launches keep reading as one card inside the disclosure.
           const merged = mergeSubagentRunEntries(folded.groupedEntries);
           collapsedItems.push({ kind: "work", id: merged.id, entry: merged });
         } else {
@@ -2713,14 +2513,9 @@ function collapseSettledTurns(
         if (folded.inlineWorkEntries) collectWorkItems(folded.inlineWorkEntries, collapsedItems);
       }
     }
-    // The terminal's own work rows are details around the final answer; fold
-    // them into the disclosure so completed chats do not end with tool-log rows.
     if (row.leadingWorkEntries) collectWorkItems(row.leadingWorkEntries, collapsedItems);
     if (row.inlineWorkEntries) collectWorkItems(row.inlineWorkEntries, collapsedItems);
 
-    // Message timestamps only bound the visible output: a turn without a
-    // request (subagent child), a stopped turn, or a turn woken by a
-    // background task would report the wrong span. Prefer the turn's own.
     const nextResponseBoundaryAt = boundaryAtOrAfter[pass + 1] ?? null;
     const timingForThisResponse = (id: TurnId) => {
       const timing = turnTimingByTurnId?.get(id);
@@ -2742,18 +2537,12 @@ function collapseSettledTurns(
         turnStart = turnStart === null ? startedAt : earliestTimestamp(turnStart, startedAt);
       }
     }
-    // A provider can open the turn a woken response belongs to only when it
-    // replies; that response started when the background task finished.
     if (wokenAt !== null) {
-      // Consecutive wakes share this response. Its clock starts at the first,
-      // while the latest wake below still guards against a stale turn end.
       turnStart = wakeEntries.reduce(
         (start, entry) => earliestTimestamp(start, entry.createdAt),
         wokenAt,
       );
     }
-    // A provider can reuse the launching turn id for a notification response.
-    // An earlier terminal record belongs to the launch, not the resumed work.
     const responseTiming =
       wokenAt !== null &&
       (!turnTiming?.completedAt || Date.parse(turnTiming.completedAt) < Date.parse(wokenAt))
@@ -2761,7 +2550,6 @@ function collapseSettledTurns(
         : turnTiming;
     const responseEnd = responseTiming?.completedAt ?? message.completedAt;
     const elapsed = formatElapsed(turnStart ?? collapsedStart, responseEnd);
-    // Every settled turn opens with its header, with or without work to fold.
     const header: TurnHeader = {
       elapsed: elapsed ?? null,
       endedAt: responseEnd ?? message.createdAt,
@@ -2776,9 +2564,6 @@ function collapseSettledTurns(
       resumedBy,
     };
 
-    // Only a successful, settled response consumes its wake; unrelated later
-    // replies cannot do so. Reused-turn timing can retain an old end before the wake: discarding that
-    // duration must not discard an explicit failure/stop outcome as success.
     if (
       header.outcome === "completed" &&
       !turnTiming?.failed &&
@@ -2792,8 +2577,6 @@ function collapseSettledTurns(
         const completion = entry.backgroundTaskCompletion;
         return completion !== undefined && (completion.outcome ?? "finished") === "finished";
       });
-      // Keep the wake's details available in Worked without duplicating a
-      // completed notification between the two genuine final answers.
       if (options.collapseWork) {
         collapsedItems.unshift(
           ...consumedWakeEntries.map((entry) => ({ kind: "work" as const, id: entry.id, entry })),
@@ -2804,6 +2587,7 @@ function collapseSettledTurns(
     if (connectorProposalIds.length > 0) {
       row.connectorProposalIds = [...new Set(connectorProposalIds.toReversed())];
     }
+    if (swarmIds.length > 0) row.swarmIds = [...new Set(swarmIds.toReversed())];
 
     if (!options.collapseWork) {
       const firstAssistant = foldIndices
@@ -2816,8 +2600,6 @@ function collapseSettledTurns(
     } else {
       row.turnHeader = header;
       if (firstKeptVisual) {
-        // The header opens the whole response; kept visuals belong to the answer
-        // below it. Their row renders it, so a live frame never changes parent.
         row.turnHeaderRowId = firstKeptVisual.id;
         firstKeptVisual.turnHeaderSource = row;
       }
@@ -2845,7 +2627,6 @@ function collapseSettledTurns(
   }
 }
 
-// The background tasks whose completion rows end at `index`, oldest first.
 function collectWakeEntries(
   rows: ReadonlyArray<MessagesTimelineRow>,
   index: number,
@@ -2877,8 +2658,6 @@ function collectResumedBy(
   return resumedBy.length > 0 ? resumedBy : null;
 }
 
-// Reuses stable row references so streaming updates only invalidate rows whose
-// visible content actually changed.
 export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
   previous: StableMessagesTimelineRowsState,
@@ -2951,7 +2730,6 @@ function workLogSubagentsEqual(
   });
 }
 
-// The subagent card's per-subagent step and outcome are visible row content too.
 function workLogSubagentRunsEqual(a: WorkLogEntry["subagentRun"], b: WorkLogEntry["subagentRun"]) {
   if (a === b) return true;
   if (!a || !b || a.members.length !== b.members.length) return false;
@@ -2970,7 +2748,6 @@ function workLogSubagentRunsEqual(a: WorkLogEntry["subagentRun"], b: WorkLogEntr
   });
 }
 
-// Automation card fields are visible row content, so stale equality would freeze the transcript UI.
 function workLogAutomationsEqual(a: WorkLogEntry["automation"], b: WorkLogEntry["automation"]) {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -3122,6 +2899,7 @@ function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
     workLogSubagentRunsEqual(a.subagentRun, b.subagentRun) &&
     workLogAutomationsEqual(a.automation, b.automation) &&
     a.connectorProposalId === b.connectorProposalId &&
+    a.swarmId === b.swarmId &&
     a.secretRequest?.requestId === b.secretRequest?.requestId &&
     a.secretRequest?.status === b.secretRequest?.status &&
     workLogSynaraThreadCreationsEqual(a.synaraThreadCreation, b.synaraThreadCreation) &&
@@ -3221,8 +2999,6 @@ function workLogBackgroundTasksEqual(
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
-  // Reused rows — every settled row of an incrementally derived transcript —
-  // are unchanged by definition.
   if (a === b) return true;
   if (a.kind !== b.kind || a.id !== b.id) return false;
 
@@ -3297,6 +3073,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.inlineWorkGroupId === bm.inlineWorkGroupId &&
         collapsedTurnItemsEqual(a.collapsedTurnItems, bm.collapsedTurnItems) &&
         stringArraysEqual(a.connectorProposalIds, bm.connectorProposalIds) &&
+        stringArraysEqual(a.swarmIds, bm.swarmIds) &&
         turnHeadersEqual(a.turnHeader, bm.turnHeader) &&
         a.turnHeaderRowId === bm.turnHeaderRowId &&
         turnEndMarkersEqual(a.turnEndMarker, bm.turnEndMarker) &&
@@ -3321,7 +3098,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 const EMPTY_INLINE_VISUALS: ReadonlyMap<string, InlineVisualActivityPayload> = new Map();
 const EMPTY_INLINE_VISUAL_OWNERS: ReadonlyMap<string, string> = new Map();
 
-/** Every visual the transcript holds, by id, for replies that place them in their text. */
 export function collectInlineVisuals(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyMap<string, InlineVisualActivityPayload> {
@@ -3335,7 +3111,6 @@ export function collectInlineVisuals(
   return visuals ?? EMPTY_INLINE_VISUALS;
 }
 
-/** Only the last visible assistant reply in the publishing turn can place its visual. */
 export function collectInlineVisualEmbedOwners(
   entries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyMap<string, string> {

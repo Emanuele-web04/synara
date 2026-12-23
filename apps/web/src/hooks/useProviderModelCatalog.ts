@@ -1,9 +1,3 @@
-// FILE: useProviderModelCatalog.ts
-// Purpose: Shared provider→model option catalog (static + custom + runtime-discovered)
-//          for composer-like surfaces outside ChatView, e.g. the kanban new-task dialog.
-// Layer: Web hooks
-// Exports: useProviderModelCatalog, ProviderModelCatalog, modelQueryOptionsForProviderInstance
-
 import type {
   ProviderAgentDescriptor,
   ProviderInstanceId,
@@ -11,7 +5,13 @@ import type {
   ProviderListModelsResult,
   ProviderModelDescriptor,
 } from "@synara/contracts";
-import { hashKey, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  type QueryClient,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useEffectEvent, useMemo } from "react";
 
 import {
@@ -37,6 +37,7 @@ import {
   type ProviderModelOption,
 } from "../providerModelOptions";
 import type { ProviderModelOptionsByProviderInstance } from "../components/chat/ProviderModelPicker";
+import { settleAfter } from "~/lib/settle";
 
 export interface ProviderModelCatalog {
   refreshModels: (
@@ -50,41 +51,26 @@ export interface ProviderModelCatalog {
     ReadonlyArray<ProviderModelOption & { isCustom?: boolean }>
   >;
   modelOptionsByProviderInstance: ProviderModelOptionsByProviderInstance;
-  /** Providers whose runtime model discovery is still pending (no usable list yet). */
   loadingModelProviders: Partial<Record<ProviderKind, boolean>>;
-  /**
-   * Runtime-discovered model descriptors per provider. Composer-style trait
-   * controls (effort, fast mode, thinking, context window) are sourced from
-   * these for cursor/codex/etc., so any surface that wants the effort picker
-   * must feed them through (see {@link selectedRuntimeModel}).
-   */
   runtimeModelsByProvider: Record<ProviderKind, ReadonlyArray<ProviderModelDescriptor>>;
-  /** Account-local runtime descriptors; known accounts are empty until discovery resolves. */
   runtimeModelsByProviderInstance: Partial<
     Record<ProviderInstanceId, ReadonlyArray<ProviderModelDescriptor>>
   >;
-  /** The runtime descriptor matching `selectedProvider` + its selected-model hint. */
   selectedRuntimeModel: ProviderModelDescriptor | undefined;
-  /** Runtime-discovered agents/modes for the selected provider (opencode/claude/codex). */
   selectedRuntimeAgents: ReadonlyArray<ProviderAgentDescriptor>;
-  /** Loading state used by the selected provider's bootstrap skeleton. */
   selectedProviderModelsLoading: boolean;
-  /** Whether the selected provider requires and is still waiting on runtime models. */
   selectedProviderRuntimeModelDiscoveryPending: boolean;
-  /** Discovery failure detail per provider (268 passthrough). */
   discoveryErrorsByProvider: Partial<Record<ProviderKind, string | undefined>>;
 }
 
 const EMPTY_PROVIDER_AGENTS: ReadonlyArray<ProviderAgentDescriptor> = [];
 
-// Module scope: `useQueries` recombines whenever this function's identity changes.
 function selectQueryData<Data>(
   results: ReadonlyArray<{ data: Data | undefined }>,
 ): Array<Data | undefined> {
   return results.map((result) => result.data);
 }
 
-// Antigravity is left out: its catalog belongs to the account and is the same in every project.
 const CWD_SCOPED_MODEL_DISCOVERY_PROVIDERS: ReadonlySet<ProviderKind> = new Set([
   "droid",
   "opencode",
@@ -126,6 +112,37 @@ export function modelQueryOptionsForProviderInstance(input: {
   });
 }
 
+export async function refreshProviderInstanceModels(input: {
+  readonly queryClient: QueryClient;
+  readonly settings: Parameters<typeof getProviderStartOptions>[0];
+  readonly provider: ProviderKind;
+  readonly instanceId: ProviderInstanceId;
+  readonly cwd: string | null;
+  readonly refresh: "if-stale" | "now";
+}): Promise<void> {
+  const { queryClient } = input;
+  const options = modelQueryOptionsForProviderInstance({ ...input, enabled: true });
+  const releasePriority = prioritizeProviderModelDiscovery(options.queryKey);
+  await settleAfter(
+    async () => {
+      const wasFetching = queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
+      if (wasFetching) {
+        await queryClient.fetchQuery({ ...options, retry: false }).catch(() => undefined);
+      }
+      const result = await queryClient.fetchQuery({
+        ...options,
+        // A recent client snapshot may be stale on the server; explicit reads must reach its freshness/single-flight gate.
+        staleTime: 0,
+        retry: false,
+      });
+      if (result.error) throw new Error(result.error);
+    },
+    () => {
+      releasePriority?.();
+    },
+  );
+}
+
 function modelDiscoveryError(
   resultError: string | undefined,
   queryError: unknown,
@@ -142,23 +159,10 @@ function modelDiscoveryError(
 export function useProviderModelCatalog(input: {
   selectedProvider: ProviderKind;
   selectedProviderInstanceId?: ProviderInstanceId | null;
-  /**
-   * Enables discovery for the on-demand providers (cursor/grok/droid/opencode/pi)
-   * even when they are not selected — pass the picker's open state so their lists
-   * are warm by the time the user browses them.
-   */
   discoveryEnabled: boolean;
-  /** Effective cwd for providers whose model catalog can be extended by project resources. */
   cwd?: string | null;
-  /** Per-provider selected-model hints so an unknown selection still lists itself. */
   modelHintByProvider?: Partial<Record<ProviderKind, string | null>>;
-  /**
-   * Restrict background discovery to the providers used by a non-picker surface.
-   * Picker surfaces can omit this — or pass undefined — to use the
-   * visible-provider list from settings.
-   */
   prefetchProviders?: ReadonlyArray<ProviderKind> | undefined;
-  /** Preserve eager Claude/Codex agent discovery on surfaces that already prefetch both. */
   agentDiscoveryPolicy?: "selected" | "eager-core";
 }): ProviderModelCatalog {
   const { selectedProvider, selectedProviderInstanceId, discoveryEnabled, modelHintByProvider } =
@@ -168,42 +172,19 @@ export function useProviderModelCatalog(input: {
   const { settings, serverSettings } = useAppSettings();
   const queryClient = useQueryClient();
   const refreshModels = useCallback<ProviderModelCatalog["refreshModels"]>(
-    async (provider, instanceId, refresh) => {
-      const options = modelQueryOptionsForProviderInstance({
+    (provider, instanceId, refresh) =>
+      refreshProviderInstanceModels({
+        queryClient,
         settings,
         provider,
         instanceId,
         cwd: discoveryCwd,
-        enabled: true,
         refresh,
-      });
-      const releasePriority = prioritizeProviderModelDiscovery(options.queryKey);
-      // `.finally` instead of try/finally: React Compiler skips hooks that use it.
-      await (async () => {
-        // A prefetch already running may return a stale snapshot or fail. Wait
-        // for it without losing the interactive read's priority or refresh intent.
-        const wasFetching = queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
-        if (wasFetching) {
-          await queryClient.fetchQuery({ ...options, retry: false }).catch(() => undefined);
-        }
-        const result = await queryClient.fetchQuery({
-          ...options,
-          // A recent client snapshot may still be stale on the server. Explicit
-          // reads must reach its freshness/single-flight gate, which owns reuse.
-          staleTime: 0,
-          retry: false,
-        });
-        if (result.error) throw new Error(result.error);
-      })().finally(() => {
-        releasePriority?.();
-      });
-    },
+      }),
     [queryClient, settings, discoveryCwd],
   );
   const customModelsByProvider = useMemo(() => getCustomModelsByProvider(settings), [settings]);
   const providerInstances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
-  // Callers without an explicit instance selection route to the provider's
-  // default instance, so that is the only instance discovery must warm.
   const effectiveSelectedInstanceId = (selectedProviderInstanceId?.trim() ||
     selectedProvider) as ProviderInstanceId;
   const instanceModelData = useQueries({
@@ -213,15 +194,11 @@ export function useProviderModelCatalog(input: {
         provider: instance.provider,
         instanceId: instance.instanceId,
         cwd: discoveryCwd,
-        // Keep the closed picker scoped to the active account. Enabling every
-        // instance would fan model discovery out across all configured accounts.
+        // Keep the closed picker scoped to the active account; enabling every instance would fan discovery out across all accounts.
         enabled: discoveryEnabled || effectiveSelectedInstanceId === instance.instanceId,
       }),
     ),
-    // Only the data is read. `useQueries` otherwise returns a new array on every render,
-    // which rebuilt every instance's model options (and re-rendered the model picker) on
-    // every keystroke and streamed token; the combined result keeps its identity while
-    // the data is unchanged.
+    // useQueries returns a new array every render, rebuilding model options per keystroke; combine keeps identity while data is unchanged.
     combine: selectQueryData,
   });
   const dynamicModelsByProviderInstance = useMemo(() => {
@@ -257,12 +234,7 @@ export function useProviderModelCatalog(input: {
     provider: ProviderKind,
     prefetchRequested = discoveryEnabled,
   ): boolean => {
-    // The enabled flag is a short-circuit, not a precondition. `serverSettings` is
-    // undefined while the settings query is in flight and stays undefined if it
-    // fails — and it never refetches on its own (`staleTime: Infinity`). Treating
-    // that as "disabled" would silence discovery for every provider, including the
-    // selected one, which is precisely the "my model disappeared" symptom. Mirrors
-    // the server-side fallback in ProviderDiscoveryService.listModels.
+    // serverSettings is undefined while loading and forever if it fails, so treating that as disabled would silence discovery for every provider.
     if (serverSettings?.providers[provider]?.enabled === false) {
       return false;
     }
@@ -280,7 +252,6 @@ export function useProviderModelCatalog(input: {
   const cursorModelDiscoveryEnabled = shouldDiscoverProvider("cursor");
   const antigravityModelDiscoveryEnabled = shouldDiscoverProvider("antigravity");
   const grokModelDiscoveryEnabled = shouldDiscoverProvider("grok");
-  // ponytail: explicit prefetch only; picker surfaces stay cold (see droid query comment below).
   const droidPrefetchRequested = discoveryEnabled && (prefetchProviderSet?.has("droid") ?? false);
   const droidModelDiscoveryEnabled = shouldDiscoverProvider("droid", droidPrefetchRequested);
   const openCodeModelDiscoveryEnabled = shouldDiscoverProvider("opencode");
@@ -356,8 +327,7 @@ export function useProviderModelCatalog(input: {
     modelAccountId,
     modelInstanceId,
   );
-  // The effect keys on the query hash, not the array: an equal-but-new key must
-  // not release and reacquire foreground ownership on unrelated renders.
+  // Key on the query hash, not the array: an equal-but-new key must not release and reacquire foreground ownership.
   const selectedProviderModelsQueryHash = hashKey(selectedProviderModelsQueryKey);
   const prioritizeSelectedProviderModels = useEffectEvent(() =>
     prioritizeProviderModelDiscovery(selectedProviderModelsQueryKey),
@@ -366,14 +336,12 @@ export function useProviderModelCatalog(input: {
 
   const selectedProviderModelsEnabled = modelQueryOptionsByProvider[selectedProvider].enabled;
 
-  // Keep foreground ownership out of queryFn options: retries can outlive
-  // the selection that started them. The effect owns the current priority.
+  // Keep foreground ownership out of queryFn options: retries can outlive the selection that started them.
   useEffect(() => {
     if (!selectedProviderModelsEnabled) return;
     return prioritizeSelectedProviderModels();
   }, [selectedProviderModelsQueryHash, selectedProviderModelsEnabled]);
 
-  // Agent/mode discovery (opencode "Agent" picker, claude/codex subagents).
   const claudeDynamicAgentsQuery = useQuery(
     providerAgentsQueryOptions({
       provider: "claudeAgent",
@@ -439,9 +407,7 @@ export function useProviderModelCatalog(input: {
     isInitialModelDiscoveryPending(piDynamicModelsQuery);
   const hasResolvedDevinModelDiscovery =
     (devinDynamicModelsQuery.data?.source === "devin-cli" ||
-      // Static fallback descriptors are a valid resolved catalog: the adapter
-      // serves its built-in matrix when CLI discovery is unavailable, so the
-      // picker must render them instead of spinning (or banner-ing) forever.
+      // The adapter serves its built-in matrix when CLI discovery is unavailable, so the picker must render static descriptors instead of spinning.
       devinDynamicModelsQuery.data?.source === "devin.static") &&
     (devinDynamicModelsQuery.data.models.length ?? 0) > 0;
   const devinModelDiscoveryPending =
@@ -451,16 +417,7 @@ export function useProviderModelCatalog(input: {
   const hasResolvedOmpModelDiscovery =
     ompDynamicModelsQuery.data?.source === "omp-cli" &&
     (ompDynamicModelsQuery.data.models.length ?? 0) > 0;
-  // OMP has no static model fallback. A terminal discovery failure (retries
-  // exhausted — isError true) must NOT park the picker on the loading skeleton:
-  // isInitialModelDiscoveryPending's contract is "a failed provider must not
-  // park the model control on a skeleton" (see providerDiscoveryReactQuery).
-  // Instead modelOptionsByProvider clears OMP's options on failure so the picker
-  // surfaces a load-failure message rather than the hint-only static list
-  // (previously-selected model shown as the sole OMP entry — the "collapsed to
-  // one model" symptom). Pending stays true only while the first fetch is
-  // outstanding or retrying; transient cold-start failures retry under the
-  // skeleton before this flag ever flips.
+  // A terminal OMP failure must not park the picker on the skeleton; clear its options so a load-failure message shows, not the hint-only list.
   const ompDiscoveryFailed =
     ompModelDiscoveryEnabled &&
     !hasResolvedOmpModelDiscovery &&
@@ -502,8 +459,7 @@ export function useProviderModelCatalog(input: {
       ),
       pi: getAppModelOptions("pi", customModelsByProvider.pi, modelHintByProvider?.pi),
       devin: getAppModelOptions("devin", customModelsByProvider.devin, modelHintByProvider?.devin),
-      // Old role picker slugs are internal routing, not custom models. Never
-      // promote a persisted role selection back into a selectable placeholder.
+      // Old role picker slugs are internal routing, not custom models; never promote a persisted role into a selectable placeholder.
       omp: getAppModelOptions(
         "omp",
         customModelsByProvider.omp,
@@ -555,14 +511,9 @@ export function useProviderModelCatalog(input: {
         });
       }
     }
-    // Terminal OMP discovery failure: drop the hint placeholder but keep
-    // user-configured custom models — the picker still renders the
-    // discovery error line above whatever options remain.
     if (ompDiscoveryFailed) {
       result.omp = staticOptions.omp.filter((option) => option.isCustom === true);
     }
-    // Stored custom entries cannot make picker-only role keys into real models.
-    // Keep opaque selectors, including exact discovery-proven role: ids.
     result.omp = result.omp.filter((option) => !getOmpModelSelectionIssue(option.slug, result.omp));
     return result;
   }, [
@@ -718,8 +669,6 @@ export function useProviderModelCatalog(input: {
     [selectedDynamicAgents],
   );
 
-  // Discovery failures per provider, surfaced as a subtle inline note by the
-  // model pickers.
   const discoveryErrorsByProvider = useMemo(
     () => ({
       claudeAgent: claudeDynamicModelsQuery.data?.error,

@@ -1,12 +1,8 @@
-// FILE: vite.config.ts
-// Purpose: Builds the Synara web client and controls diagnostic source maps.
-// Layer: Web build config
-// Depends on: Vite, Tailwind, React compiler, TanStack Router.
-
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
+import { currentTranslations } from "@synara/shared/translationSource";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -30,10 +26,7 @@ const USED_SHIKI_THEMES = new Set(["github-light", "github-dark"]);
 const USED_PIERRE_THEMES = new Set(["pierre-light", "pierre-dark"]);
 const PRUNED_SHIKI_THEME_ID = "\0synara-pruned-shiki-theme";
 
-// Synara renders all code/diff highlighting via DIFF_THEME_NAMES (github-light,
-// github-dark) and @pierre/theme defaults (pierre-light/pierre-dark). Stub out
-// the other 60+ Shiki and @pierre/theme variant chunks that @pierre/theming and
-// shiki reference behind dynamic imports so they are not emitted into dist/assets.
+// Stub the 60+ unused Shiki and @pierre/theme variant chunks referenced behind dynamic imports so dist/assets omits them.
 function pruneUnusedShikiThemesPlugin(): Plugin {
   return {
     name: "synara-prune-unused-shiki-themes",
@@ -62,9 +55,7 @@ function pruneUnusedShikiThemesPlugin(): Plugin {
   };
 }
 
-// Electron Chromium and all supported browsers load woff2 natively; strip
-// legacy woff and truetype fallbacks from KaTeX CSS so Vite does not emit
-// 40 unused .woff/.ttf font files (~0.8 MB).
+// Electron and supported browsers load woff2 natively; strip woff and ttf fallbacks so Vite skips 40 unused font files (~0.8 MB).
 function katexWoff2OnlyPlugin(): Plugin {
   return {
     name: "synara-katex-woff2-only",
@@ -123,19 +114,11 @@ const gzip = promisify(zlib.gzip);
 const brotliCompress = promisify(zlib.brotliCompress);
 
 const PRECOMPRESS_EXTENSIONS = new Set([".js", ".mjs", ".css", ".html", ".svg", ".json", ".map"]);
-// Below this size, compression savings don't beat the extra header bytes and
-// the sidecar file overhead.
 const PRECOMPRESS_MIN_BYTES = 1024;
 
-// A sidecar whose source shrank below threshold or stopped compressing
-// smaller must be removed, not just skipped: emptyOutDir protects full
-// builds, but partial/watch builds would otherwise serve a stale
-// compressed body under a current filename.
+// Remove stale sidecars instead of skipping: partial or watch builds would otherwise serve a stale compressed body.
 const removeStale = (sidecarPath: string) => fs.rm(sidecarPath, { force: true });
 
-// Emits .gz and .br sidecars next to compressible build outputs so the server
-// can serve precompressed bytes by Accept-Encoding instead of compressing on
-// the request path (apps/server/src/http.ts static route).
 function precompressPlugin(): Plugin {
   let resolvedOutDir = "dist";
   return {
@@ -150,10 +133,7 @@ function precompressPlugin(): Plugin {
       const files = (await listFiles(resolvedOutDir)).filter((file) =>
         PRECOMPRESS_EXTENSIONS.has(path.extname(file)),
       );
-      // Write to a temp file and rename: a watch-build server reading a
-      // sidecar mid-write would otherwise get a truncated compressed stream.
-      // Rename is atomic within a directory, so readers see either the old
-      // sidecar or the complete new one.
+      // Write a temp file and rename: a watch-build server could otherwise read a truncated sidecar; rename is atomic.
       let tempSequence = 0;
       const writeSidecarAtomically = async (sidecarPath: string, data: Buffer) => {
         // Unique per write so concurrent builds against one outDir cannot
@@ -171,8 +151,6 @@ function precompressPlugin(): Plugin {
             await Promise.all([removeStale(`${file}.gz`), removeStale(`${file}.br`)]);
             return;
           }
-          // Max-quality brotli on thousands of small files dominates plugin
-          // wall-clock; below 16 KiB quality 9 is byte-for-byte competitive.
           const brotliQuality =
             source.byteLength < 16 * 1024 ? 9 : zlib.constants.BROTLI_MAX_QUALITY;
           const [gzipped, brotlied] = await Promise.all([
@@ -200,10 +178,6 @@ function precompressPlugin(): Plugin {
   };
 }
 
-// Cold-boot steps after the entry, in load order: boot-warmup evaluates pure
-// libraries + CSS while waiting for the backend handshake, boot-main mounts once
-// connected, every route renders inside the _chat layout, and boot-thread renders
-// the restored conversation. The build fails if a root leaves the module graph.
 const BOOT_STEPS = [
   { name: "boot-warmup-css", root: "src/bootWarmupCss.ts" },
   { name: "boot-warmup-core", root: "src/bootWarmupCore.ts" },
@@ -213,11 +187,6 @@ const BOOT_STEPS = [
   { name: "boot-thread", root: "src/routes/_chat.$threadId.tsx?tsr-split=component" },
 ] as const;
 
-// Emits a passive `<meta name="synara-boot-preload">` manifest listing the post-connect
-// boot chunks and stylesheets. Unlike static `<link rel="modulepreload">` tags, this
-// adds zero pre-DOMContentLoaded contention on slow links and leaves `/signed-out` and
-// `/pair` untouched; `bootstrap.ts` activates the preloads once the normal app boot
-// starts so Chromium fetches and compiles them while waiting on the backend server.
 function bootPreloadManifestPlugin(): Plugin {
   let normalizedBase = "/";
   return {
@@ -270,8 +239,48 @@ function bootPreloadManifestPlugin(): Plugin {
   };
 }
 
+// Filter at build time so browsers never need the source hashes or crypto on the startup path.
+function translatedCatalogsPlugin(): Plugin {
+  return {
+    name: "synara-translated-catalogs",
+    enforce: "pre",
+    transform: {
+      filter: { id: /\/packages\/shared\/src\/locales\/[^/]+\/web\.json(?:\?|$)/ },
+      async handler(code, id) {
+        const directory = path.dirname(id.split("?")[0]!);
+        const root = path.dirname(directory);
+        const read = async (file: string) => {
+          this.addWatchFile(file);
+          return JSON.parse(await fs.readFile(file, "utf8")) as Record<string, string>;
+        };
+        const en = path.join(root, "en");
+        const english = Object.fromEntries(
+          await Promise.all(
+            (await fs.readdir(en))
+              .filter((file) => file.endsWith(".json") && file !== "desktop.json")
+              .map(async (file) => [path.basename(file, ".json"), await read(path.join(en, file))]),
+          ),
+        );
+        const translatedFrom = await read(path.join(root, "translated-source.json"));
+        return {
+          code: JSON.stringify(
+            currentTranslations(
+              english,
+              path.basename(directory),
+              JSON.parse(code),
+              translatedFrom,
+            ),
+          ),
+          map: null,
+        };
+      },
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    translatedCatalogsPlugin(),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,
@@ -299,7 +308,6 @@ export default defineConfig({
     ],
   },
   define: {
-    // In dev mode, tell the web app where the WebSocket server lives
     "import.meta.env.VITE_WS_URL": JSON.stringify(process.env.VITE_WS_URL ?? ""),
     "import.meta.env.APP_VERSION": JSON.stringify(pkg.version),
   },
@@ -310,9 +318,7 @@ export default defineConfig({
     port,
     strictPort: true,
     hmr: {
-      // Explicit config so Vite's HMR WebSocket connects reliably
-      // inside Electron's BrowserWindow. Vite 8 uses console.debug for
-      // connection logs — enable "Verbose" in DevTools to see them.
+      // Explicit HMR config so the WebSocket connects reliably inside Electron's BrowserWindow; Vite 8 logs via console.debug.
       protocol: "ws",
       host: "localhost",
     },
@@ -321,29 +327,13 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: buildSourcemap,
-    // Above the limit: the lazy Monaco editor and CSS worker.
     chunkSizeWarningLimit: 850,
     rolldownOptions: {
       checks: {
-        // React Compiler is expected to dominate transform time in this app.
         pluginTimings: false,
       },
       output: {
-        // Automatic chunking spreads a cold boot over ~300 small shared chunks, one
-        // per mix of lazy routes and components that also use a module; over HTTP/1.1
-        // they queue on six connections. These groups load it in about 30 files
-        // without growing what the entry evaluates before DOMContentLoaded:
-        // - The entry's static closure (rolldown's `$initial` tag) goes first, in three
-        //   chunks that download and compile in parallel. A broader group that took
-        //   one of these modules would make the entry import, and evaluate, the rest
-        //   of that group. Dependencies first: the last group holds the entry module,
-        //   and a group takes its modules' dependencies with it.
-        // - Each boot step is cut into acyclic bands of about 1 MB of source
-        //   (bootChunkGroups). One file per step would be fewer requests, but on a
-        //   slow CPU a 2 MB script adds a long main-thread task when it arrives.
-        // Everything else (other routes, dialogs, xterm, KaTeX, @pierre/diffs,
-        // locales) keeps automatic chunking and loads only when used.
-        // Measurements: benchmarks/web-boot/RESULTS.md.
+        // Automatic chunking makes ~300 small shared chunks queuing on six HTTP/1.1 connections; these groups load boot in ~30 files.
         codeSplitting: {
           groups: [
             {

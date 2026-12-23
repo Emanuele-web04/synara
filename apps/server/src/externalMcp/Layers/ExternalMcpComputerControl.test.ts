@@ -19,6 +19,7 @@ import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProviderDiscoveryService } from "../../provider/Services/ProviderDiscoveryService.ts";
@@ -264,6 +265,9 @@ describe("external MCP computer control scope", () => {
       Layer.provideMerge(repositoryLayer),
       Layer.provide(snapshotLayer),
       Layer.provide(engineLayer),
+      Layer.provide(
+        OrchestrationCommandReceiptRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
+      ),
       Layer.provide(gitLayer),
       Layer.provide(providerDiscoveryLayer),
       Layer.provide(providerHealthLayer),
@@ -287,7 +291,6 @@ describe("external MCP computer control scope", () => {
           )
         `;
 
-        // Integration WITHOUT computer:control — request must be denied.
         const plain = yield* service.createIntegration({
           name: "No computer scope",
           projectIds: [PROJECT_ID],
@@ -312,7 +315,6 @@ describe("external MCP computer control scope", () => {
         expect(JSON.stringify(denied.body)).toContain("computer:control");
         expect(dispatched.filter((c) => c.type === "thread.turn.start")).toHaveLength(0);
 
-        // Same integration without the field still works.
         const allowedPlain = yield* callTool(
           gateway,
           "syn_mcp_v1_cc-plain-secret",
@@ -333,7 +335,6 @@ describe("external MCP computer control scope", () => {
             : undefined,
         ).toBeUndefined();
 
-        // Integration WITH computer:control — task gets the flag on turn.start.
         const scoped = yield* service.createIntegration({
           name: "With computer scope",
           projectIds: [PROJECT_ID],

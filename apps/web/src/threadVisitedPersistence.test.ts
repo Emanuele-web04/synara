@@ -1,6 +1,3 @@
-// FILE: threadVisitedPersistence.test.ts
-// Purpose: Unit-test persisted thread visits and the reload watermark.
-
 import { ThreadId } from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +35,25 @@ function stateWithVisits(visits: ReadonlyArray<Visit>): AppState {
 describe("threadVisitedPersistence", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("saves a previous snapshot again after a newer one was persisted", async () => {
+    const storage = new Map<string, string>();
+    const { persistThreadVisitedState } = await importThreadVisitedPersistence(storage);
+    const unread = stateWithVisits([
+      {
+        id: "restored",
+        updatedAt: "2026-09-30T10:00:00.000Z",
+        completedAt: "2026-09-30T10:00:00.000Z",
+        lastVisitedAt: "2026-09-30T08:00:00.000Z",
+      },
+    ]);
+    persistThreadVisitedState(unread);
+    persistThreadVisitedState(stateWithVisits([]));
+    persistThreadVisitedState(unread);
+    expect(JSON.parse(storage.get(THREAD_VISITED_STORAGE_KEY) ?? "{}").byThreadId).toEqual({
+      restored: "2026-09-30T08:00:00.000Z",
+    });
+  });
+
   it("keeps first-run behavior when nothing was saved", async () => {
     const { resolveInitialLastVisitedAt } = await importThreadVisitedPersistence(new Map());
 
@@ -63,7 +79,6 @@ describe("threadVisitedPersistence", () => {
     expect(
       resolveInitialLastVisitedAt({ id: "thread-visited", updatedAt: "2026-09-30T09:00:00.000Z" }),
     ).toBe("2026-09-30T07:00:00.000Z");
-    // Finished while the app was closed: unread from the last save onward.
     expect(
       resolveInitialLastVisitedAt(
         { id: "thread-new", updatedAt: "2026-09-30T09:00:00.000Z" },
@@ -72,7 +87,6 @@ describe("threadVisitedPersistence", () => {
         },
       ),
     ).toBe("2026-09-30T08:00:00.000Z");
-    // A thread that first appears through a live event is new as it happens.
     expect(
       resolveInitialLastVisitedAt({ id: "thread-new", updatedAt: "2026-09-30T09:00:00.000Z" }),
     ).toBe("2026-09-30T09:00:00.000Z");
@@ -114,6 +128,33 @@ describe("threadVisitedPersistence", () => {
     expect(storage.get(THREAD_VISITED_STORAGE_KEY)).not.toBe("sentinel");
   });
 
+  it("persists unread changes even when projects and hydration stay unchanged", async () => {
+    const storage = new Map<string, string>();
+    await importThreadVisitedPersistence(storage);
+    const { useStore } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ threadsHydrated: true });
+      await vi.advanceTimersByTimeAsync(501);
+      const unread = stateWithVisits([
+        {
+          id: "updated",
+          updatedAt: "2026-09-30T10:00:00.000Z",
+          completedAt: "2026-09-30T10:00:00.000Z",
+          lastVisitedAt: "2026-09-30T08:00:00.000Z",
+        },
+      ]);
+      useStore.setState({ sidebarThreadSummaryById: unread.sidebarThreadSummaryById });
+      await vi.advanceTimersByTimeAsync(501);
+      expect(JSON.parse(storage.get(THREAD_VISITED_STORAGE_KEY) ?? "{}").byThreadId).toEqual({
+        updated: "2026-09-30T08:00:00.000Z",
+      });
+    } finally {
+      useStore.setState(useStore.getInitialState(), true);
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the most recently updated unread threads when over the cap", async () => {
     const storage = new Map<string, string>();
     const { MAX_PERSISTED_VISITED_THREADS, persistThreadVisitedState } =
@@ -147,11 +188,9 @@ describe("threadVisitedPersistence", () => {
       latestTurn: { completedAt: "2026-09-30T09:30:00.000Z" },
     };
 
-    // Read before the last save: seen through its completion, so it stays read.
     expect(resolveInitialLastVisitedAt(thread, { restoringSession: true })).toBe(
       "2026-09-30T09:30:00.000Z",
     );
-    // Completed after the last save: unseen from the watermark on.
     expect(
       resolveInitialLastVisitedAt(
         { ...thread, latestTurn: { completedAt: "2026-09-30T11:00:00.000Z" } },
@@ -195,7 +234,6 @@ describe("threadVisitedPersistence", () => {
     const { getThreadFromState } = await import("./threadDerivation");
     const thread = makeReadModelThread({ updatedAt: "2026-09-30T09:00:00.000Z" });
 
-    // The last open thread's detail can restore before the full snapshot lands.
     const restoring = syncServerThreadDetail(initialState, thread);
     const live = syncServerThreadDetail({ ...initialState, threadsHydrated: true }, thread);
 

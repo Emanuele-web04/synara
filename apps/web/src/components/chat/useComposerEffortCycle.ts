@@ -12,7 +12,6 @@ import { useComposerTraitCommit } from "./useComposerTraitCommit";
 
 const EFFORT_PREVIEW_DURATION_MS = 1_500;
 
-// Owns the brief keyboard preview independently of a manually opened model picker.
 export function useComposerEffortCycle(input: {
   threadId: ThreadId;
   provider: ProviderKind;
@@ -37,7 +36,6 @@ export function useComposerEffortCycle(input: {
   }, []);
 
   useEffect(() => {
-    // A preview and its timer belong to this thread, account and model only.
     const reset = window.setTimeout(dismissEffortPreview, 0);
     return () => {
       window.clearTimeout(reset);

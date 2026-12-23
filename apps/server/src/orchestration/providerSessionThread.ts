@@ -1,24 +1,18 @@
-import type { ThreadId } from "@synara/contracts";
+import type { OrchestrationThreadShell, ThreadId } from "@synara/contracts";
 import { Effect, Option } from "effect";
 
 import type { ProjectionSnapshotQueryShape } from "./Services/ProjectionSnapshotQuery.ts";
 
-/**
- * Resolves the projection thread that owns provider-session side effects.
- * Lookup failures intentionally propagate: falling back to the child id on a
- * transient failure would let independent reactors choose different lease keys.
- *
- * Shell reads only: this runs once (often several times) per provider intent
- * event and once per queued thread in drain/scan loops, and every consumer
- * reads just `id`, `session`, `modelSelection`, and `parentThreadId`. Loading
- * and decoding the full transcript here was pure over-fetching.
- */
+/** Lookup failures propagate so reactors never pick different lease keys; shell reads only, as consumers need just four fields. */
 export function resolveProviderSessionThread(
   projectionSnapshotQuery: ProjectionSnapshotQueryShape,
-  threadId: ThreadId,
+  source: ThreadId | OrchestrationThreadShell,
 ) {
   return Effect.gen(function* () {
-    let thread = Option.getOrNull(yield* projectionSnapshotQuery.getThreadShellById(threadId));
+    let thread =
+      typeof source === "string"
+        ? Option.getOrNull(yield* projectionSnapshotQuery.getThreadShellById(source))
+        : source;
     const visited = new Set<ThreadId>();
     while (thread && !visited.has(thread.id)) {
       visited.add(thread.id);

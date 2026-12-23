@@ -1,9 +1,3 @@
-// FILE: providerModelPrefetch.test.ts
-// Purpose: Verifies new-thread model prefetch resolves providers/cwds, hits the
-//          same React Query keys ChatView uses, warms only the provider the
-//          new thread starts with, and gates Droid to explicit intent.
-// Layer: Web lib tests
-
 import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
 import type {
   NativeApi,
@@ -222,8 +216,6 @@ describe("providerModelsPrefetchQueryOptions", () => {
       settings,
       cwd: "/tmp/project",
     });
-    // OMP's catalog is global, so cwd is forced to null — the prefetch must land on the
-    // same cwd-agnostic key the composer reads and the startup warmer (ProviderModelDiscoveryWarmer) writes.
     expect(ompOptions.queryKey).toEqual(
       providerDiscoveryQueryKeys.models(
         "omp",
@@ -390,12 +382,9 @@ describe("prefetchModelsForNewThread", () => {
     const modelKeys = prefetchQuery.mock.calls
       .map((call) => call[0].queryKey)
       .filter((key) => key[0] === "provider-discovery" && key[1] === "models");
-    // Other providers start their CLIs (and one `opencode serve` per folder)
-    // only when their picker tab is opened.
     expect(modelKeys).toEqual([
       providerDiscoveryQueryKeys.models("opencode", null, null, null, "/tmp/project"),
     ]);
-    // Warm results stay fresh for 30 minutes, so repeated hovers do not re-probe.
     expect(prefetchQuery.mock.calls[0]?.[0].staleTime).toBe(30 * 60_000);
     expect(cancelQueries).toHaveBeenCalledWith({
       queryKey: providerDiscoveryQueryKeys.modelsAll,
@@ -500,8 +489,6 @@ describe("prefetchModelsForNewThread", () => {
 
 describe("prefetchModelsForNewThread — new-thread options key parity", () => {
   it("warms the prepared worktree cwd for the PR-handoff shape (worktreePath + fresh + local)", async () => {
-    // PullRequestDetailPanel passes { worktreePath, envMode, fresh: true }; the
-    // prepared worktree must win over the stored draft and envMode "local" clearing.
     const queryClient = new QueryClient();
     const prefetchQuery = vi.spyOn(queryClient, "prefetchQuery").mockResolvedValue(undefined);
 
@@ -573,7 +560,6 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
       "work_claude",
     ]);
 
-    // A project default decides the provider, so its own account wins.
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings,
@@ -590,7 +576,6 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
     const queryClient = new QueryClient();
     const prefetchQuery = vi.spyOn(queryClient, "prefetchQuery").mockResolvedValue(undefined);
 
-    // Unreconciled → the preferred provider is warmed even if reported unavailable.
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings(),
       newChatDefault: newChatDefaultForProvider("cursor"),
@@ -603,7 +588,6 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
       providerDiscoveryQueryKeys.models("cursor", null, null, null, null),
     ]);
 
-    // Preferred provider unavailable → warm only ChatView's swap target (codex).
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings(),
@@ -615,7 +599,6 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
     modelKeys = modelKeysFromCalls(prefetchQuery);
     expect(modelKeys).toEqual([providerDiscoveryQueryKeys.models("codex", null, null, null, null)]);
 
-    // Disabled beats selected (useProviderModelCatalog short-circuit parity).
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings(),
@@ -637,7 +620,6 @@ describe("prefetchModelsForNewThread — availability parity (#652)", () => {
       providerDiscoveryQueryKeys.models("cursor", null, null, null, null),
     );
 
-    // Selected but unavailable → still warmed (ChatView discovers it on mount).
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings(),
@@ -696,7 +678,6 @@ describe("prefetchModelsForNewThread — warm-option invariants", () => {
     }
 
     const calls = prefetchQuery.mock.calls.map((call) => call[0]);
-    // One provider per create: 9 models + 9 capabilities + 3 agents (claudeAgent, codex, opencode).
     expect(calls).toHaveLength(9 + 9 + 3);
     for (const options of calls) {
       expect(options.gcTime).toBe(NEW_THREAD_MODEL_PREFETCH_GC_TIME_MS);
@@ -730,7 +711,6 @@ describe("prefetchModelsForNewThread — warm-option invariants", () => {
       providerDiscoveryQueryKeys.composerCapabilities("droid", null),
     );
 
-    // Droid warms only on explicit intent, capabilities riding along exactly once.
     prefetchQuery.mockClear();
     prefetchModelsForNewThread(queryClient, {
       settings: makeSettings({ droidBinaryPath: "/bin/droid" }),

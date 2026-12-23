@@ -1,5 +1,3 @@
-// Purpose: Verifies private IPC correlation and consumes updater authority before child launches.
-// Layer: Server parent-channel boundary tests.
 import { EventEmitter } from "node:events";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +16,6 @@ async function fixture(connected = true) {
     platform: "darwin",
     env: environment,
     connected,
-    // The bridge must not unref Vitest's real fork channel.
     channel: undefined,
     send: connected
       ? (message: Record<string, unknown>, callback: (error: Error | null) => void) => {

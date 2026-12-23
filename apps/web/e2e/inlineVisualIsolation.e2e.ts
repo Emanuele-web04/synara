@@ -18,7 +18,6 @@ interface Records {
   subframeNavigations: Array<{ url: string; isMainFrame: boolean }>;
 }
 
-/** Records every request, so a page that reaches the network is caught by what it sent. */
 async function startRecorder(): Promise<{ server: Server; origin: string; requests: string[] }> {
   const requests: string[] = [];
   const server = createServer((request, response) => {
@@ -95,15 +94,11 @@ test("a visual cannot create a webview, even with the in-app browser's partition
     );
     const result = await app.probe("webview");
 
-    // Control: the app's own document can still attach a webview, so the
-    // checks below would see one.
     await app.page.evaluate(() =>
       (window as unknown as { showControlWebview: () => void }).showControlWebview(),
     );
     await expect.poll(async () => (await app.records()).webviewGuests.length).toBe(1);
 
-    // In the frame the tag is an inert element: no webview definition, no
-    // guest API, no attach request to the main process, no guest contents.
     expect(result.definedInFrame).toBe("undefined");
     expect(result.hasGuestApi).toBe("undefined");
     const records = await app.records();
@@ -118,8 +113,6 @@ for (const remoteWorkspace of [false, true]) {
   test(`a visual cannot navigate or fetch from ${remoteWorkspace ? "a remote workspace" : "the app window"}`, async () => {
     const app = await launch();
     try {
-      // The recorder is reachable from this machine: a page that got a request
-      // out would show up here.
       expect(
         await fetch(`${app.recorder.origin}/control`).then((response) => response.status),
       ).toBe(200);
@@ -137,7 +130,6 @@ for (const remoteWorkspace of [false, true]) {
       const refreshed = await app.probe("meta-refresh");
       const fetched = await app.probe("fetch");
 
-      // Navigation: attempted, refused by the main process, page still in place.
       expect(scripted.stillHere).toBe("about:srcdoc");
       expect(refreshed.stillHere).toBe("about:srcdoc");
       const navigations = (await app.records()).subframeNavigations.map((entry) => entry.url);
@@ -147,7 +139,6 @@ for (const remoteWorkspace of [false, true]) {
           expect.stringContaining("via=refresh"),
         ]),
       );
-      // Fetch: refused by the frame's content security policy, never sent.
       expect(fetched.fetched).toBe("TypeError");
       expect(app.recorder.requests).toEqual(["/control"]);
     } finally {
@@ -174,12 +165,9 @@ test("a visual that blocks its own thread does not freeze the app window", async
     const during = beats.filter((at) => at > started + 200 && at < ended - 200);
     const longestGap = Math.max(...during.slice(1).map((at, index) => at - during[index]!));
 
-    // The page really blocked for three seconds...
     expect(ended - started).toBeGreaterThan(2_500);
-    // ...while the app document kept its 20 ms heartbeat.
     expect(during.length).toBeGreaterThan(50);
     expect(longestGap).toBeLessThan(500);
-    // Recorded for the delivery report: which processes host the frames.
     console.log(`inline-visual frames: ${JSON.stringify(frames)}`);
   } finally {
     await app.close();

@@ -89,10 +89,60 @@ describe("OpenCode V2 background lifecycle", () => {
   });
 });
 
+describe("OpenCode V2 background shell lifecycle", () => {
+  it.each([
+    [0, "completed"],
+    [7, "failed"],
+  ])("replays the native exit %s even if it preceded the shell hand-off", (exit, status) => {
+    const emit = emitter();
+    const tool = { sessionID: "ses_parent", assistantMessageID: "msg_parent", id: "call_shell" };
+    emit("session.step.started", {
+      ...tool,
+      started: 1,
+      agent: "build",
+      model: { providerID: "local", id: "fixture" },
+    });
+    emit("session.tool.input.started", { ...tool, name: "shell" });
+    emit("session.tool.called", { ...tool, input: { command: "sleep 1", background: true } });
+
+    const [exitEvent] = emit("shell.exited", { id: "sh_fixture", exit, status: "exited" });
+    expect(exitEvent).toMatchObject({
+      type: "synara.opencode.shell.ended",
+      properties: { shellId: "sh_fixture", status },
+    });
+    expect(
+      emit("session.tool.success", {
+        ...tool,
+        content: [
+          { type: "text", text: "Command moved to the background (shell ID: sh_fixture)." },
+        ],
+        metadata: { shellID: "sh_fixture", status: "running" },
+      }),
+    ).toEqual([expect.objectContaining({ type: "message.part.updated" }), exitEvent]);
+  });
+
+  it("uses the inbox result to settle a shell with an error after its hand-off", () => {
+    expect(
+      emitter()("session.inbox.enqueued", {
+        sessionID: "ses_parent",
+        item: {
+          type: "synthetic",
+          payload: {
+            metadata: { source: "shell", shellID: "sh_fixture", state: "completed", exit: 7 },
+          },
+        },
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        type: "synara.opencode.shell.ended",
+        properties: { shellId: "sh_fixture", status: "failed", summary: "Exit code: 7" },
+      }),
+    ]);
+  });
+});
+
 describe("OpenCode V2 assistant blocks", () => {
   const step = { sessionID: "ses_v2", assistantMessageID: "msg_step" };
-  // As OpenCode V2 stores a step: reasoning and text ordinals each start at 0,
-  // and blocks keep their arrival order around tools.
   const recovered = openCodeV2Message(
     step.sessionID,
     {

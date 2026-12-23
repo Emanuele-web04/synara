@@ -88,7 +88,6 @@ export const makeAgentGatewayOperationRepository = Effect.gen(function* () {
             return { kind, operation: existing } satisfies ReserveAgentGatewayOperationResult;
           }
           if (input.allowAdditionalPlans) {
-            // Check the aggregate budget inside the same transaction as reservation.
             const [total] = yield* sql<{ readonly usedCount: number }>`
               SELECT COALESCE(SUM(requested_count), 0) AS "usedCount"
               FROM agent_gateway_operations

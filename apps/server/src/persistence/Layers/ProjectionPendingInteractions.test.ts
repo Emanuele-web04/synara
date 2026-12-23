@@ -178,7 +178,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
           requestedAt: "2026-09-10T10:02:00.000Z",
         };
         assert.isFalse(yield* repository.claimResponse(claim));
-        // Explicit invalidations still need durable terminal settlement at boot.
         assert.deepEqual(yield* repository.listUnsettled({ threadId }), [row]);
         yield* repository.upsert({ ...row, lifecycleGeneration: "new", status: "pending" });
         assert.equal((yield* repository.listUnsettled({ threadId })).length, 1);
@@ -255,7 +254,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
         responseRequestedAt: "2026-07-14T12:30:00.000Z",
       });
 
-      // Inside the grace period the in-flight claim still shields the row.
       assert.strictEqual(
         yield* repository.claimResponse({
           threadId,
@@ -268,7 +266,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
         }),
         false,
       );
-      // A claim that never settled must not lock the interaction out forever.
       assert.strictEqual(
         yield* repository.claimResponse({
           threadId,
@@ -281,7 +278,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
         }),
         true,
       );
-      // A responding row without a claim timestamp is orphaned by definition.
       yield* repository.upsert({
         ...base,
         requestId: ApprovalRequestId.makeUnsafe("request-reclaim-no-timestamp"),
@@ -302,9 +298,6 @@ layer("ProjectionPendingInteractionRepository", (it) => {
     }),
   );
 
-  // The claim guard is written twice: as SQL in `claimRow` and as the shared predicate the
-  // web uses to decide whether an answer can still be sent. Drive every status and every
-  // response age through the repository and require both to agree.
   it.effect("claims exactly the rows the shared claimable predicate accepts", () =>
     Effect.gen(function* () {
       const repository = yield* ProjectionPendingInteractionRepository;

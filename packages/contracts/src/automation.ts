@@ -53,7 +53,6 @@ export const AutomationSchedule = Schema.Union([
     timeOfDay: AutomationTimeOfDay,
     timezone: Schema.optional(AutomationTimezone),
   }),
-  // Runs at `timeOfDay` on every weekday (Mon-Fri) in the optional schedule timezone.
   Schema.Struct({
     type: Schema.Literal("weekdays"),
     timeOfDay: AutomationTimeOfDay,
@@ -76,15 +75,6 @@ export type AutomationSchedule = typeof AutomationSchedule.Type;
 export const AutomationWorktreeMode = Schema.Literals(["auto", "local", "worktree"]);
 export type AutomationWorktreeMode = typeof AutomationWorktreeMode.Type;
 
-/**
- * Automation execution model. It selects *where* runs execute; it never restricts
- * which stop conditions an automation may use.
- * - `standalone`: every run creates a fresh thread + turn (project task on a schedule).
- * - `heartbeat`: every run continues an existing target thread (a self-resuming loop).
- * - `dedicated`: the first run creates a thread the automation owns, and every later
- *   run continues that same thread — one growing conversation instead of one thread
- *   per run, without ever writing into somebody else's thread.
- */
 export const AutomationMode = Schema.Literals(["standalone", "heartbeat", "dedicated"]);
 export type AutomationMode = typeof AutomationMode.Type;
 
@@ -156,7 +146,6 @@ export const AutomationPermissionSnapshot = Schema.Struct({
   modelSelection: ModelSelection,
   providerOptions: Schema.optional(ProviderStartOptions),
   completionPolicyVersion: Schema.optional(NonNegativeInt),
-  /** Stable one-based iteration ordinal claimed for this run. */
   iterationNumber: Schema.optional(PositiveInt),
   runtimeMode: RuntimeMode,
   interactionMode: AutomationInteractionMode,
@@ -217,27 +206,13 @@ export const AutomationCompletionPolicy = Schema.Union([
 ]);
 export type AutomationCompletionPolicy = typeof AutomationCompletionPolicy.Type;
 
-/** Longest URL a `url` watch gate accepts. */
 export const AUTOMATION_WATCH_GATE_URL_MAX_LENGTH = 2_000;
-/** Model wakes one gated watch may cause in a local day; later changes are only recorded. */
 export const AUTOMATION_WATCH_GATE_WAKES_PER_DAY = 4;
 
-/**
- * A built-in check Synara runs itself before a heartbeat wakes its model: the run starts only
- * when the observed value differs from the last recorded one. Never a shell command — the agent
- * that writes the watch must not be able to run anything through it.
- * - `pr-checks`: a GitHub pull request's state, combined check state and merge state, read
- *   through the pull request service (the repository must belong to the automation's project
- *   or a project linked to it).
- * - `branch-head`: the head commit of a branch of a project repository (the automation's project
- *   or one linked to it); with `remote`, read from that configured remote (ls-remote) instead of
- *   the local ref.
- * - `url`: an HTTPS GET's status code and a hash of its body (public addresses only).
- */
+/** Never a shell command: the agent that writes the watch must not be able to run anything through it. */
 export const AutomationWatchGate = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("pr-checks"),
-    /** "owner/name" on GitHub. */
     repository: TrimmedNonEmptyString.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/)),
     number: PositiveInt,
   }),
@@ -248,11 +223,9 @@ export const AutomationWatchGate = Schema.Union([
       Schema.isMaxLength(255),
       Schema.isPattern(/^(?!-)(?!.*\.\.)[\w./-]+$/),
     ),
-    /** A configured remote's name (not a URL). */
     remote: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(100), Schema.isPattern(/^(?!-)[\w.-]+$/)),
     ),
-    /** The repository's project; defaults to the automation's project, or its only linked one. */
     projectId: Schema.optional(ProjectId),
   }),
   Schema.Struct({
@@ -262,19 +235,15 @@ export const AutomationWatchGate = Schema.Union([
 ]);
 export type AutomationWatchGate = typeof AutomationWatchGate.Type;
 
-/** One observation of a gate: named fields in display order ("checks": "failing"). */
 export const AutomationWatchGateValue = Schema.Record(
   Schema.String,
   Schema.String.check(Schema.isMaxLength(200)),
 );
 export type AutomationWatchGateValue = typeof AutomationWatchGateValue.Type;
 
-/** What the gate last saw; Synara writes it, never the agent. */
 export const AutomationWatchGateState = Schema.Struct({
-  /** Last recorded value; null until the first successful check (the baseline). */
   value: Schema.NullOr(AutomationWatchGateValue),
   checkedAt: AutomationIsoDateTime,
-  /** The latest change: `woke` is false when the daily cap held it back. */
   lastChange: Schema.NullOr(
     Schema.Struct({
       from: AutomationWatchGateValue,
@@ -283,7 +252,6 @@ export const AutomationWatchGateState = Schema.Struct({
       woke: Schema.Boolean,
     }),
   ),
-  /** Local day ("YYYY-MM-DD") the wake count belongs to. */
   wakeDay: Schema.NullOr(Schema.String.check(Schema.isMaxLength(10))),
   wakesOnDay: NonNegativeInt,
   consecutiveErrors: NonNegativeInt,
@@ -306,27 +274,17 @@ export const AutomationDefinition = Schema.Struct({
   interactionMode: AutomationInteractionMode,
   worktreeMode: AutomationWorktreeMode,
   mode: AutomationMode,
-  /**
-   * Thread continued on each wake: the user-chosen target for heartbeat, or the
-   * automation's own thread for dedicated (server-assigned after its first run).
-   * Always null for standalone automations.
-   */
   targetThreadId: Schema.NullOr(ThreadId),
-  /** Suggested agent-created automations require an explicit user resolution. */
   proposalState: Schema.optional(Schema.NullOr(AutomationProposalState)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
-  /** Successful-run attention policy. Null legacy rows decode as the default "all". */
   notificationPolicy: Schema.optional(AutomationNotificationPolicy).pipe(
     Schema.withDecodingDefault(() => DEFAULT_AUTOMATION_NOTIFICATION_POLICY),
   ),
-  /** Minimum quiet period after the continued thread's last completed turn. */
   heartbeatCooldownSeconds: Schema.optional(NonNegativeInt).pipe(
     Schema.withDecodingDefault(() => DEFAULT_AUTOMATION_HEARTBEAT_COOLDOWN_SECONDS),
   ),
-  /** Hard cap on total runs before the automation auto-disables. Null = unbounded. */
   maxIterations: Schema.NullOr(PositiveInt),
-  /** Consecutive failed runs allowed before auto-disable. Null = never auto-disable. */
   stopAfterConsecutiveFailures: Schema.optional(Schema.NullOr(PositiveInt)).pipe(
     Schema.withDecodingDefault(() => DEFAULT_AUTOMATION_STOP_AFTER_CONSECUTIVE_FAILURES),
   ),
@@ -339,15 +297,12 @@ export const AutomationDefinition = Schema.Struct({
   disabledAt: Schema.optional(Schema.NullOr(AutomationIsoDateTime)).pipe(
     Schema.withDecodingDefault(() => null),
   ),
-  /** Natural language stop condition, evaluated in every mode. */
   completionPolicy: Schema.optional(AutomationCompletionPolicy).pipe(
     Schema.withDecodingDefault(() => DEFAULT_AUTOMATION_COMPLETION_POLICY),
   ),
-  /** Increments whenever the persisted stop policy changes; run snapshots use it for stale checks. */
   completionPolicyVersion: Schema.optional(NonNegativeInt).pipe(
     Schema.withDecodingDefault(() => 0),
   ),
-  /** Save time for the current completion policy; used only for legacy run snapshots. */
   completionPolicyUpdatedAt: Schema.optional(AutomationIsoDateTime).pipe(
     Schema.withDecodingDefault(() => "1970-01-01T00:00:00.000Z"),
   ),
@@ -358,13 +313,9 @@ export const AutomationDefinition = Schema.Struct({
   acknowledgedRisks: Schema.Array(
     Schema.Literals(["full-access", "local-checkout", "fast-interval"]),
   ),
-  /** Number of runs created so far; used to enforce maxIterations. */
   iterationCount: NonNegativeInt,
-  /** Project Coordinator owns this definition; ordinary automation edits cannot change ownership. */
   managedByProject: Schema.optional(Schema.Boolean).pipe(Schema.withDecodingDefault(() => false)),
-  /** Heartbeat only: a scheduled tick wakes the model only when this gate's value changed. */
   watchGate: Schema.optional(Schema.NullOr(AutomationWatchGate)),
-  /** What the watch gate last saw; reset when the gate changes. */
   watchGateState: Schema.optional(Schema.NullOr(AutomationWatchGateState)),
   createdAt: AutomationIsoDateTime,
   updatedAt: AutomationIsoDateTime,
@@ -471,7 +422,6 @@ export const AutomationUpdateInput = Schema.Struct({
   acknowledgedRisks: Schema.optional(
     Schema.Array(Schema.Literals(["full-access", "local-checkout", "fast-interval"])),
   ),
-  /** Omitted keeps the current gate; null removes it. */
   watchGate: Schema.optional(Schema.NullOr(AutomationWatchGate)),
 });
 export type AutomationUpdateInput = typeof AutomationUpdateInput.Type;

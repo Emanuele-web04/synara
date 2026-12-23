@@ -34,6 +34,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: false,
         canOfferExportCommand: false,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
         providerNativeCommandNames: ["computer-use"],
       });
       expect(commands.filter((command) => command === "computer-use")).toHaveLength(1);
@@ -345,6 +346,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["fast", "/model", "status"],
     });
 
@@ -365,6 +367,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["review"],
     });
 
@@ -373,7 +376,6 @@ describe("composerSlashCommands", () => {
     expect(shouldHideProviderNativeCommandFromComposerMenu("codex", "status")).toBe(false);
   });
 
-  // #218: OpenCode lists native /review but does not honor bare `/review` text turns.
   it("keeps app-level /review for opencode and does not treat review as text-native", () => {
     const availableCommands = getAvailableComposerSlashCommands({
       provider: "opencode",
@@ -384,6 +386,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["review", "status"],
     });
 
@@ -391,7 +394,6 @@ describe("composerSlashCommands", () => {
     expect(shouldHideProviderNativeCommandFromComposerMenu("opencode", "review")).toBe(true);
     expect(providerSupportsTextNativeReviewCommand("opencode", ["review", "status"])).toBe(false);
     expect(providerSupportsTextNativeReviewCommand("opencode", [{ name: "review" }])).toBe(false);
-    // Other providers with a native review still use text pass-through.
     expect(providerSupportsTextNativeReviewCommand("claudeAgent", ["review"])).toBe(true);
   });
 
@@ -405,6 +407,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: true,
+      canOfferSwarmCommand: false,
     });
 
     expect(commands).toEqual([
@@ -433,6 +436,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("fork");
   });
@@ -448,6 +452,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: false,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("export");
   });
@@ -462,6 +467,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["export"],
     });
 
@@ -496,6 +502,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).toContain("compact");
 
@@ -509,6 +516,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("compact");
   });
@@ -528,12 +536,12 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
         providerNativeCommandNames: ["fork", "branch"],
       });
 
       expect(availableCommands).toContain("fork");
       expect(shouldHideProviderNativeCommandFromComposerMenu(provider, "fork")).toBe(true);
-      // Native /branch stays independent: it is no longer aliased to /fork.
       expect(shouldHideProviderNativeCommandFromComposerMenu(provider, "branch")).toBe(false);
       expect(hasProviderNativeSlashCommand(provider, ["branch"], "fork")).toBe(false);
     }
@@ -550,6 +558,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: true,
+        canOfferSwarmCommand: false,
         providerNativeCommandNames: ["design", "slides"],
       });
 
@@ -563,6 +572,27 @@ describe("composerSlashCommands", () => {
     });
   });
 
+  it("offers /swarm only where a swarm can run, over a native command of the same name", () => {
+    const commandsWith = (provider: "claudeAgent" | "codex", canOfferSwarmCommand: boolean) =>
+      getAvailableComposerSlashCommands({
+        provider,
+        supportsFastSlashCommand: true,
+        canOfferCompactCommand: true,
+        canOfferReviewCommand: true,
+        canOfferForkCommand: true,
+        canOfferSideCommand: true,
+        canOfferExportCommand: true,
+        canOfferDesignCommand: false,
+        canOfferSwarmCommand,
+        providerNativeCommandNames: ["swarm"],
+      });
+    for (const provider of ["claudeAgent", "codex"] as const) {
+      expect(commandsWith(provider, true)).toContain("swarm");
+      expect(commandsWith(provider, false)).not.toContain("swarm");
+      expect(shouldHideProviderNativeCommandFromComposerMenu(provider, "swarm")).toBe(true);
+    }
+  });
+
   it("keeps Claude's /design where Synara Design is not offered", () => {
     expect(
       getAvailableComposerSlashCommands({
@@ -574,6 +604,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("design");
     expect(

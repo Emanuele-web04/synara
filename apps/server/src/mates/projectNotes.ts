@@ -1,27 +1,11 @@
-// FILE: projectNotes.ts
-// Purpose: Shared project notes (HoloBot's notes.rs): what every mate is told about the
-//          repositories in its scope, written by Synara from the Hub work records of ALL mates with
-//          no model call. Per project: the work in flight (who, task, branch) and the tasks that
-//          ended in the last 7 days (outcome, PR number and state, merged or not, branch, the
-//          task's own one-line result), newest first and capped, so mates working in the same
-//          repository know what the others did.
-// Layer: Pure domain logic (no I/O)
-// Exports: buildProjectNotes, ProjectNotes, ProjectNotesTask, PROJECT_NOTES_* limits
-
 import type { HubWorkState } from "@synara/contracts";
 import { threadMentionPathForThreadId } from "@synara/shared/threadMentions";
 
-// Identifiers must be usable exactly as rendered. Omit an unusual ID instead of clipping it
-// into the ID of another project or task. The mate can still look it up with the list tools.
 export const isProjectNoteId = (id: string) => /^[a-zA-Z0-9._:-]{1,256}$/u.test(id);
 
-/** Lines per project, in flight first, then the finished tasks newest first. */
 export const PROJECT_NOTES_LINES = 12;
-/** Tasks in flight listed per project (the newest), so finished work still shows. */
 export const PROJECT_NOTES_IN_FLIGHT = 6;
-/** Finished tasks older than this are history, not news. */
 export const PROJECT_NOTES_WINDOW_MS = 7 * 24 * 60 * 60_000;
-/** Projects listed at most (the most recently active), for a mate whose scope is every project. */
 export const PROJECT_NOTES_MAX_PROJECTS = 4;
 
 const TITLE_MAX = 80;
@@ -43,11 +27,8 @@ const IN_FLIGHT_WORDS: Partial<Record<HubWorkState, string>> = {
   waiting: "Waiting on the user",
 };
 
-/** One Hub work record as the notes see it, with what Synara saw on its thread. */
 export interface ProjectNotesTask {
-  /** The repository project the task runs in (the record's target project). */
   readonly projectId: string;
-  /** The mate whose Hub holds the task. */
   readonly mateName: string;
   readonly title: string;
   readonly state: HubWorkState;
@@ -73,15 +54,10 @@ export interface ProjectNotesTask {
 export interface ProjectNotes {
   readonly projectId: string;
   readonly projectName: string;
-  /** Plain one-line notes, newest first (in flight before finished). */
   readonly lines: readonly string[];
 }
 
-/**
- * Agent and user text as one line of the notes: control characters and line breaks become
- * spaces, angle brackets are neutralized so a title can never close the context's tags, and the
- * text is cut at `max` characters.
- */
+/** Angle brackets are neutralized so a title can never close the context's tags. */
 function oneLine(text: string, max: number): string {
   const flat = text
     // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -145,10 +121,6 @@ function finishedLine(task: ProjectNotesTask): string {
   ].join(" · ");
 }
 
-/**
- * The notes for each project `covers` accepts that has anything to tell, the most recently active
- * first (at most PROJECT_NOTES_MAX_PROJECTS). A project's name falls back to its id.
- */
 export function buildProjectNotes(input: {
   readonly tasks: readonly ProjectNotesTask[];
   readonly projectNames: ReadonlyMap<string, string>;

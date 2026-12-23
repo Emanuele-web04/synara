@@ -1,8 +1,3 @@
-// FILE: useKanbanTaskComposerDiscovery.ts
-// Purpose: Builds kanban task composer autocomplete items from provider/workspace discovery.
-// Layer: Kanban UI hook
-// Exports: useKanbanTaskComposerDiscovery
-
 import type {
   ProviderAgentDescriptor,
   ProviderInstanceId,
@@ -100,7 +95,6 @@ export function useKanbanTaskComposerDiscovery(input: UseKanbanTaskComposerDisco
       activeProjectCwd: selectedProjectCwd,
       serverCwd,
     }),
-    // The scratch composer uses custom command discovery settings only for OpenCode.
     providerOptionsForDispatch:
       selectedProvider === "opencode" ? providerOptionsForDispatch : undefined,
     gitCwd: selectedProjectCwd,
@@ -141,6 +135,7 @@ export function useKanbanTaskComposerDiscovery(input: UseKanbanTaskComposerDisco
     canOfferSideCommand: false,
     canOfferExportCommand: false,
     canOfferDesignCommand: false,
+    canOfferSwarmCommand: false,
     surfaceAppSlashCommands: KANBAN_SUPPORTED_APP_SLASH_COMMANDS,
     providerArtifacts,
     dynamicAgents,

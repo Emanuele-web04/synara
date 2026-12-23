@@ -61,7 +61,6 @@ const METADATA = {
 };
 
 type Block = { subset: keyof typeof RANGES; style: string; weight: string; label?: string | null };
-/** A css2 stylesheet shaped like Google's: a subset comment before each @font-face. */
 function stylesheet(family: string, blocks: Block[]) {
   return blocks
     .map(({ subset, style, weight, label = subset }) =>
@@ -98,7 +97,6 @@ const STYLESHEETS: Record<string, string> = {
     "Sofia Sans Extra Condensed",
     subsets("normal", "100 900", ["latin-ext", "latin"]),
   ),
-  // Unlabeled blocks: the unicode-range decides the subset.
   Cardo: stylesheet("Cardo", [
     ...subsets("normal", "400", ["cyrillic", "latin-ext", "latin"], true),
     ...subsets("normal", "700", ["latin"], true),
@@ -158,7 +156,6 @@ it("maps Google's metadata by popularity and caches it for a week", async () => 
   const catalog = await makeCanvasFontService({ stateDir, http: google.http }).catalog();
 
   expect(catalog.available).toBe(true);
-  // Most popular first; the family without Latin files is left out.
   expect(catalog.families.map((font) => font.family)).toEqual([
     "Inter",
     "Lato",
@@ -173,7 +170,6 @@ it("maps Google's metadata by popularity and caches it for a week", async () => 
     italic: true,
     variable: true,
   });
-  // CSS weights stop at 100..900, so wider axes are clamped.
   expect(catalog.families).toContainEqual({
     family: "Sofia Sans Extra Condensed",
     category: "Sans Serif",
@@ -208,7 +204,6 @@ it("serves a stale catalog offline, refreshes it online, and reports none withou
   expect(staleCatalog.available).toBe(true);
   expect(staleCatalog.families).toHaveLength(5);
   await stale.catalog();
-  // A failed refresh backs off instead of retrying on every call.
   expect(disconnected.requests).toHaveLength(1);
 
   const onlyLato = JSON.stringify({ familyMetadataList: [METADATA.familyMetadataList[0]] });
@@ -239,7 +234,6 @@ it("installs a variable family's Latin faces as valid work assets", async () => 
     "font_inter_100-900_normal_latin-ext",
     "font_inter_100-900_normal_latin",
   ]);
-  // Cyrillic and CJK slices are never fetched.
   expect(google.urls(FILE_ORIGIN)).toHaveLength(4);
   for (const asset of assets)
     expect(Schema.decodeUnknownSync(CanvasAssetUpload)(asset)).toEqual(asset);

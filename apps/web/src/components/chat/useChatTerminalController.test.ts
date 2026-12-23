@@ -1,7 +1,3 @@
-// FILE: useChatTerminalController.test.ts
-// Purpose: Checks terminal focus and final-session close behavior.
-// Layer: Chat terminal controller tests
-
 import { ThreadId } from "@synara/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

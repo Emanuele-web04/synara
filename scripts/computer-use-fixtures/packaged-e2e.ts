@@ -1,5 +1,3 @@
-/** Small packaged-app acceptance path. Each measured task owns a fresh thread;
- * state in two controlled AppKit processes supplies the independent oracle. */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
@@ -251,8 +249,6 @@ async function main() {
     );
     const client = owner;
     phase = "instance-isolation";
-    // This response's keybindings declaration widens its decode context to
-    // unknown. The generated RPC client owns decoding; no app service is used.
     const config = await client.run(
       client.api[WS_METHODS.serverGetConfig]({}) as Effect.Effect<ServerConfig, unknown>,
     );
@@ -264,8 +260,6 @@ async function main() {
     const status = await client.run(client.api[COMPUTER_WS_METHODS.getStatus]({}));
     readiness = { computer: status.availability.kind, provider: "unchecked" };
     if (prepareOnly) {
-      // A new bundle may still need TCC setup. Passive availability never proves
-      // those grants; preparation ends before provider discovery or native input.
       preparationSucceeded = !interruptionRequested;
       if (!preparationSucceeded) failure = "preparation-interrupted";
       return;
@@ -537,8 +531,6 @@ async function main() {
         measurementFailure = "diagnostics-collection-failed";
         if (!stop) measurementsValid = false;
       }
-      // An intentional interruption is not a completed-task benchmark. Keep
-      // its diagnostic verdict intact without folding it into completed runs.
       if (!stop && !measurement?.valid) measurementsValid = false;
       const report = {
         index,
@@ -587,7 +579,6 @@ async function main() {
     const targetAfter = await target.snapshot();
     if (!fixtureUnchanged(targetBaseline.b, targetAfter.b)) taskRunsPassed = false;
   } catch {
-    // Do not serialize arbitrary RPC exceptions, URLs or provider payloads.
     failure = phase;
     if (activeRun) {
       activeRun.failureCode ??= `${activeRun.stage}-failed`;

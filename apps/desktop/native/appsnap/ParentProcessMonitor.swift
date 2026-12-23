@@ -3,25 +3,35 @@ import Foundation
 
 final class ParentProcessMonitor {
     private let originalParentProcessIdentifier = getppid()
-    private var timer: Timer?
+    private var processSource: DispatchSourceProcess?
 
     func start(onParentExit: @escaping () -> Void = { exit(EXIT_SUCCESS) }) {
         guard originalParentProcessIdentifier > 1 else {
             exit(EXIT_SUCCESS)
         }
 
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.checkParent(onParentExit)
-        }
-        checkParent(onParentExit)
-    }
-
-    private func checkParent(_ onParentExit: () -> Void) {
-        if getppid() != originalParentProcessIdentifier ||
-            (Darwin.kill(originalParentProcessIdentifier, 0) != 0 && errno == ESRCH) {
-            timer?.invalidate()
-            timer = nil
+        // Use a kqueue process exit source instead of a polling timer so idle helpers wake zero times.
+        let source = DispatchSource.makeProcessSource(
+            identifier: originalParentProcessIdentifier,
+            eventMask: .exit,
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            self?.stop()
             onParentExit()
         }
+        processSource = source
+        source.resume()
+
+        if getppid() != originalParentProcessIdentifier ||
+            (Darwin.kill(originalParentProcessIdentifier, 0) != 0 && errno == ESRCH) {
+            stop()
+            onParentExit()
+        }
+    }
+
+    private func stop() {
+        processSource?.cancel()
+        processSource = nil
     }
 }

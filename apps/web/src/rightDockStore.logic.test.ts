@@ -391,7 +391,6 @@ describe("movePaneInState", () => {
     );
     const moved = movePaneInState(state, "a.md", "c.md");
     expect(moved.panes.map((pane) => pane.id)).toEqual(["b.md", "c.md", "a.md"]);
-    // Reordering is not a selection: the active pane stays the one last opened.
     expect(moved.activePaneId).toBe("c.md");
     expect(movePaneInState(state, "c.md", "a.md").panes.map((pane) => pane.id)).toEqual([
       "c.md",
@@ -529,5 +528,18 @@ describe("toggleTerminalPaneInState", () => {
     expect(shown.open).toBe(true);
     expect(shown.activePaneId).toBe("terminal-b");
     expect(shown.panes).toHaveLength(3);
+  });
+});
+
+describe("swarm pane", () => {
+  it("keeps one pane, shows the swarm opened last and restores it", () => {
+    const first = openPaneInState(createDefaultRightDockState(), {
+      paneId: "a",
+      kind: "swarm",
+      swarmId: "one",
+    });
+    const second = openPaneInState(first, { paneId: "b", kind: "swarm", swarmId: "two" });
+    expect(second.panes.map((pane) => [pane.id, pane.swarmId])).toEqual([["a", "two"]]);
+    expect(sanitizeRightDockThreadState(JSON.parse(JSON.stringify(second)))).toEqual(second);
   });
 });

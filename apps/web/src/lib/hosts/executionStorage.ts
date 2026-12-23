@@ -1,6 +1,5 @@
 import { executionKey, readExecutionContext } from "./executionContext";
 
-/** A legacy origin belongs to the first verified local environment only. */
 export function claimLegacyExecutionStorage(storage: Storage): boolean {
   if (readExecutionContext()?.remote !== null) return false;
   const ownerKey = "synara:legacy-execution-owner:v1";
@@ -9,7 +8,6 @@ export function claimLegacyExecutionStorage(storage: Storage): boolean {
   return storage.getItem(ownerKey) === prefix;
 }
 
-/** A captured storage scope; no replacement of the browser's Storage globals. */
 export function createExecutionStorage(storage: Storage): Storage {
   const prefix = executionKey("");
   const local = claimLegacyExecutionStorage(storage);
@@ -61,7 +59,6 @@ export function createExecutionStorage(storage: Storage): Storage {
   };
 }
 const storageAdapters = new WeakMap<Storage, Storage>();
-// Resolve lazily: bootstrap must verify the environment before stores hydrate.
 export const executionStorage: Storage = {
   get length() {
     return local().length;
@@ -98,7 +95,6 @@ function session(): Storage {
   return adapter(globalThis.sessionStorage ?? globalThis.window?.sessionStorage);
 }
 
-/** Resolve inside Zustand's storage factory so SSR can use its in-memory fallback. */
 export function getExecutionStorage(): Storage {
   return local();
 }

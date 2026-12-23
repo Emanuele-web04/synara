@@ -1,8 +1,3 @@
-// FILE: dockPaneActivation.ts
-// Purpose: Decide when a persisted right-dock pane should hydrate its expensive runtime.
-// Layer: Web UI lifecycle helper
-// Depends on: rightDockStore pane kind taxonomy
-
 import type { ThreadId } from "@synara/contracts";
 
 import type { RightDockPaneKind } from "~/rightDockStore.logic";
@@ -11,11 +6,7 @@ export type DockPaneActivationReason = "explicit" | "restore";
 export type DockPaneRuntimeMode = "live" | "preview";
 
 const DOCK_PANE_DEFERRED_HYDRATION_FRAMES = 2;
-// requestAnimationFrame is intentionally suspended by Chromium for hidden or
-// offscreen documents. A route transition can commit a restored dock while its
-// subtree is still offscreen, so frame-only promotion can leave a heavy pane in
-// preview forever even after the route becomes visible. Keep the paint-friendly
-// frame path, but cap it with a task-based fallback.
+// Chromium suspends requestAnimationFrame for offscreen documents, so a frame-only promotion could leave a pane in preview forever.
 export const DOCK_PANE_DEFERRED_HYDRATION_TIMEOUT_MS = 250;
 
 export interface DeferredDockPaneHydrationScheduler {
@@ -25,11 +16,6 @@ export interface DeferredDockPaneHydrationScheduler {
   readonly clearTimer: (timerId: number) => void;
 }
 
-/**
- * Promotes a restored heavy pane after the requested number of paint frames,
- * with a bounded timeout for Electron/Chromium states where rAF is paused.
- * Completion and cancellation are both exactly-once.
- */
 export function scheduleDeferredDockPaneHydration(input: {
   readonly onHydrate: () => void;
   readonly scheduler: DeferredDockPaneHydrationScheduler;
@@ -86,8 +72,7 @@ export function scheduleDeferredDockPaneHydration(input: {
   };
 }
 
-// The device pane holds a WebCodecs decoder and a frame socket, so a restored
-// tab must stay in preview until the user actually looks at it.
+// The device pane holds a WebCodecs decoder and a frame socket, so a restored tab stays in preview until the user looks at it.
 const DEFERRED_RUNTIME_PANE_KINDS: ReadonlySet<RightDockPaneKind> = new Set<RightDockPaneKind>([
   "browser",
   "device",
@@ -95,18 +80,7 @@ const DEFERRED_RUNTIME_PANE_KINDS: ReadonlySet<RightDockPaneKind> = new Set<Righ
   "terminal",
 ]);
 
-// Pane kinds whose React subtree must stay mounted while inactive instead of
-// being torn down when another tab is selected. Unmounting a terminal detaches
-// its xterm DOM (terminalRuntime.detach -> wrapper.remove) and re-running attach
-// triggers a double FitAddon pass, which the user sees as a slow open plus a
-// multi-line reflow flicker. Keeping it mounted and toggling visibility makes
-// tab switches instant and flicker-free while preserving scrollback/runtime.
-// The explorer pane's browse state (selected file, expanded directories, search
-// query) is per-thread in dockExplorerBrowseStore, so a remount already restores
-// it — but keeping the pane mounted while another tab is active still avoids the
-// re-list flash and preserves the tree's DOM scroll position on tab switches.
-// File panes keep their reading scroll position in the DOM, so unmounting on a
-// tab switch resets the reader to the top when the file is selected again.
+// Unmounting a terminal detaches xterm and a re-attach double-fits (flicker); explorer and file panes keep DOM scroll position.
 const KEEP_MOUNTED_PANE_KINDS: ReadonlySet<RightDockPaneKind> = new Set<RightDockPaneKind>([
   "terminal",
   "explorer",
@@ -131,10 +105,6 @@ function isKeepMountedPaneKind(kind: RightDockPaneKind): boolean {
 
 export const EMPTY_PANE_ID_SET: ReadonlySet<string> = new Set<string>();
 
-// Compute the next set of pane ids that must stay mounted in the dock: every
-// previously kept-mounted pane that still exists, plus the active pane when it is
-// a keep-mounted kind. Pure (no React) so the keep-mount policy is unit-testable
-// and the caller can persist the result across renders via a ref.
 export function reconcileKeepMountedPaneIds(input: {
   previous: ReadonlySet<string>;
   panes: readonly { id: string; kind: RightDockPaneKind }[];

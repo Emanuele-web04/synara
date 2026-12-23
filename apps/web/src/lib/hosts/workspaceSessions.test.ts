@@ -182,13 +182,11 @@ describe("failed workspace frames", () => {
     api.restoreConnectedWorkspaces(connections("one"), signedIn);
     expect(generation()).toBe(2);
 
-    // A frame that became ready starts the backoff over.
     api.updateWorkspaceSession("one", { navigation: { navigate: vi.fn() } as never });
     api.updateWorkspaceSession("one", { error: "Slept again", navigation: undefined });
     api.restoreConnectedWorkspaces(connections("one"), signedIn);
     expect(generation()).toBe(3);
 
-    // Unhealthy controller state never remounts a failed frame.
     api.updateWorkspaceSession("one", { error: "Offline" });
     vi.advanceTimersByTime(60_000);
     const response = connections("one");

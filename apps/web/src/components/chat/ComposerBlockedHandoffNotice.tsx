@@ -1,9 +1,3 @@
-// FILE: ComposerBlockedHandoffNotice.tsx
-// Purpose: Explains a same-thread handoff the source's background tasks refused, and
-// offers to stop those tasks and switch now.
-// Layer: Chat composer UI
-// Exports: ComposerBlockedHandoffNotice
-
 import { PROVIDER_DISPLAY_NAMES } from "@synara/contracts";
 import { useState } from "react";
 

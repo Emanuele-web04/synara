@@ -1,5 +1,3 @@
-// Right-dock viewers on a whole-window glass shell: verify the real editor
-// DOM, computed native theme fills, horizontal scrolling and changed rows.
 import "../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRef } from "react";
@@ -68,8 +66,6 @@ const findDiffEditor = () =>
   document.querySelector<HTMLElement>(".synara-code-editor .monaco-diff-editor");
 
 async function viewerParts() {
-  // The first test must include cold loading of the lazy editor, unlike the
-  // later parameterized cases. Bound the wait without relaxing any CSS check.
   await expect.poll(findStandaloneEditor, { timeout: 10_000 }).toBeDefined();
   const editor = findStandaloneEditor()!;
   const host = editor.getDomNode()!;
@@ -90,7 +86,6 @@ async function viewerParts() {
   };
 }
 
-// Fully transparent in either serialization: `rgba(0, 0, 0, 0)` or, mid-animation, `oklab(… / 0)`.
 const isClear = (element: Element | null) =>
   element !== null && /[,/] 0\)$/.test(getComputedStyle(element).backgroundColor);
 
@@ -100,7 +95,6 @@ it.each([
 ])(
   "clears the $name shell and viewer fill, backing the gutter only under scrolled code",
   async ({ editor }) => {
-    // The shell's fill is the theme's `--app-content-surface`, applied by useTheme at runtime.
     root.style.setProperty("--app-content-surface", "transparent");
     const view = await mountDockPane({ glass: true, editor });
     const { shell, host, code, line, lineNumber, gutter, editor: surface } = await viewerParts();
@@ -124,7 +118,6 @@ it.each([
   const view = await mountDockPane({ glass, maximized });
   const { host, code, gutter, editor } = await viewerParts();
 
-  // Monaco's rows inherit these opaque surfaces; they do not repaint each cell.
   expect([host, code, gutter].map(isClear)).not.toContain(true);
   editor.setScrollLeft(120, monaco.editor.ScrollType.Immediate);
   expect(isClear(gutter)).toBe(false);
@@ -132,8 +125,6 @@ it.each([
   await view.unmount();
 });
 
-// Changed rows stay glass on a clear viewer, but keep a visible tint of their own.
-// Exercise actual split/unified diff rows, rather than testing CSS source strings.
 it.each([
   { theme: "light" as const, split: false },
   { theme: "light" as const, split: true },
@@ -170,7 +161,6 @@ it.each([
     const changedRows = () => [...diff.querySelectorAll<HTMLElement>(".line-insert, .line-delete")];
     await expect.poll(() => changedRows().length).toBeGreaterThan(0);
     const changes = changedRows();
-    // Tinted (not washed out to clear) yet see-through. Context stays clear.
     for (const row of changes) {
       const color = getComputedStyle(row).backgroundColor;
 

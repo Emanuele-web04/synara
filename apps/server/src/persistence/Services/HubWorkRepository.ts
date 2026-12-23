@@ -11,11 +11,6 @@ export class HubWorkRepositoryError extends Schema.TaggedErrorClass<HubWorkRepos
 ) {}
 
 export interface HubWorkRepositoryShape {
-  /**
-   * Persist the tasks of one Hub request that have no frozen decision yet. Tasks
-   * already frozen under the same scope replay instead of forking, so callers may
-   * safely retry across turns, restarts and providers.
-   */
   readonly submit: (input: {
     readonly projectId: ProjectId;
     readonly requestId: string;

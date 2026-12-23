@@ -1,15 +1,13 @@
-// FILE: GeneratedMarkdownImage.tsx
-// Purpose: Renders Codex-generated images embedded in assistant markdown with
-//          loading skeleton, hover overlay (expand/download), and inline error card.
-// Layer: Web chat presentation component
-// Exports: GeneratedMarkdownImage
-// Notes: Pure UI; loading state and the error card are shared with the editor
-//        previews via `~/components/LocalImagePreview`. The image frame uses raw
-//        <button> because it wires into class-based stylesheet selectors
-//        (`chat-generated-image__*`) rather than shadcn Button.
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { DownloadIcon, Loader2Icon, Maximize2 } from "~/lib/icons";
 import type { ProjectCreateLocalFilePreviewGrantResult } from "@synara/contracts";
@@ -37,9 +35,7 @@ export interface GeneratedMarkdownImageProps {
   attachmentId?: string | undefined;
   isLinked?: boolean;
   onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
-  /** Shown instead of the error card when the image cannot load (for example, the original link). */
   fallback?: ReactNode;
-  /** The expand button's name; defaults to the generic "Expand image". */
   expandAriaLabel?: string | undefined;
 }
 
@@ -48,7 +44,6 @@ function stopPropagation(event: MouseEvent<HTMLElement>) {
 }
 
 export function GeneratedMarkdownImage(props: GeneratedMarkdownImageProps) {
-  // An explicit retry resets failed/granted state and resolves a fresh owner-scoped handle.
   const [retryRevision, setRetryRevision] = useState(0);
   return (
     <GeneratedMarkdownImageContent
@@ -126,12 +121,11 @@ function GeneratedMarkdownImageContent(
       grantQuery.isSuccess &&
       isLocalPreviewGrantUsable(grantQuery.data)
     ) {
-      // Freeze the loaded preview. Another file pane may renew the same cache
-      // entry; that must not make historical chat images download again.
+      // Freeze the loaded preview: another file pane may renew the same cache entry, which must not make historical chat images download again.
       setPreviewGrant(grantQuery.data);
     }
   }, [needsGrant, previewGrant, grantQuery.data, grantQuery.isFetching, grantQuery.isSuccess]);
-  const { previewUrl, downloadUrl, fileName, downloadName, status, imgProps } =
+  const { previewUrl, downloadUrl, fileName, downloadName, status, knownSize, imgProps } =
     useLocalImagePreview({
       src,
       cwd,
@@ -142,24 +136,20 @@ function GeneratedMarkdownImageContent(
       onPreviewReady: () => {
         canRenewLoadedPreview.current = true;
       },
-      // A released offscreen preview can outlive its grant or the host's grant store.
-      // Renew once after actual success; a newly issued but unreadable grant needs Retry.
+      // A released offscreen preview can outlive its grant; renew once after real success, and a newly issued but unreadable grant needs Retry.
       onPreviewError: () => {
         if (sourcePath === null) return;
         setNeedsGrant(true);
         if (!previewGrant || !canRenewLoadedPreview.current) return;
         canRenewLoadedPreview.current = false;
         setRenewingGrant(true);
-        // Keep the frozen URL until fresh bytes are authorized. Clearing it first could
-        // restore cached grant data or issue another ungranted workspace request.
+        // Keep the frozen URL until fresh bytes are authorized; clearing it first could restore cached grant data or issue an ungranted request.
         void queryClient
           .fetchQuery({ ...grantOptions, retry: retryGrant })
           .then((grant) => {
             if (mounted.current && isLocalPreviewGrantUsable(grant)) setPreviewGrant(grant);
           })
-          .catch(() => {
-            // The failed preview retains its error card and explicit Retry action.
-          })
+          .catch(() => {})
           .finally(() => {
             if (mounted.current) setRenewingGrant(false);
           });
@@ -185,6 +175,22 @@ function GeneratedMarkdownImageContent(
     });
   };
   const accessibleName = alt?.trim() || "Generated image";
+  const reservedSize = status === "loading" ? knownSize : null;
+  const showLoading = resolvingGrant || (status === "loading" && !reservedSize);
+  const wrapperStyle = reservedSize
+    ? ({ "--chat-image-reserved-width": `${reservedSize.width}px` } as CSSProperties)
+    : undefined;
+  const image = (
+    <img
+      {...imgProps}
+      style={{
+        ...(reservedSize ? { aspectRatio: `${reservedSize.width} / ${reservedSize.height}` } : {}),
+        ...imgProps.style,
+      }}
+      alt={accessibleName}
+      className="chat-generated-image__img"
+    />
+  );
   const downloadImage = useLocalImageDownloadClick({
     downloadUrl,
     downloadName,
@@ -219,12 +225,10 @@ function GeneratedMarkdownImageContent(
       });
   };
 
-  // The enclosing Markdown link owns activation; keep grant recovery but avoid
-  // nesting expansion/download controls inside that link, including on errors.
   if (props.isLinked) {
     return (
-      <span className="chat-generated-image">
-        <img {...imgProps} alt={accessibleName} className="chat-generated-image__img" />
+      <span className="chat-generated-image" style={wrapperStyle}>
+        {image}
       </span>
     );
   }
@@ -244,19 +248,23 @@ function GeneratedMarkdownImageContent(
   }
 
   return (
-    <span className="chat-generated-image" data-status={resolvingGrant ? "loading" : status}>
+    <span
+      className="chat-generated-image"
+      data-status={showLoading ? "loading" : reservedSize ? "reserved" : "ready"}
+      style={wrapperStyle}
+    >
       <button
         type="button"
         className="chat-generated-image__frame"
         onClick={expandImage}
         aria-label={props.expandAriaLabel ?? t("chat:generatedImage_expandImage")}
       >
-        {status === "loading" || resolvingGrant ? (
+        {showLoading ? (
           <span className="chat-generated-image__skeleton" aria-hidden="true">
             <Loader2Icon className="size-4 animate-spin opacity-60" />
           </span>
         ) : null}
-        <img {...imgProps} alt={accessibleName} className="chat-generated-image__img" />
+        {image}
         <span className="chat-generated-image__overlay" aria-hidden="true">
           <span className="chat-generated-image__overlay-pill chat-generated-image__overlay-pill--expand">
             <Maximize2 className="size-3.5" />

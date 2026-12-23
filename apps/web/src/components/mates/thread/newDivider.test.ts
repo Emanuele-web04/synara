@@ -74,7 +74,6 @@ describe("newDividerRowKey", () => {
   });
 
   it("puts a row with no time of its own with the next row that has one", () => {
-    // A card whose activity time is not known.
     const untimed = [message("a1", "assistant", 1), card("x"), message("a2", "assistant", 6)];
     expect(newDividerRowKey(untimed, at(3), NO_TIMES)).toBe("card:x");
     expect(newDividerRowKey(untimed, at(0), NO_TIMES)).toBe("msg:a1");

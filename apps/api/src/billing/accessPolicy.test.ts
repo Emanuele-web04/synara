@@ -99,7 +99,6 @@ describe("remote subscription admission policy", () => {
 
 describe("isProfileBillingEntitled", () => {
   const future = new Date(nowMs + 86_400_000).toISOString();
-  // Just ended: inside the renewal grace, so the page stays up while the webhook lands.
   const justEnded = new Date(nowMs - 1).toISOString();
   const pastGrace = new Date(nowMs - PROFILE_RENEWAL_GRACE_MS).toISOString();
 
@@ -112,7 +111,6 @@ describe("isProfileBillingEntitled", () => {
     const entitled = (stored: Parameters<typeof isProfileBillingEntitled>[0]["stored"]) =>
       isProfileBillingEntitled({ enforcementEnabled: true, stored, nowMs });
     expect(entitled({ accessGranted: true, validUntil: future })).toBe(true);
-    // A granted benefit without a period end lasts until a webhook revokes it.
     expect(entitled({ accessGranted: true, validUntil: null })).toBe(true);
     expect(entitled({ accessGranted: true, validUntil: justEnded })).toBe(true);
     expect(entitled({ accessGranted: true, validUntil: pastGrace })).toBe(false);

@@ -42,7 +42,6 @@ describe("Synara harness policy", () => {
     );
     assert.isNull(takeSynaraHarnessPolicyForSession(state, { gatewayControlAvailable: true }));
 
-    // The text-part form ACP adapters inject obeys the same once-per-session latch.
     const partState: { harnessPolicyDelivered?: boolean } = {};
     const input = { provider: "cursor", scopedGatewayConnectionAvailable: true } as const;
     assert.include(
@@ -65,8 +64,16 @@ describe("Synara harness policy", () => {
     }
   });
 
+  it("tells every session that Mermaid fences render as diagrams", () => {
+    for (const gatewayControlAvailable of [true, false] as const) {
+      const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable });
+      assert.include(policy, "Mermaid fences render as diagrams");
+      assert.include(policy, "50,000 characters");
+      assert.include(policy, "invalid or oversized diagrams fall back to their source");
+    }
+  });
+
   it("keeps the gateway policy below its prompt budget", () => {
-    // Role guidance adds one line; keep the optional visual guidance in its own budget.
     assert.isAtMost(renderSynaraHarnessPolicy({ gatewayControlAvailable: true }).length, 6_250);
     assert.isAtMost(
       renderSynaraHarnessPolicy({ gatewayControlAvailable: true, inlineVisuals: true }).length,
@@ -97,7 +104,6 @@ describe("Synara harness policy", () => {
   it("withholds device guidance from sessions with no gateway control", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
 
-    // Promising tools this session cannot reach would be a lie.
     assert.notInclude(policy, "device_list");
     assert.notInclude(policy, "device_describe_ui");
   });

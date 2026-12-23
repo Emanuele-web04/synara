@@ -16,7 +16,6 @@ const target = (provider: string, status: "running" | "ready", negotiated?: bool
 
 describe("follow-up dispatch mode", () => {
   it.each([
-    // Auto reaches a live turn early only where that cannot stop it.
     { name: "live native turn", target: target("codex", "running"), mode: "steer" },
     {
       name: "live turn without native steering",
@@ -39,8 +38,6 @@ describe("follow-up dispatch mode", () => {
       target: { modelSelection: { provider: "codex" }, session: null },
       mode: "queue",
     },
-    // A mate or Hub coordinator adding context to its running task rides the live turn
-    // (the worker keeps its slot), and waits for it where steering would interrupt.
     { name: "follow-up to a live task", target: target("codex", "running"), mode: "steer" },
     {
       name: "follow-up to a live Claude task",
@@ -48,7 +45,6 @@ describe("follow-up dispatch mode", () => {
       mode: "steer",
     },
     { name: "follow-up to a live Cursor task", target: target("cursor", "running"), mode: "queue" },
-    // A thread messaging itself schedules its next turn; it must not land in the live one.
     {
       name: "message a live thread sends itself",
       target: target("codex", "running"),

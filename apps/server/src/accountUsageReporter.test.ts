@@ -1,10 +1,3 @@
-// FILE: accountUsageReporter.test.ts
-// Purpose: Coverage for the event-driven account usage reporter — per-minute
-// bucket derivation against the migrated SQLite schema, watermark handling,
-// debounce coalescing, batch splitting, regrowth recompute, signed-out
-// inertness, and failure backoff.
-// Layer: Server account tests
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,8 +52,6 @@ function makeReporterHarness(
     push: async (request) => {
       pushes.push({ request });
     },
-    // High debounce so only explicit flushNow calls (or explicitly small
-    // overrides) drive flushes; the construction-time catch-up stays pending.
     debounceMs: 60_000,
     pushPaceMs: 1,
     log: () => {},
@@ -82,8 +73,6 @@ const readSyncState = (sql: SqlClient.SqlClient) =>
     FROM account_usage_sync
     WHERE id = 1
   `.pipe(Effect.map((rows) => rows[0]));
-
-// ── Seed helpers ───────────────────────────────────────────────────────
 
 const seedThread = (
   sql: SqlClient.SqlClient,
@@ -195,14 +184,9 @@ const seedTokenActivity = (
   )
 `;
 
-// Full fixture: two turns on one thread (model switch between them), token
-// activities across two minutes, a skill-bearing prompt, and an
-// agent-dispatched prompt that must not count.
 const seedUsageFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* seedThread(sql, "thread-a", '{"provider":"codex","model":"gpt-5-codex"}');
 
-  // Turn 1: codex/gpt-5.6 at effort max — attribution must follow the
-  // turn's selection, not the thread's current (codex) selection.
   yield* seedUserMessage(sql, {
     messageId: "msg-1",
     threadId: "thread-a",
@@ -225,7 +209,6 @@ const seedUsageFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) 
     payloadJson:
       '{"threadId":"thread-a","messageId":"msg-1","modelSelection":{"provider":"codex","model":"gpt-5.6","options":{"effort":"max"}}}',
   });
-  // Cumulative counter: 1000 in minute 09:05, grows to 1600 in minute 09:06.
   yield* seedTokenActivity(sql, {
     activityId: "act-1",
     threadId: "thread-a",
@@ -243,7 +226,6 @@ const seedUsageFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) 
     payloadJson: '{"totalProcessedTokens":1600}',
   });
 
-  // Turn 2, same minute 09:06: codex without reasoning options.
   yield* seedUserMessage(sql, {
     messageId: "msg-2",
     threadId: "thread-a",
@@ -265,7 +247,6 @@ const seedUsageFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) 
     payloadJson:
       '{"threadId":"thread-a","messageId":"msg-2","modelSelection":{"provider":"codex","model":"gpt-5-codex"}}',
   });
-  // Cumulative counter keeps growing under the new turn's model.
   yield* seedTokenActivity(sql, {
     activityId: "act-3",
     threadId: "thread-a",
@@ -275,7 +256,6 @@ const seedUsageFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) 
     payloadJson: '{"totalProcessedTokens":1850}',
   });
 
-  // Agent-dispatched prompt: excluded from prompts, turns, and tokens.
   yield* seedUserMessage(sql, {
     messageId: "msg-agent",
     threadId: "thread-a",
@@ -299,11 +279,6 @@ const seedUsageFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) 
   });
 });
 
-// Archived (purged-thread) aggregates: what profileStatsArchive.ts leaves in
-// the profile_stats_deleted_* tables after a hard delete. Two threads: one
-// with full evidence (tokens + prompts + turns + skills), one whose only rows
-// are timestampless turns — no synthetic minute exists for it, so it must be
-// skipped rather than invented.
 const seedArchivedFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql`
     INSERT INTO profile_stats_deleted_tokens (thread_id, created_at, provider, model, tokens)
@@ -325,15 +300,11 @@ const seedArchivedFixture = Effect.fnUntraced(function* (sql: SqlClient.SqlClien
     INSERT INTO profile_stats_deleted_skills (thread_id, name, kind, run_count)
     VALUES ('thread-purged', 'check-code', 'skill', 2)
   `;
-  // No tokens and no prompts for this thread: nothing carries a timestamp,
-  // so its turn count has no minute to land on and is skipped.
   yield* sql`
     INSERT INTO profile_stats_deleted_turns (thread_id, provider, model, reasoning, turn_count)
     VALUES ('thread-orphan-turns', 'grok', 'grok-4', NULL, 5)
   `;
 });
-
-// ── Tests ──────────────────────────────────────────────────────────────
 
 describe("minuteStartIso", () => {
   it("floors to the UTC minute in the contract's fixed spelling", () => {
@@ -455,10 +426,6 @@ describe("collectUsageBuckets", () => {
     );
   });
 
-  // Threads purged before their first sync live only in the
-  // profile_stats_deleted_* archive. The account totals must match what the
-  // local dashboard (profileStats.ts) counts from those same tables: every
-  // archived token, prompt, turn, and skill run.
   it("folds archived purged-thread aggregates into the buckets, matching the local totals", async () => {
     await runReporterTest(
       Effect.gen(function* () {
@@ -467,28 +434,21 @@ describe("collectUsageBuckets", () => {
 
         const { models, skills } = yield* collectUsageBuckets(sql, "2026-07-01T00:00:00Z");
 
-        // Totals match profileStats over the same tables: SUM(tokens) = 500,
-        // 2 prompts, 3 turns for the evidenced thread; the timestampless
-        // orphan-turn thread contributes nothing anywhere.
         expect(models.reduce((sum, bucket) => sum + bucket.tokens, 0)).toBe(500);
         expect(models.reduce((sum, bucket) => sum + bucket.prompts, 0)).toBe(2);
         expect(models.reduce((sum, bucket) => sum + bucket.turns, 0)).toBe(3);
         expect(models.some((bucket) => bucket.provider === "grok")).toBe(false);
 
-        // Tokens bucket by their archived created_at minute.
         const firstMinute = models.find(
           (bucket) => bucket.minute === "2026-08-01T14:03:00Z" && bucket.provider === "codex",
         );
         expect(firstMinute).toMatchObject({ model: "gpt-5-codex", reasoning: null, tokens: 300 });
 
-        // Turns land on the thread's synthetic minute — its most recent
-        // archived token timestamp — merged with that minute's token bucket.
         const syntheticMinute = models.find(
           (bucket) => bucket.minute === "2026-08-02T10:30:00Z" && bucket.provider === "codex",
         );
         expect(syntheticMinute).toMatchObject({ tokens: 200, turns: 3 });
 
-        // Skills use the same synthetic minute.
         expect(skills).toEqual([
           { minute: "2026-08-02T10:30:00Z", name: "check-code", kind: "skill", runs: 2 },
         ]);
@@ -543,8 +503,6 @@ describe("collectUsageBuckets", () => {
 
         const { models } = yield* collectUsageBuckets(sql, "2026-08-11T09:06:00Z");
 
-        // The quiet thread adds nothing; the active one adds only its growth
-        // over the pre-window counter, not the counter itself.
         expect(models).toEqual([
           {
             minute: "2026-08-11T09:06:00Z",
@@ -564,8 +522,6 @@ describe("collectUsageBuckets", () => {
     await runReporterTest(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        // Server writers store `...:00.123Z`, which sorts below the window's
-        // `...:00Z` start; each row here is its thread's only one in the window.
         yield* seedThread(sql, "first-minute", '{"provider":"codex","model":"gpt-5-codex"}');
         yield* seedTokenActivity(sql, {
           activityId: "first-1",
@@ -597,8 +553,6 @@ describe("collectUsageBuckets", () => {
           payloadJson:
             '{"threadId":"first-minute","messageId":"first-msg","modelSelection":{"provider":"codex","model":"gpt-5-codex"}}',
         });
-        // Client-supplied spellings SQLite still reads as in-window times: a
-        // -09:00 offset (09:06:30 UTC) and a space separator.
         yield* seedThread(sql, "spelled", '{"provider":"codex","model":"gpt-5.6"}');
         yield* seedUserMessage(sql, {
           messageId: "spelled-msg",
@@ -698,8 +652,6 @@ describe("collectUsageBuckets", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* seedUsageFixture(sql);
-        // SQLite's JSON functions throw on this payload, so the flush only
-        // succeeds if the old event is dropped before any of them runs.
         yield* seedThread(sql, "old-thread", null);
         yield* seedTurnStartEvent(sql, {
           eventId: "evt-old",
@@ -729,7 +681,6 @@ describe("rawTimestampLowerBound", () => {
           "2026-03-04 14:59:30",
           "2026-03-04T14:59Z",
           "2026-03-04T00:59:00-14:00",
-          // SQLite rolls 31 February and hour 24 forward: 2026-03-04T14:59Z.
           "2026-02-31T24:00:00-14:59",
         ];
         const rows = yield* sql<{ inWindow: number; kept: number; plainKept: number }>`
@@ -741,8 +692,6 @@ describe("rawTimestampLowerBound", () => {
         `;
         expect(rows.map((row) => row.inWindow)).toEqual([1, 1, 1, 1, 1]);
         expect(rows.map((row) => row.kept)).toEqual([1, 1, 1, 1, 1]);
-        // Comparing the column with the window start directly drops all of
-        // them except the one without seconds.
         expect(rows.map((row) => row.plainKept)).toEqual([0, 0, 1, 0, 0]);
       }),
     );
@@ -762,11 +711,9 @@ describe("usage bucket query plans", () => {
         const sql = yield* SqlClient.SqlClient;
         const plan = yield* planOf(sql, usageBucketQueries(sql, fromMinute).tokens);
 
-        // The scope is one (thread_id, created_at) seek per thread...
         expect(plan).toContain(
           "SEARCH a EXISTS USING INDEX idx_projection_thread_activities_thread_created (thread_id=? AND created_at>?)",
         );
-        // ...and no activity or event read runs over more than a scoped thread.
         expect(plan.filter((detail) => /^SCAN (a|e)\b/.test(detail))).toEqual([]);
         const activityReads = plan.filter((detail) =>
           detail.includes("idx_projection_thread_activities"),
@@ -786,8 +733,6 @@ describe("usage bucket query plans", () => {
         const sql = yield* SqlClient.SqlClient;
         const plan = yield* planOf(sql, usageBucketQueries(sql, fromMinute).turns);
 
-        // No index holds occurred_at, so the events are the outer loop, read
-        // by event type, and the raw time bound applies there.
         const eventLoop = plan.indexOf(
           "SEARCH e USING INDEX idx_orchestration_events_profile_turn_events (event_type=?)",
         );
@@ -842,8 +787,6 @@ describe("chunkByMinute", () => {
 
     const chunks = chunkByMinute(buckets, 3, Number.POSITIVE_INFINITY);
 
-    // Minute 00:01 does not fit next to minute 00:00's two buckets under a
-    // cap of 3 — it moves WHOLE to the next chunk, never split.
     expect(chunks.map((chunk) => chunk.map((item) => item.minute))).toEqual([
       ["2026-08-10T00:00:00Z", "2026-08-10T00:00:00Z"],
       ["2026-08-10T00:01:00Z", "2026-08-10T00:01:00Z", "2026-08-10T00:02:00Z"],
@@ -851,8 +794,6 @@ describe("chunkByMinute", () => {
   });
 
   it("splits on the byte budget before the count cap is reached", () => {
-    // Four one-bucket minutes, each ~large; a budget of ~2.5 buckets' bytes
-    // forces two per chunk even though the count cap (500) is nowhere near.
     const oneBucketBytes = Buffer.byteLength(JSON.stringify(bucket("2026-08-10T00:00:00Z"))) + 1;
     const buckets = [
       bucket("2026-08-10T00:00:00Z"),
@@ -869,9 +810,6 @@ describe("chunkByMinute", () => {
   });
 
   it("never splits one minute across chunks even when it alone busts the byte budget", () => {
-    // A single enormous minute (many buckets) exceeding the budget must ship
-    // as ONE oversized chunk: splitting it would let the API's
-    // minute-replacement delete the first half, and dropping it loses data.
     const buckets = [
       bucket("2026-08-10T00:00:00Z"),
       ...Array.from({ length: 10 }, (_, index) => bucket("2026-08-10T00:01:00Z", index)),
@@ -887,14 +825,10 @@ describe("chunkByMinute", () => {
       chunk.some((item) => item.minute === "2026-08-10T00:01:00Z"),
     );
     expect(oversized?.filter((item) => item.minute === "2026-08-10T00:01:00Z")).toHaveLength(10);
-    // The neighbouring minutes were not dropped either.
     expect(chunks.flat()).toHaveLength(12);
   });
 
   it("500 buckets of realistic size would overflow the transport cap without the byte budget", () => {
-    // The regression this exists for: USAGE_PUSH_MAX_BUCKETS (500) buckets
-    // with plausible dimension strings serialize past 64 KiB. The byte
-    // budget must split them even though the count cap alone would not.
     const buckets = Array.from({ length: 500 }, (_, index) =>
       bucket(minuteStartIso(Date.parse("2026-08-10T00:00:00Z") + index * 60_000), 20),
     );
@@ -939,8 +873,6 @@ describe("createAccountUsageReporter", () => {
         failPush = false;
         yield* Effect.promise(() => reporter.flushNow());
         const afterSuccess = yield* readSyncState(sql);
-        // Watermark = newest fully elapsed minute at flush start, scoped to
-        // the identity it belongs to.
         expect(afterSuccess?.watermarkMinute).toBe("2026-08-11T09:09:00Z");
         expect(afterSuccess?.lastFailureAt).toBeNull();
         expect(afterSuccess?.accountIdentity).toBe("https://accounts.example.com#org_1");
@@ -960,8 +892,6 @@ describe("createAccountUsageReporter", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* seedUsageFixture(sql);
 
-        // Flush "now" stays within the fixture's active minute, so the
-        // watermark safety lap keeps re-covering it as it grows.
         const flushedAt = Date.parse("2026-08-11T09:07:10.000Z");
         const { reporter, pushes } = makeReporterHarness(sql, { now: () => flushedAt });
 
@@ -971,7 +901,6 @@ describe("createAccountUsageReporter", () => {
         );
         expect(firstCodexBucket?.tokens).toBe(250);
 
-        // The same minute grows after it was already pushed.
         yield* seedTokenActivity(sql, {
           activityId: "act-4",
           threadId: "thread-a",
@@ -985,7 +914,6 @@ describe("createAccountUsageReporter", () => {
         const secondCodexBucket = pushes[1]?.request.models.find(
           (bucket) => bucket.minute === "2026-08-11T09:06:00Z" && bucket.provider === "codex",
         );
-        // Absolute recompute: 250 + the 600 regrowth, not an increment.
         expect(secondCodexBucket?.tokens).toBe(850);
 
         reporter.stop();
@@ -993,10 +921,6 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
-  // Organizations are multi-member, so the identity carries the USER too:
-  // user B signing in to the SAME org on the same machine has received none
-  // of A's usage rows (they are keyed per user on the service) and must not
-  // inherit A's watermark. Same user signing back in stays incremental.
   it("re-backfills when a different user signs in to the same workspace, but not for the same user", async () => {
     await runReporterTest(
       Effect.gen(function* () {
@@ -1010,16 +934,12 @@ describe("createAccountUsageReporter", () => {
           accountIdentity: async () => identity,
         });
 
-        // User A syncs everything.
         yield* Effect.promise(() => reporter.flushNow());
         expect(pushes).toHaveLength(1);
 
-        // Same user again: incremental — the quiet window pushes nothing.
         yield* Effect.promise(() => reporter.flushNow());
         expect(pushes).toHaveLength(1);
 
-        // User B, same accountUrl and organization: A's watermark says
-        // nothing about B's rows — full backfill.
         identity = "https://accounts.example.com#org_1#user_b";
         yield* Effect.promise(() => reporter.flushNow());
         expect(pushes).toHaveLength(2);
@@ -1033,8 +953,6 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
-  // A watermark with no recorded identity (a row written before the identity
-  // column existed) proves nothing about the current account either.
   it("treats a NULL stored identity with a watermark as a mismatch and re-backfills", async () => {
     await runReporterTest(
       Effect.gen(function* () {
@@ -1053,8 +971,6 @@ describe("createAccountUsageReporter", () => {
         const { reporter, pushes } = makeReporterHarness(sql, { now: () => flushedAt });
 
         yield* Effect.promise(() => reporter.flushNow());
-        // Honoring the legacy watermark would push nothing (fixture is a day
-        // old); the identity mismatch forces the full backfill instead.
         expect(pushes).toHaveLength(1);
         expect(pushes[0]?.request.models).toHaveLength(3);
 
@@ -1085,9 +1001,6 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
-  // The incident: usage events keep arriving while a long flush runs, so the
-  // next flush used to start one debounce after the last one ended and the
-  // reporter held the event loop almost all the time.
   it("waits ten times the last flush's local work before the next debounced flush", async () => {
     await runReporterTest(
       Effect.gen(function* () {
@@ -1096,9 +1009,6 @@ describe("createAccountUsageReporter", () => {
 
         let clock = Date.parse("2026-08-11T09:10:30.000Z");
         let localWorkRuns = 0;
-        // Resolving the identity is part of a flush's local work: here each
-        // flush spends 50 ms of the injected clock on it, and activity arrives
-        // while it runs. The construction-time catch-up starts the first one.
         const harness: { notify?: () => void } = {};
         const { reporter } = makeReporterHarness(sql, {
           debounceMs: 5,
@@ -1112,7 +1022,6 @@ describe("createAccountUsageReporter", () => {
         });
         harness.notify = () => reporter.notifyActivity();
 
-        // 50 ms of local work holds the next flush back for 500 ms.
         yield* Effect.promise(() => sleep(200));
         expect(localWorkRuns).toBe(1);
         yield* Effect.promise(() => sleep(600));
@@ -1143,7 +1052,6 @@ describe("createAccountUsageReporter", () => {
 
         yield* Effect.promise(() => reporter.flushNow());
         reporter.notifyActivity();
-        // The sign-in nudge runs at once instead of waiting out the gap.
         yield* Effect.promise(() => reporter.flushNow());
         expect(localWorkRuns).toBe(2);
 
@@ -1180,11 +1088,9 @@ describe("createAccountUsageReporter", () => {
           },
         });
 
-        // The construction-time catch-up fails and starts the failure backoff.
         yield* Effect.promise(() => sleep(100));
         expect((yield* readSyncState(sql))?.lastFailureAt).not.toBeNull();
 
-        // An ordinary debounced flush is running when the sign-in nudge arrives.
         let releaseSignIn: (() => void) | undefined;
         signInGate = new Promise<void>((resolve) => {
           releaseSignIn = resolve;
@@ -1197,7 +1103,6 @@ describe("createAccountUsageReporter", () => {
         releaseSignIn?.();
         yield* Effect.promise(() => nudge);
 
-        // The running flush skipped for the backoff; the nudge still pushed.
         expect(successfulPushes).toHaveLength(1);
         reporter.stop();
       }),
@@ -1229,11 +1134,9 @@ describe("createAccountUsageReporter", () => {
           fromMinute: minuteStartIso(startedAt - 20 * 365 * 86_400_000),
         });
 
-        // A second slow flush right after stays quiet...
         yield* Effect.promise(() => reporter.flushNow());
         expect(logs).toHaveLength(1);
 
-        // ...until the interval has passed.
         clock += 10 * 60_000;
         yield* Effect.promise(() => reporter.flushNow());
         expect(logs).toHaveLength(2);
@@ -1249,7 +1152,6 @@ describe("createAccountUsageReporter", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* seedThread(sql, "thread-bulk", '{"provider":"codex","model":"gpt-5-codex"}');
-        // 501 prompts in 501 distinct minutes → 501 model buckets.
         const baseMs = Date.parse("2026-08-10T00:00:00.000Z");
         yield* seedBulkUserMessages(sql, baseMs, 501);
 
@@ -1258,8 +1160,6 @@ describe("createAccountUsageReporter", () => {
         });
         yield* Effect.promise(() => reporter.flushNow());
 
-        // Every bucket lands exactly once, in minute order, across several
-        // pushes — the exact split is byte-driven, not a count of 500.
         expect(pushes.length).toBeGreaterThan(1);
         const allModels = pushes.flatMap((push) => push.request.models);
         expect(allModels).toHaveLength(501);
@@ -1267,14 +1167,11 @@ describe("createAccountUsageReporter", () => {
           const { models } = push.request;
           expect(models.length).toBeGreaterThan(0);
           expect(models.length).toBeLessThanOrEqual(500);
-          // Each chunk's serialized rows respect the per-stream byte budget.
           expect(Buffer.byteLength(JSON.stringify(models))).toBeLessThanOrEqual(
             chunkingForTesting.USAGE_PUSH_MAX_STREAM_BYTES,
           );
           expect(push.request.skills).toHaveLength(0);
         }
-        // Chunks never share a minute: each push starts strictly after the
-        // previous one's last minute (minute-replacement safety).
         for (let index = 1; index < pushes.length; index += 1) {
           const previousLast = pushes[index - 1]?.request.models.at(-1)?.minute ?? "";
           const nextFirst = pushes[index]?.request.models[0]?.minute ?? "";
@@ -1286,16 +1183,11 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
-  // A large first-sync backfill must not lose all progress to one mid-way
-  // 429: the watermark advances after each pushed chunk, so the next flush
-  // resumes from the failed chunk instead of replaying the whole history
-  // (which a sustained rate limit could keep from ever completing).
   it("advances the watermark per chunk so a mid-backfill failure resumes, not replays", async () => {
     await runReporterTest(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* seedThread(sql, "thread-bulk", '{"provider":"codex","model":"gpt-5-codex"}');
-        // 501 prompts in 501 distinct minutes → 2 chunks (500 + 1).
         const baseMs = Date.parse("2026-08-10T00:00:00.000Z");
         yield* seedBulkUserMessages(sql, baseMs, 501);
 
@@ -1311,41 +1203,29 @@ describe("createAccountUsageReporter", () => {
           },
         });
 
-        // First flush: chunk 1 lands, chunk 2 hits the rate limit.
         yield* Effect.promise(() => reporter.flushNow());
         expect(pushes).toHaveLength(1);
         const deliveredCount = pushes[0]?.models.length ?? 0;
         expect(deliveredCount).toBeGreaterThan(0);
         const afterFailure = yield* readSyncState(sql);
-        // The watermark reflects the last successful chunk: the newest
-        // minute fully covered before chunk 2's first bucket (one bucket per
-        // minute here, so that is the minute before bucket `deliveredCount`).
         expect(afterFailure?.watermarkMinute).toBe(
           minuteStartIso(baseMs + (deliveredCount - 1) * 60_000),
         );
         expect(afterFailure?.lastFailureAt).not.toBeNull();
 
-        // Next flush resumes from the failed chunk: only the watermark's
-        // safety lap plus the unpushed tail, never replaying everything
-        // already delivered.
         failFromPush = Number.POSITIVE_INFINITY;
         yield* Effect.promise(() => reporter.flushNow());
         expect(pushes.length).toBeGreaterThan(1);
-        // The resume starts at the safety lap behind the watermark — two
-        // minutes of overlap, not the start of history.
         expect(pushes[1]?.models[0]?.minute).toBe(
           minuteStartIso(baseMs + (deliveredCount - 3) * 60_000),
         );
         const resumed = pushes.slice(1).flatMap((request) => request.models);
         expect(resumed.length).toBeLessThanOrEqual(501 - deliveredCount + 3);
-        // Everything is on the account exactly where a fully successful
-        // flush would have put it.
         const deliveredMinutes = new Set(
           pushes.flatMap((request) => request.models.map((bucket) => bucket.minute)),
         );
         expect(deliveredMinutes.size).toBe(501);
         const afterSuccess = yield* readSyncState(sql);
-        // Final state matches a fully successful flush exactly.
         expect(afterSuccess?.watermarkMinute).toBe(minuteStartIso(baseMs + 501 * 60_000));
         expect(afterSuccess?.lastFailureAt).toBeNull();
 
@@ -1397,19 +1277,16 @@ describe("createAccountUsageReporter", () => {
           },
         });
 
-        // First scheduled flush fails and records the failure.
         reporter.notifyActivity();
         yield* Effect.promise(() => sleep(50));
         expect(attempts).toBe(1);
 
-        // Activity inside the backoff window does not retry.
         failPush = false;
         nowMs += 30_000;
         reporter.notifyActivity();
         yield* Effect.promise(() => sleep(50));
         expect(attempts).toBe(1);
 
-        // Past the window, the next activity retries and succeeds.
         nowMs += 31_000;
         reporter.notifyActivity();
         yield* Effect.promise(() => sleep(50));
@@ -1417,7 +1294,7 @@ describe("createAccountUsageReporter", () => {
         const state = yield* readSyncState(sql);
         expect(state?.lastFailureAt).toBeNull();
         expect(state?.watermarkMinute).toBe(minuteStartIso(nowMs - 60_000));
-        expect(pushes.length).toBe(0); // harness default push was overridden
+        expect(pushes.length).toBe(0);
 
         reporter.stop();
       }),
@@ -1493,7 +1370,6 @@ describe("createAccountUsageReporter", () => {
         yield* Effect.promise(() => restarted.reporter.flushNow());
         restarted.reporter.stop();
         expect(restarted.pushes).toHaveLength(1);
-        // Another account cannot inherit either the old watermark or event acknowledgement.
         const other = makeReporterHarness(sql, {
           baseDir: home,
           now: () => nowMs,
