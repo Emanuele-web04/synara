@@ -519,3 +519,16 @@ describe("toggleTerminalPaneInState", () => {
     expect(shown.panes).toHaveLength(3);
   });
 });
+
+describe("swarm pane", () => {
+  it("keeps one pane, shows the swarm opened last and restores it", () => {
+    const first = openPaneInState(createDefaultRightDockState(), {
+      paneId: "a",
+      kind: "swarm",
+      swarmId: "one",
+    });
+    const second = openPaneInState(first, { paneId: "b", kind: "swarm", swarmId: "two" });
+    expect(second.panes.map((pane) => [pane.id, pane.swarmId])).toEqual([["a", "two"]]);
+    expect(sanitizeRightDockThreadState(JSON.parse(JSON.stringify(second)))).toEqual(second);
+  });
+});

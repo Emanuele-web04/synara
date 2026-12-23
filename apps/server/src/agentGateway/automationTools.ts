@@ -45,6 +45,7 @@ import {
   readStringArg,
 } from "./toolInput.ts";
 import {
+  type GatewayToolError,
   READ_ONLY_TOOL_ANNOTATIONS,
   WRITE_TOOL_ANNOTATIONS,
   gatewayToolErrorResult,
@@ -211,6 +212,9 @@ interface AutomationToolDependencies {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, ToolInputError>;
+  readonly assertCallerMayDelegate: (
+    callerThreadId: string,
+  ) => Effect.Effect<void, GatewayToolError>;
   readonly assertCallerMayDriveThread: (
     caller: OrchestrationThreadShell,
     target: OrchestrationThreadShell,
@@ -330,6 +334,7 @@ export function makeAgentGatewayAutomationTools(
   const {
     automationService,
     requireThreadShell,
+    assertCallerMayDelegate,
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal,
@@ -458,6 +463,7 @@ export function makeAgentGatewayAutomationTools(
     handler: (args, context) =>
       Effect.gen(function* () {
         const caller = yield* requireThreadShell(context.callerThreadId);
+        yield* assertCallerMayDelegate(context.callerThreadId);
         const name = readStringArg(args, "name", { required: true })!;
         const prompt = readStringArg(args, "prompt", { required: true })!;
         const mode = readMode(args);
@@ -800,6 +806,7 @@ export function makeAgentGatewayAutomationTools(
       Effect.gen(function* () {
         const automationId = readStringArg(args, "automationId", { required: true })!;
         const caller = yield* requireThreadShell(context.callerThreadId);
+        yield* assertCallerMayDelegate(context.callerThreadId);
         const { definition } = yield* requireAutomationDefinition(automationId);
         yield* assertCallerMayManageAutomation(caller, definition, context);
         if (definition.proposalState === "pending") {

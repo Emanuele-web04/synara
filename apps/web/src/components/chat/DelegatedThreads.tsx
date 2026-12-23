@@ -169,6 +169,30 @@ export function useDelegatedThreadCountsLabel(
     .join(", ");
 }
 
+export function DelegatedThreadReviewButton({
+  title,
+  className,
+  onClick,
+}: {
+  readonly title: string;
+  readonly className?: string | undefined;
+  readonly onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      className={cn("shrink-0", className)}
+      aria-label={t("chat:delegatedThreads_reviewThread", { title })}
+      onClick={onClick}
+    >
+      {t("chat:delegatedThreads_review")}
+    </Button>
+  );
+}
+
 export function DelegatedThreadRow({
   title,
   detail,
@@ -186,7 +210,6 @@ export function DelegatedThreadRow({
   readonly elapsed: string | null;
   readonly onOpen?: (() => void) | undefined;
 }) {
-  const { t } = useTranslation();
   const needsYou = status === "needsYou";
   const body = (
     <>
@@ -243,16 +266,7 @@ export function DelegatedThreadRow({
         <div className={bodyClassName}>{body}</div>
       )}
       {onOpen && needsYou ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="mr-2 shrink-0"
-          aria-label={t("chat:delegatedThreads_reviewThread", { title })}
-          onClick={onOpen}
-        >
-          {t("chat:delegatedThreads_review")}
-        </Button>
+        <DelegatedThreadReviewButton title={title} className="mr-2" onClick={onOpen} />
       ) : null}
     </div>
   );

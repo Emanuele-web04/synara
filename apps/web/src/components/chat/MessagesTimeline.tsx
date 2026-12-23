@@ -76,8 +76,9 @@ import { syncAnimationsToTimelineOrigin } from "~/lib/animationTimelineSync";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
 import { mapsEqual, setsEqual, useStableValue } from "~/hooks/useStableValue";
-import { MCP_CONNECTORS_ON } from "~/betaFeatures";
+import { MCP_CONNECTORS_ON, SWARMS_ON } from "~/betaFeatures";
 import { McpConnectorProposalCard } from "../settings/McpConnectorProposalCard";
+import { SwarmCard } from "./SwarmCard";
 import { Button } from "../ui/button";
 import { LiveStatusSpinner } from "../ui/spinner";
 import { composerOverlayScrollFadeVars } from "./composerOverlay";
@@ -2519,6 +2520,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   row.connectorProposalIds?.map((proposalId) => (
                     <div key={proposalId} className="mt-2">
                       <McpConnectorProposalCard proposalId={proposalId} />
+                    </div>
+                  ))}
+                {SWARMS_ON &&
+                  row.swarmIds?.map((swarmId) => (
+                    <div key={swarmId} className="mt-2">
+                      <SwarmCard swarmId={swarmId} />
                     </div>
                   ))}
                 {(() => {

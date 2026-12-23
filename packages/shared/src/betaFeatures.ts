@@ -66,6 +66,9 @@ export const QUICK_CHAT_BETA_FEATURE = "quick-chat";
  */
 export const INFINITY_BETA_FEATURE = "infinity";
 
+/** Not Beta-only: swarms ship in every flavor with a Beta label. */
+export const SWARMS_BETA_FEATURE = "swarms";
+
 export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
 
 export function isBetaFeatureEnabled(

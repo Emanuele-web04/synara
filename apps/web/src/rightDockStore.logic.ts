@@ -17,6 +17,7 @@ const RIGHT_DOCK_PANE_KINDS = [
   "canvas",
   "artifact",
   "backgroundTasks",
+  "swarm",
 ] as const;
 
 export type RightDockPaneKind = (typeof RIGHT_DOCK_PANE_KINDS)[number];
@@ -36,6 +37,7 @@ export interface RightDockPane {
   pullRequestNumber: number | null;
   pullRequestInitialTab: PullRequestInitialTab | null;
   artifactId?: string | null;
+  swarmId?: string | null;
   canvasWorkId?: string | null;
   canvasPageId?: string | null;
 }
@@ -113,6 +115,9 @@ function sanitizePersistedPane(value: unknown): RightDockPane | null {
     /^[a-f0-9]{32}$/.test(candidate.artifactId)
       ? { artifactId: candidate.artifactId }
       : {}),
+    ...(candidate.kind === "swarm" && typeof candidate.swarmId === "string"
+      ? { swarmId: candidate.swarmId }
+      : {}),
     canvasWorkId: typeof candidate.canvasWorkId === "string" ? candidate.canvasWorkId : null,
     canvasPageId: typeof candidate.canvasPageId === "string" ? candidate.canvasPageId : null,
   };
@@ -174,6 +179,7 @@ export interface OpenPaneInput {
   pullRequestNumber?: number | null;
   pullRequestInitialTab?: PullRequestInitialTab | null;
   artifactId?: string | null;
+  swarmId?: string | null;
   canvasWorkId?: string | null;
   canvasPageId?: string | null;
 }
@@ -191,6 +197,7 @@ function createPane(input: OpenPaneInput): RightDockPane {
     pullRequestNumber: input.pullRequestNumber ?? null,
     pullRequestInitialTab: input.pullRequestInitialTab ?? null,
     ...(input.kind === "artifact" ? { artifactId: input.artifactId ?? null } : {}),
+    ...(input.kind === "swarm" ? { swarmId: input.swarmId ?? null } : {}),
     canvasWorkId: input.canvasWorkId ?? null,
     canvasPageId: input.canvasPageId ?? null,
   };
@@ -202,6 +209,9 @@ function singletonPaneReopenPatch(input: OpenPaneInput): Partial<RightDockPane> 
   }
   if (input.kind === "artifact" && input.artifactId !== undefined) {
     return { artifactId: input.artifactId };
+  }
+  if (input.kind === "swarm" && input.swarmId !== undefined) {
+    return { swarmId: input.swarmId };
   }
   if (input.kind === "canvas" && input.canvasWorkId !== undefined) {
     return { canvasWorkId: input.canvasWorkId ?? null, canvasPageId: input.canvasPageId ?? null };

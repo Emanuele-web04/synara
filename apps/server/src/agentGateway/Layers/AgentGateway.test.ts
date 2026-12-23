@@ -3,7 +3,12 @@ import {
   HostConnectionRegistryService,
 } from "../../hostConnections/registry";
 import { ServerEnvironment } from "../../environment/Services/ServerEnvironment";
-import { EnvironmentId, type HostConnection, type RemoteAgentCall } from "@synara/contracts";
+import {
+  EnvironmentId,
+  type HostConnection,
+  type RemoteAgentCall,
+  type SwarmTaskState,
+} from "@synara/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import { afterEach, vi } from "vitest";
 
@@ -67,6 +72,7 @@ import {
   Schema,
   Semaphore,
   Stream,
+  Queue,
 } from "effect";
 import { TestClock } from "effect/testing";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -95,6 +101,7 @@ import { OrchestrationProjectionPipelineLive } from "../../orchestration/Layers/
 import { OrchestrationProjectionSnapshotQueryLive } from "../../orchestration/Layers/ProjectionSnapshotQuery.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import { OrchestrationCommandReceiptRepository } from "../../persistence/Services/OrchestrationCommandReceipts.ts";
+import { SwarmRepository } from "../../persistence/Services/SwarmRepository.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
@@ -441,6 +448,7 @@ function makeHarnessLayer(
     readonly hubCoordinator?: boolean;
     readonly dispatch?: (typeof OrchestrationEngineService)["Service"]["dispatch"];
     readonly commandReceipts?: (typeof OrchestrationCommandReceiptRepository)["Service"];
+    readonly swarms?: (typeof SwarmRepository)["Service"];
     readonly failDispatch?: (command: OrchestrationCommand) => boolean;
     readonly dispatchDelayMs?: number;
     readonly interruptedOperations?: ReadonlyArray<AgentGatewayOperationRecord>;
@@ -1508,6 +1516,7 @@ function makeHarnessLayer(
         options.commandReceipts
           ? Layer.succeed(OrchestrationCommandReceiptRepository, options.commandReceipts)
           : Layer.empty,
+        options.swarms ? Layer.succeed(SwarmRepository, options.swarms) : Layer.empty,
       ),
     ),
     Layer.provide(
@@ -1599,6 +1608,15 @@ function makeHarnessLayer(
 function toolResultJson(result: Record<string, unknown> | undefined): Record<string, unknown> {
   const content = (result?.content as Array<{ text: string }> | undefined) ?? [];
   return JSON.parse(content[0]?.text ?? "{}") as Record<string, unknown>;
+}
+
+function swarmsWithWorker(workerThreadId: string, state: SwarmTaskState, slotHeld = false) {
+  return {
+    findTaskByThread: (threadId: string) =>
+      Effect.succeed(threadId === workerThreadId ? { state, slotHeld } : null),
+    listLive: () => Effect.succeed([]),
+    wake: Effect.runSync(Queue.sliding<void>(1)),
+  } as unknown as (typeof SwarmRepository)["Service"];
 }
 
 function isToolError(result: Record<string, unknown> | undefined): boolean {
@@ -3109,7 +3127,13 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  for (const kind of ["unmanaged", "group-member", "worker", "coordinator"] as const) {
+  for (const kind of [
+    "unmanaged",
+    "group-member",
+    "worker",
+    "coordinator",
+    "swarm-worker",
+  ] as const) {
     it.effect(`applies remote write policy to the real thread principal: ${kind}`, () => {
       const connection: HostConnection = {
         hostId: "paired-book",
@@ -3148,7 +3172,9 @@ describe("AgentGateway", () => {
       const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
         remoteEnvironment: true,
         remoteConnections: new TestConnections(),
-        threadPrincipal: kind,
+        ...(kind === "swarm-worker"
+          ? { swarms: swarmsWithWorker("thread-parent", "working") }
+          : { threadPrincipal: kind }),
       });
       return Effect.gen(function* () {
         const harness = yield* makeHarness;
@@ -3157,12 +3183,15 @@ describe("AgentGateway", () => {
           name: "synara_send_message",
           args: { environmentId: "book", threadId: "remote-target", message: "continue" },
         });
-        const denied = kind === "worker" || kind === "coordinator";
+        const denied = kind === "worker" || kind === "coordinator" || kind === "swarm-worker";
         assert.equal(response.status, 200);
         assert.equal(response.result?.isError === true, denied);
         assert.lengthOf(forwarded, denied ? 0 : 1);
         if (denied)
-          assert.include(JSON.stringify(response.result), "ownership is local to the hub");
+          assert.include(
+            JSON.stringify(response.result),
+            kind === "swarm-worker" ? "Swarm workers cannot" : "ownership is local to the hub",
+          );
         else assert.equal(toolResultJson(response.result).accepted, true);
       }).pipe(Effect.provide(gatewayLayer));
     });
@@ -6116,6 +6145,48 @@ describe("AgentGateway", () => {
             completion.next,
             resumesCreator ? "end your turn" : "synara_wait_for_threads until allTerminal",
           );
+        }).pipe(Effect.provide(gatewayLayer));
+      },
+    );
+  }
+
+  for (const [state, slotHeld, isRefused] of [
+    ["working", true, true],
+    ["cancelled", true, true],
+    ["completed", false, false],
+  ] as const) {
+    it.effect(
+      `${isRefused ? "refuses" : "allows"} new or driven threads from a ${state} swarm worker`,
+      () => {
+        const swarms = swarmsWithWorker("thread-parent", state, slotHeld);
+        const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], { swarms });
+        return Effect.gen(function* () {
+          const harness = yield* makeHarness;
+          const task = { prompt: "Help", target: { provider: "codex", model: "gpt-5.5" } };
+          for (const attempt of [
+            { name: "synara_create_thread", args: { requestId: "same-plan", ...task } },
+            { name: "synara_create_threads", args: { requestId: "same-plan", threads: [task] } },
+            { name: "synara_create_automation", args: { name: "monitor", prompt: "check" } },
+            { name: "synara_create_kanban_draft", args: { requestId: "draft", title: "Help" } },
+            { name: "synara_send_message", args: { threadId: "thread-child", message: "Go" } },
+          ]) {
+            const { result } = yield* harness.callTool({ token: "token-parent", ...attempt });
+            const text = toolErrorText(result);
+            assert.equal(isToolError(result), isRefused, `${attempt.name}: ${text}`);
+            if (isRefused) assert.include(text, "Swarm workers cannot start");
+          }
+          const card = yield* harness.callTool({
+            token: "token-parent",
+            name: "synara_create_kanban_task",
+            args: { requestId: "card", title: "Help", description: "Help" },
+          });
+          assert.equal(
+            toolErrorText(card.result).includes("Swarm workers cannot start"),
+            isRefused,
+          );
+          const created = harness.dispatched.filter((command) => command.type === "thread.create");
+          assert.equal(created.length === 0, isRefused);
+          assert.equal(harness.automationCreates.length === 0, isRefused);
         }).pipe(Effect.provide(gatewayLayer));
       },
     );

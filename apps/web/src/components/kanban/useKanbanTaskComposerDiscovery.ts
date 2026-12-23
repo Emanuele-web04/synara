@@ -135,6 +135,7 @@ export function useKanbanTaskComposerDiscovery(input: UseKanbanTaskComposerDisco
     canOfferSideCommand: false,
     canOfferExportCommand: false,
     canOfferDesignCommand: false,
+    canOfferSwarmCommand: false,
     surfaceAppSlashCommands: KANBAN_SUPPORTED_APP_SLASH_COMMANDS,
     providerArtifacts,
     dynamicAgents,

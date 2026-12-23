@@ -12,6 +12,7 @@ import {
   PULL_REQUEST_AUTO_FIX_BETA_FEATURE,
   MATES_BETA_FEATURE,
   QUICK_CHAT_BETA_FEATURE,
+  SWARMS_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 
@@ -25,6 +26,8 @@ export const isBetaFeatureOn = (feature: string): boolean =>
   isBetaFeatureEnabled(feature, DESKTOP_FLAVOR);
 
 export const GROUPS_ON = isBetaFeatureOn(GROUPS_BETA_FEATURE);
+
+export const SWARMS_ON = isBetaFeatureOn(SWARMS_BETA_FEATURE);
 
 export const MATES_ON = isBetaFeatureOn(MATES_BETA_FEATURE);
 

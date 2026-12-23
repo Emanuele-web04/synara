@@ -6,6 +6,7 @@ folder keeps a small set of focused guides that stay in sync with the repository
 - [Quickstart](./quickstart.md) — from installation to your first reviewed change in about five minutes.
 - [Core concepts](./core-concepts.md) — projects, tasks, environments, provider sessions, and Git ownership.
 - [Hubs](./hubs.md) — a coordinator that runs parallel threads with shared instructions, memory, and a Library.
+- [Swarms](./swarms.md) — run many independent tasks in parallel from one project chat, after you approve the plan.
 - [Providers](./providers.md) — what Synara manages and what stays provider-owned.
 - [External MCP integrations](./external-mcp.md) — pair another local app with a scoped Synara task surface.
 - [Connectors](./mcp-connectors.md) — sign in to remote MCP servers (Supabase, Linear, ...) for agents in Synara.
