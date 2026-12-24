@@ -15,8 +15,13 @@ import {
 } from "../Services/SwarmRepository";
 
 type RecordRow = { readonly recordJson: string };
-const decodeSwarm = Schema.decodeUnknownEffect(Schema.fromJsonString(SwarmRecord));
-const decodeTask = Schema.decodeUnknownEffect(Schema.fromJsonString(SwarmTaskRecord));
+const parseSwarm = Schema.decodeUnknownEffect(Schema.fromJsonString(SwarmRecord));
+const parseTask = Schema.decodeUnknownEffect(Schema.fromJsonString(SwarmTaskRecord));
+
+const unreadable = (cause: unknown) =>
+  new SwarmRepositoryError({ message: "Could not read the saved swarm.", code: "storage", cause });
+const decodeSwarm = (json: string) => parseSwarm(json).pipe(Effect.mapError(unreadable));
+const decodeTask = (json: string) => parseTask(json).pipe(Effect.mapError(unreadable));
 
 const storageError = (cause: unknown) =>
   cause instanceof SwarmRepositoryError
@@ -24,6 +29,21 @@ const storageError = (cause: unknown) =>
     : new SwarmRepositoryError({ message: "Could not persist the swarm.", code: "storage", cause });
 const conflict = (message: string) => new SwarmRepositoryError({ message, code: "conflict" });
 const notFound = (message: string) => new SwarmRepositoryError({ message, code: "not-found" });
+
+const requireReadablePlan = (swarm: SwarmRecord, tasks: readonly SwarmTaskRecord[]) =>
+  parseSwarm(JSON.stringify(swarm)).pipe(
+    Effect.andThen(
+      Effect.forEach(tasks, (task) => parseTask(JSON.stringify(task)), { discard: true }),
+    ),
+    Effect.mapError(
+      (cause) =>
+        new SwarmRepositoryError({
+          message: `This swarm plan is invalid: ${cause.message}`,
+          code: "invalid",
+          cause,
+        }),
+    ),
+  );
 
 export const makeSwarmRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -84,21 +104,25 @@ export const makeSwarmRepository = Effect.gen(function* () {
               }
               return existing;
             }
-            const earlier = yield* sql<RecordRow>`
-              SELECT record_json AS "recordJson" FROM swarms
-              WHERE thread_id = ${swarm.threadId} AND status IN ('proposed', 'running', 'paused')
-            `.pipe(
-              Effect.flatMap((rows) => Effect.forEach(rows, (row) => decodeSwarm(row.recordJson))),
-            );
-            if (earlier.some((entry) => entry.status !== "proposed")) {
+            yield* requireReadablePlan(swarm, tasks);
+            const inProgress = yield* sql`
+              SELECT 1 FROM swarms
+              WHERE thread_id = ${swarm.threadId} AND status IN ('running', 'paused') LIMIT 1
+            `;
+            if (inProgress.length > 0) {
               return yield* Effect.fail(
                 conflict(
                   "This chat already has a swarm in progress. Stop it or let it finish first.",
                 ),
               );
             }
-            for (const entry of earlier)
-              yield* writeSwarm(entry, { ...entry, status: "dismissed" });
+            // Dismissed in SQL so a plan this version cannot decode never blocks the chat.
+            yield* sql`
+              UPDATE swarms SET status = 'dismissed', revision = revision + 1,
+                record_json = json_set(record_json, '$.status', 'dismissed',
+                  '$.revision', revision + 1, '$.updatedAt', ${new Date().toISOString()})
+              WHERE thread_id = ${swarm.threadId} AND status = 'proposed'
+            `;
             yield* sql`
               INSERT INTO swarms (swarm_id, thread_id, status, wake_pending, revision, record_json, created_at)
               VALUES (${swarm.id}, ${swarm.threadId}, ${swarm.status}, 0, ${swarm.revision},
