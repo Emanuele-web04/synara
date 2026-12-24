@@ -44,6 +44,7 @@ export const SEO_KEYWORDS = [
   "Grok Build",
   "Devin CLI workspace",
   "Pi coding agent",
+  "Oh My Pi",
   "Factory Droid",
   "Git worktrees",
   "agent browser verification",
