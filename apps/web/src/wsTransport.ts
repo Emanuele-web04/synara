@@ -114,7 +114,9 @@ import { APP_VERSION } from "./branding";
 import { t } from "./i18n/bootTranslator";
 import { isRequestOutcomeUnknown } from "./lib/requestOutcome";
 import {
+  getRpcCapacityRetryAfterMs,
   getUnaryRpcCapacityRetryDelayMs,
+  isRpcCapacityExceededError,
   MAX_UNARY_RPC_CAPACITY_RETRY_ATTEMPTS,
   UNARY_RPC_CAPACITY_QUEUE_WAIT_MS,
 } from "./lib/expensiveReadRetry";
@@ -1619,6 +1621,15 @@ export class WsTransport {
             delivery: "unknown",
           });
         }
+      }
+      if (isRpcCapacityExceededError(failure)) {
+        failure = new WsRpcError({
+          message: t("common:synaraIsBusyTryAgain"),
+          code: failure.code,
+          retryable: failure.retryable !== false,
+          retryAfterMs: getRpcCapacityRetryAfterMs(failure),
+          cause: failure,
+        });
       }
       if (
         uncertainTurn &&

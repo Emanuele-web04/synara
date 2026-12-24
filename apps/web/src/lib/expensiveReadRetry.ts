@@ -8,8 +8,8 @@ const RPC_CAPACITY_EXCEEDED_CODES = new Set<string>(WS_REQUEST_CAPACITY_EXCEEDED
 export const RPC_CAPACITY_RETRY_LIMIT = 12;
 export const MAX_UNARY_RPC_CAPACITY_RETRY_ATTEMPTS = RPC_CAPACITY_RETRY_LIMIT;
 export const DEFAULT_RPC_CAPACITY_RETRY_MS = WS_REQUEST_CAPACITY_RETRY_AFTER_MS;
-export const UNARY_RPC_CAPACITY_QUEUE_WAIT_MS =
-  MAX_UNARY_RPC_CAPACITY_RETRY_ATTEMPTS * DEFAULT_RPC_CAPACITY_RETRY_MS;
+/** Long enough to sit out a stalled server; a shorter wait turns every stall into an error on screen. */
+export const UNARY_RPC_CAPACITY_QUEUE_WAIT_MS = 30_000;
 const DEFAULT_GENERIC_RETRY_LIMIT = 3;
 
 export function isRpcCapacityExceededError(error: unknown): error is {

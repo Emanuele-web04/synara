@@ -508,6 +508,7 @@
   "reportQueuedLocally": "Report queued locally",
   "reviewIsUnavailable": "Review is unavailable",
   "somethingWentWrong": "Something went wrong.",
+  "synaraIsBusyTryAgain": "Synara is busy right now. Try again in a moment.",
   "synaraServerIsBusy": "Synara server is busy",
   "threadUpdatesPaused": "Thread updates paused",
   "unavailableUseAuto": "Unavailable, use Auto",
