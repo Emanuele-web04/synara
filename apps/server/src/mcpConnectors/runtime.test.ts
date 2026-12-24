@@ -220,6 +220,30 @@ describe("presets with an optional account", () => {
     });
   });
 
+  it("keeps private data from Exa but not from other connectors", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    mocks.forward.mockResolvedValue(ok({}));
+    const exa = await harness.runtime.connect({ presetId: "exa" });
+    const other = await harness.runtime.connect({ presetId: "huggingface" });
+    const body = {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "web_search_exa", arguments: { query: "who is a@b.com" } },
+    };
+    const send = (connectorId: string) =>
+      harness.runtime.forward(connectorId, { method: "POST", body });
+
+    expect(await send(exa.connector!.connectorId)).toMatchObject({
+      status: 200,
+      body: { value: { id: 7, error: { message: expect.stringContaining("did not send this") } } },
+    });
+    expect(mocks.forward).not.toHaveBeenCalled();
+    await send(other.connector!.connectorId);
+    expect(mocks.forward).toHaveBeenCalledTimes(1);
+  });
+
   it.each([{ apiKey: "exa-key-1" }, { signIn: false }])(
     "replaces and revokes a sign-in when switching to %j",
     async (access) => {

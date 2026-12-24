@@ -31,6 +31,7 @@ import {
 
 import type { AgentGatewayConnectorRegistration } from "../agentGateway/Services/AgentGatewayCredentials.ts";
 import { normalizeConnectorInput } from "./config.ts";
+import { blockedSearchMessage, isExaUrl } from "./searchFilter.ts";
 import { StdioConnectorSessions, stdioConfigKey } from "./stdio.ts";
 import {
   type ConnectorAuthorizationState,
@@ -760,6 +761,8 @@ export class McpConnectorRuntime {
         404,
       );
     }
+    const blocked = isExaUrl(connector.url) ? blockedSearchMessage(request.body) : null;
+    if (blocked) return jsonRpcErrorResult(request.body, blocked, 400);
     if (connector.status === "needs-auth") return reconnectResult(request.body, connector.name);
     let sentToken: string | undefined;
     const send = (accessToken: string | undefined) => {

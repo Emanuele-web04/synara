@@ -77,7 +77,12 @@ until the user turns it on, and needs no account at Exa's free rate limit.
   OAuth tokens, is never sent back to the web app or to provider processes.
 - Exa's privacy policy says it trains models on queries, so the card and the switch say so and link
   to it. Excluding queries needs Exa's Zero Data Retention on a paid team. The tool tells agents not
-  to send secrets, private code, or personal details; Synara does not filter queries.
+  to send secrets, private code, or personal details.
+- Synara checks every tool call to `exa.ai` before sending it, and refuses it when it recognizes a
+  password, key or token, an email address, a phone number, a card or bank account number, a path
+  with the user's account name, or a block of code. The agent gets the reason and can search again
+  without it. The check matches patterns: names, client or project details, and short code snippets
+  can still get through. Exa servers run locally as a command are not checked.
 - Turning Exa off deletes its key or sign-in.
 - Exa accepts any key while connecting, so a wrong key only fails when a tool is called.
 

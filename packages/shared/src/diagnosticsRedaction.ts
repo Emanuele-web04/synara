@@ -258,7 +258,7 @@ interface Replacement {
 /** Order matters: PEM blocks and git remotes run before the email/URL rules, and the home directory collapses before user-dir patterns. */
 // PEM blocks are replaced before input truncation so a key split across the
 // maxLength boundary never leaks material.
-const PEM_BLOCK =
+export const PEM_BLOCK =
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi;
 
 // Match the key before its value so "config: token=..." still masks the token; keep key scans bounded on long inputs.
@@ -273,6 +273,17 @@ const SENSITIVE_VALUE = new RegExp(
   String.raw`(?:(?:basic|bearer|token)[\t\p{Zs}]+)?(?:${QUOTED_VALUE.source}|(?:[^\s,;&]|[,;&](?!["']?[\w-]{1,64}["']?[\t\p{Zs}]*[:=]))+)`,
   "u",
 );
+
+export const KNOWN_TOKEN_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bsk-ant-[A-Za-z0-9_-]+/g,
+  /\bsk-[A-Za-z0-9_-]{16,}/g,
+  /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bxox[abprs]-[A-Za-z0-9-]+/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{35}\b/g,
+  /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+];
 
 const RULES: ReadonlyArray<Replacement> = [
   { pattern: /\bssh:\/\/git@[^\s'"]+/g, replace: "<git-url>" },
@@ -358,17 +369,7 @@ const RULES: ReadonlyArray<Replacement> = [
     ),
     replace: "Bearer [redacted]",
   },
-  { pattern: /\bsk-ant-[A-Za-z0-9_-]+/g, replace: REDACTED },
-  { pattern: /\bsk-[A-Za-z0-9_-]{16,}/g, replace: REDACTED },
-  { pattern: /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/g, replace: REDACTED },
-  { pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}/g, replace: REDACTED },
-  { pattern: /\bxox[abprs]-[A-Za-z0-9-]+/g, replace: REDACTED },
-  { pattern: /\bAKIA[0-9A-Z]{16}\b/g, replace: REDACTED },
-  { pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g, replace: REDACTED },
-  {
-    pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-    replace: REDACTED,
-  },
+  ...KNOWN_TOKEN_PATTERNS.map((pattern) => ({ pattern, replace: REDACTED })),
   { pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replace: "<ip>" },
   // Word boundaries stop matches inside net::ERR_* codes and stack locations like writable:570:12; HH:MM:SS timestamps are kept.
   {
