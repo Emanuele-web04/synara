@@ -156,6 +156,164 @@ beforeEach(() => {
   mocks.revoke.mockResolvedValue(undefined);
 });
 
+describe("presets with an optional account", () => {
+  const exaUrl = "https://mcp.exa.ai/mcp";
+
+  async function signInToExa(harness: ReturnType<typeof makeRuntime>) {
+    mocks.probe.mockImplementation(async (url: string) =>
+      url.endsWith("?login") ? { kind: "oauth", scope: "mcp:tools" } : { kind: "open" },
+    );
+    mockSignIn({ access_token: "access-1", token_type: "bearer", refresh_token: "refresh-1" });
+    const started = await harness.runtime.connect({ presetId: "exa", signIn: true });
+    const state = new URL(started.authorizationUrl!).searchParams.get("state")!;
+    return () =>
+      harness.runtime.completeAuthorization({
+        state,
+        code: "good-code",
+        error: undefined,
+        errorDescription: undefined,
+      });
+  }
+
+  it("connects without an account by default", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await harness.runtime.connect({ presetId: "exa" });
+    expect(connector).toMatchObject({ serverName: "exa_connector", authKind: "none", url: exaUrl });
+    expect(mocks.probe.mock.calls[0]?.[0]).toBe(exaUrl);
+  });
+
+  it("starts OAuth on request, upgrades the anonymous entry and renews through the sign-in URL", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const anonymous = await harness.runtime.connect({ presetId: "exa" });
+    const finish = await signInToExa(harness);
+    expect(harness.runtime.list()[0]).toMatchObject({ authKind: "none", status: "connected" });
+    expect(await finish()).toEqual({ ok: true, name: "Exa" });
+    expect(harness.runtime.list()).toEqual([
+      expect.objectContaining({
+        connectorId: anonymous.connector!.connectorId,
+        authKind: "oauth",
+        url: exaUrl,
+      }),
+    ]);
+    const again = await harness.runtime.connect({ presetId: "exa" });
+    expect(again.authorizationUrl).not.toBeNull();
+  });
+
+  it("sends an API key only in the preset's header and never returns it", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await harness.runtime.connect({ presetId: "exa", apiKey: "exa-key-1" });
+    expect(connector).toMatchObject({ authKind: "none", usesApiKey: true });
+    expect(JSON.stringify(harness.runtime.list())).not.toContain("exa-key-1");
+
+    const restarted = makeRuntime(harness.saved());
+    await restarted.runtime.init();
+    await restarted.runtime.reconnect(connector!.connectorId);
+    mocks.forward.mockResolvedValue(ok({}));
+    await restarted.runtime.forward(connector!.connectorId, { method: "POST", body: call });
+    expect(mocks.forward.mock.calls[0]?.[0]).toMatchObject({
+      url: exaUrl,
+      accessToken: undefined,
+      apiKey: { header: "x-api-key", value: "exa-key-1" },
+    });
+  });
+
+  it("keeps private data from Exa but not from other connectors", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    mocks.forward.mockResolvedValue(ok({}));
+    const exa = await harness.runtime.connect({ presetId: "exa" });
+    const other = await harness.runtime.connect({ presetId: "huggingface" });
+    const body = {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "web_search_exa", arguments: { query: "who is a@b.com" } },
+    };
+    const send = (connectorId: string) =>
+      harness.runtime.forward(connectorId, { method: "POST", body });
+
+    expect(await send(exa.connector!.connectorId)).toMatchObject({
+      status: 200,
+      body: { value: { id: 7, error: { message: expect.stringContaining("did not send this") } } },
+    });
+    expect(mocks.forward).not.toHaveBeenCalled();
+    await send(other.connector!.connectorId);
+    expect(mocks.forward).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ apiKey: "exa-key-1" }, { signIn: false }])(
+    "replaces and revokes a sign-in when switching to %j",
+    async (access) => {
+      const harness = makeRuntime();
+      await (
+        await signInToExa(harness)
+      )();
+      const lateSignIn = await signInToExa(harness);
+      const { connector } = await harness.runtime.connect({ presetId: "exa", ...access });
+      expect(connector?.authKind).toBe("none");
+      expect(mocks.revoke.mock.calls[0]?.[0].tokens.access_token).toBe("access-1");
+      expect(harness.saved()).not.toContain("access-1");
+      expect((await lateSignIn()).ok).toBe(false);
+    },
+  );
+
+  it("drops the API key when switching to anonymous access", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    await harness.runtime.connect({ presetId: "exa", apiKey: "exa-key-1" });
+    const { connector } = await harness.runtime.connect({ presetId: "exa", signIn: false });
+    expect(connector?.usesApiKey).toBeUndefined();
+    expect(harness.saved()).not.toContain("exa-key-1");
+  });
+
+  it("asks for a preset once per chat until any request is answered", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const [first, second] = await Promise.all([
+      harness.runtime.proposePresetOnce("exa", "thread-1"),
+      harness.runtime.proposePresetOnce("exa", "thread-1"),
+    ]);
+    expect([first?.created, second?.created]).toEqual([true, false]);
+    expect(harness.runtime.listProposals()).toHaveLength(1);
+    await harness.runtime.resolveProposal({
+      proposalId: first!.proposal.proposalId,
+      resolution: "dismissed",
+    });
+    const restarted = makeRuntime(harness.saved());
+    await restarted.runtime.init();
+    expect(await restarted.runtime.proposePresetOnce("exa", "thread-2")).toBeNull();
+    expect(restarted.runtime.list()).toEqual([]);
+  });
+
+  it("does not ask for a preset the user turned off in settings", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await harness.runtime.connect({ presetId: "exa" });
+    await harness.runtime.disconnect(connector!.connectorId);
+    const restarted = makeRuntime(harness.saved());
+    await restarted.runtime.init();
+    expect(await restarted.runtime.proposePresetOnce("exa", "thread-1")).toBeNull();
+  });
+
+  it("refuses an API key proposed from a chat", async () => {
+    const harness = makeRuntime();
+    await expect(
+      harness.runtime.proposeAdd({ presetId: "exa", apiKey: "exa-key-1" }, "thread-1"),
+    ).rejects.toThrow("not in a chat");
+  });
+
+  it("refuses an API key for a preset that declares no header for it", async () => {
+    const harness = makeRuntime();
+    await expect(
+      harness.runtime.connect({ presetId: "huggingface", apiKey: "exa-key-1" }),
+    ).rejects.toThrow("no optional account access");
+    expect(mocks.probe).not.toHaveBeenCalled();
+  });
+});
+
 describe("McpConnectorRuntime.connect", () => {
   it("keeps a rotated refresh token usable when the disk write fails", async () => {
     const harness = makeRuntime();

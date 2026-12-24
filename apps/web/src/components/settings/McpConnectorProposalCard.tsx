@@ -1,3 +1,4 @@
+import { WEB_SEARCH_CONNECTOR_PRESET_ID } from "@synara/shared/mcpConnectors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -10,8 +11,10 @@ import {
   MCP_CONNECTOR_CARD_CLASS_NAME,
   McpConnectorCardHeader,
   McpConnectorDetails,
+  WebSearchPrivacyLink,
 } from "./McpConnectorCard";
 import { t } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 export const MCP_CONNECTOR_PROPOSALS_QUERY_KEY = ["server", "mcpConnectorProposals"] as const;
 export function mcpConnectorProposalsQueryOptions() {
@@ -51,22 +54,35 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
     );
   const connector = proposal.connector;
   const pending = proposal.state === "pending";
+  const webSearch =
+    proposal.action === "add" && connector.presetId === WEB_SEARCH_CONNECTOR_PRESET_ID;
   const reviewOpen = pending && reviewingId === proposalId;
   return (
     <section
       className={`${MCP_CONNECTOR_CARD_CLASS_NAME} w-full max-w-xl`}
       aria-label={t("settings:connectornameConnectorProposal", { connectorName: connector.name })}
     >
-      <McpConnectorCardHeader connector={connector} />
+      <McpConnectorCardHeader
+        connector={connector}
+        subtitle={webSearch ? t("settings:webSearch") : undefined}
+      />
       {pending ? (
         <p className="mt-4 text-ui-sm text-muted-foreground">
-          {proposal.action === "remove"
-            ? t("settings:removeConnectornameFromSynaraAndStopAccessFrom", {
-                connectorName: connector.name,
-              })
-            : t("settings:connectConnectornameToUseItsToolsInNew", {
-                connectorName: connector.name,
-              })}
+          {proposal.action === "remove" ? (
+            t("settings:removeConnectornameFromSynaraAndStopAccessFrom", {
+              connectorName: connector.name,
+            })
+          ) : webSearch ? (
+            <Translation
+              message="settings:webSearchProposal"
+              values={{ name: connector.name }}
+              components={{ privacyLink: <WebSearchPrivacyLink /> }}
+            />
+          ) : (
+            t("settings:connectConnectornameToUseItsToolsInNew", {
+              connectorName: connector.name,
+            })
+          )}
         </p>
       ) : null}
       {reviewOpen ? (
@@ -105,14 +121,17 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
           <ProposalActions
             pending={mutation.isPending}
             acceptLabel={
-              reviewOpen
-                ? proposal.action === "remove"
-                  ? "Remove connector"
-                  : "Approve connector"
-                : "Review connection"
+              webSearch
+                ? t("settings:webSearchTurnOn")
+                : reviewOpen
+                  ? proposal.action === "remove"
+                    ? "Remove connector"
+                    : "Approve connector"
+                  : "Review connection"
             }
             onResolve={(resolution) => {
-              if (resolution === "accepted" && !reviewOpen) setReviewingId(proposalId);
+              if (resolution === "accepted" && !reviewOpen && !webSearch)
+                setReviewingId(proposalId);
               else mutation.mutate(resolution);
             }}
           />
@@ -122,7 +141,9 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
           {proposal.state === "accepted"
             ? proposal.action === "remove"
               ? t("settings:connectorRemoved")
-              : t("settings:approvedAvailableInNewChatsAfterConnection")
+              : webSearch
+                ? t("settings:webSearchOn")
+                : t("settings:approvedAvailableInNewChatsAfterConnection")
             : t("settings:dismissed")}
         </p>
       )}

@@ -52,7 +52,7 @@ elicitation requests other than tool approvals.
 ## Catalog
 
 The presets live in `packages/shared/src/mcpConnectors.ts`. Each one was checked against the live
-server: it either answers anonymously (Hugging Face) or accepts dynamic registration from an
+server: it either answers anonymously (Hugging Face, Exa) or accepts dynamic registration from an
 unknown client. Vercel documents that it admits only clients it has reviewed, yet a full sign-in
 from Synara succeeded on 2026-10-14; its consent page names Synara "An MCP client" until Vercel
 approves it through its [client review form](https://forms.gle/FQ3nYPbovoHvbfmz9). Todoist
@@ -61,6 +61,32 @@ clients, so its preset asks for the user's own Slack app (client ID and secret) 
 redirect URL to paste into it. Vendors that refuse registration (Figma) or require a
 pre-registered OAuth app (GitHub, Asana, HubSpot) are left out; their custom URLs fail with an
 explanation instead.
+
+## Web search with Exa
+
+Exa (`mcp.exa.ai/mcp`) is a preset with its own switch at the top of Settings → Connectors. It is off
+until the user turns it on, and needs no account at Exa's free rate limit.
+
+- `synara_web_search` is in every chat for agents without their own web search. While Exa is off it
+  sends nothing to Exa: it shows a **Turn on** card in the chat and waits up to 45 seconds, then the
+  search continues in the same turn. Once any request is answered, or the switch is turned off, Synara does not ask again; the
+  switch still works.
+- New chats also get Exa's own tools (`exa_connector`), including page fetching.
+- **Change access** offers sign-in (OAuth through `mcp.exa.ai/mcp?login`) and an API key (sent as
+  `x-api-key`) for higher limits and `agent_run`. The key is stored with the connectors and, like
+  OAuth tokens, is never sent back to the web app or to provider processes.
+- Exa's privacy policy says it trains models on queries, so the card and the switch say so and link
+  to it. Excluding queries needs Exa's Zero Data Retention on a paid team. The tool tells agents not
+  to send secrets, private code, or personal details.
+- Synara checks every tool call to `exa.ai` before sending it, and refuses it when it recognizes a
+  password, key or token, an email address, a phone number, a card or bank account number, a path
+  with the user's account name, or a block of code. The agent gets the reason and can search again
+  without it. The check matches patterns: names, client or project details, and short code snippets
+  can still get through. Exa servers run locally as a command are not checked.
+- Turning Exa off deletes its key or sign-in.
+- Exa accepts any key while connecting, so a wrong key only fails when a tool is called.
+
+## Catalog shelves
 
 Each preset sits on one shelf (`category`: Popular, Developer tools, or Productivity), which is
 how Settings → Connectors groups the catalog under its search field.
