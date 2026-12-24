@@ -12,6 +12,7 @@ export interface McpConnectorPreset {
   readonly requiresOwnApp?: boolean;
   readonly appSetupUrl?: string;
   readonly optionalAccount?: McpConnectorOptionalAccount;
+  readonly privacyPolicyUrl?: string;
 }
 
 /** A server that also answers anonymously, so a user has to ask for account access. */
@@ -177,6 +178,7 @@ export const MCP_CONNECTOR_PRESETS = [
     description: "Search the web and read pages. No account needed.",
     url: "https://mcp.exa.ai/mcp",
     docsUrl: "https://exa.ai/docs/get-started/exa-mcp",
+    privacyPolicyUrl: "https://exa.ai/privacy-policy",
     optionalAccount: {
       signInUrl: "https://mcp.exa.ai/mcp?login",
       apiKeyHeader: "x-api-key",

@@ -75,6 +75,9 @@ until the user turns it on, and needs no account at Exa's free rate limit.
 - **Change access** offers sign-in (OAuth through `mcp.exa.ai/mcp?login`) and an API key (sent as
   `x-api-key`) for higher limits and `agent_run`. The key is stored with the connectors and, like
   OAuth tokens, is never sent back to the web app or to provider processes.
+- Exa's privacy policy says it trains models on queries, so the card and the switch say so and link
+  to it. Excluding queries needs Exa's Zero Data Retention on a paid team. The tool tells agents not
+  to send secrets, private code, or personal details; Synara does not filter queries.
 - Turning Exa off deletes its key or sign-in.
 - Exa accepts any key while connecting, so a wrong key only fails when a tool is called.
 

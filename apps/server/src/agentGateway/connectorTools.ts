@@ -150,7 +150,7 @@ export function makeConnectorTools(deps: {
       definition: {
         name: "synara_web_search",
         description:
-          "Search the web with Exa for current information. Use it only when you have no web search tool of your own and no exa_connector tools. The first call may ask the user to turn it on. Never put secrets or private code in the query.",
+          "Search the web with Exa for current information. Use it only when you have no web search tool of your own and no exa_connector tools. The first call may ask the user to turn it on. Exa may train on what it receives: never put secrets, private code, or personal or confidential details in a query, here or in exa_connector tools.",
         inputSchema: {
           type: "object",
           properties: { query: { type: "string" } },

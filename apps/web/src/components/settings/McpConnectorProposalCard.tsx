@@ -11,8 +11,10 @@ import {
   MCP_CONNECTOR_CARD_CLASS_NAME,
   McpConnectorCardHeader,
   McpConnectorDetails,
+  WebSearchPrivacyLink,
 } from "./McpConnectorCard";
 import { t } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 export const MCP_CONNECTOR_PROPOSALS_QUERY_KEY = ["server", "mcpConnectorProposals"] as const;
 export function mcpConnectorProposalsQueryOptions() {
@@ -66,15 +68,21 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
       />
       {pending ? (
         <p className="mt-4 text-ui-sm text-muted-foreground">
-          {proposal.action === "remove"
-            ? t("settings:removeConnectornameFromSynaraAndStopAccessFrom", {
-                connectorName: connector.name,
-              })
-            : webSearch
-              ? t("settings:webSearchProposal", { name: connector.name })
-              : t("settings:connectConnectornameToUseItsToolsInNew", {
-                  connectorName: connector.name,
-                })}
+          {proposal.action === "remove" ? (
+            t("settings:removeConnectornameFromSynaraAndStopAccessFrom", {
+              connectorName: connector.name,
+            })
+          ) : webSearch ? (
+            <Translation
+              message="settings:webSearchProposal"
+              values={{ name: connector.name }}
+              components={{ privacyLink: <WebSearchPrivacyLink /> }}
+            />
+          ) : (
+            t("settings:connectConnectornameToUseItsToolsInNew", {
+              connectorName: connector.name,
+            })
+          )}
         </p>
       ) : null}
       {reviewOpen ? (

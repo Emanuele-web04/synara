@@ -268,6 +268,9 @@ it("turns web search on and off with a switch and changes its access", async () 
   try {
     const toggle = screen.getByRole("switch", { name: "Web search with Exa" });
     await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+    await expect.element(screen.getByText("may use them to train its models")).toBeVisible();
+    await screen.getByRole("button", { name: "Privacy policy" }).click();
+    expect(api.openExternal).toHaveBeenCalledWith("https://exa.ai/privacy-policy");
     await toggle.click();
     await expect.poll(lastInput).toEqual({ presetId: "exa", signIn: false });
     await expect.element(toggle).toHaveAttribute("aria-checked", "true");
@@ -321,7 +324,9 @@ it("turns on web search from the chat request in one step", async () => {
     </QueryClientProvider>,
   );
   try {
-    await expect.element(screen.getByText("Searches are sent to Exa.")).toBeVisible();
+    await expect.element(screen.getByText("may use them to train its models")).toBeVisible();
+    await screen.getByRole("button", { name: "Privacy policy" }).click();
+    expect(api.openExternal).toHaveBeenCalledWith("https://exa.ai/privacy-policy");
     await screen.getByRole("button", { name: "Turn on", exact: true }).click();
     await expect
       .poll(() => api.resolveMcpConnectorProposal.mock.calls.at(-1)?.[0])

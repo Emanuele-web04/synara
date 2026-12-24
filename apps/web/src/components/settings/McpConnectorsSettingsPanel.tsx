@@ -43,6 +43,7 @@ import { AddPlusIcon, EllipsisIcon } from "~/lib/icons";
 import { MCP_CONNECTORS_QUERY_KEY, mcpConnectorsQueryOptions } from "~/lib/mcpConnectorsReactQuery";
 import { ensureNativeApi } from "~/nativeApi";
 import { t, useTranslation } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 import { McpConnectorConnectDialog, type McpConnectorTarget } from "./McpConnectorConnectDialog";
 import { McpConnectorGlyph } from "./McpConnectorGlyph";
@@ -50,6 +51,7 @@ import {
   MCP_CONNECTOR_CARD_CLASS_NAME,
   McpConnectorCardHeader,
   McpConnectorDetails,
+  WebSearchPrivacyLink,
 } from "./McpConnectorCard";
 import { McpLocalConnectorDialog } from "./McpLocalConnectorDialog";
 import {
@@ -309,7 +311,13 @@ function WebSearchCard(props: {
         <McpConnectorGlyph name={name} url={WEB_SEARCH_PRESET.url} />
         <ConnectorRowText
           title={t("settings:webSearchWithName", { name })}
-          description={t("settings:webSearchDescription", { name })}
+          description={
+            <Translation
+              message="settings:webSearchDescription"
+              values={{ name: name }}
+              components={{ privacyLink: <WebSearchPrivacyLink /> }}
+            />
+          }
         />
         <Switch
           checked={connector !== undefined}
