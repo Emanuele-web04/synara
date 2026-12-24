@@ -5,7 +5,7 @@ export class SwarmRepositoryError extends Schema.TaggedErrorClass<SwarmRepositor
   "SwarmRepositoryError",
   {
     message: Schema.String,
-    code: Schema.Literals(["storage", "conflict", "not-found", "unavailable"]),
+    code: Schema.Literals(["storage", "invalid", "conflict", "not-found", "unavailable"]),
     cause: Schema.optional(Schema.Defect),
   },
 ) {}

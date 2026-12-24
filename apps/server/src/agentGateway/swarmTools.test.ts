@@ -128,6 +128,33 @@ it.effect("proposing records an unapproved plan and gives the agent no way to ap
   ),
 );
 
+it.effect("accepts targets whose optional fields are null", () =>
+  isolated(
+    Effect.gen(function* () {
+      const { repository, call } = yield* makeHarness();
+      const omitted = { instanceId: null, options: null };
+      const [first] = plan().tasks;
+      const proposal = plan({
+        tasks: [{ ...first, target: { ...CODEX, ...omitted } }],
+        verifierTargets: [{ ...CLAUDE, ...omitted }],
+      });
+      const result = yield* call("synara_swarm_propose", proposal);
+      assert.isFalse(result.isError, result.text);
+      const swarm = (yield* repository.latestForThread(ThreadId.makeUnsafe(CHAT)))!;
+      const [task] = yield* repository.tasks(swarm.id);
+      assert.deepEqual(
+        [task!.target, ...swarm.verifierTargets],
+        [
+          { ...CODEX, instanceId: "codex" },
+          { ...CLAUDE, instanceId: "claudeAgent" },
+        ],
+      );
+      const next = yield* call("synara_swarm_propose", { ...proposal, requestId: "plan-2" });
+      assert.isFalse(next.isError, next.text);
+    }),
+  ),
+);
+
 it.effect("probes the first tasks by default only when the plan is large", () =>
   isolated(
     Effect.gen(function* () {
@@ -153,6 +180,7 @@ it.effect("probes the first tasks by default only when the plan is large", () =>
 for (const [name, overrides, expected] of [
   ["duplicate task keys", { tasks: [plan().tasks[0], plan().tasks[0]] }, "distinct key"],
   ["more workers than allowed", { maxConcurrentWorkers: 9 }, "8"],
+  ["a target without a model", { verifierTargets: [{ provider: "codex" }] }, "model"],
   ["a verifier from the worker's own provider", { verifierTargets: [CODEX] }, "different provider"],
 ] as const) {
   it.effect(`refuses ${name}`, () =>
