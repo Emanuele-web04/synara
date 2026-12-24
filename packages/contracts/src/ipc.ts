@@ -776,6 +776,42 @@ export interface DesktopAppSnapCapture {
   sourceWindowTitle: string | null;
 }
 
+export interface DesktopPointedThing {
+  id: string;
+  capturedAt: string;
+  /** ⌘ was held: it joins the earlier picks instead of replacing them. */
+  adds: boolean;
+  /** Its window with the pick outlined, or the drawn area; null when macOS did not allow one. */
+  image: { name: string; bytes: Uint8Array } | null;
+  imageFailure: string | null;
+  appName: string | null;
+  bundleIdentifier: string | null;
+  appIconDataUrl: string | null;
+  windowTitle: string | null;
+  text: string | null;
+  pageUrl: string | null;
+  /** The address of the thing itself, such as one message or one pull request. */
+  linkUrl: string | null;
+}
+
+export interface DesktopPointingLook {
+  readonly name: string;
+  /** #rrggbb */
+  readonly color: string;
+  /** Shown instead of the name over an app on the private list. */
+  readonly privateLabel: string;
+}
+
+/** `take` hands over what is outlined now; the others change how much of it is outlined. */
+export type DesktopPointingCommand = "take" | "grow" | "shrink";
+
+export interface QuickChatPrivateApp {
+  bundleId: string;
+  name: string;
+}
+
+export type DesktopScreenEdge = "left" | "right";
+
 export interface DesktopAppSnapErrorEvent {
   code: string;
   message: string;
@@ -1034,6 +1070,7 @@ export type DesktopNotchIslandChatCommand =
  * window, and gives it a native title bar; the page renders its own chat into it.
  */
 export const DESKTOP_MINI_CHAT_WINDOW_NAME = "synara-mini-chat";
+export const DESKTOP_MINI_CHAT_HANDLE_WINDOW_NAME = "synara-mini-chat-handle";
 
 /** What desktop main asks the page to draw in the mini chat window. */
 export type DesktopMiniChatOpenRequest =
@@ -1340,6 +1377,16 @@ export interface DesktopBridge {
      * attachment) is never cut off.
      */
     setCompactHeight: (height: number) => void;
+    setPointing?: (pointing: boolean, privateBundleIds: readonly string[]) => void;
+    pointingCommand?: (command: DesktopPointingCommand) => void;
+    /** Whose color the outline takes, and the name shown at the pointer. */
+    setPointingLook?: (look: DesktopPointingLook) => void;
+    /** Asks the user for an app to keep private; null when cancelled or unreadable. */
+    choosePrivateApp?: () => Promise<QuickChatPrivateApp | null>;
+    /** Resolves with the edge it went to; null once the window is back or when there is none. */
+    setTucked?: (state: "open" | "tucked" | "peek") => Promise<DesktopScreenEdge | null>;
+    /** Main → renderer: the user clicked something while pointing was on. */
+    onPointed?: (listener: (thing: DesktopPointedThing) => void) => () => void;
     /** Fire-and-forget; opens this chat inside the notch island ("Dock in notch"). */
     dockChat: (threadId: string) => void;
     /** Fire-and-forget; brings the app forward on this chat ("Open in app"). */

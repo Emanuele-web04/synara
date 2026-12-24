@@ -28,6 +28,20 @@ struct WindowListEntry {
 
 private let maximumListedWindows = 50
 
+struct PointWindow {
+    let windowID: CGWindowID
+    let bounds: CGRect
+    let processIdentifier: pid_t
+    let appName: String?
+    let bundleIdentifier: String?
+    let title: String?
+    let appIconDataURL: String?
+    /// On the user's private list: named, but never outlined, read or captured.
+    let isPrivate: Bool
+}
+
+var privatePointBundleIdentifiers = Set<String>()
+
 private func appIconDataURL(for application: NSRunningApplication) -> String? {
     guard let bundleURL = application.bundleURL else {
         return nil
@@ -151,6 +165,44 @@ func selectFrontmostWindow(excludedBundleIdentifier: String) -> Result<SelectedW
             sourceWindowTitle: chosen.title
         )
     )
+}
+
+/// `point` is in global CoreGraphics points. The overlay and floating panels are never the answer.
+func pointWindow(under point: CGPoint) -> PointWindow? {
+    // The on-screen list runs front to back.
+    for candidate in onScreenWindowInfo() ?? [] {
+        guard let window = eligibleWindow(candidate), window.bounds.contains(point),
+              let owner = number(in: candidate, forKey: kCGWindowOwnerPID)?.int32Value
+        else { continue }
+        let application = NSRunningApplication(processIdentifier: owner)
+        return PointWindow(
+            windowID: window.windowID,
+            bounds: window.bounds,
+            processIdentifier: owner,
+            appName: application?.localizedName,
+            bundleIdentifier: application?.bundleIdentifier,
+            title: candidate[kCGWindowName as String] as? String,
+            appIconDataURL: application.flatMap(PointIcons.shared.dataURL),
+            isPrivate: application?.bundleIdentifier.map(privatePointBundleIdentifiers.contains) ?? false
+        )
+    }
+    return nil
+}
+
+/// Icons are drawn once per app: the pointer asks for the same few many times a second.
+private final class PointIcons {
+    static let shared = PointIcons()
+    private var icons: [pid_t: String?] = [:]
+    private let lock = NSLock()
+
+    func dataURL(for application: NSRunningApplication) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = icons[application.processIdentifier] { return known }
+        let icon = appIconDataURL(for: application)
+        icons[application.processIdentifier] = icon
+        return icon
+    }
 }
 
 func listVisibleWindows(

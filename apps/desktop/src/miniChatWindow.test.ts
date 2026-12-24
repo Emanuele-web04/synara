@@ -21,11 +21,13 @@ const request = (overrides: Partial<Parameters<typeof resolveMiniChatWindowOptio
   });
 
 describe("resolveMiniChatWindowOptions", () => {
-  it("gives the mini chat a floating native window with traffic lights", () => {
+  it("gives the mini chat a floating see-through window without a frame", () => {
     expect(request()).toMatchObject({
       ...MINI_CHAT_WINDOW_SIZE,
       type: "panel",
-      titleBarStyle: "hiddenInset",
+      frame: false,
+      transparent: true,
+      resizable: true,
       alwaysOnTop: true,
       fullscreenable: false,
     });
@@ -43,7 +45,7 @@ describe("resolveMiniChatWindowOptions", () => {
 
   it("opens in the frame it is given, and lets the system place it otherwise", () => {
     const openAt = { x: 120, y: 80, width: 672, height: 120 };
-    expect(request({ openAt })).toMatchObject(openAt);
+    expect(request({ openAt })).toMatchObject({ ...openAt, resizable: false });
     expect(request()).not.toHaveProperty("x");
   });
 });
@@ -85,6 +87,7 @@ describe("setMiniChatCompact", () => {
       setMinimumSize: vi.fn(() => {
         calls.push("min");
       }),
+      setResizable: vi.fn(),
     };
   }
 
@@ -101,6 +104,7 @@ describe("setMiniChatCompact", () => {
       },
       true,
     );
+    expect(child.setResizable).toHaveBeenCalledWith(true);
     // The full minimum only fits once the window has grown.
     expect(child.calls).toEqual(["bounds", "min"]);
   });
@@ -164,6 +168,6 @@ describe("setMiniChatCompactHeight", () => {
 
     const tiny = compactChild({ x: 410, y: 190, width: 620, height: 214 });
     setMiniChatCompactHeight({ child: tiny, height: 10, workArea });
-    expect(tiny.setBounds).toHaveBeenCalledWith({ x: 410, y: 190, width: 620, height: 120 }, false);
+    expect(tiny.setBounds).toHaveBeenCalledWith({ x: 410, y: 190, width: 620, height: 44 }, false);
   });
 });

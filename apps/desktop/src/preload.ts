@@ -7,6 +7,7 @@ import type {
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
   DesktopNotchIslandChatCommand,
+  DesktopPointedThing,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -563,6 +564,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     setCompact: (compact) => ipcRenderer.send(IPC.miniChat.setCompact, compact),
     setCompactHeight: (height) => ipcRenderer.send(IPC.miniChat.setCompactHeight, height),
+    setPointing: (pointing, privateBundleIds) =>
+      ipcRenderer.send(IPC.miniChat.setPointing, pointing, privateBundleIds),
+    pointingCommand: (command) => ipcRenderer.send(IPC.miniChat.pointingCommand, command),
+    setPointingLook: (look) => ipcRenderer.send(IPC.miniChat.setPointingLook, look),
+    choosePrivateApp: () => ipcRenderer.invoke(IPC.miniChat.choosePrivateApp),
+    setTucked: (state) => ipcRenderer.invoke(IPC.miniChat.setTucked, state),
+    onPointed: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, thing: DesktopPointedThing) =>
+        listener(thing);
+      ipcRenderer.on(IPC.miniChat.pointed, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.miniChat.pointed, wrappedListener);
+      };
+    },
     dockChat: (threadId) => ipcRenderer.send(IPC.miniChat.dockChat, threadId),
     openThreadInApp: (threadId) => ipcRenderer.send(IPC.miniChat.openThreadInApp, threadId),
   },
