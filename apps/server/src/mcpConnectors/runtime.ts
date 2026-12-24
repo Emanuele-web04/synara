@@ -22,6 +22,7 @@ import {
   findMcpConnectorPreset,
   isMcpLoopbackHostname,
   MCP_CONNECTOR_PRESETS,
+  type McpConnectorOptionalAccount,
   type McpConnectorPreset,
   mcpConnectorServerName,
   mcpConnectorSlug,
@@ -94,6 +95,7 @@ interface StoredConnector {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly oauth: StoredConnectorOAuth | null;
+  readonly apiKey?: string;
 }
 
 type StoredStdioConnector = Extract<McpConnector, { transport: "stdio" }> & {
@@ -174,6 +176,7 @@ function decodeConnector(value: unknown): StoredConnector | undefined {
     createdAt: text("createdAt"),
     updatedAt: text("updatedAt"),
     oauth,
+    ...(authKind === "none" && text("apiKey") ? { apiKey: text("apiKey") } : {}),
   };
 }
 
@@ -245,6 +248,7 @@ function toContract(connector: StoredConnector): McpConnector {
     serverName: connector.serverName,
     authKind: connector.authKind,
     usesOwnOAuthApp: connector.oauth?.userClient === true,
+    ...(connector.apiKey ? { usesApiKey: true } : {}),
     status: connector.status,
     createdAt: connector.createdAt,
     updatedAt: connector.updatedAt,
@@ -262,6 +266,7 @@ interface ConnectorTarget {
   readonly url: string;
   readonly slug: string;
   readonly requiresOwnApp: boolean;
+  readonly optionalAccount?: McpConnectorOptionalAccount | undefined;
 }
 
 interface PendingAuthorization {
@@ -315,6 +320,7 @@ function presetTarget(preset: McpConnectorPreset): ConnectorTarget {
     url: preset.url,
     slug: preset.id,
     requiresOwnApp: preset.requiresOwnApp === true,
+    optionalAccount: preset.optionalAccount,
   };
 }
 
@@ -403,7 +409,20 @@ export class McpConnectorRuntime {
       );
     }
 
-    const probe = await probeMcpConnector(target.url, target.name, this.deps.clientVersion);
+    const account = target.optionalAccount;
+    const signIn = "signIn" in input ? input.signIn : undefined;
+    const newApiKey = "apiKey" in input ? input.apiKey : undefined;
+    if ((signIn || newApiKey) && !account) {
+      throw new McpConnectorFailure(`${target.name} has no optional account access.`);
+    }
+    if (signIn && newApiKey) throw new McpConnectorFailure("Sign in or use an API key, not both.");
+    const apiKey = newApiKey ?? (signIn === undefined ? existing?.apiKey : undefined);
+    const anonymous = account !== undefined && !apiKey && signIn === false;
+    if (account && (apiKey || anonymous)) {
+      return this.connectWithoutOAuth(target, apiKey);
+    }
+    const probeUrl = account && (signIn || existing?.oauth) ? account.signInUrl : target.url;
+    const probe = await probeMcpConnector(probeUrl, target.name, this.deps.clientVersion);
     const local = new URL(target.url).protocol === "http:";
     if (probe.kind === "unavailable" && !local) throw new McpConnectorFailure(probe.message);
     if (probe.kind === "unavailable" && existing?.oauth) {
@@ -417,6 +436,9 @@ export class McpConnectorRuntime {
         authorizationUrl: null,
         connector: toContract({ ...existing, status: "unreachable" }),
       };
+    }
+    if (signIn && probe.kind !== "oauth") {
+      throw new McpConnectorFailure(`${target.name} did not offer a sign-in page.`);
     }
     if ((probe.kind === "open" || probe.kind === "unavailable") && !existing?.oauth) {
       let connector!: StoredConnector;
@@ -524,6 +546,30 @@ export class McpConnectorRuntime {
       ...(existing ? { existingConnectorId: existing.connectorId } : {}),
     });
     return { authorizationUrl: authorizationUrl.href, connector: null };
+  }
+
+  /** Replaces whatever access the connector had, so a switch away from OAuth also revokes its tokens. */
+  private async connectWithoutOAuth(
+    target: ConnectorTarget,
+    apiKey: string | undefined,
+  ): Promise<McpConnectorConnectResult> {
+    const probe = await probeMcpConnector(target.url, target.name, this.deps.clientVersion);
+    if (probe.kind !== "open") {
+      throw new McpConnectorFailure(
+        probe.kind === "unavailable" ? probe.message : `${target.name} requires a sign-in.`,
+      );
+    }
+    let connector!: StoredConnector;
+    let replaced: StoredConnectorOAuth | null | undefined;
+    await this.commit(() => {
+      replaced = this.document.connectors.find((entry) => entry.url === target.url)?.oauth;
+      const upsert = this.withUpserted(target, null, "connected", { apiKey });
+      connector = upsert.connector;
+      return upsert.document;
+    });
+    this.dropPending(target.url);
+    if (replaced) void revokeConnectorTokens(replaced);
+    return { authorizationUrl: null, connector: toContract(connector) };
   }
 
   async reconnect(
@@ -669,9 +715,7 @@ export class McpConnectorRuntime {
     }
     const connector = this.find(connectorId);
     if (!connector) return false;
-    for (const [state, pending] of this.pending) {
-      if (pending.target.url === connector.url) this.pending.delete(state);
-    }
+    this.dropPending(connector.url);
     await this.commit(() => ({
       ...this.document,
       connectors: this.document.connectors.filter((entry) => entry.connectorId !== connectorId),
@@ -717,7 +761,9 @@ export class McpConnectorRuntime {
       }
       if (current.status === "needs-auth")
         return Promise.resolve(reconnectResult(request.body, current.name));
-      sentToken = current.oauth?.tokens.access_token ?? accessToken;
+      sentToken = current.apiKey ? undefined : (current.oauth?.tokens.access_token ?? accessToken);
+      const apiKeyHeader =
+        current.presetId && findMcpConnectorPreset(current.presetId)?.optionalAccount?.apiKeyHeader;
       return forwardMcpConnectorRequest(
         {
           url: current.url,
@@ -726,6 +772,9 @@ export class McpConnectorRuntime {
           sessionId: request.sessionId,
           protocolVersion: request.protocolVersion,
           accessToken: sentToken,
+          ...(current.apiKey && apiKeyHeader
+            ? { apiKey: { header: apiKeyHeader, value: current.apiKey } }
+            : {}),
           signal: request.signal,
         },
         current.name,
@@ -804,10 +853,12 @@ export class McpConnectorRuntime {
     target: ConnectorTarget,
     oauth: StoredConnectorOAuth | null,
     status: StoredConnector["status"] = "connected",
+    replaceWith?: { readonly apiKey: string | undefined },
   ): { readonly document: ConnectorsDocument; readonly connector: StoredConnector } {
     const timestamp = new Date(this.now()).toISOString();
     const existing = this.document.connectors.find((entry) => entry.url === target.url);
-    if (!oauth && existing?.oauth) return { document: this.document, connector: existing };
+    if (!oauth && existing?.oauth && !replaceWith)
+      return { document: this.document, connector: existing };
     if (!existing && this.list().length >= MCP_CONNECTORS_MAX_COUNT) {
       throw new McpConnectorFailure(
         `You can connect up to ${MCP_CONNECTORS_MAX_COUNT} connectors.`,
@@ -824,6 +875,7 @@ export class McpConnectorRuntime {
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
       oauth,
+      ...(replaceWith?.apiKey ? { apiKey: replaceWith.apiKey } : {}),
     };
     return {
       connector,
@@ -963,6 +1015,12 @@ export class McpConnectorRuntime {
     const current = this.find(connectorId);
     if (current?.status !== "connected" || !current.oauth) throw new McpConnectorNeedsAuth();
     return current.oauth.tokens.access_token;
+  }
+
+  private dropPending(url: string): void {
+    for (const [state, pending] of this.pending) {
+      if (pending.target.url === url) this.pending.delete(state);
+    }
   }
 
   private prunePending(): void {

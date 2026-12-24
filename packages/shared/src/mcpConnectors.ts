@@ -11,6 +11,14 @@ export interface McpConnectorPreset {
   readonly docsUrl: string;
   readonly requiresOwnApp?: boolean;
   readonly appSetupUrl?: string;
+  readonly optionalAccount?: McpConnectorOptionalAccount;
+}
+
+/** A server that also answers anonymously, so a user has to ask for account access. */
+export interface McpConnectorOptionalAccount {
+  readonly signInUrl: string;
+  readonly apiKeyHeader: string;
+  readonly apiKeysUrl: string;
 }
 
 export const MCP_CONNECTOR_PRESETS = [
@@ -161,6 +169,19 @@ export const MCP_CONNECTOR_PRESETS = [
     description: "Search models, datasets, Spaces, and papers.",
     url: "https://huggingface.co/mcp",
     docsUrl: "https://huggingface.co/docs/hub/agents-mcp",
+  },
+  {
+    id: "exa",
+    name: "Exa",
+    category: "developer",
+    description: "Search the web and read pages. No account needed.",
+    url: "https://mcp.exa.ai/mcp",
+    docsUrl: "https://exa.ai/docs/get-started/exa-mcp",
+    optionalAccount: {
+      signInUrl: "https://mcp.exa.ai/mcp?login",
+      apiKeyHeader: "x-api-key",
+      apiKeysUrl: "https://dashboard.exa.ai/api-keys",
+    },
   },
 ] as const satisfies readonly McpConnectorPreset[];
 

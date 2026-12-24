@@ -79,6 +79,7 @@ const PRESET_DESCRIPTION_KEYS: Readonly<Record<string, string>> = {
   netlify: "settings:connectorNetlifyDescription",
   railway: "settings:connectorRailwayDescription",
   prisma: "settings:connectorPrismaDescription",
+  exa: "settings:connectorExaDescription",
   huggingface: "settings:connectorHuggingfaceDescription",
 };
 
@@ -105,6 +106,7 @@ function presetTarget(preset: McpConnectorPreset): McpConnectorTarget {
     docsUrl: preset.docsUrl,
     ...(preset.requiresOwnApp ? { requiresOwnApp: true } : {}),
     appSetupUrl: preset.appSetupUrl ?? null,
+    ...(preset.optionalAccount ? { apiKeysUrl: preset.optionalAccount.apiKeysUrl } : {}),
   };
 }
 
@@ -119,6 +121,11 @@ function connectorTarget(
   return preset
     ? {
         ...presetTarget(preset),
+        savedAccess: connector.usesApiKey
+          ? "api-key"
+          : connector.authKind === "oauth"
+            ? "sign-in"
+            : "free",
         requiresOwnApp: connector.usesOwnOAuthApp === true,
         reuseSavedClient: true,
       }

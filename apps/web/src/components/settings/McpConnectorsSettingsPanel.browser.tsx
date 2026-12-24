@@ -231,3 +231,40 @@ it("adds a local command through the explicit run action", async () => {
     vi.clearAllMocks();
   }
 });
+
+it("connects Exa for free, by sign-in or with an API key", async () => {
+  await page.viewport(1100, 900);
+  api.listMcpConnectors.mockResolvedValue([]);
+  api.listMcpConnectorProposals.mockResolvedValue([]);
+  api.connectMcpConnector.mockRejectedValue(new Error("stop here"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <McpConnectorsSettingsPanel active />
+    </QueryClientProvider>,
+  );
+  const lastInput = () => api.connectMcpConnector.mock.calls.at(-1)?.[0];
+  try {
+    await screen.getByRole("button", { name: "Exa Search the web" }).click();
+    const connect = screen.getByRole("button", { name: "Continue to Exa" });
+    await expect
+      .element(screen.getByRole("radio", { name: "Free", exact: true }))
+      .toHaveAttribute("aria-checked", "true");
+    await connect.click();
+    await expect.poll(lastInput).toEqual({ presetId: "exa", signIn: false });
+
+    await screen.getByRole("radio", { name: "Sign in", exact: true }).click();
+    await connect.click();
+    await expect.poll(lastInput).toEqual({ presetId: "exa", signIn: true });
+
+    await screen.getByRole("radio", { name: "API key", exact: true }).click();
+    await expect.element(connect).toBeDisabled();
+    await screen.getByLabelText("API key", { exact: true }).last().fill(" exa-key ");
+    await connect.click();
+    await expect.poll(lastInput).toEqual({ presetId: "exa", apiKey: "exa-key" });
+  } finally {
+    await screen.unmount();
+    client.clear();
+    vi.clearAllMocks();
+  }
+});

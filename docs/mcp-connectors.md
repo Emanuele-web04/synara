@@ -52,7 +52,7 @@ elicitation requests other than tool approvals.
 ## Catalog
 
 The presets live in `packages/shared/src/mcpConnectors.ts`. Each one was checked against the live
-server: it either answers anonymously (Hugging Face) or accepts dynamic registration from an
+server: it either answers anonymously (Hugging Face, Exa) or accepts dynamic registration from an
 unknown client. Vercel documents that it admits only clients it has reviewed, yet a full sign-in
 from Synara succeeded on 2026-10-14; its consent page names Synara "An MCP client" until Vercel
 approves it through its [client review form](https://forms.gle/FQ3nYPbovoHvbfmz9). Todoist
@@ -61,6 +61,12 @@ clients, so its preset asks for the user's own Slack app (client ID and secret) 
 redirect URL to paste into it. Vendors that refuse registration (Figma) or require a
 pre-registered OAuth app (GitHub, Asana, HubSpot) are left out; their custom URLs fail with an
 explanation instead.
+
+Exa (`mcp.exa.ai/mcp`) needs no account for web search and page fetching at its free rate limit.
+Its connect dialog also offers **Sign in** (OAuth through `mcp.exa.ai/mcp?login`) and **API key**
+(sent as `x-api-key`) for higher limits and `agent_run`. Choose **Reconnect** to switch. The key is
+stored with the connectors and, like OAuth tokens, never reaches the web app or provider processes.
+Exa accepts any key while connecting, so a wrong key only fails when a tool is called.
 
 Each preset sits on one shelf (`category`: Popular, Developer tools, or Productivity), which is
 how Settings → Connectors groups the catalog under its search field.
