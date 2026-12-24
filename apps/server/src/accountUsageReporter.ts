@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { accountStateDirectory } from "./accountAuth";
 import { writeFileStringAtomically } from "./atomicWrite";
 /** Each flush pushes absolute recomputed values that the service upserts, so retries and overlapping flushes never double count. */
@@ -35,8 +36,8 @@ const MULTI_PUSH_PACE_MS = 2_100;
 /** The lap absorbs projection writes that landed after the minute they belong to was already pushed. */
 const WATERMARK_SAFETY_LAP_MS = 2 * 60_000;
 
-/** Pace flushes at 10x the last local work so the reporter blocks the event loop about a tenth of the time. */
-const LOCAL_WORK_PACING_MULTIPLE = 10;
+/** Pace flushes at 100x the last local work so the reporter blocks the event loop about 1% of the time. */
+const LOCAL_WORK_PACING_MULTIPLE = 100;
 const MAX_PACED_FLUSH_GAP_MS = 10 * 60_000;
 const SLOW_LOCAL_WORK_MS = 1_000;
 const SLOW_LOCAL_WORK_LOG_INTERVAL_MS = 10 * 60_000;
@@ -195,21 +196,23 @@ export const chunkingForTesting = { chunkByMinute, USAGE_PUSH_MAX_STREAM_BYTES }
 export function usageBucketQueries(sql: SqlClient.SqlClient, fromMinute: string) {
   const rawFrom = rawTimestampLowerBound(fromMinute);
   return {
-    // Unary + keeps SQLite off the (kind, ...) index scan; materialized because the token CTEs read it repeatedly.
-    tokens: sql<MinuteModelRow>`
-      WITH usage_token_threads AS MATERIALIZED (
-        SELECT t.thread_id
-        FROM projection_threads t
-        WHERE EXISTS (
-          SELECT 1
-          FROM projection_thread_activities a
-          WHERE a.thread_id = t.thread_id
-            AND a.created_at >= ${rawFrom}
-            AND +a.kind IN ('context-window.updated', 'turn.completed')
-            AND STRFTIME('%Y-%m-%dT%H:%M:00Z', a.created_at) >= ${fromMinute}
-        )
-      ),
-      ${tokenDeltaCtes(sql, { threadIdsQuery: sql`SELECT thread_id FROM usage_token_threads` })}
+    // Unary + keeps SQLite off the (kind, ...) index scan.
+    tokenThreads: sql<{ readonly threadId: string }>`
+      SELECT t.thread_id AS threadId
+      FROM projection_threads t
+      WHERE EXISTS (
+        SELECT 1
+        FROM projection_thread_activities a
+        WHERE a.thread_id = t.thread_id
+          AND a.created_at >= ${rawFrom}
+          AND +a.kind IN ('context-window.updated', 'turn.completed')
+          AND STRFTIME('%Y-%m-%dT%H:%M:00Z', a.created_at) >= ${fromMinute}
+      )
+    `,
+
+    // One thread per statement: each reads that thread's full history, and SQLite blocks the server until it returns.
+    threadTokens: (threadId: string) => sql<MinuteModelRow>`
+      WITH ${tokenDeltaCtes(sql, { threadIdsQuery: sql`SELECT ${threadId}` })}
       SELECT STRFTIME('%Y-%m-%dT%H:%M:00Z', created_at) AS minute,
         provider, model, reasoning, SUM(tokens) AS count
       FROM token_delta_rows
@@ -466,9 +469,17 @@ export function collectUsageBuckets(
 > {
   return Effect.gen(function* () {
     const queries = usageBucketQueries(sql, fromMinute);
-    const tokenRows = yield* queries.tokens;
+    const letServerRespond = Effect.promise(() => yieldToEventLoop());
+    const tokenRows: MinuteModelRow[] = [];
+    for (const { threadId } of yield* queries.tokenThreads) {
+      yield* letServerRespond;
+      tokenRows.push(...(yield* queries.threadTokens(threadId)));
+    }
+    yield* letServerRespond;
     const turnRows = yield* queries.turns;
+    yield* letServerRespond;
     const promptRows = yield* queries.prompts;
+    yield* letServerRespond;
     const skillMessageRows = yield* queries.skillMessages;
     const archivedTokenRows = yield* queries.archivedTokens;
     const archivedPromptRows = yield* queries.archivedPrompts;
