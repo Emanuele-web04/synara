@@ -50,6 +50,7 @@ async function withConnectorServer(
       list: () => Effect.succeed([]),
       listProposals: () => Effect.succeed([]),
       proposeAdd: () => Effect.die("unused"),
+      proposePresetOnce: () => Effect.die("unused"),
       proposeRemove: () => Effect.die("unused"),
       resolveProposal: () => Effect.die("unused"),
       connect: () => Effect.die("unused"),

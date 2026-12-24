@@ -245,6 +245,42 @@ describe("presets with an optional account", () => {
     expect(harness.saved()).not.toContain("exa-key-1");
   });
 
+  it("asks for a preset once per chat until any request is answered", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const [first, second] = await Promise.all([
+      harness.runtime.proposePresetOnce("exa", "thread-1"),
+      harness.runtime.proposePresetOnce("exa", "thread-1"),
+    ]);
+    expect([first?.created, second?.created]).toEqual([true, false]);
+    expect(harness.runtime.listProposals()).toHaveLength(1);
+    await harness.runtime.resolveProposal({
+      proposalId: first!.proposal.proposalId,
+      resolution: "dismissed",
+    });
+    const restarted = makeRuntime(harness.saved());
+    await restarted.runtime.init();
+    expect(await restarted.runtime.proposePresetOnce("exa", "thread-2")).toBeNull();
+    expect(restarted.runtime.list()).toEqual([]);
+  });
+
+  it("does not ask for a preset the user turned off in settings", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await harness.runtime.connect({ presetId: "exa" });
+    await harness.runtime.disconnect(connector!.connectorId);
+    const restarted = makeRuntime(harness.saved());
+    await restarted.runtime.init();
+    expect(await restarted.runtime.proposePresetOnce("exa", "thread-1")).toBeNull();
+  });
+
+  it("refuses an API key proposed from a chat", async () => {
+    const harness = makeRuntime();
+    await expect(
+      harness.runtime.proposeAdd({ presetId: "exa", apiKey: "exa-key-1" }, "thread-1"),
+    ).rejects.toThrow("not in a chat");
+  });
+
   it("refuses an API key for a preset that declares no header for it", async () => {
     const harness = makeRuntime();
     await expect(

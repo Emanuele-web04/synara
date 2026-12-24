@@ -62,11 +62,23 @@ redirect URL to paste into it. Vendors that refuse registration (Figma) or requi
 pre-registered OAuth app (GitHub, Asana, HubSpot) are left out; their custom URLs fail with an
 explanation instead.
 
-Exa (`mcp.exa.ai/mcp`) needs no account for web search and page fetching at its free rate limit.
-Its connect dialog also offers **Sign in** (OAuth through `mcp.exa.ai/mcp?login`) and **API key**
-(sent as `x-api-key`) for higher limits and `agent_run`. Choose **Reconnect** to switch. The key is
-stored with the connectors and, like OAuth tokens, never reaches the web app or provider processes.
-Exa accepts any key while connecting, so a wrong key only fails when a tool is called.
+## Web search with Exa
+
+Exa (`mcp.exa.ai/mcp`) is a preset with its own switch at the top of Settings → Connectors. It is off
+until the user turns it on, and needs no account at Exa's free rate limit.
+
+- `synara_web_search` is in every chat for agents without their own web search. While Exa is off it
+  sends nothing to Exa: it shows a **Turn on** card in the chat and waits up to 45 seconds, then the
+  search continues in the same turn. Once any request is answered, or the switch is turned off, Synara does not ask again; the
+  switch still works.
+- New chats also get Exa's own tools (`exa_connector`), including page fetching.
+- **Change access** offers sign-in (OAuth through `mcp.exa.ai/mcp?login`) and an API key (sent as
+  `x-api-key`) for higher limits and `agent_run`. The key is stored with the connectors and, like
+  OAuth tokens, is never sent back to the web app or to provider processes.
+- Turning Exa off deletes its key or sign-in.
+- Exa accepts any key while connecting, so a wrong key only fails when a tool is called.
+
+## Catalog shelves
 
 Each preset sits on one shelf (`category`: Popular, Developer tools, or Productivity), which is
 how Settings → Connectors groups the catalog under its search field.

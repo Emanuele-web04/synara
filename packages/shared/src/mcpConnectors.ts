@@ -185,6 +185,9 @@ export const MCP_CONNECTOR_PRESETS = [
   },
 ] as const satisfies readonly McpConnectorPreset[];
 
+/** Off until the user turns it on; the web search tool asks for it once. */
+export const WEB_SEARCH_CONNECTOR_PRESET_ID = "exa" satisfies McpConnectorPresetId;
+
 export type McpConnectorPresetId = (typeof MCP_CONNECTOR_PRESETS)[number]["id"];
 
 export function findMcpConnectorPreset(id: string): McpConnectorPreset | undefined {

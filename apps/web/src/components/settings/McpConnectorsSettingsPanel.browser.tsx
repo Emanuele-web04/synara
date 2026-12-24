@@ -5,12 +5,14 @@ import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
 import type { McpConnectorProposal } from "@synara/contracts";
+import { McpConnectorProposalCard } from "./McpConnectorProposalCard";
 import { McpConnectorsSettingsPanel } from "./McpConnectorsSettingsPanel";
 
 const api = vi.hoisted(() => ({
   listMcpConnectors: vi.fn(),
   getMcpConnectorSetup: vi.fn(),
   connectMcpConnector: vi.fn(),
+  disconnectMcpConnector: vi.fn(),
   openExternal: vi.fn(),
   listMcpConnectorProposals: vi.fn().mockResolvedValue([]),
   resolveMcpConnectorProposal: vi.fn(),
@@ -232,11 +234,30 @@ it("adds a local command through the explicit run action", async () => {
   }
 });
 
-it("connects Exa for free, by sign-in or with an API key", async () => {
+const exaConnector = {
+  connectorId: "exa-1",
+  presetId: "exa",
+  name: "Exa",
+  url: "https://mcp.exa.ai/mcp",
+  serverName: "exa_connector",
+  authKind: "none",
+  status: "connected",
+  createdAt: "2026-12-24T10:00:00Z",
+  updatedAt: "2026-12-24T10:00:00Z",
+};
+
+it("turns web search on and off with a switch and changes its access", async () => {
   await page.viewport(1100, 900);
   api.listMcpConnectors.mockResolvedValue([]);
   api.listMcpConnectorProposals.mockResolvedValue([]);
-  api.connectMcpConnector.mockRejectedValue(new Error("stop here"));
+  api.connectMcpConnector.mockImplementation(async () => {
+    api.listMcpConnectors.mockResolvedValue([exaConnector]);
+    return { authorizationUrl: null, connector: exaConnector };
+  });
+  api.disconnectMcpConnector.mockImplementation(async () => {
+    api.listMcpConnectors.mockResolvedValue([]);
+    return { disconnected: true };
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const screen = await render(
     <QueryClientProvider client={client}>
@@ -245,14 +266,27 @@ it("connects Exa for free, by sign-in or with an API key", async () => {
   );
   const lastInput = () => api.connectMcpConnector.mock.calls.at(-1)?.[0];
   try {
-    await screen.getByRole("button", { name: "Exa Search the web" }).click();
+    const toggle = screen.getByRole("switch", { name: "Web search with Exa" });
+    await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect.poll(lastInput).toEqual({ presetId: "exa", signIn: false });
+    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+    await expect.element(screen.getByText("Free access", { exact: true })).toBeVisible();
+
+    await toggle.click();
+    await expect
+      .poll(() => api.disconnectMcpConnector.mock.calls.at(-1)?.[0])
+      .toEqual({ connectorId: "exa-1" });
+    await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+
+    api.connectMcpConnector.mockRejectedValue(new Error("stop here"));
+    await screen.getByRole("button", { name: "Change access" }).click();
     const connect = screen.getByRole("button", { name: "Continue to Exa" });
     await expect
       .element(screen.getByRole("radio", { name: "Free", exact: true }))
       .toHaveAttribute("aria-checked", "true");
-    await connect.click();
-    await expect.poll(lastInput).toEqual({ presetId: "exa", signIn: false });
-
     await screen.getByRole("radio", { name: "Sign in", exact: true }).click();
     await connect.click();
     await expect.poll(lastInput).toEqual({ presetId: "exa", signIn: true });
@@ -262,6 +296,36 @@ it("connects Exa for free, by sign-in or with an API key", async () => {
     await screen.getByLabelText("API key", { exact: true }).last().fill(" exa-key ");
     await connect.click();
     await expect.poll(lastInput).toEqual({ presetId: "exa", apiKey: "exa-key" });
+  } finally {
+    await screen.unmount();
+    client.clear();
+    vi.clearAllMocks();
+  }
+});
+
+it("turns on web search from the chat request in one step", async () => {
+  api.listMcpConnectorProposals.mockResolvedValue([
+    {
+      proposalId: "exa-proposal",
+      threadId: "thread",
+      action: "add",
+      state: "pending",
+      connector: { ...exaConnector, connectorId: "pending-exa", status: "unreachable" },
+    },
+  ]);
+  api.resolveMcpConnectorProposal.mockRejectedValue(new Error("stop here"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <McpConnectorProposalCard proposalId="exa-proposal" />
+    </QueryClientProvider>,
+  );
+  try {
+    await expect.element(screen.getByText("Searches are sent to Exa.")).toBeVisible();
+    await screen.getByRole("button", { name: "Turn on", exact: true }).click();
+    await expect
+      .poll(() => api.resolveMcpConnectorProposal.mock.calls.at(-1)?.[0])
+      .toEqual({ proposalId: "exa-proposal", resolution: "accepted" });
   } finally {
     await screen.unmount();
     client.clear();

@@ -111,6 +111,8 @@ interface ConnectorsDocument {
   readonly connectors: ReadonlyArray<StoredConnector>;
   readonly stdio: ReadonlyArray<StoredStdioConnector>;
   readonly proposals: ReadonlyArray<StoredProposal>;
+  /** Presets the user turned off, so agents do not ask for them again. */
+  readonly turnedOffPresets: ReadonlyArray<string>;
   readonly unreadable: ReadonlyArray<unknown>;
 }
 
@@ -185,6 +187,7 @@ const EMPTY_DOCUMENT: ConnectorsDocument = {
   connectors: [],
   stdio: [],
   proposals: [],
+  turnedOffPresets: [],
   unreadable: [],
 };
 
@@ -227,7 +230,10 @@ export function decodeConnectorsDocument(raw: string | null): ConnectorsDocument
       }),
     ),
   )(parsed.proposals ?? []);
-  return { version: 1, connectors, stdio, proposals, unreadable };
+  const turnedOffPresets = Array.isArray(parsed.turnedOffPresets)
+    ? parsed.turnedOffPresets.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  return { version: 1, connectors, stdio, proposals, turnedOffPresets, unreadable };
 }
 
 export function encodeConnectorsDocument(document: ConnectorsDocument): string {
@@ -235,6 +241,7 @@ export function encodeConnectorsDocument(document: ConnectorsDocument): string {
     version: document.version,
     connectors: [...document.connectors, ...document.stdio, ...document.unreadable],
     proposals: document.proposals,
+    turnedOffPresets: document.turnedOffPresets,
   });
 }
 
@@ -349,6 +356,10 @@ export class McpConnectorRuntime {
   private document: ConnectorsDocument = EMPTY_DOCUMENT;
   private loadFailed = false;
   private readonly pending = new Map<string, PendingAuthorization>();
+  private readonly presetProposals = new Map<
+    string,
+    Promise<{ readonly proposal: McpConnectorProposal; readonly created: boolean }>
+  >();
   private readonly refreshes = new Map<string, Promise<string>>();
   private writes: Promise<void> = Promise.resolve();
   private readonly now: () => number;
@@ -719,6 +730,9 @@ export class McpConnectorRuntime {
     await this.commit(() => ({
       ...this.document,
       connectors: this.document.connectors.filter((entry) => entry.connectorId !== connectorId),
+      turnedOffPresets: connector.presetId
+        ? [...new Set([...this.document.turnedOffPresets, connector.presetId])]
+        : this.document.turnedOffPresets,
     }));
     // Revoke only once the removal is saved, so a failed save leaves it usable.
     const oauth = connector.oauth;
@@ -1181,6 +1195,9 @@ export class McpConnectorRuntime {
     source?: string,
   ): Promise<McpConnectorProposal> {
     const input = normalizeConnectorInput(raw, cwd);
+    if ("apiKey" in input && input.apiKey) {
+      throw new McpConnectorFailure("Enter API keys in Settings → Connectors, not in a chat.");
+    }
     const now = new Date(this.now()).toISOString();
     const common = {
       connectorId: `proposal_${randomUUID()}`,
@@ -1222,6 +1239,27 @@ export class McpConnectorRuntime {
       },
       input,
     });
+  }
+
+  /** Null means the user already answered a request or turned the preset off. */
+  async proposePresetOnce(
+    presetId: string,
+    threadId: string,
+  ): Promise<{ readonly proposal: McpConnectorProposal; readonly created: boolean } | null> {
+    if (this.document.turnedOffPresets.includes(presetId)) return null;
+    const inFlight = this.presetProposals.get(`${presetId}:${threadId}`);
+    if (inFlight) return inFlight.then((result) => ({ ...result, created: false }));
+    const earlier = this.document.proposals
+      .map((entry) => entry.proposal)
+      .filter((entry) => entry.action === "add" && entry.connector.presetId === presetId);
+    if (earlier.some((entry) => entry.state !== "pending")) return null;
+    const pending = earlier.find((entry) => entry.threadId === threadId);
+    if (pending) return { proposal: pending, created: false };
+    const request = this.proposeAdd({ presetId }, threadId)
+      .then((proposal) => ({ proposal, created: true }))
+      .finally(() => this.presetProposals.delete(`${presetId}:${threadId}`));
+    this.presetProposals.set(`${presetId}:${threadId}`, request);
+    return request;
   }
 
   async proposeRemove(connectorId: string, threadId: string): Promise<McpConnectorProposal> {
