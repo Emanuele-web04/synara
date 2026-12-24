@@ -1,6 +1,6 @@
 // FILE: miniChatWindow.ts
 // Purpose: Open the mini chat window and keep it looking like the app:
-//          a blank native window (desktop main gives it the macOS title bar) whose
+//          a blank see-through native window without a frame, whose
 //          document mirrors the app's stylesheets, theme and font settings.
 // Layer: Web runtime helper (DOM)
 // Exports: acquireMiniChatWindow, mirrorDocumentAppearance, isMiniChatAvailable
@@ -36,8 +36,13 @@ export interface MiniChatWindowHost {
   readonly body: HTMLElement;
 }
 
-let shared: { host: MiniChatWindowHost; stopMirroring: () => void } | null = null;
-let pendingClose: ReturnType<typeof setTimeout> | null = null;
+interface SharedWindow {
+  readonly host: MiniChatWindowHost;
+  readonly stopMirroring: () => void;
+  pendingClose: ReturnType<typeof setTimeout> | null;
+}
+
+const sharedWindows = new Map<string, SharedWindow>();
 
 /**
  * Copies the app's look into `target` and keeps it current: the stylesheets (which the
@@ -47,6 +52,13 @@ export function mirrorDocumentAppearance(source: Document, target: Document): ()
   const base = target.createElement("base");
   base.href = source.baseURI;
   target.head.append(base);
+  // The app paints its own background; these windows are see-through around what they show,
+  // and a glass menu has nothing to blur where it hangs over the desktop.
+  const clear = target.createElement("style");
+  clear.textContent =
+    "html,body{background:transparent!important;overflow:hidden}" +
+    ":root{--app-overlay-backing:var(--popover)!important;--app-composer-picker-surface:var(--popover)!important}";
+  target.head.append(clear);
 
   const syncRoot = () => {
     const from = source.documentElement;
@@ -101,33 +113,41 @@ export function mirrorDocumentAppearance(source: Document, target: Document): ()
  */
 export function acquireMiniChatWindow(
   title: string,
+  name: string = DESKTOP_MINI_CHAT_WINDOW_NAME,
 ): { host: MiniChatWindowHost; release: () => void } | null {
-  if (pendingClose) {
-    clearTimeout(pendingClose);
-    pendingClose = null;
+  let shared = sharedWindows.get(name);
+  if (shared?.pendingClose) {
+    clearTimeout(shared.pendingClose);
+    shared.pendingClose = null;
   }
   if (shared?.host.window.closed) {
     shared.stopMirroring();
-    shared = null;
+    sharedWindows.delete(name);
+    shared = undefined;
   }
   if (!shared) {
-    const child = window.open("about:blank", DESKTOP_MINI_CHAT_WINDOW_NAME, "popup");
+    const child = window.open("about:blank", name, "popup");
     if (!child) return null;
     const target = child.document;
     target.title = title;
     const stopMirroring = mirrorDocumentAppearance(document, target);
     const root = target.createElement("div");
     target.body.append(root);
-    shared = { host: { window: child, root, body: target.body }, stopMirroring };
+    shared = {
+      host: { window: child, root, body: target.body },
+      stopMirroring,
+      pendingClose: null,
+    };
+    sharedWindows.set(name, shared);
   }
   const current = shared;
   return {
     host: current.host,
     release: () => {
-      pendingClose = setTimeout(() => {
-        pendingClose = null;
-        if (shared !== current) return;
-        shared = null;
+      current.pendingClose = setTimeout(() => {
+        current.pendingClose = null;
+        if (sharedWindows.get(name) !== current) return;
+        sharedWindows.delete(name);
         current.stopMirroring();
         if (!current.host.window.closed) current.host.window.close();
       }, 0);

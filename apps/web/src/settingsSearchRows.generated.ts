@@ -457,6 +457,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:playAShortShutterCueWhenAWindowIs",
   },
   {
+    target: "setting-quick-chat-pointing",
+    section: "appsnap",
+    title: "settings:quickChatPointing",
+    description: "settings:quickChatPointingDescription",
+  },
+  {
     target: "setting-keybindings",
     section: "shortcuts",
     title: "common:advanced_keybindings",

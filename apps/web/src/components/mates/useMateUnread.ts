@@ -16,12 +16,12 @@ function windowAttended(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-export function useMarkMateReadWhileOpen(mate: Mate): void {
+export function useMarkMateReadWhileOpen(mate: Mate, repliesShown: boolean): void {
   const messageState = useMatesStore((store) => store.data.messageState);
   const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate));
 
   const check = useEffectEvent((opening: boolean) => {
-    if (!messageState) return;
+    if (!messageState || !repliesShown) return;
     const due = opening
       ? mate.readAt === undefined || isMateUnread(mate, lastReplyAt)
       : windowAttended() &&
@@ -31,7 +31,7 @@ export function useMarkMateReadWhileOpen(mate: Mate): void {
 
   useEffect(() => {
     check(true);
-  }, [mate.id, messageState]);
+  }, [mate.id, messageState, repliesShown]);
 
   useEffect(() => {
     check(false);

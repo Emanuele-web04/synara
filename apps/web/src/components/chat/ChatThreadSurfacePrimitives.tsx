@@ -156,6 +156,7 @@ export function DeferredChatView(props: {
   composerPlaceholder?: string;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
+  composerLeading?: ComponentProps<typeof ChatView>["composerLeading"];
   mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
   onMounted?: () => void;
   /** Header controls of a canvas pane (Synara Infinity). */
@@ -219,6 +220,7 @@ export function DeferredChatView(props: {
         ? { composerStatusTarget: props.composerStatusTarget }
         : {})}
       {...(props.composerReply ? { composerReply: props.composerReply } : {})}
+      {...(props.composerLeading !== undefined ? { composerLeading: props.composerLeading } : {})}
       {...(props.mateEngine ? { mateEngine: props.mateEngine } : {})}
       {...(props.paneChrome ? { paneChrome: props.paneChrome } : {})}
       {...(props.composerFocus ? { composerFocus: props.composerFocus } : {})}

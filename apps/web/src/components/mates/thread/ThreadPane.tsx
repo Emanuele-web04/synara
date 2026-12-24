@@ -153,9 +153,12 @@ function useReadAtOnOpen(mate: Mate): string | null {
 export function ThreadPane({
   mate,
   openWorkerThreadId,
+  composerLeading,
 }: {
   readonly mate: Mate;
   readonly openWorkerThreadId: ThreadId | null;
+  /** The quick chat's one-line composer: see ChatView. */
+  readonly composerLeading?: ReactNode;
 }) {
   const { t } = useTranslation();
   const pane = useRef<HTMLElement>(null);
@@ -165,7 +168,7 @@ export function ThreadPane({
   const answering = useMateAnswering(mate.threadId);
   const [infoOpen, setInfoOpen] = useState(false);
   const readAtOnOpen = useReadAtOnOpen(mate);
-  useMarkMateReadWhileOpen(mate);
+  useMarkMateReadWhileOpen(mate, composerLeading === undefined);
   const [controls, setControls] = useState<HTMLDivElement | null>(null);
   const [bannerTarget, setBannerTarget] = useState<HTMLDivElement | null>(null);
   const { openTurnDiff, openBrowserUrl } = useEmbeddedChatPanels(mate.threadId);
@@ -243,6 +246,7 @@ export function ThreadPane({
               composerPlaceholder={t("mates:placeholder", { name: mate.name })}
               composerStatusTarget={controls}
               composerReply={composerReply}
+              composerLeading={composerLeading}
               mateEngine={mate}
             />
           ) : (

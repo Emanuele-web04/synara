@@ -34,6 +34,7 @@ import {
   useAppSnapPermissionGuideBridge,
 } from "./AppSnapPermissionSection";
 import { AppSnapShortcutControl } from "./AppSnapShortcutControl";
+import { QuickChatPrivateAppsRow } from "./QuickChatPrivateAppsRow";
 import { SettingResetButton } from "./SettingControls";
 import { SettingsCard, SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { Button } from "~/components/ui/button";
@@ -508,6 +509,29 @@ function LocalAppSnapSettingsPanel({
             </div>
           }
         />
+
+        <SettingsRow
+          id="setting-quick-chat-pointing"
+          title="settings:quickChatPointing"
+          description="settings:quickChatPointingDescription"
+          control={
+            <Switch
+              checked={supported && settings.quickChatPointing}
+              disabled={!supported}
+              onCheckedChange={(checked) => {
+                updateSettings({ quickChatPointing: Boolean(checked) });
+                if (checked) {
+                  void window.desktopBridge?.appSnap
+                    ?.startPermissionSetup(["accessibility", "screenRecording"])
+                    .then(setAppSnapState)
+                    .catch(() => undefined);
+                }
+              }}
+              aria-label={t("settings:quickChatPointing")}
+            />
+          }
+        />
+        {supported && settings.quickChatPointing ? <QuickChatPrivateAppsRow /> : null}
       </SettingsSection>
 
       {supported && appSnapState ? (
