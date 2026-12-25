@@ -29,6 +29,7 @@ import {
   spaceKey,
   type VoidSpacePresentation,
 } from "~/lib/spaceGrouping";
+import type { SpaceActivityTone } from "~/lib/spaceActivity";
 import { cn } from "~/lib/utils";
 import { PencilIcon, PlusIcon, ResetIcon, Trash2 } from "~/lib/icons";
 import { SIDEBAR_SECTION_LABEL_CLASS_NAME } from "~/sidebarRowStyles";
@@ -43,8 +44,6 @@ import { Menu, MenuGroup, MenuItem } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 import { isImeComposingKeyEvent } from "~/lib/keyboardEvents";
-
-export type SpaceActivityTone = "attention" | "running" | "completed";
 
 export const PROJECT_SPACE_DRAG_MIME = "application/x-synara-project";
 
@@ -117,7 +116,7 @@ function SpaceTab(props: {
   active: boolean;
   activityTone: SpaceActivityTone | null;
   onSelect: () => void;
-  onEdit: () => void;
+  onEdit?: () => void;
   gestureHint?: string;
   onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
   onProjectDrop?: (projectId: ProjectId) => void;
@@ -172,7 +171,7 @@ function SpaceTab(props: {
             tabIndex={props.active ? 0 : -1}
             aria-label={[props.name, props.hint, toneLabel].filter(Boolean).join(", ")}
             onClick={props.onSelect}
-            onDoubleClick={props.onEdit}
+            {...(props.onEdit ? { onDoubleClick: props.onEdit } : {})}
             {...(props.onContextMenu ? { onContextMenu: props.onContextMenu } : {})}
             {...dropHandlers}
             {...(props.sortable ? { style: props.sortable.style } : {})}
@@ -353,6 +352,74 @@ interface SpaceSwitcherProps {
   jumpShortcutLabelForTab?: (tabIndex: number) => string | null;
 }
 
+/** Manual activation: selecting a Space is a route change that tears down a context, so sweeping would navigate per keypress. */
+function moveSpaceTabFocus(event: KeyboardEvent<HTMLDivElement>): void {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const tabs = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-space-tab]"),
+  );
+  if (tabs.length === 0) return;
+  const currentIndex = tabs.indexOf(
+    event.currentTarget.ownerDocument.activeElement as HTMLButtonElement,
+  );
+  const nextIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? tabs.length - 1
+        : event.key === "ArrowLeft"
+          ? (Math.max(currentIndex, 0) - 1 + tabs.length) % tabs.length
+          : (Math.max(currentIndex, -1) + 1) % tabs.length;
+  event.preventDefault();
+  tabs[nextIndex]?.focus();
+}
+
+/** The same strip for looking at a Space without going there or changing any. */
+export function SpacePicker({
+  spaces,
+  activeSpaceId,
+  activityBySpaceId,
+  voidSpace,
+  className,
+  onSelect,
+}: Pick<
+  SpaceSwitcherProps,
+  "spaces" | "activeSpaceId" | "activityBySpaceId" | "voidSpace" | "onSelect"
+> & { className?: string }) {
+  const { t } = useTranslation();
+  const scrollerRef = useTabStripOverflow(spaces.map((space) => space.id).join());
+  const tabs = [{ id: null, ...voidSpace }, ...spaces];
+  return (
+    <div className={className}>
+      <div className={cn("flex h-7 items-center px-1.5", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>
+        <span className="truncate">{spaceDisplayName(activeSpaceId, spaces, voidSpace, t)}</span>
+      </div>
+      <div
+        ref={scrollerRef}
+        role="tablist"
+        aria-label={t("common:spaces")}
+        aria-orientation="horizontal"
+        className={cn(
+          "flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          TAB_STRIP_FADE_CLASS_NAME,
+        )}
+        onKeyDown={moveSpaceTabFocus}
+      >
+        {tabs.map(({ id, icon, name }) => (
+          <SpaceTab
+            key={spaceKey(id)}
+            icon={icon}
+            name={name}
+            active={activeSpaceId === id}
+            activityTone={activityBySpaceId.get(id) ?? null}
+            onSelect={() => onSelect(id)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function SpaceSwitcher(props: SpaceSwitcherProps) {
   if (props.spaces.length === 0) {
     return null;
@@ -402,26 +469,6 @@ function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
     [onSelect],
   );
 
-  /** Manual activation: selecting a Space is a route change that tears down a context, so sweeping would navigate per keypress. */
-  const handleTabStripKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    const tabs = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-space-tab]"),
-    );
-    if (tabs.length === 0) return;
-    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
-    const nextIndex =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? tabs.length - 1
-          : event.key === "ArrowLeft"
-            ? (Math.max(currentIndex, 0) - 1 + tabs.length) % tabs.length
-            : (Math.max(currentIndex, -1) + 1) % tabs.length;
-    event.preventDefault();
-    tabs[nextIndex]?.focus();
-  }, []);
-
   useEffect(() => {
     if (activeSpaceId === null) return;
     scrollerRef.current
@@ -456,7 +503,7 @@ function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
           aria-label={t("common:spaces")}
           aria-orientation="horizontal"
           className="flex min-w-0 flex-1 items-center gap-1"
-          onKeyDown={handleTabStripKeyDown}
+          onKeyDown={moveSpaceTabFocus}
           // Every press starts a fresh interaction, clearing click suppression a cancelled drag armed but never spent.
           onPointerDownCapture={() => {
             dragEndedRef.current = false;

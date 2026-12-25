@@ -1,4 +1,4 @@
-import type { Mate, ThreadId } from "@synara/contracts";
+import type { Mate, SpaceId, ThreadId } from "@synara/contracts";
 
 import type { ThreadStatusPill } from "../components/Sidebar.logic";
 import {
@@ -34,14 +34,10 @@ export type QuickChatTarget =
 
 export type QuickChatTargetGroup = { readonly targets: readonly QuickChatTarget[] } & (
   | { readonly kind: "new" | "mates" | "pinned" | "chats" }
-  | {
-      readonly kind: "project";
-      readonly project: Project;
-      readonly placeName: string;
-    }
+  | { readonly kind: "project"; readonly project: Project }
 );
 
-const CHATS_PER_PROJECT = 4;
+const CHATS_PER_PROJECT = 6;
 const SEARCH_LIMIT = 30;
 
 const ACTIVE_RANK = { waiting: 0, working: 1, unread: 2 } as const;
@@ -126,11 +122,16 @@ function searchThreads(
 
 const toTarget = (thread: QuickChatThread): QuickChatTarget => ({ kind: "thread", thread });
 
-/** The chats behind the mates: pinned, then by project, whatever needs you first. A query searches everyone. */
+/**
+ * The chats behind the mates, as the sidebar has them: pinned, then the projects of one Space,
+ * then the hubs, whatever needs you first. A query searches all of them.
+ */
 export function groupQuickChatTargets(input: {
   readonly threads: readonly QuickChatThread[];
   readonly mates: readonly Mate[];
   readonly currentThreadId: ThreadId;
+  /** Undefined without Spaces. */
+  readonly spaceId?: SpaceId | null | undefined;
   readonly query: string;
   readonly newChatLabel: string;
   readonly messageMatches?: ReadonlyMap<string, SidebarSearchServerThreadMatch> | undefined;
@@ -156,21 +157,30 @@ export function groupQuickChatTargets(input: {
 
   const ordered = threads.toSorted(byActivity);
   const inNoProject: QuickChatThread[] = [];
-  const byProject = new Map<Project, QuickChatThread[]>();
+  const projects = new Map<Project, QuickChatThread[]>();
+  const hubs = new Map<Project, QuickChatThread[]>();
   for (const thread of ordered) {
     if (thread.pinned) continue;
-    const chats = thread.project ? byProject.get(thread.project) : inNoProject;
+    const { project } = thread;
+    if (!project) {
+      inNoProject.push(thread);
+      continue;
+    }
+    const isHub = project.kind === "group";
+    const elsewhere = input.spaceId !== undefined && (project.spaceId ?? null) !== input.spaceId;
+    if (!isHub && elsewhere) continue;
+    const byProject = isHub ? hubs : projects;
+    const chats = byProject.get(project);
     if (chats) chats.push(thread);
-    else if (thread.project) byProject.set(thread.project, [thread]);
+    else byProject.set(project, [thread]);
   }
   return withoutEmpty([
     newChat,
     { kind: "pinned", targets: ordered.filter(({ pinned }) => pinned).map(toTarget) },
-    ...[...byProject].map(
+    ...[...projects, ...hubs].map(
       ([project, chats]): QuickChatTargetGroup => ({
         kind: "project",
         project,
-        placeName: chats[0]!.placeName,
         targets: chats.slice(0, CHATS_PER_PROJECT).map(toTarget),
       }),
     ),

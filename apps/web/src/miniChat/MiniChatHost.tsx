@@ -6,7 +6,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { mateById, orderedMates } from "../mates/matesState.logic";
 import { startMatesLiveSync, useMatesStore } from "../mates/matesStore";
 import { useStore } from "../store";
-import type { MiniChatRequest } from "./MiniChat";
+import type { MiniChatRequest, QuickChatChoice } from "./MiniChat";
 import { onMiniChatRequest } from "./miniChatRequests";
 import { QuickChatPicks } from "./quickChatPicks";
 import { nextQuickChatMate, QUICK_CHAT_NEW } from "./quickChatRecipients";
@@ -64,9 +64,9 @@ export function MiniChatHost() {
   };
   // A mate or a chat may hold words from earlier; those stay with it.
   const heldBeforeRef = useRef("");
-  const show = (threadId: ThreadId, quick: boolean) => {
+  const show = (threadId: ThreadId, quick: boolean, open = false) => {
     heldBeforeRef.current = isUnsentDraft(threadId) ? "" : promptOf(threadId);
-    setChat({ threadId, quick, picks: picksOf(threadId) });
+    setChat({ threadId, quick, open, picks: picksOf(threadId) });
   };
 
   const newChat = async (): Promise<ThreadId | null> => {
@@ -92,7 +92,7 @@ export function MiniChatHost() {
     if (threadId) show(threadId, true);
   });
 
-  const choose = async (target: QuickChatTarget, carry: boolean) => {
+  const choose = async (target: QuickChatTarget, { carry, open }: QuickChatChoice) => {
     if (!chat) return;
     const threadId =
       target.kind === "new"
@@ -102,7 +102,7 @@ export function MiniChatHost() {
           : target.thread.summary.id;
     if (!threadId || threadId === chat.threadId) return;
     const heldBefore = heldBeforeRef.current;
-    show(threadId, chat.quick);
+    show(threadId, chat.quick, open);
     if (carry) {
       void chat.picks.moveTo(picksOf(threadId));
       moveTypedText(chat.threadId, threadId, heldBefore);
@@ -117,7 +117,7 @@ export function MiniChatHost() {
   const step = (direction: 1 | -1) => {
     if (!chat) return;
     const mate = nextQuickChatMate(useMatesStore.getState().data.mates, chat.threadId, direction);
-    if (mate) void choose({ kind: "mate", mate }, true);
+    if (mate) void choose({ kind: "mate", mate }, { carry: true, open: false });
   };
 
   useEffect(() => {
@@ -136,7 +136,7 @@ export function MiniChatHost() {
       <MiniChat
         request={chat}
         onStep={step}
-        onChoose={(target, carry) => void choose(target, carry)}
+        onChoose={(target, choice) => void choose(target, choice)}
         onClosed={close}
       />
     </Suspense>

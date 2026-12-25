@@ -9,6 +9,7 @@ import { useDesktopNotchIsland } from "../hooks/useDesktopNotchIsland";
 import { useTranslation } from "../i18n";
 import {
   ArrowUpRightIcon,
+  ChevronUpIcon,
   EllipsisIcon,
   MinusIcon,
   ScreenshotIcon,
@@ -16,12 +17,13 @@ import {
   XIcon,
 } from "../lib/icons";
 import { cn } from "../lib/utils";
+import { MINI_CHAT_PRESS_CLASS } from "./miniChatMotion";
 import { QuickChatMark } from "./MiniChatSwitcher";
 
 // Solid, since the chat scrolls behind them.
 const CONTROL_CLASS =
   "rounded-full bg-[color-mix(in_oklab,var(--foreground)_10%,var(--background))] hover:bg-[color-mix(in_oklab,var(--foreground)_16%,var(--background))]";
-const ROUND_CLASS = `size-7 sm:size-7 ${CONTROL_CLASS}`;
+const ROUND_CLASS = `size-7 sm:size-7 ${CONTROL_CLASS} ${MINI_CHAT_PRESS_CLASS}`;
 
 /** Close, who this is, and the rest, floating over the chat instead of a title bar. */
 export default function MiniChatControls({
@@ -31,6 +33,7 @@ export default function MiniChatControls({
   provider,
   switching,
   onSwitch,
+  onFold,
   onPoint,
   onTuck,
   onClosed,
@@ -41,6 +44,7 @@ export default function MiniChatControls({
   provider: ProviderKind | null;
   switching: boolean;
   onSwitch: () => void;
+  onFold: () => void;
   onPoint: (() => void) | null;
   onTuck: (() => void) | null;
   onClosed: () => void;
@@ -74,15 +78,18 @@ export default function MiniChatControls({
       data-mini-chat-controls=""
       className="drag-region absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 p-2.5"
     >
-      <IconButton
-        size="icon-xs"
-        variant="ghost"
-        className={ROUND_CLASS}
-        label={t("common:app_close")}
-        onClick={onClosed}
-      >
-        <XIcon className="size-3.5" />
-      </IconButton>
+      {/* As wide as the two on the other side, so the name sits in the middle. */}
+      <div data-mini-chat-fades="" className="flex w-[62px]">
+        <IconButton
+          size="icon-xs"
+          variant="ghost"
+          className={ROUND_CLASS}
+          label={t("common:app_close")}
+          onClick={onClosed}
+        >
+          <XIcon className="size-3.5" />
+        </IconButton>
+      </div>
       <Button
         variant="ghost"
         size="sm"
@@ -90,36 +97,51 @@ export default function MiniChatControls({
         className={cn(
           "h-7 min-w-0 gap-1.5 ps-1.5 pe-3 text-ui font-semibold sm:h-7",
           CONTROL_CLASS,
+          MINI_CHAT_PRESS_CLASS,
         )}
         aria-expanded={switching}
         title={t("chat:quickChatChoose", { name })}
         onClick={onSwitch}
       >
         <QuickChatMark mate={mate} provider={provider} size={18} />
-        <span className="truncate">{name}</span>
+        <span data-mini-chat-fades="" className="truncate">
+          {name}
+        </span>
       </Button>
-      <Menu>
-        <MenuTrigger
-          render={
-            <IconButton
-              size="icon-xs"
-              variant="ghost"
-              className={ROUND_CLASS}
-              label={t("common:more")}
-            >
-              <EllipsisIcon className="size-3.5" />
-            </IconButton>
-          }
-        />
-        <ComposerPickerMenuPopup align="end" side="bottom">
-          {actions.map(({ label, icon: Icon, run }) => (
-            <MenuItem key={label} onClick={run}>
-              <Icon className="size-3.5" />
-              {label}
-            </MenuItem>
-          ))}
-        </ComposerPickerMenuPopup>
-      </Menu>
+      <div data-mini-chat-fades="" className="flex gap-1.5">
+        <IconButton
+          size="icon-xs"
+          variant="ghost"
+          className={ROUND_CLASS}
+          label={t("chat:quickChatFold")}
+          title={t("chat:quickChatFoldHint")}
+          onClick={onFold}
+        >
+          <ChevronUpIcon className="size-3.5" />
+        </IconButton>
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                size="icon-xs"
+                variant="ghost"
+                className={ROUND_CLASS}
+                label={t("common:more")}
+              >
+                <EllipsisIcon className="size-3.5" />
+              </IconButton>
+            }
+          />
+          <ComposerPickerMenuPopup align="end" side="bottom">
+            {actions.map(({ label, icon: Icon, run }) => (
+              <MenuItem key={label} onClick={run}>
+                <Icon className="size-3.5" />
+                {label}
+              </MenuItem>
+            ))}
+          </ComposerPickerMenuPopup>
+        </Menu>
+      </div>
     </div>
   );
 }

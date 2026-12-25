@@ -1,16 +1,16 @@
 import type { Mate } from "@synara/contracts";
-import type { ReactNode } from "react";
 
+import type { QuickComposerSlots } from "../components/ChatView";
 import { ThreadPane } from "../components/mates/thread/ThreadPane";
 import "../components/mates/kit/holobot.css";
 import "../components/mates/shell/shell.css";
 
 export default function MiniChatMate({
   mate,
-  composerLeading,
+  quickComposer,
 }: {
   mate: Mate;
-  composerLeading: ReactNode;
+  quickComposer: QuickComposerSlots | undefined;
 }) {
   return (
     <div className="hb mates-shell">
@@ -18,7 +18,7 @@ export default function MiniChatMate({
         key={mate.id}
         mate={mate}
         openWorkerThreadId={null}
-        composerLeading={composerLeading}
+        quickComposer={quickComposer}
       />
     </div>
   );

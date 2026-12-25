@@ -2,8 +2,6 @@ import type { DesktopScreenEdge, ThreadId } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import {
   type CSSProperties,
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -15,43 +13,35 @@ import { createPortal } from "react-dom";
 import { quickChatPrivateApps } from "@synara/shared/quickChatPrivateApps";
 
 import { APP_DISPLAY_NAME } from "../branding";
+import ChatView from "../components/ChatView";
 import { Button } from "../components/ui/button";
+import { IconButton } from "../components/ui/icon-button";
 import { PortalContainerProvider } from "../components/ui/portalContainer";
 import { useAppSettings } from "../appSettings";
 import { useTranslation } from "../i18n";
 import { resolveShortcutCommand } from "../keybindings";
 import { hasOpenDismissibleOverlay } from "../lib/editableEventTarget";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
+import { ChevronDownIcon } from "../lib/icons";
 import { cn } from "../lib/utils";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { mateByThreadId } from "../mates/matesState.logic";
 import { useMatesStore } from "../mates/matesStore";
 import { useStore } from "../store";
 import { retainThreadDetailSubscription } from "../threadDetailSubscriptionRetention";
-import type { SwitcherPane } from "./MiniChatSwitcher";
+import { arriveFromEdge, leaveCard, leaveForEdge, MINI_CHAT_PRESS_CLASS } from "./miniChatMotion";
+import MiniChatControls from "./MiniChatControls";
+import MiniChatEdge from "./MiniChatEdge";
+import MiniChatMate from "./MiniChatMate";
+import MiniChatSwitcher, { QuickChatMark, type SwitcherPane } from "./MiniChatSwitcher";
 import { acquireMiniChatWindow, type MiniChatWindowHost } from "./miniChatWindow";
 import type { QuickChatPicks } from "./quickChatPicks";
 import type { QuickChatTarget } from "./quickChatTargets";
+import { useMiniChatShape } from "./useMiniChatShape";
 import { shouldCloseQuickChatOnEscape } from "./quickDraft";
-
-// The chat is the app's heaviest surface; it loads with the chat route, not the root.
-const ChatView = lazy(() => import("../components/ChatView"));
-const MiniChatMate = lazy(() => import("./MiniChatMate"));
-const MiniChatEdge = lazy(() => import("./MiniChatEdge"));
-const MiniChatControls = lazy(() => import("./MiniChatControls"));
-const MiniChatSwitcher = lazy(() => import("./MiniChatSwitcher"));
-const QuickChatMark = lazy(() =>
-  import("./MiniChatSwitcher").then((module) => ({ default: module.QuickChatMark })),
-);
 
 /** The outline and the name at the pointer, when nobody with a color is asked. */
 const NEUTRAL_ACCENT = "#8d8d96";
-
-const PILL_SELECTOR = "[data-chat-composer-column]";
-const HANGS_BELOW_SELECTOR =
-  "[data-mini-chat-switcher], [data-composer-command-menu], [data-chat-column-banner]";
-/** `--mini-chat-gap` in index.css. */
-const HANGS_BELOW_GAP = 7;
 
 const TAKE_TIMEOUT_MS = 1_500;
 
@@ -59,7 +49,15 @@ export interface MiniChatRequest {
   readonly threadId: ThreadId;
   /** Opened by the quick chat shortcut: it starts as one line, for a new chat or for a mate. */
   readonly quick: boolean;
+  /** Chosen from an open chat: it opens too, instead of starting as one line. */
+  readonly open: boolean;
   readonly picks: QuickChatPicks;
+}
+
+export interface QuickChatChoice {
+  /** Nothing was asked yet, so what was typed and pointed at goes along. */
+  readonly carry: boolean;
+  readonly open: boolean;
 }
 
 export function MiniChat({
@@ -70,8 +68,7 @@ export function MiniChat({
 }: {
   request: MiniChatRequest;
   onStep: (direction: 1 | -1) => void;
-  /** `carry`: nothing was asked yet, so what was typed and pointed at goes along. */
-  onChoose: (target: QuickChatTarget, carry: boolean) => void;
+  onChoose: (target: QuickChatTarget, choice: QuickChatChoice) => void;
   onClosed: () => void;
 }) {
   const { threadId, quick, picks } = request;
@@ -99,8 +96,23 @@ export function MiniChat({
   // Kept: a chat that was asked something never shrinks back to one line on its own.
   opened.asked ||= opened.askedAt !== askedAt || (started && !opened.started);
   const { asked } = opened;
-  const compact = known && (quick ? !asked : !started);
+  // What the user chose, until the next message or chat.
+  const [choice, setChoice] = useState({ request, askedAt, open: null as boolean | null });
+  const chosen = choice.request === request && choice.askedAt === askedAt ? choice.open : null;
+  const wantsOpen = chosen ?? (request.open || (quick ? asked : started));
+  const byKeyboardRef = useRef(false);
+  const { drawnLine, lineHeight } = useMiniChatShape({
+    host,
+    line: known ? !wantsOpen : null,
+    instantRef: byKeyboardRef,
+  });
+  const compact = known && drawnLine;
+  const setOpen = (open: boolean, byKeyboard = false) => {
+    byKeyboardRef.current = byKeyboard;
+    setChoice({ request, askedAt, open });
+  };
   const [switcher, setSwitcher] = useState<SwitcherPane | null>(null);
+  const [switcherIsInstant, setSwitcherIsInstant] = useState(false);
 
   // Messages and activity are only streamed for subscribed chats, and the main window
   // may be showing another one: hold this chat's for as long as the window draws it.
@@ -122,15 +134,18 @@ export function MiniChat({
     };
   }, [onClosed]);
 
-  useEffect(() => {
-    if (host && known) window.desktopBridge?.miniChat?.setCompact(compact);
-  }, [host, known, compact]);
-
   // Asked for again, or for another chat, while it is already open: come forward.
   const untuck = useCallback(() => {
     setEdge(null);
     void window.desktopBridge?.miniChat?.setTucked?.("open");
-  }, []);
+    if (host) arriveFromEdge(host.body);
+  }, [host]);
+  const tuck = async () => {
+    if (!host) return;
+    const back = await leaveForEdge(host.body);
+    setEdge((await window.desktopBridge?.miniChat?.setTucked?.("tucked")) ?? null);
+    back();
+  };
   const comeForward = useEffectEvent(() => {
     setSwitcher(null);
     if (edge) untuck();
@@ -138,69 +153,12 @@ export function MiniChat({
   });
   useEffect(() => comeForward(), [host, request]);
 
-  // A compact window is exactly its composer, and whatever hangs below it: who to ask, or the
-  // composer's own menus. Main is told how tall that is.
-  const [pillHeight, setPillHeight] = useState<number | null>(null);
-  useEffect(() => {
-    if (!host || !compact) return;
-    const bridge = window.desktopBridge?.miniChat;
-    // The observers have to be the mini chat window's own to see its layout.
-    const child = host.window as Window & typeof globalThis;
-    const report = () => {
-      const composer = host.body.querySelector(PILL_SELECTOR);
-      if (!composer) return;
-      const height = composer.getBoundingClientRect().height;
-      setPillHeight(height);
-      const below = [...host.body.querySelectorAll(HANGS_BELOW_SELECTOR)].map(
-        (element) => height + HANGS_BELOW_GAP + element.getBoundingClientRect().height,
-      );
-      bridge?.setCompactHeight?.(Math.ceil(Math.max(height, ...below)));
-    };
-    const sizes = new child.ResizeObserver(report);
-    const observed = new Set<Element>();
-    // The quick chat is called up to type. The chat's own focus handling follows the main
-    // window, so the composer here is given the keyboard whenever this window has it
-    // and nothing inside it does.
-    const focusComposer = () => {
-      const active = child.document.activeElement;
-      if (!child.document.hasFocus() || (active && active !== child.document.body)) return;
-      host.body.querySelector<HTMLElement>("[data-lexical-editor]")?.focus();
-    };
-    // The chat loads lazily and its menus come and go: follow what is there now.
-    const find = () => {
-      const current = new Set(
-        host.body.querySelectorAll(`${PILL_SELECTOR}, ${HANGS_BELOW_SELECTOR}`),
-      );
-      for (const element of observed) {
-        if (current.has(element)) continue;
-        sizes.unobserve(element);
-        observed.delete(element);
-        report();
-        focusComposer();
-      }
-      for (const element of current) {
-        if (observed.has(element)) continue;
-        observed.add(element);
-        sizes.observe(element);
-        if (element.matches(PILL_SELECTOR)) focusComposer();
-      }
-    };
-    const mounts = new child.MutationObserver(find);
-    mounts.observe(host.body, { childList: true, subtree: true });
-    child.addEventListener("focus", focusComposer);
-    find();
-    return () => {
-      child.removeEventListener("focus", focusComposer);
-      mounts.disconnect();
-      sizes.disconnect();
-    };
-  }, [host, compact]);
-
   const { settings } = useAppSettings();
   const [pointAgain, setPointAgain] = useState(false);
   const canPoint =
     settings.quickChatPointing && window.desktopBridge?.miniChat?.setPointing !== undefined;
-  const pointing = canPoint && edge === null && ((quick && known && !asked) || pointAgain);
+  const pointing =
+    canPoint && edge === null && ((quick && known && !asked && !wantsOpen) || pointAgain);
   const privateAppChoices = settings.quickChatPrivateAppChoices;
   useEffect(() => {
     const bridge = window.desktopBridge?.miniChat;
@@ -296,12 +254,30 @@ export function MiniChat({
   const { data: serverConfig } = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfig?.keybindings;
   const onSearchKey = useEffectEvent((event: KeyboardEvent) => {
+    const opens = event.key === "ArrowDown";
+    if (
+      (opens || event.key === "ArrowUp") &&
+      event.metaKey &&
+      !(event.shiftKey || event.altKey || event.ctrlKey) &&
+      opens === compact &&
+      !switcher &&
+      !useComposerDraftStore.getState().draftsByThreadId[threadId]?.prompt.trim()
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(opens, true);
+      return;
+    }
     if (!keybindings || resolveShortcutCommand(event, keybindings) !== "sidebar.search") return;
     event.preventDefault();
     event.stopPropagation();
-    toggleSwitcher("chats");
+    toggleSwitcher("chats", true);
   });
-  const toggleSwitcher = (pane: SwitcherPane) => (switcher ? closeSwitcher() : setSwitcher(pane));
+  const toggleSwitcher = (pane: SwitcherPane, byKeyboard = false) => {
+    if (switcher) return closeSwitcher();
+    setSwitcherIsInstant(byKeyboard);
+    setSwitcher(pane);
+  };
   const closeSwitcher = () => {
     setSwitcher(null);
     host?.window.requestAnimationFrame(() =>
@@ -325,7 +301,7 @@ export function MiniChat({
     event.preventDefault();
     event.stopPropagation();
     if (steps) onStep(event.shiftKey ? -1 : 1);
-    else setSwitcher("mates");
+    else toggleSwitcher("mates", true);
   });
   const canStep = quick && compact && !switcher;
   useEffect(() => {
@@ -336,8 +312,11 @@ export function MiniChat({
     return () => child.removeEventListener("keydown", onKeyDown, true);
   }, [host, canStep]);
 
+  // Opened only to look: Escape goes back to the line before it closes anything.
+  const peeks = chosen === true && !asked;
+  const foldAway = useEffectEvent(() => setOpen(false, true));
   useEffect(() => {
-    if (!host || !(compact || pointAgain) || switcher) return;
+    if (!host || !(compact || pointAgain || peeks) || switcher) return;
     const child = host.window;
     // Capture phase: the editor can consume Escape before it bubbles. Menus and pickers
     // open inside the window take it first.
@@ -356,46 +335,59 @@ export function MiniChat({
       event.preventDefault();
       event.stopPropagation();
       if (pointAgain) setPointAgain(false);
+      else if (peeks) foldAway();
       else onClosed();
     };
     child.addEventListener("keydown", onKeyDown, true);
     return () => child.removeEventListener("keydown", onKeyDown, true);
-  }, [host, compact, onClosed, pointAgain, switcher]);
+  }, [host, compact, onClosed, peeks, pointAgain, switcher]);
 
   if (!host) return null;
-  const mark = <QuickChatMark mate={mate} provider={provider} size={24} />;
-  const face = compact ? (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      data-quick-chat-switch=""
-      className="size-[30px] rounded-full sm:size-[30px]"
-      aria-label={t("chat:quickChatChoose", { name })}
-      aria-expanded={switcher !== null}
-      onClick={() => toggleSwitcher("mates")}
-    >
-      <Suspense fallback={null}>{mark}</Suspense>
-    </Button>
-  ) : undefined;
-  const switcherNode = switcher ? (
-    <Suspense fallback={null}>
-      <MiniChatSwitcher
-        key={switcher}
-        threadId={threadId}
-        startOn={switcher}
-        className={
-          compact
-            ? "z-10 mt-(--mini-chat-gap)"
-            : "absolute inset-x-2.5 top-[46px] z-30 mx-auto max-w-[380px]"
-        }
-        onChoose={(target) => {
-          closeSwitcher();
-          onChoose(target, quick && !asked);
-        }}
-        onClose={closeSwitcher}
-      />
-    </Suspense>
-  ) : null;
+  const quickComposer = compact
+    ? {
+        leading: (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            data-quick-chat-switch=""
+            className={cn("size-[30px] rounded-full sm:size-[30px]", MINI_CHAT_PRESS_CLASS)}
+            aria-label={t("chat:quickChatChoose", { name })}
+            aria-expanded={switcher !== null}
+            onClick={() => toggleSwitcher("mates")}
+          >
+            <QuickChatMark mate={mate} provider={provider} size={24} />
+          </Button>
+        ),
+        trailing: (
+          <IconButton
+            size="icon-xs"
+            variant="ghost"
+            className={cn(
+              "size-7 rounded-full text-muted-foreground sm:size-7",
+              MINI_CHAT_PRESS_CLASS,
+            )}
+            label={t("chat:quickChatOpen")}
+            title={t("chat:quickChatOpenHint")}
+            onClick={() => setOpen(true)}
+          >
+            <ChevronDownIcon className="size-3.5" />
+          </IconButton>
+        ),
+      }
+    : undefined;
+  const switcherNode = (
+    <MiniChatSwitcher
+      threadId={threadId}
+      pane={switcher}
+      instant={switcherIsInstant}
+      hangs={compact}
+      onChoose={(target) => {
+        closeSwitcher();
+        onChoose(target, { carry: quick && !asked, open: !compact });
+      }}
+      onClose={closeSwitcher}
+    />
+  );
   return createPortal(
     <PortalContainerProvider container={host.body}>
       <div
@@ -406,42 +398,34 @@ export function MiniChat({
         <div
           data-mini-chat=""
           data-mini-chat-compact={compact ? "" : undefined}
-          className={cn(
-            "relative flex flex-col",
-            compact ? "shrink-0" : "min-h-0 flex-1 overflow-hidden",
-          )}
+          className={cn("relative", compact ? "shrink-0" : "min-h-0 flex-1 overflow-hidden")}
           style={
-            compact && pillHeight !== null
+            compact && lineHeight !== null
               ? ({
-                  height: pillHeight,
-                  "--mini-chat-pill-height": `${pillHeight}px`,
+                  height: lineHeight,
+                  "--mini-chat-line-height": `${lineHeight}px`,
                 } as CSSProperties)
               : undefined
           }
         >
-          <Suspense fallback={null}>
-            {known && !compact ? (
-              <MiniChatControls
-                threadId={threadId}
-                mate={mate}
-                name={name}
-                provider={provider}
-                switching={switcher !== null}
-                onSwitch={() => toggleSwitcher("mates")}
-                onPoint={canPoint ? () => setPointAgain(true) : null}
-                onTuck={
-                  window.desktopBridge?.miniChat?.setTucked
-                    ? () => void window.desktopBridge?.miniChat?.setTucked?.("tucked").then(setEdge)
-                    : null
-                }
-                onClosed={onClosed}
-              />
-            ) : null}
-          </Suspense>
+          {known ? (
+            <MiniChatControls
+              threadId={threadId}
+              mate={mate}
+              name={name}
+              provider={provider}
+              switching={switcher !== null}
+              onSwitch={() => toggleSwitcher("mates")}
+              onPoint={canPoint ? () => setPointAgain(true) : null}
+              onFold={() => setOpen(false)}
+              onTuck={window.desktopBridge?.miniChat?.setTucked ? tuck : null}
+              onClosed={() => void leaveCard(host.body).then(onClosed)}
+            />
+          ) : null}
           {compact ? null : switcherNode}
-          <Suspense fallback={null}>
+          <div data-mini-chat-body="" className="absolute inset-x-0 top-0 flex h-full flex-col">
             {known && mate ? (
-              <MiniChatMate mate={mate} composerLeading={face} />
+              <MiniChatMate mate={mate} quickComposer={quickComposer} />
             ) : known ? (
               <ChatView
                 key={threadId}
@@ -450,7 +434,7 @@ export function MiniChat({
                 surfaceMode="split"
                 paneScopeId="notch-island-mini-chat"
                 isFocusedPane
-                composerLeading={face}
+                quickComposer={quickComposer}
                 {...(compact
                   ? {
                       composerPlaceholder: shell
@@ -462,15 +446,11 @@ export function MiniChat({
                   : {})}
               />
             ) : null}
-          </Suspense>
+          </div>
         </div>
         {compact ? switcherNode : null}
       </div>
-      {mate && edge ? (
-        <Suspense fallback={null}>
-          <MiniChatEdge mate={mate} edge={edge} onOpen={untuck} />
-        </Suspense>
-      ) : null}
+      {mate && edge ? <MiniChatEdge mate={mate} edge={edge} onOpen={untuck} /> : null}
     </PortalContainerProvider>,
     host.root,
   );

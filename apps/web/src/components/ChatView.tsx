@@ -663,6 +663,13 @@ function ComposerModelLoadingControl(props: { widthClassName: string }) {
   );
 }
 
+export interface QuickComposerSlots {
+  /** In place of the + button. */
+  readonly leading: ReactNode;
+  /** Before the voice and send buttons. */
+  readonly trailing: ReactNode;
+}
+
 interface ChatViewProps {
   threadId: ThreadId;
   hideHeader?: boolean;
@@ -699,8 +706,8 @@ interface ChatViewProps {
   mateEngine?: Pick<Mate, "id" | "modelSelection"> | null;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComposerReply | null;
-  /** The quick chat: the composer is one line and nothing else, with this in place of its + button. */
-  composerLeading?: ReactNode;
+  /** The quick chat: the composer is one line and nothing else, but for what these hold. */
+  quickComposer?: QuickComposerSlots | undefined;
   /**
    * Controls a canvas host adds to this pane's header (Synara Infinity). The pane is not at
    * the window's edge, so its header drops the window-chrome gutters and drag region.
@@ -891,7 +898,7 @@ export default function ChatView({
   composerPlaceholder,
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
-  composerLeading,
+  quickComposer,
   mateEngine,
   paneChrome: paneChromeProp,
   composerFocus: composerFocusProp,
@@ -906,7 +913,7 @@ export default function ChatView({
   const presentationMode = presentationModeProp ?? "default";
   const isFocusedPane = isFocusedPaneProp ?? true;
   const viewModeAction = viewModeActionProp ?? null;
-  const isQuickComposer = composerLeading !== undefined;
+  const isQuickComposer = quickComposer !== undefined;
   const composerStatusInBar = composerStatusTargetProp !== undefined || isQuickComposer;
   const isMateChat = renderTranscript !== undefined;
   const composerStatusTarget = composerStatusTargetProp ?? null;
@@ -6876,17 +6883,18 @@ export default function ChatView({
                   isComposerFooterCompact={isComposerFooterCompact}
                   leadingControls={
                     composerStatusBelow
-                      ? (composerLeading ?? composerExtrasTrigger)
+                      ? (quickComposer?.leading ?? composerExtrasTrigger)
                       : relocateComposerLeadingControls
                         ? null
                         : renderComposerLeadingControls({ iconOnly: false })
                   }
                   composerPickerControls={composerStatusBelow ? null : composerPickerControls}
+                  trailingAction={quickComposer?.trailing}
                   contextMeter={composerStatusBelow ? null : composerContextMeter}
                   interactionMode={interactionMode}
                   resetInteractionMode={handleResetInteractionMode}
                   sidebarAction={
-                    activeTaskList || sidebarProposedPlan || planSidebarOpen
+                    !isQuickComposer && (activeTaskList || sidebarProposedPlan || planSidebarOpen)
                       ? {
                           title: planSidebarToggleTitle,
                           label: planSidebarToggleLabel,

@@ -1,7 +1,15 @@
-import type { Mate, MateStatus, ProjectId, ProviderKind, ThreadId } from "@synara/contracts";
+import type {
+  Mate,
+  MateStatus,
+  ProjectId,
+  ProviderKind,
+  SpaceId,
+  ThreadId,
+} from "@synara/contracts";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -30,11 +38,13 @@ import { PALETTE_ITEM_CLASS } from "../components/sidebarSearchPaletteStyles";
 import { SidebarStatusTrailingGlyph } from "../components/SidebarStatusTrailingGlyph";
 import { resolveThreadRowPrChip } from "../components/sidebarThreadMetaChips";
 import { SidebarThreadRowContent } from "../components/SidebarThreadRowContent";
+import { SpacePicker } from "../components/SpaceSwitcher";
 import { IconButton } from "../components/ui/icon-button";
 import { usePortalWindow } from "../components/ui/portalContainer";
 import { StatusDot } from "../components/ui/status-chip";
 import { useDismissedThreadStatusKeys } from "../hooks/useDismissedThreadStatusKeys";
 import { resolveThreadPullRequestFallback } from "../hooks/useThreadPullRequests";
+import { useDisclosurePresence } from "../hooks/useDisclosurePresence";
 import { useThreadMessageSearch } from "../hooks/useThreadMessageSearch";
 import { useThreadStatusResolver } from "../hooks/useThreadStatusResolver";
 import { useTranslation } from "../i18n";
@@ -46,7 +56,9 @@ import {
   MessageCircleIcon,
   NewThreadIcon,
 } from "../lib/icons";
-import { spaceDisplayName } from "../lib/spaceGrouping";
+import { POPOVER_ENTER_MOTION_CLASS } from "../lib/disclosureMotion";
+import { resolveSpaceActivity } from "../lib/spaceActivity";
+import { resolveActiveSpaceId, spaceDisplayName, spaceKey } from "../lib/spaceGrouping";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import { cn } from "../lib/utils";
 import { useMateProjectIds } from "../mates/mateHubs";
@@ -57,8 +69,10 @@ import {
   SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
   SIDEBAR_SECTION_LABEL_CLASS_NAME,
 } from "../sidebarRowStyles";
+import { useSpacesUiStore } from "../spacesUiStore";
 import { useStore } from "../store";
 import { createSidebarDisplayThreadsSelector } from "../storeSelectors";
+import { useVoidSpaceStore } from "../voidSpaceStore";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   groupQuickChatTargets,
@@ -152,10 +166,17 @@ export function QuickChatMark({
   provider: ProviderKind | null;
   size: 18 | 24;
 }) {
-  if (mate) return <MateFace mate={mate} size={size} mood={mateMood(mate.status)} />;
+  if (mate) {
+    return (
+      <span data-quick-chat-mark="" className="flex shrink-0">
+        <MateFace mate={mate} size={size} mood={mateMood(mate.status)} />
+      </span>
+    );
+  }
   const glyphClass = size === 24 ? "size-[18px]" : "size-3.5";
   return (
     <span
+      data-quick-chat-mark=""
       aria-hidden
       className={cn(
         "grid shrink-0 place-items-center text-foreground",
@@ -262,7 +283,7 @@ function MatesPane({
   chatsNeedYou: boolean;
   onChoose: (target: QuickChatTarget) => void;
   /** Typing goes straight to finding a chat. */
-  onChats: (query: string) => void;
+  onChats: (query: string, byKeyboard: boolean) => void;
 }) {
   const { t } = useTranslation();
   const list = useRef<HTMLDivElement>(null);
@@ -282,10 +303,10 @@ function MatesPane({
       const active = list.current?.ownerDocument.activeElement;
       all.at((all.findIndex((row) => row === active) + step) % all.length)?.focus();
     } else if (event.key === "ArrowRight") {
-      onChats("");
+      onChats("", true);
     } else if (/^\S$/u.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
-      onChats(event.key);
+      onChats(event.key, true);
     }
   };
   return (
@@ -309,7 +330,11 @@ function MatesPane({
         );
       })}
       <div className="mx-2.5 my-[5px] h-px bg-border" />
-      <button type="button" className={MATE_ROW_CLASS} onClick={() => onChats("")}>
+      <button
+        type="button"
+        className={MATE_ROW_CLASS}
+        onClick={(event) => onChats("", event.detail === 0)}
+      >
         <MessageCircleIcon className="mx-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate text-start">{t("chat:quickChatChats")}</span>
         {chatsNeedYou ? <StatusMark label={t("mates:needsYou")} dot={WAITING_DOT} /> : null}
@@ -326,30 +351,55 @@ function ChatsPane({
   initialQuery,
   onChoose,
   onBack,
+  onMoves,
 }: {
   threads: readonly QuickChatThread[];
   mates: readonly Mate[];
   threadId: ThreadId;
   initialQuery: string;
   onChoose: (target: QuickChatTarget) => void;
-  onBack: (() => void) | null;
+  onBack: ((byKeyboard: boolean) => void) | null;
+  /** Whether what changes next is seen to move. */
+  onMoves: (moves: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState(initialQuery);
   const search = query.trim();
   const messageMatches = useThreadMessageSearch(search, true);
   const newChatLabel = t("chat:sections_newThread");
+
+  const spaces = useStore((store) => store.spaces);
+  const voidSpace = useVoidSpaceStore((store) => store.voidSpace);
+  const sidebarSpaceId = useSpacesUiStore((store) => store.activeSpaceId);
+  const [pickedSpace, setPickedSpace] = useState<{ id: SpaceId | null; seen: boolean } | null>(
+    null,
+  );
+  const spaceId = resolveActiveSpaceId(pickedSpace ? pickedSpace.id : sidebarSpaceId, spaces);
+  const activityBySpaceId = useMemo(
+    () =>
+      resolveSpaceActivity(
+        threads.flatMap(({ project, status }) =>
+          project && project.kind !== "group" ? [{ project, status }] : [],
+        ),
+      ),
+    [threads],
+  );
+  const pickSpace = (id: SpaceId | null, byKeyboard: boolean) => {
+    onMoves(!byKeyboard);
+    setPickedSpace({ id, seen: !byKeyboard });
+  };
   const groups = useMemo(
     () =>
       groupQuickChatTargets({
         threads,
         mates,
         currentThreadId: threadId,
+        spaceId: spaces.length > 0 ? spaceId : undefined,
         query: search,
         newChatLabel,
         messageMatches,
       }),
-    [mates, messageMatches, newChatLabel, search, threadId, threads],
+    [mates, messageMatches, newChatLabel, search, spaceId, spaces.length, threadId, threads],
   );
 
   const toRow = (target: QuickChatTarget, group: QuickChatTargetGroup): EditorActionRow => {
@@ -436,7 +486,11 @@ function ChatsPane({
                   )
                 }
                 label={resolveSidebarProjectRowLabel(group.project)}
-                trailing={<span className={ROW_META_CLASS}>{group.placeName}</span>}
+                trailing={
+                  group.project.kind === "group" ? (
+                    <span className={ROW_META_CLASS}>{t("workspace:hub")}</span>
+                  ) : null
+                }
               />
             </SidebarRow>
           ),
@@ -461,19 +515,46 @@ function ChatsPane({
             variant="chrome"
             className="ms-2"
             label={t("common:app_back")}
-            onClick={onBack}
+            onClick={(event) => onBack(event.detail === 0)}
           >
             <ChevronLeftIcon className="size-3.5" />
           </IconButton>
         ) : undefined
       }
-      listClassName="max-h-[320px] not-empty:px-[5px] not-empty:pb-[5px]"
-      onQueryChange={setQuery}
+      aboveRows={
+        search || spaces.length === 0 ? undefined : (
+          <SpacePicker
+            className="px-[9px] pb-1.5"
+            spaces={spaces}
+            activeSpaceId={spaceId}
+            activityBySpaceId={activityBySpaceId}
+            voidSpace={voidSpace}
+            onSelect={(id) => pickSpace(id, false)}
+          />
+        )
+      }
+      listKey={search ? "search" : spaceKey(spaceId)}
+      listClassName={cn(
+        "max-h-[320px] not-empty:px-[5px] not-empty:pb-[5px]",
+        !search && pickedSpace?.seen && "sidebar-surface-enter",
+      )}
+      onQueryChange={(next) => {
+        onMoves(false);
+        setQuery(next);
+      }}
       onChoose={(row) => void row.run()}
       onInputKeyDown={(event) => {
-        if (event.key !== "Backspace" || query || !onBack) return;
+        if (query) return;
+        if (event.key === "Backspace" && onBack) {
+          event.preventDefault();
+          onBack(true);
+          return;
+        }
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        if (step === 0 || spaces.length === 0) return;
         event.preventDefault();
-        onBack();
+        const ids = [null, ...spaces.map(({ id }) => id)];
+        pickSpace(ids[(ids.indexOf(spaceId) + step + ids.length) % ids.length] ?? null, true);
       }}
     />
   );
@@ -481,30 +562,80 @@ function ChatsPane({
 
 export type SwitcherPane = "mates" | "chats";
 
-export default function MiniChatSwitcher({
-  threadId,
-  startOn,
-  className,
-  onChoose,
-  onClose,
-}: {
+interface MiniChatSwitcherProps {
   threadId: ThreadId;
-  startOn: SwitcherPane;
-  className?: string;
+  /** Null when it is closed, or on its way out. */
+  pane: SwitcherPane | null;
+  /** The keyboard opened it: it is just there. */
+  instant: boolean;
+  /** Below the line, rather than over the open chat. */
+  hangs: boolean;
   onChoose: (target: QuickChatTarget) => void;
   onClose: () => void;
-}) {
+}
+
+export default function MiniChatSwitcher(props: MiniChatSwitcherProps) {
+  const { pane, instant, threadId } = props;
+  const present = useDisclosurePresence(pane !== null);
+  const [last, setLast] = useState({ pane, openings: 0 });
+  if (pane !== last.pane) {
+    setLast({ pane, openings: last.openings + (pane === null ? 0 : 1) });
+  }
+  const [startOn, setStartOn] = useState<SwitcherPane>("mates");
+  if (pane !== null && pane !== startOn) setStartOn(pane);
+  // On its way out it still shows what it showed, not the list the chosen chat would see.
+  const [shownFor, setShownFor] = useState(threadId);
+  if (pane !== null && threadId !== shownFor) setShownFor(threadId);
+  if (!present || (pane === null && instant)) return null;
+  return (
+    <Switcher
+      key={last.openings}
+      {...props}
+      threadId={shownFor}
+      startOn={startOn}
+      isOpen={pane !== null}
+    />
+  );
+}
+
+function Switcher({
+  threadId,
+  startOn,
+  isOpen,
+  instant,
+  hangs,
+  onChoose,
+  onClose,
+}: Omit<MiniChatSwitcherProps, "pane"> & { startOn: SwitcherPane; isOpen: boolean }) {
   const threads = useQuickChatThreads();
   const allMates = useMatesStore((store) => store.data.mates);
   const mates = useMemo(() => matesInOrder(allMates), [allMates]);
   // What to look for among the chats; null while the mates show.
   const [chatsQuery, setChatsQuery] = useState<string | null>(startOn === "chats" ? "" : null);
   const showsChats = chatsQuery !== null || mates.length === 0;
+  // A click that shows something else moves the outline there; typing never does.
+  const [moves, setMoves] = useState(false);
+  const goTo = (query: string | null, byKeyboard: boolean) => {
+    setMoves(!byKeyboard);
+    setChatsQuery(query);
+  };
+
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const measure = useCallback((content: HTMLDivElement | null) => {
+    if (!content) return;
+    const read = () => setSize({ width: content.offsetWidth, height: content.offsetHeight });
+    read();
+    const view = content.ownerDocument.defaultView as (Window & typeof globalThis) | null;
+    const observer = new (view ?? window).ResizeObserver(read);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   const root = useRef<HTMLDivElement>(null);
   const close = useEffectEvent(onClose);
   const switcherWindow = usePortalWindow();
   useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();
@@ -521,36 +652,62 @@ export default function MiniChatSwitcher({
       switcherWindow.removeEventListener("keydown", onKeyDown, true);
       switcherWindow.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [switcherWindow]);
+  }, [isOpen, switcherWindow]);
 
   return (
     <div
       ref={root}
       data-mini-chat-switcher=""
+      inert={!isOpen}
       className={cn(
-        "shrink-0 overflow-hidden rounded-[14px] border border-border bg-(--mini-chat-base) text-popover-foreground",
-        showsChats ? "w-full" : "w-[212px]",
-        className,
+        "overflow-clip rounded-[14px] bg-(--mini-chat-base) text-popover-foreground ring-1 ring-border ring-inset",
+        hangs
+          ? "relative z-10 mt-(--mini-chat-gap) shrink-0 origin-top-left"
+          : "absolute inset-x-0 top-[46px] z-30 mx-auto origin-top",
+        !instant && POPOVER_ENTER_MOTION_CLASS,
+        !instant && "duration-180 ease-(--mini-chat-ease)",
+        moves && "transition-[scale,opacity,width,height]",
+        !isOpen && "scale-98 opacity-0 duration-120",
       )}
+      style={size ?? undefined}
     >
-      {showsChats ? (
-        <ChatsPane
-          threads={threads}
-          mates={mates}
-          threadId={threadId}
-          initialQuery={chatsQuery ?? ""}
-          onChoose={onChoose}
-          onBack={mates.length > 0 ? () => setChatsQuery(null) : null}
-        />
-      ) : (
-        <MatesPane
-          mates={mates}
-          threadId={threadId}
-          chatsNeedYou={quickChatNeedsYou(threads)}
-          onChoose={onChoose}
-          onChats={setChatsQuery}
-        />
-      )}
+      <div
+        ref={measure}
+        {...(isOpen ? { "data-mini-chat-switcher-size": "" } : {})}
+        className={cn(
+          "absolute top-0 left-0",
+          !showsChats ? "w-[212px]" : hangs ? "w-screen" : "w-[min(100vw-20px,380px)]",
+        )}
+      >
+        <div
+          key={showsChats ? "chats" : "mates"}
+          className={cn(
+            moves &&
+              "transition-[opacity,translate] duration-180 ease-(--mini-chat-ease) starting:opacity-0 motion-reduce:transition-none",
+            moves && (showsChats ? "starting:translate-x-2" : "starting:-translate-x-2"),
+          )}
+        >
+          {showsChats ? (
+            <ChatsPane
+              threads={threads}
+              mates={mates}
+              threadId={threadId}
+              initialQuery={chatsQuery ?? ""}
+              onChoose={onChoose}
+              onBack={mates.length > 0 ? (byKeyboard) => goTo(null, byKeyboard) : null}
+              onMoves={setMoves}
+            />
+          ) : (
+            <MatesPane
+              mates={mates}
+              threadId={threadId}
+              chatsNeedYou={quickChatNeedsYou(threads)}
+              onChoose={onChoose}
+              onChats={goTo}
+            />
+          )}
+        </div>
+      </div>
     </div>
   );
 }

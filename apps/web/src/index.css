@@ -3409,8 +3409,17 @@ diffs-container {
 
 /* The mini chat window is see-through and draws its own shape in the color of the mate it
    asks: one line until something is asked, then a card with its controls floating over it. */
+/* Registered so the open chat can raise its composer out of the line as it moves. */
+@property --mini-chat-raise {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
 [data-mini-chat-frame] {
   --mini-chat-gap: 7px;
+  --mini-chat-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* The Space tabs draw their dots a ring in the color behind them. */
+  --sidebar: var(--mini-chat-base);
   --mini-chat-base: var(--popover);
   --mini-chat-tint: 8%;
   --mini-chat-raise: 4%;
@@ -3432,6 +3441,7 @@ diffs-container {
   --mini-chat-controls-height: 48px;
   background: var(--background);
   border-radius: 24px;
+  transition: background-color 160ms ease;
 }
 /* Over the translucent-window rules, which are for the main window. */
 [data-mini-chat] .chat-composer-surface {
@@ -3440,6 +3450,7 @@ diffs-container {
     var(--foreground) var(--mini-chat-raise),
     var(--background)
   ) !important;
+  transition: none;
 }
 [data-mini-chat]::after {
   content: "";
@@ -3467,6 +3478,10 @@ diffs-container {
 /* The one line is the app's own composer, laid over everything else the chat would show. */
 [data-mini-chat-compact] > * {
   visibility: hidden;
+}
+/* It is laid out at the size it opens to, so opening it moves nothing but the outline. */
+[data-mini-chat-compact] [data-mini-chat-body] {
+  height: 580px;
 }
 [data-mini-chat-compact] [data-chat-composer-column] {
   position: fixed;
@@ -3560,7 +3575,7 @@ diffs-container {
 /* Nothing can be sent while the provider is signed out, so its notice hangs below too. */
 [data-mini-chat-compact] [data-chat-column-banner] {
   position: fixed;
-  inset: calc(var(--mini-chat-pill-height) + var(--mini-chat-gap)) 0 auto;
+  inset: calc(var(--mini-chat-line-height) + var(--mini-chat-gap)) 0 auto;
   padding: 0;
   visibility: visible;
 }

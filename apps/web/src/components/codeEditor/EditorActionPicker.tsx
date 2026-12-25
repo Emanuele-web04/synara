@@ -83,6 +83,8 @@ export function EditorActionList({
   listClassName = "max-h-80 overflow-auto",
   bare = false,
   inputLeading,
+  aboveRows,
+  listKey,
   onQueryChange,
   onChoose,
   onInputKeyDown,
@@ -92,6 +94,10 @@ export function EditorActionList({
   bare?: boolean;
   /** Before the bare input (a way back). */
   inputLeading?: ReactNode;
+  /** Between the input and the rows. */
+  aboveRows?: ReactNode;
+  /** Another key is another list, not the same one filtered. */
+  listKey?: string;
 }) {
   const { t } = useTranslation();
   const renderRow = (row: EditorActionRow, index: number) => (
@@ -149,7 +155,8 @@ export function EditorActionList({
           ? t("workspace:editorSearching")
           : (message ?? (rows.length ? null : t("workspace:editorNoResults")))}
       </CommandStatus>
-      <CommandList className={listClassName}>
+      {aboveRows}
+      <CommandList key={listKey} className={listClassName}>
         {groups.map(({ group, entries }) =>
           group === undefined ? (
             entries.map(({ row, index }) => renderRow(row, index))

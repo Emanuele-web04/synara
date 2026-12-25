@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { Mate, ThreadId } from "@synara/contracts";
+import type { Mate, SpaceId, ThreadId } from "@synara/contracts";
 
 import type { ThreadStatusPill } from "../components/Sidebar.logic";
 import { groupQuickChatTargets, quickChatNeedsYou, type QuickChatThread } from "./quickChatTargets";
 
 const PROJECTS: Record<string, unknown> = Object.fromEntries(
-  ["Synara", "Website", "Launch"].map((name) => [name, { id: name, name }]),
+  [{ name: "Synara" }, { name: "Website", spaceId: "work" }, { name: "Launch", kind: "group" }].map(
+    (project) => [project.name, { id: project.name, ...project }],
+  ),
 );
 
 const chat = (
@@ -52,17 +54,19 @@ function list(input: {
   mates?: Mate[];
   query?: string;
   current?: string;
+  space?: string | null;
 }) {
   const groups = groupQuickChatTargets({
     threads: input.threads ?? [],
     mates: input.mates ?? [],
     currentThreadId: (input.current ?? "a draft") as ThreadId,
     query: input.query ?? "",
+    spaceId: input.space as SpaceId | null | undefined,
     newChatLabel: "New chat",
   });
   return Object.fromEntries(
     groups.map(({ targets, ...group }) => [
-      group.kind === "project" ? `${group.project.name}, ${group.placeName}` : group.kind,
+      group.kind === "project" ? group.project.name : group.kind,
       targets.map((target) =>
         target.kind === "new"
           ? "New chat"
@@ -90,15 +94,37 @@ describe("groupQuickChatTargets", () => {
     expect(Object.entries(shown)).toEqual([
       ["new", ["New chat"]],
       ["pinned", ["Kept"]],
-      ["Website, Work", ["Asks", "Done"]],
-      ["Synara, ", ["Busy", "Newer", "Older"]],
+      ["Website", ["Asks", "Done"]],
+      ["Synara", ["Busy", "Newer", "Older"]],
     ]);
   });
 
   it("leaves out the chat that is already open", () => {
-    expect(list({ threads: [chat("Open"), chat("Other")], current: "Open" })["Synara, "]).toEqual([
+    expect(list({ threads: [chat("Open"), chat("Other")], current: "Open" })["Synara"]).toEqual([
       "Other",
     ]);
+  });
+
+  it("shows one Space's projects, with the hubs and pinned chats of all of them", () => {
+    const threads = [
+      chat("Loose"),
+      chat("Page", { project: "Website" }),
+      chat("Plan", { project: "Launch" }),
+      chat("Kept", { project: "Website", pinned: true }),
+    ];
+    expect(Object.keys(list({ threads, space: "work" }))).toEqual([
+      "new",
+      "pinned",
+      "Website",
+      "Launch",
+    ]);
+    expect(Object.keys(list({ threads, space: null }))).toEqual([
+      "new",
+      "pinned",
+      "Synara",
+      "Launch",
+    ]);
+    expect(list({ threads, space: null, query: "page" }).chats).toEqual(["Page"]);
   });
 
   it("knows when a chat waits for an answer", () => {

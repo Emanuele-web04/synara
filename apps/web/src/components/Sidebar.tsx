@@ -615,7 +615,8 @@ import { SpaceEmptyState } from "./SpaceEmptyState";
 import { SpaceIcon } from "./SpaceIcon";
 import { MoveProjectToSpaceMenu } from "./MoveProjectToSpaceMenu";
 import { SpaceProjectPickerDialog } from "./SpaceProjectPickerDialog";
-import { PROJECT_SPACE_DRAG_MIME, SpaceSwitcher, type SpaceActivityTone } from "./SpaceSwitcher";
+import { resolveSpaceActivity, type SpaceActivityTone } from "../lib/spaceActivity";
+import { PROJECT_SPACE_DRAG_MIME, SpaceSwitcher } from "./SpaceSwitcher";
 import {
   SIDEBAR_CONTEXT_MENU_ICON_CLASS_NAME,
   SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME,
@@ -5243,33 +5244,14 @@ export default function Sidebar() {
   }, [displaySidebarThreads, hideAutomationRunThreads]);
   const spaceActivityById = useMemo(() => {
     if (!showProjectTree) return new Map<SpaceId | null, SpaceActivityTone>();
-    const priority: Record<SpaceActivityTone, number> = {
-      attention: 3,
-      running: 2,
-      completed: 1,
-    };
-    const activity = new Map<SpaceId | null, SpaceActivityTone>();
-    for (const project of allStandardProjectsBase) {
-      const status = resolveProjectStatusIndicator(
-        (statusThreadsByProjectId.get(project.id) ?? []).map(resolveThreadStatusForSidebar),
-      );
-      if (!status) continue;
-      const tone: SpaceActivityTone =
-        status.label === "Working" ||
-        status.label === "Connecting" ||
-        status.label === "In Background" ||
-        status.label === "Preparing worktree"
-          ? "running"
-          : status.label === "Completed"
-            ? "completed"
-            : "attention";
-      const projectSpaceId = project.spaceId ?? null;
-      const current = activity.get(projectSpaceId);
-      if (!current || priority[tone] > priority[current]) {
-        activity.set(projectSpaceId, tone);
-      }
-    }
-    return activity;
+    return resolveSpaceActivity(
+      allStandardProjectsBase.map((project) => ({
+        project,
+        status: resolveProjectStatusIndicator(
+          (statusThreadsByProjectId.get(project.id) ?? []).map(resolveThreadStatusForSidebar),
+        ),
+      })),
+    );
   }, [
     showProjectTree,
     allStandardProjectsBase,
