@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -54,12 +56,31 @@ describe("withBackendHeapLimitArg", () => {
 });
 
 describe("resolveBackendNodeArgs", () => {
-  it("returns only the backend heap arg while leaving existing NODE_OPTIONS untouched", () => {
+  it("returns only the backend heap args while leaving existing NODE_OPTIONS untouched", () => {
     expect(
       resolveBackendNodeArgs({
         existingNodeOptions: "--enable-source-maps",
         totalMemoryBytes: gb(24),
       }),
-    ).toEqual(["--max-old-space-size=6144"]);
+    ).toEqual([
+      "--max-old-space-size=6144",
+      "--max-semi-space-size=8",
+      "--heap-growing-percent=50",
+    ]);
+  });
+
+  it("preserves a semi-space size set through NODE_OPTIONS", () => {
+    expect(
+      resolveBackendNodeArgs({
+        existingNodeOptions: "--max-semi-space-size=32",
+        totalMemoryBytes: gb(24),
+      }),
+    ).toEqual(["--max-old-space-size=6144", "--heap-growing-percent=50"]);
+  });
+
+  it("names V8 flags this runtime accepts", () => {
+    const args = resolveBackendNodeArgs({ totalMemoryBytes: gb(24) });
+    const child = spawnSync(process.execPath, [...args, "--eval", ""], { encoding: "utf8" });
+    expect(child).toMatchObject({ status: 0, stderr: "" });
   });
 });

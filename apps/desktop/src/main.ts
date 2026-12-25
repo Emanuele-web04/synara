@@ -155,6 +155,7 @@ import { showDesktopConfirmDialog } from "./confirmDialog";
 import {
   desktopAppIconResourceName,
   isSelectableDesktopAppIcon,
+  MAC_DOCK_ICON_SCALE_FACTOR,
   readDesktopAppIconPreference,
   type SelectableDesktopAppIcon,
   shouldUpdateDesktopAppIcon,
@@ -2772,14 +2773,14 @@ let windowsShellStampTimer: ReturnType<typeof setImmediate> | null = null;
 let windowsShellStampResolve: (() => void) | null = null;
 let desktopAppIconApplyTail: Promise<void> = Promise.resolve();
 
-async function syncMacAppBundleIcon(image: Electron.NativeImage | null): Promise<void> {
+async function syncMacAppBundleIcon(iconPath: string | null): Promise<void> {
   if (!app.isPackaged) return;
   const bundlePath = resolveMacAppBundlePath(process.execPath, process.platform);
   if (!bundlePath) return;
   await persistMacAppIcon({
     bundlePath,
     cacheDirectory: Path.join(STATE_DIR, "mac-app-icons"),
-    png: image?.toPNG() ?? null,
+    png: iconPath === null ? null : nativeImage.createFromPath(iconPath).toPNG(),
   });
 }
 
@@ -2931,14 +2932,19 @@ async function applyDesktopAppIconUnlocked(
   const iconPath = resolveResourcePath(resourceName);
   if (!iconPath) return;
 
+  if (process.platform === "darwin") {
+    const dockImage = nativeImage.createFromBuffer(FS.readFileSync(iconPath), {
+      scaleFactor: MAC_DOCK_ICON_SCALE_FACTOR,
+    });
+    if (dockImage.isEmpty()) return;
+    app.dock?.setIcon(dockImage);
+    await syncMacAppBundleIcon(iconPath);
+    return;
+  }
+
   const image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) return;
 
-  if (process.platform === "darwin") {
-    app.dock?.setIcon(image);
-    await syncMacAppBundleIcon(image);
-    return;
-  }
   if (process.platform === "win32") {
     let shellIconPath = iconPath;
     try {
@@ -6556,12 +6562,16 @@ function createWindow(): BrowserWindow {
     }),
     "utf8",
   ).toString("base64url");
-  // Scope V8 idle GC and precise heap metrics to the trusted main window via additionalArguments so guest webviews never inherit them.
+  const mainWindowV8Flags = [
+    // By default V8 lets garbage grow to several times the live heap while turns stream.
+    "--heap-growing-percent=50",
+    ...(rendererIdleMemoryReclamationEnabled ? ["--expose-gc"] : []),
+  ];
+  // Scope V8 flags and precise heap metrics to the trusted main window via additionalArguments so guest webviews never inherit them.
   const mainWindowAdditionalArguments = [
     `--synara-boot-config=${preloadBootConfig}`,
-    ...(rendererIdleMemoryReclamationEnabled
-      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
-      : []),
+    `--js-flags=${mainWindowV8Flags.join(" ")}`,
+    ...(rendererIdleMemoryReclamationEnabled ? ["--enable-precise-memory-info"] : []),
   ];
   const window = new BrowserWindow({
     ...restoredBounds,

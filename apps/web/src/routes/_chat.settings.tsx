@@ -6,6 +6,7 @@ import { XIcon } from "~/lib/icons";
 
 import { useAppSettings } from "../appSettings";
 import { APP_VERSION } from "../branding";
+import { ContentCard } from "../components/ContentCard";
 import { RouteInsetSurface } from "../components/RouteInsetSurface";
 import { IconButton } from "../components/ui/icon-button";
 const LazyReleaseHistoryDialog = lazy(() => import("../components/ReleaseHistoryDialog"));
@@ -14,10 +15,6 @@ import {
   CHAT_SURFACE_HEADER_HEIGHT_CLASS,
   CHAT_SURFACE_HEADER_PADDING_X_CLASS,
 } from "../components/chat/chatHeaderControls";
-import {
-  CHAT_CONTENT_CARD_CLASS_NAME,
-  CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
-} from "../components/chat/composerPickerStyles";
 import { SettingsComputerPicker } from "../components/hosts/ComputerPicker";
 import {
   AdvancedSettingsPanel,
@@ -205,13 +202,7 @@ function SettingsRouteView() {
   };
 
   return (
-    <div
-      className={cn(
-        CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
-        SETTINGS_PAGE_BACKGROUND_CLASS_NAME,
-        CHAT_CONTENT_CARD_CLASS_NAME,
-      )}
-    >
+    <ContentCard className={SETTINGS_PAGE_BACKGROUND_CLASS_NAME}>
       <RouteInsetSurface surfaceClassName={SETTINGS_PAGE_BACKGROUND_CLASS_NAME}>
         {/* Absolute, not a header row, so it never shifts the centered content; the drag-region lets the frameless Windows window move. */}
         <div
@@ -359,7 +350,7 @@ function SettingsRouteView() {
           </Suspense>
         ) : null}
       </RouteInsetSurface>
-    </div>
+    </ContentCard>
   );
 }
 
