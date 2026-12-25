@@ -3407,14 +3407,15 @@ diffs-container {
   padding-bottom: var(--app-density-chat-gutter-x, 0.75rem);
 }
 
-/* The mini chat window is see-through and draws its own shape in the color of the mate it
-   asks: one line until something is asked, then a card with its controls floating over it. */
 /* Registered so the open chat can raise its composer out of the line as it moves. */
 @property --mini-chat-raise {
   syntax: "<percentage>";
   inherits: true;
   initial-value: 0%;
 }
+
+/* The mini chat window is see-through and draws its own shape in the color of the mate it
+   asks: one line until it is opened or asked something, then a card with its controls floating over it. */
 [data-mini-chat-frame] {
   --mini-chat-gap: 7px;
   --mini-chat-ease: cubic-bezier(0.22, 1, 0.36, 1);
