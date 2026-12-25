@@ -192,6 +192,14 @@ function SidebarRow({ className, children }: { className?: string; children: Rea
   );
 }
 
+function HubIcon({ projectId }: { projectId: ProjectId }) {
+  const { summariesByProjectId } = useProjectAgentSummaries();
+  const { Icon, iconClassName } = resolveCoordinatorAppearance({
+    ...summariesByProjectId.get(projectId),
+  });
+  return <Icon className={cn("size-4", iconClassName)} />;
+}
+
 /** A chat as the sidebar shows it: provider, title, draft, status and pull request. */
 function ChatRow({
   thread: { summary, status },
@@ -344,7 +352,6 @@ function ChatsPane({
     [mates, messageMatches, newChatLabel, search, threadId, threads],
   );
 
-  const { summariesByProjectId } = useProjectAgentSummaries();
   const toRow = (target: QuickChatTarget, group: QuickChatTargetGroup): EditorActionRow => {
     const run = () => onChoose(target);
     if (target.kind === "new") {
@@ -411,35 +418,29 @@ function ChatsPane({
         return section("pinned", t("common:app_pinned"));
       case "chats":
         return section("chats", t("chat:quickChatChats"));
-      case "project": {
-        const { project } = group;
-        const hub = project.kind === "group";
-        const hubAppearance = resolveCoordinatorAppearance({
-          ...(hub ? summariesByProjectId.get(project.id) : undefined),
-        });
+      case "project":
         return {
-          id: project.id,
+          id: group.project.id,
           heading: (
             <SidebarRow>
               <SidebarProjectRowContent
                 icon={
-                  hub ? (
-                    <hubAppearance.Icon className={cn("size-4", hubAppearance.iconClassName)} />
+                  group.project.kind === "group" ? (
+                    <HubIcon projectId={group.project.id} />
                   ) : (
                     <ProjectSidebarIcon
-                      cwd={project.cwd}
+                      cwd={group.project.cwd}
                       expanded
-                      appearance={project.appearance}
+                      appearance={group.project.appearance}
                     />
                   )
                 }
-                label={resolveSidebarProjectRowLabel(project)}
+                label={resolveSidebarProjectRowLabel(group.project)}
                 trailing={<span className={ROW_META_CLASS}>{group.placeName}</span>}
               />
             </SidebarRow>
           ),
         };
-      }
     }
   };
 
