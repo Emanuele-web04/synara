@@ -28,6 +28,8 @@ export const MINI_CHAT_COMPACT_SIZE = { width: 420, height: 48 } as const;
 const MINI_CHAT_COMPACT_MIN_SIZE = { width: 340, height: 44 } as const;
 /** Long enough for the page to have painted the new size. */
 const MINI_CHAT_SHADOW_DELAY_MS = 80;
+const MINI_CHAT_SHADOW_FRAME_MS = 16;
+const MAX_MINI_CHAT_OUTLINE_MOVE_MS = 1_000;
 
 /**
  * The mini chat's frame at `size`, over the frame it has now: the same top edge and
@@ -175,6 +177,20 @@ export function attachMiniChatWindow(input: {
   attachPageSurface(input);
 }
 
+/** Redraws the shadow with every frame while the page moves the shape it draws. */
+export function followMiniChatOutline(
+  child: Pick<BrowserWindow, "invalidateShadow" | "isDestroyed">,
+  durationMs: unknown,
+): void {
+  if (typeof durationMs !== "number" || !(durationMs > 0)) return;
+  const until = Date.now() + Math.min(durationMs, MAX_MINI_CHAT_OUTLINE_MOVE_MS);
+  const timer = setInterval(() => {
+    if (child.isDestroyed()) return clearInterval(timer);
+    child.invalidateShadow();
+    if (Date.now() > until + MINI_CHAT_SHADOW_DELAY_MS) clearInterval(timer);
+  }, MINI_CHAT_SHADOW_FRAME_MS);
+}
+
 export function attachPageSurface(input: {
   readonly opener: BrowserWindow;
   readonly child: BrowserWindow;
@@ -226,7 +242,7 @@ export function attachPageSurface(input: {
 
 /**
  * Resizes the mini chat between its two shapes: compact for a new chat with no message
- * yet, full once the chat has started. It grows and shrinks in place, from its top edge,
+ * yet, full once the chat is open. It grows and shrinks in place, from its top edge,
  * unless `at` names the frame to take (the quick chat's spot on the display).
  */
 export function setMiniChatCompact(input: {
@@ -236,15 +252,17 @@ export function setMiniChatCompact(input: {
   >;
   readonly compact: boolean;
   readonly workArea: Rectangle;
-  readonly animate: boolean;
+  /** How far down the open window its line sits. */
+  readonly lineTop?: number;
   readonly at?: Rectangle | null;
 }): void {
   const { child, compact } = input;
+  const from = child.getBounds();
   const minSize = compact ? MINI_CHAT_COMPACT_MIN_SIZE : MINI_CHAT_WINDOW_MIN_SIZE;
   const bounds =
     input.at ??
     miniChatBoundsOver(
-      child.getBounds(),
+      { ...from, y: from.y + (compact ? (input.lineTop ?? 0) : 0) },
       input.workArea,
       compact ? MINI_CHAT_COMPACT_SIZE : MINI_CHAT_WINDOW_SIZE,
     );
@@ -252,14 +270,14 @@ export function setMiniChatCompact(input: {
   // larger one only once the window has grown past it.
   if (compact) child.setMinimumSize(minSize.width, minSize.height);
   child.setResizable(!compact);
-  child.setBounds(bounds, input.animate);
+  // Never animated here: the page moves the shape it draws, inside a window already in place.
+  child.setBounds(bounds, false);
   if (!compact) child.setMinimumSize(minSize.width, minSize.height);
 }
 
 /**
- * Fits a compact mini chat to the height its composer needs, from its top edge and
- * without moving it sideways. The height stays inside the display's work area; the
- * composer scrolls its own text past that.
+ * Fits a compact mini chat to the height its composer and what hangs below it need, from its
+ * top edge. Too low on the display for all of it, it moves up just enough.
  */
 export function setMiniChatCompactHeight(input: {
   readonly child: Pick<BrowserWindow, "getBounds" | "setBounds">;
@@ -267,10 +285,10 @@ export function setMiniChatCompactHeight(input: {
   readonly workArea: Rectangle;
 }): void {
   const bounds = input.child.getBounds();
-  const room = input.workArea.y + input.workArea.height - bounds.y;
-  const height = Math.round(
-    Math.max(MINI_CHAT_COMPACT_MIN_SIZE.height, Math.min(input.height, room)),
-  );
+  const height = Math.round(Math.max(MINI_CHAT_COMPACT_MIN_SIZE.height, input.height));
   if (height === bounds.height) return;
-  input.child.setBounds({ ...bounds, height }, false);
+  input.child.setBounds(
+    miniChatBoundsOver(bounds, input.workArea, { width: bounds.width, height }),
+    false,
+  );
 }

@@ -562,7 +562,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.removeListener(IPC.miniChat.open, wrappedListener);
       };
     },
-    setCompact: (compact) => ipcRenderer.send(IPC.miniChat.setCompact, compact),
+    setCompact: (compact, lineTop) => ipcRenderer.send(IPC.miniChat.setCompact, compact, lineTop),
+    outlineMoves: (durationMs) => ipcRenderer.send(IPC.miniChat.outlineMoves, durationMs),
     setCompactHeight: (height) => ipcRenderer.send(IPC.miniChat.setCompactHeight, height),
     setPointing: (pointing, privateBundleIds) =>
       ipcRenderer.send(IPC.miniChat.setPointing, pointing, privateBundleIds),

@@ -94,7 +94,7 @@ describe("setMiniChatCompact", () => {
   it("grows from the composer to the full chat in place, once the chat has started", () => {
     const child = fakeChild({ x: 410, y: 190, ...MINI_CHAT_COMPACT_SIZE });
 
-    setMiniChatCompact({ child, compact: false, workArea, animate: true });
+    setMiniChatCompact({ child, compact: false, workArea });
 
     expect(child.setBounds).toHaveBeenCalledWith(
       {
@@ -102,7 +102,7 @@ describe("setMiniChatCompact", () => {
         y: 190,
         ...MINI_CHAT_WINDOW_SIZE,
       },
-      true,
+      false,
     );
     expect(child.setResizable).toHaveBeenCalledWith(true);
     // The full minimum only fits once the window has grown.
@@ -113,7 +113,7 @@ describe("setMiniChatCompact", () => {
     const child = fakeChild({ x: 500, y: 100, ...MINI_CHAT_WINDOW_SIZE });
     const at = { x: 410, y: 190, ...MINI_CHAT_COMPACT_SIZE };
 
-    setMiniChatCompact({ child, compact: true, workArea, animate: false, at });
+    setMiniChatCompact({ child, compact: true, workArea, at });
 
     expect(child.setBounds).toHaveBeenCalledWith(at, false);
     // The smaller minimum has to be there before the window can shrink to it.
@@ -123,7 +123,7 @@ describe("setMiniChatCompact", () => {
   it("shrinks in place when no frame is given", () => {
     const child = fakeChild({ x: 500, y: 100, ...MINI_CHAT_WINDOW_SIZE });
 
-    setMiniChatCompact({ child, compact: true, workArea, animate: false });
+    setMiniChatCompact({ child, compact: true, workArea });
 
     expect(child.setBounds).toHaveBeenCalledWith(
       {
@@ -134,6 +134,23 @@ describe("setMiniChatCompact", () => {
       false,
     );
   });
+});
+
+it("shrinks to where the line sits in the open window", () => {
+  const child = {
+    getBounds: () => ({ x: 500, y: 100, ...MINI_CHAT_WINDOW_SIZE }),
+    setBounds: vi.fn(),
+    setMinimumSize: vi.fn(),
+    setResizable: vi.fn(),
+  };
+  const workArea = { x: 0, y: 25, width: 1440, height: 875 };
+
+  setMiniChatCompact({ child, compact: true, workArea, lineTop: 160 });
+
+  expect(child.setBounds).toHaveBeenCalledWith(
+    { x: 500, y: 260, ...MINI_CHAT_COMPACT_SIZE },
+    false,
+  );
 });
 
 describe("setMiniChatCompactHeight", () => {
@@ -161,10 +178,14 @@ describe("setMiniChatCompactHeight", () => {
     expect(child.setBounds).not.toHaveBeenCalled();
   });
 
-  it("stops at the bottom of the display and at a floor", () => {
+  it("moves up when it would pass the bottom of the display, and stops at a floor", () => {
+    const low = compactChild({ x: 410, y: 800, width: 620, height: 44 });
+    setMiniChatCompactHeight({ child: low, height: 222, workArea });
+    expect(low.setBounds).toHaveBeenCalledWith({ x: 410, y: 678, width: 620, height: 222 }, false);
+
     const tall = compactChild({ x: 410, y: 700, width: 620, height: 214 });
     setMiniChatCompactHeight({ child: tall, height: 900, workArea });
-    expect(tall.setBounds).toHaveBeenCalledWith({ x: 410, y: 700, width: 620, height: 200 }, false);
+    expect(tall.setBounds).toHaveBeenCalledWith({ x: 410, y: 25, width: 620, height: 875 }, false);
 
     const tiny = compactChild({ x: 410, y: 190, width: 620, height: 214 });
     setMiniChatCompactHeight({ child: tiny, height: 10, workArea });

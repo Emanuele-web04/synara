@@ -45,6 +45,7 @@ export const DESKTOP_IPC_CHANNELS = {
     open: "desktop:mini-chat-open",
     setCompact: "desktop:mini-chat-set-compact",
     setCompactHeight: "desktop:mini-chat-set-compact-height",
+    outlineMoves: "desktop:mini-chat-outline-moves",
     setPointing: "desktop:mini-chat-set-pointing",
     pointed: "desktop:mini-chat-pointed",
     pointingCommand: "desktop:mini-chat-pointing-command",

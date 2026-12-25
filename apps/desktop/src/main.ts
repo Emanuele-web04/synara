@@ -410,6 +410,7 @@ import {
 } from "./notchIsland";
 import {
   attachMiniChatWindow,
+  followMiniChatOutline,
   attachPageSurface,
   MINI_CHAT_COMPACT_SIZE,
   miniChatHandleBounds,
@@ -5905,22 +5906,37 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   // The page draws the mini chat, so it knows when a new chat got its first message:
   // the window then grows from the composer to the full chat, where it is.
   ipcMain.removeAllListeners(IPC.miniChat.setCompact);
-  ipcMain.on(IPC.miniChat.setCompact, (event: IpcMainEvent, rawCompact: unknown) => {
+  ipcMain.on(
+    IPC.miniChat.setCompact,
+    (event: IpcMainEvent, rawCompact: unknown, rawTop: unknown) => {
+      if (
+        event.sender !== mainWindow?.webContents ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
+        return;
+      }
+      const child = liveMiniChatWindow();
+      if (!child || typeof rawCompact !== "boolean" || rawCompact === miniChatCompact) return;
+      miniChatCompact = rawCompact;
+      const at = rawCompact ? pendingQuickChatBounds : null;
+      pendingQuickChatBounds = null;
+      setMiniChatCompact({
+        child,
+        compact: rawCompact,
+        workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
+        lineTop: typeof rawTop === "number" && rawTop > 0 ? Math.round(rawTop) : 0,
+        at,
+      });
+    },
+  );
+
+  ipcMain.removeAllListeners(IPC.miniChat.outlineMoves);
+  ipcMain.on(IPC.miniChat.outlineMoves, (event: IpcMainEvent, rawDuration: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
       return;
     }
     const child = liveMiniChatWindow();
-    if (!child || typeof rawCompact !== "boolean" || rawCompact === miniChatCompact) return;
-    miniChatCompact = rawCompact;
-    const at = rawCompact ? pendingQuickChatBounds : null;
-    pendingQuickChatBounds = null;
-    setMiniChatCompact({
-      child,
-      compact: rawCompact,
-      workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
-      animate: !systemPreferences.getAnimationSettings().prefersReducedMotion,
-      at,
-    });
+    if (child) followMiniChatOutline(child, rawDuration);
   });
 
   // A compact mini chat is as tall as its composer, which the page measures.

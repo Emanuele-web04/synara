@@ -1368,9 +1368,12 @@ export interface DesktopBridge {
     onOpen: (listener: (request: DesktopMiniChatOpenRequest) => void) => () => void;
     /**
      * Fire-and-forget; tells main whether the window shows a new chat that has no
-     * message yet. It stays the size of the composer until the chat starts.
+     * message yet. It stays the size of the composer until the chat starts. `lineTop`: how
+     * far down the open window the line it shrinks to sits.
      */
-    setCompact: (compact: boolean) => void;
+    setCompact: (compact: boolean, lineTop?: number) => void;
+    /** Fire-and-forget; the page moves the window's outline for this long, so its shadow must follow. */
+    outlineMoves?: (durationMs: number) => void;
     /**
      * Fire-and-forget; while the window is compact, the height its composer needs, in
      * CSS pixels. The window follows it, so a composer that grows (more lines, an
