@@ -1,4 +1,4 @@
-import type { Mate, ThreadId } from "@synara/contracts";
+import type { Mate, ProviderKind, ThreadId } from "@synara/contracts";
 
 import { APP_DISPLAY_NAME } from "../branding";
 import { ComposerPickerMenuPopup } from "../components/chat/ComposerPickerMenuPopup";
@@ -28,7 +28,7 @@ export default function MiniChatControls({
   threadId,
   mate,
   name,
-  projectName,
+  provider,
   switching,
   onSwitch,
   onPoint,
@@ -38,7 +38,7 @@ export default function MiniChatControls({
   threadId: ThreadId;
   mate: Mate | null;
   name: string;
-  projectName: string | null;
+  provider: ProviderKind | null;
   switching: boolean;
   onSwitch: () => void;
   onPoint: (() => void) | null;
@@ -95,7 +95,7 @@ export default function MiniChatControls({
         title={t("chat:quickChatChoose", { name })}
         onClick={onSwitch}
       >
-        <QuickChatMark mate={mate} projectName={projectName} size={18} />
+        <QuickChatMark mate={mate} provider={provider} size={18} />
         <span className="truncate">{name}</span>
       </Button>
       <Menu>

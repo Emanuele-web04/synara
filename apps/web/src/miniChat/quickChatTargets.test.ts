@@ -5,6 +5,10 @@ import type { Mate, ThreadId } from "@synara/contracts";
 import type { ThreadStatusPill } from "../components/Sidebar.logic";
 import { groupQuickChatTargets, quickChatNeedsYou, type QuickChatThread } from "./quickChatTargets";
 
+const PROJECTS: Record<string, unknown> = Object.fromEntries(
+  ["Synara", "Website", "Launch"].map((name) => [name, { id: name, name }]),
+);
+
 const chat = (
   title: string,
   extra: {
@@ -26,6 +30,7 @@ const chat = (
     },
     status: extra.status ? { label: extra.status } : null,
     pinned: extra.pinned ?? false,
+    project: PROJECTS[extra.project ?? "Synara"],
     projectName: extra.project ?? "Synara",
     placeName: extra.place ?? "",
   }) as unknown as QuickChatThread;
@@ -57,7 +62,7 @@ function list(input: {
   });
   return Object.fromEntries(
     groups.map(({ targets, ...group }) => [
-      group.kind === "project" ? `${group.projectName}, ${group.placeName}` : group.kind,
+      group.kind === "project" ? `${group.project.name}, ${group.placeName}` : group.kind,
       targets.map((target) =>
         target.kind === "new"
           ? "New chat"

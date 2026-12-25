@@ -276,8 +276,12 @@ export function MiniChat({
   const projectName = useStore(
     (store) => store.projects.find((project) => project.id === projectId)?.name ?? null,
   );
+  const provider = useStore((store) => {
+    const summary = store.sidebarThreadSummaryById[threadId];
+    return summary ? (summary.session?.provider ?? summary.modelSelection.provider) : null;
+  });
   const { t } = useTranslation();
-  const name = mate?.name ?? shell?.title ?? t("workspace:sections_newChat");
+  const name = mate?.name ?? shell?.title ?? t("chat:sections_newThread");
   const accent = mate && mate.kind !== "main" ? mate.mascot.color : null;
   useEffect(() => {
     if (pointing) {
@@ -359,7 +363,7 @@ export function MiniChat({
   }, [host, compact, onClosed, pointAgain, switcher]);
 
   if (!host) return null;
-  const mark = <QuickChatMark mate={mate} projectName={shell ? projectName : null} size={24} />;
+  const mark = <QuickChatMark mate={mate} provider={provider} size={24} />;
   const face = compact ? (
     <Button
       variant="ghost"
@@ -421,7 +425,7 @@ export function MiniChat({
                 threadId={threadId}
                 mate={mate}
                 name={name}
-                projectName={projectName}
+                provider={provider}
                 switching={switcher !== null}
                 onSwitch={() => toggleSwitcher("mates")}
                 onPoint={canPoint ? () => setPointAgain(true) : null}
@@ -453,7 +457,7 @@ export function MiniChat({
                         ? t("chat:quickChatContinue", { title: shell.title })
                         : projectName
                           ? t("chat:quickChatNewIn", { project: projectName })
-                          : t("workspace:sections_newChat"),
+                          : t("chat:sections_newThread"),
                     }
                   : {})}
               />

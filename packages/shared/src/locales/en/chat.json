@@ -1201,7 +1201,7 @@
   "quickChatChats": "Chats",
   "quickChatSearch": "Find a chat",
   "quickChatContinue": "Continue “{{title}}”",
-  "quickChatNewIn": "New chat in {{project}}",
+  "quickChatNewIn": "New thread in {{project}}",
   "miniChatOpenInApp": "Open in {{app}}",
   "externalEditorUnavailableRemotely": "External editor unavailable remotely",
   "secretRequestRequestlabel": "Secret request: {{requestLabel}}",

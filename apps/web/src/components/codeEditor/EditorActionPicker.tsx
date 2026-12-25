@@ -26,10 +26,10 @@ export interface EditorActionRow {
   id: string;
   label: string;
   detail?: string | undefined;
-  /** Under the label (why it matched). */
-  note?: string | undefined;
-  /** Rows that share a group sit together, under its name when it has one. */
-  group?: { readonly id: string; readonly label?: string; readonly detail?: string } | undefined;
+  /** Rows that share a group sit together, under its heading when it has one. */
+  group?: { readonly id: string; readonly heading?: ReactNode } | undefined;
+  /** Drawn in place of the label and everything beside it. */
+  content?: ReactNode;
   shortcut?: string | undefined;
   /** Before the label (a status dot). */
   leading?: ReactNode;
@@ -99,21 +99,22 @@ export function EditorActionList({
       key={row.id}
       index={index}
       value={row.id}
-      className={bare ? cn(PALETTE_ITEM_CLASS, row.note && "py-1") : undefined}
+      className={bare ? PALETTE_ITEM_CLASS : undefined}
       onClick={() => onChoose(row)}
     >
-      {row.leading}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-ui">{row.label}</span>
-        {row.note ? (
-          <span className="block truncate text-ui-sm text-muted-foreground">{row.note}</span>
-        ) : null}
-      </span>
-      {row.detail ? (
-        <span className="max-w-[55%] truncate text-ui-sm text-muted-foreground">{row.detail}</span>
-      ) : null}
-      {row.trailing}
-      {row.shortcut ? <CommandShortcut>{row.shortcut}</CommandShortcut> : null}
+      {row.content ?? (
+        <>
+          {row.leading}
+          <span className="min-w-0 flex-1 truncate text-ui">{row.label}</span>
+          {row.detail ? (
+            <span className="max-w-[55%] truncate text-ui-sm text-muted-foreground">
+              {row.detail}
+            </span>
+          ) : null}
+          {row.trailing}
+          {row.shortcut ? <CommandShortcut>{row.shortcut}</CommandShortcut> : null}
+        </>
+      )}
     </CommandItem>
   );
   const input = {
@@ -154,10 +155,9 @@ export function EditorActionList({
             entries.map(({ row, index }) => renderRow(row, index))
           ) : (
             <CommandGroup key={group.id}>
-              {group.label ? (
+              {group.heading ? (
                 <CommandGroupLabel className={PALETTE_GROUP_LABEL_CLASS}>
-                  <span className="truncate">{group.label}</span>
-                  {group.detail ? <span className="shrink-0 ps-3">{group.detail}</span> : null}
+                  {group.heading}
                 </CommandGroupLabel>
               ) : null}
               {entries.map(({ row, index }) => renderRow(row, index))}

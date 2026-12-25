@@ -1,6 +1,7 @@
-import type { Mate, MateStatus, ThreadId } from "@synara/contracts";
+import type { Mate, MateStatus, ProjectId, ProviderKind, ThreadId } from "@synara/contracts";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -13,12 +14,27 @@ import {
   type EditorActionRow,
 } from "../components/codeEditor/EditorActionPicker";
 import { MateFace, mateMood } from "../components/mates/MateFace";
-import { THREAD_STATUS_LABEL_KEYS } from "../components/Sidebar.logic";
+import { resolveCoordinatorAppearance } from "../components/chat/group/coordinatorAppearance";
+import { useProjectAgentSummaries } from "../components/chat/project/useProjectAgentSummaries";
+import { ProjectSidebarIcon } from "../components/ProjectSidebarIcon";
+import { ProviderIcon } from "../components/ProviderIcon";
+import {
+  resolveSidebarProjectRowLabel,
+  resolveThreadStatusTrailingIndicator,
+} from "../components/Sidebar.logic";
+import { SidebarGlyph } from "../components/sidebarGlyphs";
+import { SidebarLeadingIcon } from "../components/SidebarLeadingIcon";
+import { SidebarMetaChipStack } from "../components/SidebarMetaChip";
+import { SidebarProjectRowContent } from "../components/SidebarProjectRowContent";
 import { PALETTE_ITEM_CLASS } from "../components/sidebarSearchPaletteStyles";
+import { SidebarStatusTrailingGlyph } from "../components/SidebarStatusTrailingGlyph";
+import { resolveThreadRowPrChip } from "../components/sidebarThreadMetaChips";
+import { SidebarThreadRowContent } from "../components/SidebarThreadRowContent";
 import { IconButton } from "../components/ui/icon-button";
 import { usePortalWindow } from "../components/ui/portalContainer";
 import { StatusDot } from "../components/ui/status-chip";
 import { useDismissedThreadStatusKeys } from "../hooks/useDismissedThreadStatusKeys";
+import { resolveThreadPullRequestFallback } from "../hooks/useThreadPullRequests";
 import { useThreadMessageSearch } from "../hooks/useThreadMessageSearch";
 import { useThreadStatusResolver } from "../hooks/useThreadStatusResolver";
 import { useTranslation } from "../i18n";
@@ -28,7 +44,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MessageCircleIcon,
-  PlusIcon,
+  NewThreadIcon,
 } from "../lib/icons";
 import { spaceDisplayName } from "../lib/spaceGrouping";
 import { isOrdinarySpaceProject } from "../lib/spaces";
@@ -36,6 +52,11 @@ import { cn } from "../lib/utils";
 import { useMateProjectIds } from "../mates/mateHubs";
 import { useMatesStore } from "../mates/matesStore";
 import { usePinnedThreadsStore } from "../pinnedThreadsStore";
+import {
+  SIDEBAR_ROW_GAP_CLASS_NAME,
+  SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
+  SIDEBAR_SECTION_LABEL_CLASS_NAME,
+} from "../sidebarRowStyles";
 import { useStore } from "../store";
 import { createSidebarDisplayThreadsSelector } from "../storeSelectors";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -72,20 +93,23 @@ function useQuickChatThreads(): readonly QuickChatThread[] {
   const groupsWorkspaceRoot = useWorkspacePathsStore((store) => store.groupsWorkspaceRoot);
   return useMemo(() => {
     const paths = { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot };
-    const places = new Map(
+    const places = new Map<
+      ProjectId,
+      Pick<QuickChatThread, "project" | "projectName" | "placeName">
+    >(
       projects.map((project) => {
         const { id, name: projectName } = project;
         if (isOrdinarySpaceProject(project, paths)) {
           const placeName = project.spaceId
             ? spaceDisplayName(project.spaceId, spaces, undefined, t)
             : "";
-          return [id, { projectName, placeName }];
+          return [id, { project, projectName, placeName }];
         }
         return [
           id,
           isGroupContainerProject(project, paths)
-            ? { projectName, placeName: t("workspace:hub") }
-            : { projectName: t("workspace:general_chats"), placeName: "" },
+            ? { project, projectName, placeName: t("workspace:hub") }
+            : { project: null, projectName: t("workspace:general_chats"), placeName: "" },
         ];
       }),
     );
@@ -97,6 +121,7 @@ function useQuickChatThreads(): readonly QuickChatThread[] {
           summary,
           status: resolveStatus(summary),
           pinned: summary.isPinned === true || pinnedThreadIds.includes(summary.id),
+          project: place?.project ?? null,
           projectName: place?.projectName ?? "",
           placeName: place?.placeName ?? "",
         };
@@ -116,30 +141,31 @@ function useQuickChatThreads(): readonly QuickChatThread[] {
   ]);
 }
 
-/** Who a quick chat asks, as one small mark: a mate's face, a chat's project, or a new chat. */
+/** Who a quick chat asks, as one small mark: a mate's face, a chat's provider, or a new chat. */
 export function QuickChatMark({
   mate,
-  projectName,
+  provider,
   size,
 }: {
   mate: Mate | null;
   /** Null for a new chat. */
-  projectName: string | null;
+  provider: ProviderKind | null;
   size: 18 | 24;
 }) {
   if (mate) return <MateFace mate={mate} size={size} mood={mateMood(mate.status)} />;
+  const glyphClass = size === 24 ? "size-[18px]" : "size-3.5";
   return (
     <span
       aria-hidden
       className={cn(
-        "grid shrink-0 place-items-center bg-foreground/10 font-semibold text-foreground",
-        size === 24 ? "size-6 rounded-[7px] text-ui-sm" : "size-[18px] rounded-[5px] text-ui-xs",
+        "grid shrink-0 place-items-center text-foreground",
+        size === 24 ? "size-6" : "size-[18px]",
       )}
     >
-      {projectName === null ? (
-        <PlusIcon className={size === 24 ? "size-3.5" : "size-3"} />
+      {provider ? (
+        <ProviderIcon provider={provider} className={glyphClass} />
       ) : (
-        projectName.trim().charAt(0).toUpperCase()
+        <NewThreadIcon className={glyphClass} />
       )}
     </span>
   );
@@ -150,6 +176,63 @@ function StatusMark({ label, dot }: { label: string; dot: string }) {
     <span className="flex shrink-0 items-center" title={label}>
       <StatusDot className={dot} aria-hidden />
       <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+const ROW_META_CLASS =
+  "max-w-[45%] shrink-0 truncate text-ui-meta text-[var(--color-text-foreground-tertiary)]";
+
+/** The sidebar's spacing between what a row holds. */
+function SidebarRow({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <span className={cn("flex min-w-0 flex-1 items-center", SIDEBAR_ROW_GAP_CLASS_NAME, className)}>
+      {children}
+    </span>
+  );
+}
+
+/** A chat as the sidebar shows it: provider, title, draft, status and pull request. */
+function ChatRow({
+  thread: { summary, status },
+  snippet,
+  inProject,
+  place,
+}: {
+  thread: QuickChatThread;
+  snippet: string | undefined;
+  /** Set in under its project's heading. */
+  inProject: boolean;
+  place: string | null;
+}) {
+  const trailingStatus = resolveThreadStatusTrailingIndicator({ status });
+  const pr = summary.forkSourceThreadId
+    ? null
+    : resolveThreadPullRequestFallback({
+        branch: summary.branch,
+        hasDedicatedWorktree: summary.worktreePath !== null,
+        lastKnownPr: summary.lastKnownPr,
+        pullRequests: summary.pullRequests,
+      });
+  return (
+    <span className={cn("min-w-0 flex-1", inProject && "ps-6", snippet && "py-1")}>
+      <SidebarRow>
+        <SidebarThreadRowContent
+          thread={summary}
+          terminalEntryPoint={false}
+          terminalStatus={null}
+          terminalCount={0}
+          isActive={false}
+          variant="standard"
+          pendingStatusColorClass={status?.label === "Pending Approval" ? status.colorClass : null}
+          suffix={place ? <span className={ROW_META_CLASS}>{place}</span> : undefined}
+        />
+        {trailingStatus ? <SidebarStatusTrailingGlyph status={trailingStatus} /> : null}
+        {pr ? <SidebarMetaChipStack chips={[resolveThreadRowPrChip(pr)]} /> : null}
+      </SidebarRow>
+      {snippet ? (
+        <span className="block truncate ps-5 text-ui-sm text-muted-foreground">{snippet}</span>
+      ) : null}
     </span>
   );
 }
@@ -210,7 +293,7 @@ function MatesPane({
             aria-current={current}
             onClick={() => onChoose({ kind: "mate", mate })}
           >
-            <QuickChatMark mate={mate} projectName={null} size={18} />
+            <QuickChatMark mate={mate} provider={null} size={18} />
             <span className="min-w-0 flex-1 truncate text-start">{mate.name}</span>
             {status ? <StatusMark label={t(status.labelKey)} dot={status.dot} /> : null}
             {current ? <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" /> : null}
@@ -247,7 +330,7 @@ function ChatsPane({
   const [query, setQuery] = useState(initialQuery);
   const search = query.trim();
   const messageMatches = useThreadMessageSearch(search, true);
-  const newChatLabel = t("workspace:sections_newChat");
+  const newChatLabel = t("chat:sections_newThread");
   const groups = useMemo(
     () =>
       groupQuickChatTargets({
@@ -261,13 +344,21 @@ function ChatsPane({
     [mates, messageMatches, newChatLabel, search, threadId, threads],
   );
 
-  const toRow = (target: QuickChatTarget): EditorActionRow => {
+  const { summariesByProjectId } = useProjectAgentSummaries();
+  const toRow = (target: QuickChatTarget, group: QuickChatTargetGroup): EditorActionRow => {
     const run = () => onChoose(target);
     if (target.kind === "new") {
       return {
         id: "new",
         label: newChatLabel,
-        leading: <QuickChatMark mate={null} projectName={null} size={18} />,
+        content: (
+          <SidebarRow>
+            <SidebarLeadingIcon size="sm" tone={SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME}>
+              <SidebarGlyph icon={NewThreadIcon} variant="leading" />
+            </SidebarLeadingIcon>
+            <span className="truncate text-ui">{newChatLabel}</span>
+          </SidebarRow>
+        ),
         run,
       };
     }
@@ -276,35 +367,79 @@ function ChatsPane({
       return {
         id: `mate:${mate.id}`,
         label: mate.name,
-        leading: <QuickChatMark mate={mate} projectName={null} size={18} />,
+        content: (
+          <SidebarRow>
+            <QuickChatMark mate={mate} provider={null} size={18} />
+            <span className="truncate text-ui">{mate.name}</span>
+          </SidebarRow>
+        ),
         run,
       };
     }
-    const { summary, status, projectName, placeName } = target.thread;
+    const { summary, projectName, placeName } = target.thread;
     return {
       id: `thread:${summary.id}`,
       label: summary.title,
-      detail: search ? [projectName, placeName].filter(Boolean).join(" · ") : undefined,
-      note: target.snippet,
-      leading: <QuickChatMark mate={null} projectName={projectName} size={18} />,
-      trailing: status ? (
-        <StatusMark label={t(THREAD_STATUS_LABEL_KEYS[status.label])} dot={status.dotClass} />
-      ) : null,
+      content: (
+        <ChatRow
+          thread={target.thread}
+          snippet={target.snippet}
+          inProject={group.kind === "project"}
+          place={
+            search
+              ? [projectName, placeName].filter(Boolean).join(" · ")
+              : group.kind === "pinned"
+                ? projectName
+                : null
+          }
+        />
+      ),
       run,
     };
   };
   const toGroup = (group: QuickChatTargetGroup): NonNullable<EditorActionRow["group"]> => {
+    const section = (id: string, label: string) => ({
+      id,
+      heading: <span className={SIDEBAR_SECTION_LABEL_CLASS_NAME}>{label}</span>,
+    });
     switch (group.kind) {
       case "new":
         return { id: "new" };
       case "mates":
-        return { id: "mates", label: t("mates:railLabel") };
+        return section("mates", t("mates:railLabel"));
       case "pinned":
-        return { id: "pinned", label: t("common:app_pinned") };
+        return section("pinned", t("common:app_pinned"));
       case "chats":
-        return { id: "chats", label: t("chat:quickChatChats") };
-      case "project":
-        return { id: group.projectId, label: group.projectName, detail: group.placeName };
+        return section("chats", t("chat:quickChatChats"));
+      case "project": {
+        const { project } = group;
+        const hub = project.kind === "group";
+        const hubAppearance = resolveCoordinatorAppearance({
+          ...(hub ? summariesByProjectId.get(project.id) : undefined),
+        });
+        return {
+          id: project.id,
+          heading: (
+            <SidebarRow>
+              <SidebarProjectRowContent
+                icon={
+                  hub ? (
+                    <hubAppearance.Icon className={cn("size-4", hubAppearance.iconClassName)} />
+                  ) : (
+                    <ProjectSidebarIcon
+                      cwd={project.cwd}
+                      expanded
+                      appearance={project.appearance}
+                    />
+                  )
+                }
+                label={resolveSidebarProjectRowLabel(project)}
+                trailing={<span className={ROW_META_CLASS}>{group.placeName}</span>}
+              />
+            </SidebarRow>
+          ),
+        };
+      }
     }
   };
 
@@ -314,7 +449,7 @@ function ChatsPane({
       query={query}
       rows={groups.flatMap((group) => {
         const placed = toGroup(group);
-        return group.targets.map((target) => ({ ...toRow(target), group: placed }));
+        return group.targets.map((target) => ({ ...toRow(target, group), group: placed }));
       })}
       busy={false}
       bare

@@ -33,7 +33,6 @@ import { CATALOG_OPEN_EVENT } from "~/lib/projectCatalog/navigation";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { checkoutKey, type CheckoutRef } from "~/lib/projectCatalog/model";
 import { APP_RAIL_LABEL_KEYS } from "./AppRail";
-import { PR_STATE_LABEL_KEYS } from "./pullRequest/pullRequestStatePresentation";
 import { THREAD_STATUS_LABEL_KEYS } from "./Sidebar.logic";
 import { useProjectImportDialogStore } from "~/projectImport/projectImportDialogStore";
 
@@ -74,10 +73,6 @@ import {
   XIcon,
 } from "~/lib/icons";
 import { createCentralIconComponent } from "~/lib/central-icons";
-import {
-  PR_STATE_PRESENTATION_ICONS,
-  resolvePrStatePresentation,
-} from "~/components/pullRequest/pullRequestStatePresentation";
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
@@ -204,7 +199,6 @@ import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { countNeedsYouActions } from "./inbox/inbox.logic";
 import {
   resolveThreadPullRequestFallback,
-  type ThreadPullRequest,
   useThreadPullRequests,
 } from "../hooks/useThreadPullRequests";
 import {
@@ -322,6 +316,7 @@ import { SidebarMarkAllReadButton } from "./SidebarMarkAllReadButton";
 import { SidebarPrimaryAction } from "./SidebarPrimaryAction";
 import { SIDEBAR_PANEL_TITLE_CLASS_NAME, SidebarPanelTitle } from "./SidebarPanelTitle";
 import { SidebarMetaChipStack } from "./SidebarMetaChip";
+import { resolveThreadRowPrChip, type ThreadMetaChip } from "./sidebarThreadMetaChips";
 import { SidebarRowHoverActions } from "./SidebarRowHoverActions";
 import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import { SidebarGlyph, sidebarGlyphClass } from "./sidebarGlyphs";
@@ -813,12 +808,6 @@ function groupPickupMessageText(sourceThread: Pick<Thread, "id" | "title">): str
   return `A thread was handed to this hub for you to pick up: "${sourceThread.title ?? "Untitled thread"}" (thread id ${sourceThread.id}). Use synara_read_thread to read it and continue the work it was doing.`;
 }
 
-type ThreadMetaChip = {
-  id: "automation" | "handoff" | "fork" | "worktree" | "pr";
-  tooltip: string;
-  icon: ReactNode;
-};
-
 function resolveThreadRowMetaChips(input: {
   thread: Pick<Thread, "forkSourceThreadId" | "envMode" | "worktreePath" | "handoff">;
   includeHandoffBadge: boolean;
@@ -895,25 +884,6 @@ function resolveThreadRowMetaChips(input: {
   }
 
   return chips;
-}
-
-function resolveThreadRowPrChip(pr: NonNullable<ThreadPullRequest>): ThreadMetaChip {
-  const presentation = resolvePrStatePresentation(pr);
-  return {
-    id: "pr",
-    tooltip: t("workspace:symbol4", {
-      value0: pr.number,
-      value1: t(PR_STATE_LABEL_KEYS[presentation.label]),
-      value2: pr.title,
-    }),
-    icon: (
-      <SidebarGlyph
-        icon={PR_STATE_PRESENTATION_ICONS[presentation.iconKind]}
-        variant="meta"
-        className={presentation.colorClass}
-      />
-    ),
-  };
 }
 
 function terminalStatusFromThreadState(input: {

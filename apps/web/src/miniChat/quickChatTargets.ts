@@ -1,4 +1,4 @@
-import type { Mate, ProjectId, ThreadId } from "@synara/contracts";
+import type { Mate, ThreadId } from "@synara/contracts";
 
 import type { ThreadStatusPill } from "../components/Sidebar.logic";
 import {
@@ -10,12 +10,14 @@ import {
   type SidebarSearchServerThreadMatch,
 } from "../components/SidebarSearchPalette.logic";
 import { orderedMates } from "../mates/matesState.logic";
-import type { SidebarThreadSummary } from "../types";
+import type { Project, SidebarThreadSummary } from "../types";
 
 export interface QuickChatThread {
   readonly summary: SidebarThreadSummary;
   readonly status: ThreadStatusPill | null;
   readonly pinned: boolean;
+  /** Null for a chat in no project; the sidebar lists those under Chats. */
+  readonly project: Project | null;
   readonly projectName: string;
   /** The Space of a project, or what else the chat lives in (a hub); empty when it is in none. */
   readonly placeName: string;
@@ -34,8 +36,7 @@ export type QuickChatTargetGroup = { readonly targets: readonly QuickChatTarget[
   | { readonly kind: "new" | "mates" | "pinned" | "chats" }
   | {
       readonly kind: "project";
-      readonly projectId: ProjectId;
-      readonly projectName: string;
+      readonly project: Project;
       readonly placeName: string;
     }
 );
@@ -154,25 +155,26 @@ export function groupQuickChatTargets(input: {
   }
 
   const ordered = threads.toSorted(byActivity);
-  const byProject = new Map<ProjectId, QuickChatThread[]>();
+  const inNoProject: QuickChatThread[] = [];
+  const byProject = new Map<Project, QuickChatThread[]>();
   for (const thread of ordered) {
     if (thread.pinned) continue;
-    const chats = byProject.get(thread.summary.projectId);
+    const chats = thread.project ? byProject.get(thread.project) : inNoProject;
     if (chats) chats.push(thread);
-    else byProject.set(thread.summary.projectId, [thread]);
+    else if (thread.project) byProject.set(thread.project, [thread]);
   }
   return withoutEmpty([
     newChat,
     { kind: "pinned", targets: ordered.filter(({ pinned }) => pinned).map(toTarget) },
     ...[...byProject].map(
-      ([projectId, chats]): QuickChatTargetGroup => ({
+      ([project, chats]): QuickChatTargetGroup => ({
         kind: "project",
-        projectId,
-        projectName: chats[0]!.projectName,
+        project,
         placeName: chats[0]!.placeName,
         targets: chats.slice(0, CHATS_PER_PROJECT).map(toTarget),
       }),
     ),
+    { kind: "chats", targets: inNoProject.slice(0, CHATS_PER_PROJECT).map(toTarget) },
   ]);
 }
 
