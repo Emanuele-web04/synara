@@ -12,6 +12,7 @@ import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
 import { createDefaultRightDockState, openPaneInState } from "~/rightDockStore.logic";
 import { RightDock } from "./chat/RightDock";
 import { AppShellTopStrip } from "./AppShellTopStrip";
+import { ContentCard } from "./ContentCard";
 import {
   SidebarHeaderNavigationControls,
   SidebarLeadingControlsDock,
@@ -95,13 +96,13 @@ function RailShell({ threadTabs }: { threadTabs?: ReactNode }) {
           <SidebarLeadingControlsSlot />
         </header>
       ) : null}
-      <main ref={setRoute} className="chat-content-card relative min-w-0 flex-1">
+      <ContentCard ref={setRoute} className="flex-col">
         <RouteSurfaceHeader
           className={isMobile || !open ? "desktop-top-bar-traffic-light-gutter" : undefined}
         >
           {threadTabs ?? <span>Inbox</span>}
         </RouteSurfaceHeader>
-      </main>
+      </ContentCard>
     </SidebarLeadingControlsDock>
   );
 }
@@ -310,7 +311,7 @@ describe("sidebar leading controls dock", () => {
       const toggle = page.getByRole("button", { name: "Toggle thread sidebar" }).element();
       await page.getByRole("button", { name: "Toggle thread sidebar" }).click();
       const topBar = screen.container.querySelector<HTMLElement>(".app-top-bar")!;
-      const card = screen.container.querySelector<HTMLElement>(".chat-content-card")!;
+      const card = screen.container.querySelector<HTMLElement>(".chat-content-card-frame")!;
       const panel = screen.container.querySelector<HTMLElement>(".app-rail-panel")!;
       expect(topBar.getAnimations()).toHaveLength(0);
       expect(card.getAnimations({ subtree: true })).toHaveLength(0);

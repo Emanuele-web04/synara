@@ -60,10 +60,9 @@ import {
 } from "./ChatThreadSurfacePrimitives";
 import { shouldRenderFloatingBrowserPanel } from "./floatingBrowserPanel.logic";
 import { ThreadRightDock, useThreadRightDock } from "./ThreadRightDock";
+import { ContentCard } from "../ContentCard";
 import {
   CHAT_BACKGROUND_CLASS_NAME,
-  CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
-  CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
   CHAT_ROUTE_INSET_SHELL_CLASS_NAME,
 } from "./composerPickerStyles";
 import { routeSingleDockPaneOpenRequest } from "./dockPaneOpenRequest";
@@ -83,7 +82,6 @@ import {
 } from "../../routes/-chatThreadRoute.logic";
 import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
-import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -783,9 +781,7 @@ export function SingleChatSurface(props: {
   if (props.search.view === "editor") {
     return (
       <WorkspaceFileOpenerContext.Provider value={editorFileOpener}>
-        <div
-          className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}
-        >
+        <ContentCard className={CHAT_BACKGROUND_CLASS_NAME}>
           <Suspense fallback={<ChatMountLoader />}>
             <EditorWorkspaceView
               workspaceRoot={workspaceRoot}
@@ -853,16 +849,14 @@ export function SingleChatSurface(props: {
               }
             />
           </Suspense>
-        </div>
+        </ContentCard>
       </WorkspaceFileOpenerContext.Provider>
     );
   }
 
   return (
     <WorkspaceFileOpenerContext.Provider value={dockFileOpener}>
-      <div
-        className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}
-      >
+      <ContentCard className={CHAT_BACKGROUND_CLASS_NAME}>
         <KeptChatPane slotKey={SINGLE_CHAT_PANE_SCOPE_ID} threadId={props.threadId}>
           <ChatPaneBody
             fileOpener={dockFileOpener}
@@ -935,7 +929,7 @@ export function SingleChatSurface(props: {
             />
           </Suspense>
         ) : null}
-      </div>
+      </ContentCard>
     </WorkspaceFileOpenerContext.Provider>
   );
 }

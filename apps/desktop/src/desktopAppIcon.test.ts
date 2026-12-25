@@ -8,6 +8,7 @@ import {
   desktopAppIconResourceName,
   isDesktopAppIcon,
   isSelectableDesktopAppIcon,
+  MAC_DOCK_ICON_SCALE_FACTOR,
   readDesktopAppIconPreference,
   usesMacBundleAppIcon,
   writeDesktopAppIconPreference,
@@ -73,6 +74,20 @@ describe("desktop app icons", () => {
       desktopAppIconResourceName({ icon: "dark", platform: "darwin", isDarkAppearance: true }),
     ).toBe("dock-icon-dark.png");
   });
+
+  it.each(["default", "icon", "dark"] as const)(
+    "declares the macOS %s Dock artwork at the system's 512-point icon size",
+    (icon) => {
+      const name = desktopAppIconResourceName({
+        icon,
+        platform: "darwin",
+        isDarkAppearance: false,
+      });
+      const png = FS.readFileSync(Path.join(import.meta.dirname, "../resources", name));
+      expect(png.readUInt32BE(16) / MAC_DOCK_ICON_SCALE_FACTOR).toBe(512);
+      expect(png.readUInt32BE(20) / MAC_DOCK_ICON_SCALE_FACTOR).toBe(512);
+    },
+  );
 
   it("falls back to the default icon for the dark preference off macOS", () => {
     expect(

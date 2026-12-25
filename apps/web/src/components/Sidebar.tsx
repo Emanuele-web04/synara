@@ -256,6 +256,7 @@ import { gitBranchesQueryOptions } from "../lib/gitReactQuery";
 import { resolveComposerSlashRootBranch } from "../composerSlashCommands";
 import { dispatchThreadRename } from "../lib/threadRename";
 import { quotePosixShellArgument } from "../lib/shellQuote";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useStableValue } from "~/hooks/useStableValue";
 import { type SidebarThreadSummary, type Thread } from "../types";
 import {
@@ -504,6 +505,7 @@ import {
   resolveThreadStatusTrailingIndicator,
   type SidebarDerivedProjectData,
   type SidebarProjectEntry,
+  type ThreadStatusPill,
   agentCreatedAncestorIds,
   collectAgentCreatedDescendants,
   collectNestedChildThreads,
@@ -1569,9 +1571,10 @@ export default function Sidebar() {
   const chatsSectionVisible = appSettings.showChatsSection;
   const groupsSectionVisible = GROUPS_ON && appSettings.showGroupsSection;
   const mateProjectIds = useMateProjectIds();
-  const { handleNewThread } = useHandleNewThread();
-  const { handleNewChat } = useHandleNewChat();
-  const { handleNewGroupChat } = useHandleNewGroupChat();
+  // All closures here share one context per render: handlers that capture each other but change on different renders would keep every past render alive.
+  const handleNewThread = useStableCallback(useHandleNewThread().handleNewThread);
+  const handleNewChat = useStableCallback(useHandleNewChat().handleNewChat);
+  const handleNewGroupChat = useStableCallback(useHandleNewGroupChat().handleNewGroupChat);
   const { continueThreadHandoff, createThreadHandoff } = useThreadHandoff();
   const routeThreadId = useParams({
     strict: false,
@@ -2010,7 +2013,7 @@ export default function Sidebar() {
     },
     [clearDismissedThreadStatus, markThreadUnread],
   );
-  const canSnoozeThread = useCallback(
+  const canSnoozeThread = useStableCallback(
     (
       thread: Pick<
         SidebarThreadSummary,
@@ -2030,7 +2033,6 @@ export default function Sidebar() {
         coordinatorThreadIds,
         membersLoaded,
       }),
-    [groupProjectIdSet, summariesByProjectId, coordinatorThreadIds, membersLoaded],
   );
   const resolveThreadStatusForSidebar = useThreadStatusResolver(dismissedThreadStatusKeyByThreadId);
   const resolveActivityPriorityTierForSidebar = useCallback(
@@ -2076,32 +2078,21 @@ export default function Sidebar() {
     return () => window.clearTimeout(timeout);
   }, [optimisticActiveThreadId, routeThreadId]);
 
-  const clearThreadNotification = useCallback(
-    (threadId: ThreadId) => {
-      const thread = sidebarThreadSummaryById[threadId];
-      if (!thread) {
-        return;
-      }
-      const threadStatus = resolveThreadStatusForSidebar(thread);
+  const clearThreadNotification = useStableCallback(
+    (thread: SidebarThreadSummary, threadStatus: ThreadStatusPill | null) => {
       if (!threadStatus?.dismissible) {
         return;
       }
       if (threadStatus.label === "Completed") {
-        markThreadVisited(threadId, thread.latestTurn?.completedAt ?? undefined);
+        markThreadVisited(thread.id, thread.latestTurn?.completedAt ?? undefined);
         return;
       }
       if (threadStatus.label === "Reminder") {
-        markThreadVisited(threadId, thread.snoozeReminderAt ?? undefined);
+        markThreadVisited(thread.id, thread.snoozeReminderAt ?? undefined);
         return;
       }
-      dismissThreadStatus(threadId, threadStatus.dismissalKey);
+      dismissThreadStatus(thread.id, threadStatus.dismissalKey);
     },
-    [
-      dismissThreadStatus,
-      markThreadVisited,
-      resolveThreadStatusForSidebar,
-      sidebarThreadSummaryById,
-    ],
   );
   const routeTerminalState = routeThreadId
     ? selectThreadTerminalState(terminalStateByThreadId, routeThreadId)
@@ -2520,32 +2511,23 @@ export default function Sidebar() {
     }, 0);
     return () => window.clearTimeout(settle);
   }, [optimisticPinnedStateByProjectId, projects]);
-  const focusMostRecentThreadForProject = useCallback(
-    (projectId: ProjectId) => {
-      const latestThread = sortThreadsForSidebar(
-        displaySidebarThreads.filter(
-          (thread) =>
-            thread.projectId === projectId &&
-            isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
-        ),
-        appSettings.sidebarThreadSortOrder,
-        { attentionFirst: appSettings.sidebarThreadAttentionFirst },
-      )[0];
-      if (!latestThread) return;
-
-      void navigate({
-        to: "/$threadId",
-        params: { threadId: latestThread.id },
-      });
-    },
-    [
-      appSettings.sidebarThreadAttentionFirst,
+  const focusMostRecentThreadForProject = useStableCallback((projectId: ProjectId) => {
+    const latestThread = sortThreadsForSidebar(
+      displaySidebarThreads.filter(
+        (thread) =>
+          thread.projectId === projectId &&
+          isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+      ),
       appSettings.sidebarThreadSortOrder,
-      displaySidebarThreads,
-      hideAutomationRunThreads,
-      navigate,
-    ],
-  );
+      { attentionFirst: appSettings.sidebarThreadAttentionFirst },
+    )[0];
+    if (!latestThread) return;
+
+    void navigate({
+      to: "/$threadId",
+      params: { threadId: latestThread.id },
+    });
+  });
 
   const openOrCreateProjectThreadFromSnapshot = useCallback(
     async (projectId: ProjectId, snapshot: OrchestrationShellSnapshot): Promise<boolean> => {
@@ -2708,23 +2690,20 @@ export default function Sidebar() {
     ],
   );
 
-  const handleOpenProjectFromSearch = useCallback(
-    (projectId: string) => {
-      const typedProjectId = ProjectId.makeUnsafe(projectId);
-      const hasProjectThread = sidebarThreads.some(
-        (thread) =>
-          thread.projectId === typedProjectId &&
-          isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
-      );
-      if (hasProjectThread) {
-        focusMostRecentThreadForProject(typedProjectId);
-        return;
-      }
+  const handleOpenProjectFromSearch = useStableCallback((projectId: string) => {
+    const typedProjectId = ProjectId.makeUnsafe(projectId);
+    const hasProjectThread = sidebarThreads.some(
+      (thread) =>
+        thread.projectId === typedProjectId &&
+        isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+    );
+    if (hasProjectThread) {
+      focusMostRecentThreadForProject(typedProjectId);
+      return;
+    }
 
-      void handleNewThread(typedProjectId);
-    },
-    [focusMostRecentThreadForProject, handleNewThread, hideAutomationRunThreads, sidebarThreads],
-  );
+    void handleNewThread(typedProjectId);
+  });
 
   useEffect(() => {
     if (!threadsHydrated) return;
@@ -2746,7 +2725,7 @@ export default function Sidebar() {
     };
   }, [threadsHydrated, projects, handleOpenProjectFromSearch]);
 
-  const resolveBackTargetForThreads = useCallback(
+  const resolveBackTargetForThreads = useStableCallback(
     (threads: readonly SidebarThreadSummary[], extraAvailableThreadIds?: ReadonlySet<string>) => {
       const latestThread =
         sortThreadsForSidebar(threads, appSettings.sidebarThreadSortOrder, {
@@ -2767,12 +2746,6 @@ export default function Sidebar() {
         latestThreadId: latestThread?.id ?? null,
       });
     },
-    [
-      appSettings.sidebarThreadAttentionFirst,
-      appSettings.sidebarThreadSortOrder,
-      lastThreadRoute,
-      splitViewsById,
-    ],
   );
 
   const groupDraftThreadIds = useMemo(() => {
@@ -2798,14 +2771,12 @@ export default function Sidebar() {
     () => groupSidebarThreads.filter((thread) => (thread.archivedAt ?? null) === null),
     [groupSidebarThreads],
   );
-  const resolveBackToGroupsTarget = useCallback(
-    () => resolveBackTargetForThreads(activeGroupSidebarThreads, groupDraftThreadIds),
-    [activeGroupSidebarThreads, resolveBackTargetForThreads, groupDraftThreadIds],
+  const resolveBackToGroupsTarget = useStableCallback(() =>
+    resolveBackTargetForThreads(activeGroupSidebarThreads, groupDraftThreadIds),
   );
 
-  const resolveBackToThreadsTarget = useCallback(
-    () => resolveBackTargetForThreads(visibleNonGroupSidebarThreads, nonGroupDraftThreadIds),
-    [nonGroupDraftThreadIds, resolveBackTargetForThreads, visibleNonGroupSidebarThreads],
+  const resolveBackToThreadsTarget = useStableCallback(() =>
+    resolveBackTargetForThreads(visibleNonGroupSidebarThreads, nonGroupDraftThreadIds),
   );
 
   const navigateToBackTarget = useCallback(
@@ -3056,7 +3027,7 @@ export default function Sidebar() {
     ],
   );
 
-  const prefetchModelsForPrimaryNewThread = useCallback(() => {
+  const prefetchModelsForPrimaryNewThread = useStableCallback(() => {
     if (!primaryNewThreadTarget) {
       return;
     }
@@ -3064,7 +3035,7 @@ export default function Sidebar() {
     prefetchModelsForProjectNewThread(primaryNewThreadTarget.projectId, {
       passive: true,
     });
-  }, [prefetchModelsForProjectNewThread, primaryNewThreadTarget]);
+  });
 
   useEffect(() => {
     if (!primaryNewThreadTarget) {
@@ -3075,7 +3046,7 @@ export default function Sidebar() {
     });
   }, [prefetchModelsForProjectNewThread, primaryNewThreadTarget]);
 
-  const handlePrimaryNewThread = useCallback(() => {
+  const handlePrimaryNewThread = useStableCallback(() => {
     if (pathname === "/remote") {
       const environmentId = new URLSearchParams(activeWorkspaceSearch).get("environment");
       const session = workspaceSessions.find(
@@ -3119,15 +3090,7 @@ export default function Sidebar() {
     }
 
     handleStartAddProject();
-  }, [
-    pathname,
-    activeWorkspaceSearch,
-    workspaceSessions,
-    handleNewThread,
-    handleStartAddProject,
-    prefetchModelsForProjectNewThread,
-    primaryNewThreadTarget,
-  ]);
+  });
 
   const handleImportThread = useCallback(
     async (target: ThreadImportTarget, externalId: string) => {
@@ -3328,29 +3291,21 @@ export default function Sidebar() {
   }, []);
   useEffect(() => cancelHoverPrewarm, [cancelHoverPrewarm]);
 
-  const scheduleThreadHoverPrewarm = useCallback(
-    (threadId: ThreadId) => {
-      cancelHoverPrewarm();
-      if (threadId === activeSidebarThreadId) {
-        return;
-      }
-      if (hasThreadDetailResumeCursor(threadId)) {
-        prewarmThreadDetailForIntent(threadId);
-        return;
-      }
-      // Dwell guard so rapid mouse sweeps fire no requests while a brief pause before clicking warms the cold thread.
-      hoverPrewarmTimerRef.current = setTimeout(() => {
-        hoverPrewarmTimerRef.current = null;
-        prewarmThreadDetailForActivation(threadId);
-      }, 120);
-    },
-    [
-      activeSidebarThreadId,
-      cancelHoverPrewarm,
-      prewarmThreadDetailForActivation,
-      prewarmThreadDetailForIntent,
-    ],
-  );
+  const scheduleThreadHoverPrewarm = useStableCallback((threadId: ThreadId) => {
+    cancelHoverPrewarm();
+    if (threadId === activeSidebarThreadId) {
+      return;
+    }
+    if (hasThreadDetailResumeCursor(threadId)) {
+      prewarmThreadDetailForIntent(threadId);
+      return;
+    }
+    // Dwell guard so rapid mouse sweeps fire no requests while a brief pause before clicking warms the cold thread.
+    hoverPrewarmTimerRef.current = setTimeout(() => {
+      hoverPrewarmTimerRef.current = null;
+      prewarmThreadDetailForActivation(threadId);
+    }, 120);
+  });
 
   const primeThreadActivation = useCallback(
     (event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => {
@@ -3963,7 +3918,7 @@ export default function Sidebar() {
         return;
       }
       if (clicked === "clear-notification") {
-        clearThreadNotification(threadId);
+        if (threadSummary) clearThreadNotification(threadSummary, threadStatus);
         return;
       }
       if (clicked === "snooze-cancel") {
@@ -5421,24 +5376,21 @@ export default function Sidebar() {
     resolveThreadStatusForSidebar,
     statusThreadsByProjectId,
   ]);
-  const handleCreateGroupChat = useCallback(
-    async (groupProjectId?: ProjectId) => {
-      const targetProjectId =
-        groupProjectId ??
-        resolveGroupChatTargetProjectId({
-          activeProject: activeRouteProject,
-          groupProjects,
-        });
-      if (!targetProjectId) {
-        void navigate({ to: "/hubs" });
-        return;
-      }
-      await handleNewGroupChat(targetProjectId, { fresh: true });
-    },
-    [activeRouteProject, groupProjects, handleNewGroupChat, navigate],
-  );
+  const handleCreateGroupChat = useStableCallback(async (groupProjectId?: ProjectId) => {
+    const targetProjectId =
+      groupProjectId ??
+      resolveGroupChatTargetProjectId({
+        activeProject: activeRouteProject,
+        groupProjects,
+      });
+    if (!targetProjectId) {
+      void navigate({ to: "/hubs" });
+      return;
+    }
+    await handleNewGroupChat(targetProjectId, { fresh: true });
+  });
 
-  const handleCreatePaletteChat = useCallback(async () => {
+  const handleCreatePaletteChat = useStableCallback(async () => {
     try {
       if (
         await dispatchSelectedWorkspaceChatCreation(
@@ -5456,7 +5408,7 @@ export default function Sidebar() {
         description: error instanceof Error ? error.message : "Try again.",
       });
     }
-  }, [pathname, activeWorkspaceSearch, isOnGroups, handleCreateGroupChat, handleCreateHomeChat]);
+  });
 
   const sidebarThreadSortOrder = appSettings.sidebarThreadSortOrder;
   const groupMemberThreadIdsByProjectId = useMemo(() => {
@@ -5946,14 +5898,11 @@ export default function Sidebar() {
     () => [...threadJumpCommandByThreadId.keys()],
     [threadJumpCommandByThreadId],
   );
-  const getCurrentSidebarShortcutContext = useCallback(
-    () => ({
-      terminalFocus: isTerminalFocused(),
-      terminalOpen,
-      terminalWorkspaceOpen,
-    }),
-    [terminalOpen, terminalWorkspaceOpen],
-  );
+  const getCurrentSidebarShortcutContext = useStableCallback(() => ({
+    terminalFocus: isTerminalFocused(),
+    terminalOpen,
+    terminalWorkspaceOpen,
+  }));
   const [threadJumpLabelByThreadId, setThreadJumpLabelByThreadId] =
     useState<ReadonlyMap<string, string>>(EMPTY_THREAD_JUMP_LABELS);
   const threadJumpLabelsRef = useRef<ReadonlyMap<string, string>>(EMPTY_THREAD_JUMP_LABELS);
@@ -8130,7 +8079,7 @@ export default function Sidebar() {
   const editProjectDialogProject = editProjectDialog
     ? (projectById.get(editProjectDialog.projectId) ?? null)
     : null;
-  const openNewCoordinator = (coordinatorThreadId: ThreadId) => {
+  const openNewCoordinator = useStableCallback((coordinatorThreadId: ThreadId) => {
     pendingCoordinatorActivationRef.current?.cancel();
     pendingCoordinatorActivationRef.current = {
       pathname,
@@ -8153,7 +8102,7 @@ export default function Sidebar() {
         },
       }),
     };
-  };
+  });
   const projectAgentDialogProject = projectAgentDialogState
     ? (projectById.get(projectAgentDialogState.projectId) ?? null)
     : null;

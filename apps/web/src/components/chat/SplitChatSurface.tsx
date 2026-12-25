@@ -72,11 +72,8 @@ import {
 } from "../../routes/-chatThreadRoute.logic";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 import { ChatPaneBody, KeptChatPane } from "./ChatPaneKeepAlive";
-import {
-  CHAT_BACKGROUND_CLASS_NAME,
-  CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
-  CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
-} from "./composerPickerStyles";
+import { ContentCard } from "../ContentCard";
+import { CHAT_BACKGROUND_CLASS_NAME } from "./composerPickerStyles";
 import { routeSplitBrowserPanelOpenRequest } from "./browserPanelOpenRequest";
 import { cn } from "~/lib/utils";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
@@ -963,12 +960,12 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
   };
 
   return (
-    <div className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}>
+    <ContentCard className={CHAT_BACKGROUND_CLASS_NAME}>
       <SplitPaneLayout
         pane={activeSplitView.root}
         renderLeaf={renderLeaf}
         onSetRatio={handleSetRatio}
       />
-    </div>
+    </ContentCard>
   );
 }

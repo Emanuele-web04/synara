@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { asciiChunks } from "../../scripts/lib/ascii-chunks.ts";
 import { buildArtifactReact } from "./scripts/buildArtifactReact.ts";
 import { defineConfig } from "tsdown";
 
@@ -34,6 +35,8 @@ export default defineConfig({
   external: [/^bun:/u, /^@earendil-works\//u],
   minify: true,
   sourcemap: buildSourcemap,
+  // Escaping shifts columns, so a build with source maps keeps its characters.
+  plugins: buildSourcemap ? [] : [asciiChunks()],
   // `effect` imports `yaml`; because yaml stays external, Rolldown would keep a dead import on the cold boot path (~13ms). yaml is pure.
   treeshake: {
     moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],

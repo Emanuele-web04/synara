@@ -275,6 +275,14 @@
     background: var(--app-content-surface, var(--color-background-surface));
   }
 
+  .chat-content-card-clip {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: clip;
+  }
+
   .chat-content-card {
     /* The outer seam must read stronger than --color-border and the internal --app-surface-divider; do not re-unify these. */
     --seam-line: --alpha(var(--color-black) / 5%);
@@ -282,10 +290,6 @@
 
   .dark .chat-content-card {
     --seam-line: --alpha(var(--color-white) / 5%);
-  }
-
-  [data-sidebar-side="left"] .chat-content-card {
-    border-radius: 0;
   }
 
   .chat-content-card::before {
@@ -3424,7 +3428,7 @@ diffs-container {
 
 [data-sidebar-layout="rail"] {
   --app-rail-block-radii: 0 var(--app-rail-inset-radius) var(--app-rail-inset-radius) 0;
-  --app-rail-card-radii: 0 0 var(--app-rail-inset-radius) 0;
+  --app-rail-card-left-corner: 0;
 }
 
 :root[data-workspace-frame="true"] body,
@@ -3438,19 +3442,42 @@ diffs-container {
   :has([data-slot="sidebar"][data-side="left"][data-state="collapsed"])
 ) {
   --app-rail-block-radii: var(--app-rail-inset-radius);
-  --app-rail-card-radii: 0 0 var(--app-rail-inset-radius) var(--app-rail-inset-radius);
+  --app-rail-card-left-corner: 1;
   --app-rail-corner-delay: 180ms;
 }
 
-[data-sidebar-layout="rail"] .chat-content-card {
+[data-sidebar-layout="rail"] .chat-content-card-frame {
   margin-right: var(--app-rail-inset-gap);
   margin-bottom: var(--app-rail-inset-gap);
-  background: transparent;
-  border-radius: var(--app-rail-card-radii);
-  transition: border-radius 120ms ease-out var(--app-rail-corner-delay, 0ms);
 }
 
-[data-sidebar-layout="rail"] .chat-content-card.h-dvh {
+@property --card-left-corner {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* Chromium clips with four equal radii for free, but gives unequal ones a window-sized mask texture per layer group.
+   Square corners therefore round outside the frame, which cuts them off. */
+[data-sidebar-layout="rail"] .chat-content-card-clip {
+  --card-left-corner: var(--app-rail-card-left-corner);
+  --card-left-bleed: calc(
+    var(--app-rail-inset-radius) * (1 - min(1, var(--card-left-corner) * 1000))
+  );
+  margin: calc(-1 * var(--app-rail-inset-radius)) 0 0 calc(-1 * var(--card-left-bleed));
+  padding: var(--app-rail-inset-radius) 0 0 var(--card-left-bleed);
+  border-radius: var(--app-rail-inset-radius);
+  border-bottom-left-radius: calc(
+    var(--app-rail-inset-radius) * var(--card-left-corner) + var(--card-left-bleed)
+  );
+  transition: --card-left-corner 120ms ease-out var(--app-rail-corner-delay, 0ms);
+}
+
+[data-sidebar-layout="rail"] .chat-content-card {
+  background: transparent;
+}
+
+[data-sidebar-layout="rail"] .chat-content-card-frame.h-dvh {
   height: calc(100dvh - var(--app-rail-inset-gap));
 }
 
@@ -3601,7 +3628,7 @@ diffs-container {
 /* Reduced motion keeps header, controls and block edges on one immediate toggle; a delayed gutter would leave the snapped dock off its anchor. */
 @media (prefers-reduced-motion: reduce) {
   [data-sidebar-layout="rail"] .app-top-bar,
-  [data-sidebar-layout="rail"] .chat-content-card,
+  [data-sidebar-layout="rail"] .chat-content-card-clip,
   [data-sidebar-layout="rail"] .chat-content-card::before,
   [data-sidebar-layout="rail"] .chat-content-card::after,
   [data-sidebar-layout="rail"] .app-rail-panel,
