@@ -212,6 +212,32 @@ the load suite.
 `apps/web/perf/longChatDerivations.perf.test.ts` times the per-event derivation chain on
 the captured snapshot frames (`SYNARA_PERF=1`) and fails on a tenfold regression.
 
+## Memory, idle CPU and leaks
+
+[`resources.mjs`](resources.mjs) compares built checkouts (macOS only, needs the Xcode
+command line tools). It uses its own seeded data home, a mock keychain and a scripted
+Codex server, so it touches no Synara data and spends no provider quota. The window
+opens behind the others and never takes focus, so the Mac stays usable.
+
+```bash
+# Every --dir is a checkout after `bun run build:desktop`. Builds alternate between runs.
+node benchmarks/desktop-perf/resources.mjs --dir base=../main --dir new=. --runs 3 --label after
+```
+
+| Reading               | How                                                                                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| startup RAM           | All app processes 10 s after the seeded thread is on screen                                                                                                     |
+| peak RAM              | Highest sum over all app processes, every 250 ms: seven long threads scrolled, three streams, diff, terminal with 60,000 lines, settings, kanban, automations   |
+| RAM after the session | The same sum 60 s after that session                                                                                                                            |
+| idle CPU and wake-ups | 30 s window that starts 60 s after the app is ready, or 60 s after the session, with the caret blinking                                                         |
+| retained after cycles | Four warm-up cycles, then 20 that open and close threads, terminal, diff, settings and kanban; JS heap, DOM nodes and listeners after forced garbage collection |
+
+Memory is the macOS physical footprint. Provider processes and shells are excluded.
+`--scenarios rest,peak,leaks` picks scenarios and `--slots` sets how many run at once.
+Compare builds only within one run: other load on the Mac moves idle CPU by a factor of
+two and peak RAM by about 10%. Part of the retained heap is compiled code, which levels
+off with more cycles.
+
 ## Diagnostics
 
 `diagnose.mjs` (startup timeline, quit log, backend and GPU memory, compositor layers,

@@ -84,15 +84,24 @@ export function prepareBuild(ref, name = buildName(ref), { log = console.log } =
     log(`[prepare] ${name} already built at ${commit.slice(0, 12)}`);
     return buildInfo(name);
   }
-  const env = {
+  log("[prepare] bun install");
+  run("bun", ["install", "--frozen-lockfile"], { cwd: dir, env: buildEnvironment() });
+  return buildCheckout({ dir, name, ref, commit, log });
+}
+
+function buildEnvironment() {
+  return {
     HOME: process.env.HOME,
     PATH: process.env.PATH,
     USER: process.env.USER,
     TMPDIR: process.env.TMPDIR,
     LANG: process.env.LANG ?? "en_US.UTF-8",
   };
-  log("[prepare] bun install");
-  run("bun", ["install", "--frozen-lockfile"], { cwd: dir, env });
+}
+
+/** Builds a checkout as it is on disk, uncommitted changes included. */
+export function buildCheckout({ dir, name, ref, commit, log = console.log }) {
+  const env = buildEnvironment();
   log("[prepare] bun run build:desktop");
   run("bun", ["run", "build:desktop"], { cwd: dir, env });
   if (process.platform === "darwin") {
@@ -109,11 +118,15 @@ export function prepareBuild(ref, name = buildName(ref), { log = console.log } =
     );
   }
   const version = JSON.parse(readFileSync(join(dir, "apps/desktop/package.json"), "utf8")).version;
-  writeFileSync(
-    metaPath,
-    `${JSON.stringify({ ref, commit, version, buildType: "source build (bun run build:desktop, unpackaged Electron)", builtAt: new Date().toISOString() }, null, 2)}\n`,
-  );
-  return buildInfo(name);
+  const meta = {
+    ref,
+    commit,
+    version,
+    buildType: "source build (bun run build:desktop, unpackaged Electron)",
+    builtAt: new Date().toISOString(),
+  };
+  writeFileSync(join(dir, ".bench-build.json"), `${JSON.stringify(meta, null, 2)}\n`);
+  return { name, dir, ...meta };
 }
 
 export function templatePaths(kind) {
@@ -179,7 +192,7 @@ export function clearChromiumCaches(profile) {
   return removed;
 }
 
-function ensureWorkspaces(count) {
+export function ensureWorkspaces(count) {
   mkdirSync(WORKSPACES_DIR, { recursive: true });
   for (let index = 1; index <= count; index += 1) {
     const name = `proj-${String(index).padStart(2, "0")}`;
@@ -209,7 +222,7 @@ function ensureWorkspaces(count) {
 }
 
 export const BENCH_WINDOW = { x: 40, y: 60, width: 1440, height: 900 };
-function writeWindowState(home) {
+export function writeWindowState(home) {
   mkdirSync(join(home, "userdata"), { recursive: true });
   writeFileSync(
     join(home, "userdata/desktop-window-state.json"),
