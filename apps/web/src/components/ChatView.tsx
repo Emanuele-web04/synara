@@ -565,6 +565,8 @@ import { toastManager } from "./ui/toast";
 import { isSidechatThread, isStandaloneSidechatThread } from "@synara/shared/sidechatThread";
 import { useTranslation } from "~/i18n";
 import { Translation } from "~/i18n/Translation";
+import { githubInboxListQueryOptions } from "~/lib/githubInboxQueryOptions";
+import { projectIdForGitHubRepository } from "./githubInbox/githubInbox.logic";
 
 // Lazy so xterm and its addons (~223 KB gzip) stay out of the initial chat bundle until a terminal is opened.
 const ThreadTerminalDrawer = lazy(() => import("./ThreadTerminalDrawer"));
@@ -3022,42 +3024,48 @@ export default function ChatView({
   const openLinkInBrowser = hideHeader ? openExternalLink : openBrowserUrl;
   const openGitHubItemLink = (url: string) => {
     const item = parseGitHubItemUrl(url);
-    if (!item || !activeProjectId) {
+    if (!item) {
       openLinkInBrowser(url);
       return;
     }
     const { kind, repository, number } = item;
-    void queryClient.fetchQuery(gitGithubRepositoryQueryOptions(gitBranchSourceCwd)).then(
-      (result) => {
-        const belongsToProject = result.repositories.some(
+    // The chat's own folder first; then any project that holds the repository, the way the Pull
+    // requests page maps them. A browser only when no project has it.
+    const projectIdForItem = async (): Promise<ProjectId | null> => {
+      if (activeProjectId) {
+        const own = await queryClient
+          .fetchQuery(gitGithubRepositoryQueryOptions(gitBranchSourceCwd))
+          .catch(() => null);
+        const ownHolds = own?.repositories.some(
           (candidate) => candidate.nameWithOwner.toLowerCase() === repository.toLowerCase(),
         );
-        if (!belongsToProject) {
-          openLinkInBrowser(url);
-          return;
-        }
-        if (kind === "issue" || opensPullRequestInCodeReview) {
-          void navigate({
-            to: "/pull-requests",
-            search: {
-              kind,
-              selectedProjectId: activeProjectId,
-              selectedRepo: repository,
-              number,
-            },
-          });
-          return;
-        }
-        openRightDockPane(sidechatHostThreadId ?? threadId, {
-          kind: "pullRequest",
-          pullRequestProjectId: activeProjectId,
-          pullRequestRepository: repository,
-          pullRequestNumber: number,
-          pullRequestInitialTab: "summary",
+        if (ownHolds) return activeProjectId;
+      }
+      const inbox = await queryClient
+        .ensureQueryData(githubInboxListQueryOptions("open", settings.githubInboxSort))
+        .catch(() => null);
+      return inbox ? projectIdForGitHubRepository(inbox, repository, activeProjectId) : null;
+    };
+    void projectIdForItem().then((projectId) => {
+      if (!projectId) {
+        openLinkInBrowser(url);
+        return;
+      }
+      if (kind === "issue" || opensPullRequestInCodeReview) {
+        void navigate({
+          to: "/pull-requests",
+          search: { kind, selectedProjectId: projectId, selectedRepo: repository, number },
         });
-      },
-      () => openLinkInBrowser(url),
-    );
+        return;
+      }
+      openRightDockPane(sidechatHostThreadId ?? threadId, {
+        kind: "pullRequest",
+        pullRequestProjectId: projectId,
+        pullRequestRepository: repository,
+        pullRequestNumber: number,
+        pullRequestInitialTab: "summary",
+      });
+    });
   };
   const chatLinkActions: ChatLinkActions = {
     openInBrowserPanel: openLinkInBrowser,
