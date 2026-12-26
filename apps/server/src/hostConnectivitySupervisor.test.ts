@@ -270,15 +270,15 @@ describe("superviseHostConnectivity", () => {
   }
 
   it("clears a pending refusal instead of skipping an unlinked host", async () => {
-    const { dir, start, step } = await loggedRefusalSupervisor("subscription_required");
+    const { dir, start, supervisor } = await loggedRefusalSupervisor("subscription_required");
     expect(start).toHaveBeenCalledTimes(1);
 
     await writeAccountCredentials(dir, BASE);
-    await step(50);
+    await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(1);
 
     await writeAccountCredentials(dir, LINKED);
-    await step(50);
+    await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(2);
   });
 
