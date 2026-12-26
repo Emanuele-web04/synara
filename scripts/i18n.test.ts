@@ -307,6 +307,36 @@ describe("localization source inspection", () => {
     );
   });
 
+  it("validates dictionary message keys that reach translators through lookups, without scanning dictionaries translators never read", () => {
+    const source = `
+      const MENU_LABEL_SOURCES = {
+        open: "common:open",
+        share: "common:missingMenu",
+      };
+      const MENU_LABELS = new Map(Object.entries(MENU_LABEL_SOURCES));
+      const SHORTCUT_LABELS = { quit: "common:missingDirect" };
+      const CHANNEL_IDS = { pickFolder: "common:missingChannel" };
+      function relabel(menu) {
+        for (const item of menu.items) {
+          const label = MENU_LABELS.get(item.role);
+          if (label) item.label = t(label);
+        }
+      }
+      t(SHORTCUT_LABELS[id]);
+      send(CHANNEL_IDS.pickFolder);
+    `;
+    const inspection = inspectUiSource("apps/desktop/src/menu.ts", source, catalogFixture().en!);
+    expect(inspection.errors.map(({ key }) => key)).toEqual([
+      "common:missingMenu",
+      "common:missingDirect",
+    ]);
+    expect(inspection.references).toEqual([
+      "common:missingDirect",
+      "common:missingMenu",
+      "common:open",
+    ]);
+  });
+
   it("validates static translator calls and semantic keys passed through UI metadata", () => {
     const source = `
       t("common:open", { name: projectName });
