@@ -2744,6 +2744,19 @@ describe("resolveDevinLiveSessionModelUid", () => {
     ).toBe("swe-2-high");
   });
 
+  it("keeps provider order for equally short variants and skips unrelated shorter IDs", () => {
+    const variants = ["family-longer", "family-zzz", "other", "family-aaa"];
+    expect(
+      resolveDevinLiveSessionModelUid({ enumValues: variants, selection: { model: "family" } }),
+    ).toBe("family-zzz");
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: variants.toReversed(),
+        selection: { model: "family" },
+      }),
+    ).toBe("family-aaa");
+  });
+
   it("honors an explicit variant pin present in the enum", () => {
     expect(
       resolveDevinLiveSessionModelUid({

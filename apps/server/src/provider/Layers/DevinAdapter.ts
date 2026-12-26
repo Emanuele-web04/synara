@@ -1699,9 +1699,15 @@ function liveEnumFamilyUid(
   if (enumValues.includes(uidFamily)) return uidFamily;
   const mediumUid = `${uidFamily}-medium`;
   if (enumValues.includes(mediumUid)) return mediumUid;
-  return enumValues
-    .filter((value) => value.startsWith(`${uidFamily}-`))
-    .sort((left, right) => left.length - right.length)[0];
+  const prefix = `${uidFamily}-`;
+  let shortest: string | undefined;
+  for (const value of enumValues) {
+    // Keep provider order for equally short variants.
+    if ((shortest === undefined || value.length < shortest.length) && value.startsWith(prefix)) {
+      shortest = value;
+    }
+  }
+  return shortest;
 }
 
 /**
