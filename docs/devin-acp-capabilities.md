@@ -89,9 +89,18 @@ to `sessionId` and `cwd` in ACP. The Synara adapter reopened the parent
 project's session by ID. After shutdown, the parent and nested project
 each listed only their own original session.
 
-To repeat this check with two empty sessions in a temporary profile, run
-the following from the repository root. The test sends no prompts and
-does not exercise an import picker or restore a populated transcript.
+For a larger Linux inventory on 3000.18.13, `devin list --format json`
+returned only 50 of 106 empty sessions. ACP returned 50, 50 and 6 rows
+in three requests totaling 7.33 ms on an initialized process. A second
+directory had 11 sessions and both lists contained all 11. A missing
+entry in the CLI output is insufficient evidence of a deleted session.
+
+Run the inventory checks below from the repository root. The pagination
+check creates 51 empty sessions in one directory and one in a nested
+directory in a disposable profile. It reopens a later-page ID through
+the adapter and verifies the full inventory again from a fresh process.
+These checks send no prompts and do not exercise an import picker or
+restore a populated transcript.
 
 ```sh
 SYNARA_DEVIN_INVENTORY_PROBE=1 bun run --cwd apps/server test src/provider/Layers/DevinAdapter.cli.test.ts
@@ -108,7 +117,10 @@ legacy message `Failed to load session data`. A retry hint other than boolean
 `false`, when present, prevents a fresh start without the saved cursor.
 
 A second process opening a busy local session on Linux with Devin 3000.18.13
-received `-32015` (`session_locked`, retryable). In five separate crash probes,
+received `-32015` (`session_locked`, retryable). In three isolated runs,
+the lock persisted after a successful `session/close` while the creator
+was still running. All three IDs reopened after the creator exited.
+In five separate crash probes,
 the second process loaded the same ID after the first was killed and reaped.
 The median raw load took 30.56 ms. These sessions had no turns.
 

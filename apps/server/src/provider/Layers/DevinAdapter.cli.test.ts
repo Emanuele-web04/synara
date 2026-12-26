@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@synara/contracts";
 import { execProcessFile } from "@synara/shared/processRuntime";
-import { Deferred, Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -147,6 +147,23 @@ it.runIf(process.env.SYNARA_DEVIN_COMPACT_PROBE === "1")(
     }),
 );
 
+function inventoryRuntime(binaryPath: string, cwd: string, resumeSessionId?: string) {
+  return Effect.gen(function* () {
+    const runtime = yield* makeDevinAcpRuntime({
+      childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+      devinSettings: { binaryPath, processModel: "in-process" },
+      runtimeMode: "approval-required",
+      cwd,
+      clientInfo: { name: "Synara inventory probe", version: "0.0.0" },
+      newSessionMeta: { "cognition.ai/persistOnCreate": true },
+      ...(resumeSessionId ? { resumeSessionId } : {}),
+    });
+    const { sessionId } = yield* runtime.start();
+    if (resumeSessionId) expect(sessionId).toBe(resumeSessionId);
+    return { runtime, sessionId };
+  });
+}
+
 it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
   "matches CLI and ACP inventories and reopens a native session without moving or duplicating it",
   () =>
@@ -173,19 +190,10 @@ it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
         });
       await Effect.runPromise(
         Effect.gen(function* () {
-          const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
           const create = (directory: string) =>
             Effect.scoped(
               Effect.gen(function* () {
-                const runtime = yield* makeDevinAcpRuntime({
-                  childProcessSpawner,
-                  devinSettings: { binaryPath, processModel: "in-process" },
-                  runtimeMode: "approval-required",
-                  cwd: directory,
-                  clientInfo: { name: "Synara inventory probe", version: "0.0.0" },
-                  newSessionMeta: { "cognition.ai/persistOnCreate": true },
-                });
-                const { sessionId } = yield* runtime.start();
+                const { runtime, sessionId } = yield* inventoryRuntime(binaryPath, directory);
                 const inventory = yield* runtime.request("session/list", { cwd: directory });
                 expect(inventory).toMatchObject({ sessions: [{ sessionId, cwd: directory }] });
                 return sessionId;
@@ -208,6 +216,92 @@ it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
           yield* adapter.stopSession(threadId);
           expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd }]);
           expect(yield* list(nested)).toMatchObject([{ id: childId, working_directory: nested }]);
+        }).pipe(Effect.scoped, Effect.provide(cliLayer(cwd, binaryPath))),
+      );
+    }),
+);
+
+it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
+  "reopens a session beyond the first ACP page without crossing workspace boundaries",
+  () =>
+    withDevinProfile(async (project, binaryPath) => {
+      const cwd = await realpath(project);
+      const nested = join(cwd, "nested");
+      await mkdir(nested);
+      const decodeSession = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String }));
+      const decodePage = Schema.decodeUnknownSync(
+        Schema.Struct({
+          sessions: Schema.Array(Schema.Struct({ sessionId: Schema.String, cwd: Schema.String })),
+          nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const expected = new Set<string>();
+          // session/close can leave the ID locked until the creating process exits.
+          const childId = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { runtime, sessionId: nestedId } = yield* inventoryRuntime(binaryPath, nested);
+              for (let index = 0; index < 51; index++) {
+                const { sessionId } = decodeSession(
+                  yield* runtime.request("session/new", {
+                    cwd,
+                    mcpServers: [],
+                    _meta: { "cognition.ai/persistOnCreate": true },
+                  }),
+                );
+                expected.add(sessionId);
+                yield* runtime.request("session/close", { sessionId });
+              }
+              expect(expected.size).toBe(51);
+              return nestedId;
+            }),
+          );
+          const inventory = Effect.scoped(
+            Effect.gen(function* () {
+              const { runtime } = yield* inventoryRuntime(binaryPath, nested, childId);
+              expect(yield* runtime.request("session/list", { cwd: nested })).toMatchObject({
+                sessions: [{ sessionId: childId, cwd: nested }],
+              });
+              const ids = new Set<string>();
+              let cursor: string | undefined;
+              let laterId: string | undefined;
+              do {
+                const page = decodePage(
+                  yield* runtime.request("session/list", {
+                    cwd,
+                    ...(cursor !== undefined ? { cursor } : {}),
+                  }),
+                );
+                // Require forward progress even if the provider repeats a cursor.
+                expect(page.sessions.length).toBeGreaterThan(0);
+                for (const row of page.sessions) {
+                  expect(row.cwd).toBe(cwd);
+                  expect(expected.has(row.sessionId)).toBe(true);
+                  expect(ids.has(row.sessionId)).toBe(false);
+                  ids.add(row.sessionId);
+                  if (cursor !== undefined) laterId = row.sessionId;
+                }
+                cursor = page.nextCursor ?? undefined;
+              } while (cursor !== undefined);
+              expect(ids).toEqual(expected);
+              if (!laterId) throw new Error("Expected a session on a later ACP page");
+              return laterId;
+            }),
+          );
+          const sessionId = yield* inventory;
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("devin-paged-reopen");
+          const resumed = yield* adapter.startSession({
+            threadId,
+            cwd,
+            provider: "devin",
+            runtimeMode: "approval-required",
+            resumeCursor: { schemaVersion: DEVIN_RESUME_VERSION, sessionId },
+          });
+          expect(parseDevinResumeCursor(resumed.resumeCursor)?.sessionId).toBe(sessionId);
+          yield* adapter.stopSession(threadId);
+          yield* inventory;
         }).pipe(Effect.scoped, Effect.provide(cliLayer(cwd, binaryPath))),
       );
     }),
