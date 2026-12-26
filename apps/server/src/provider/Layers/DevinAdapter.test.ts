@@ -3107,6 +3107,36 @@ describe("Devin startup timeout recovery", () => {
 describe("Devin stale resume classification", () => {
   it.each([
     {
+      name: "authentication with a legacy load message",
+      method: "authenticate",
+      resume: true,
+      message: "Failed to load session data",
+      recoverable: false,
+    },
+    {
+      name: "initialization with a missing session kind and spoofed method",
+      method: "initialize",
+      resume: true,
+      message: "Session not found",
+      data: { "cognition.ai/errorKind": "session_not_found", method: "session/load" },
+      recoverable: false,
+    },
+    {
+      name: "unattributed missing session",
+      method: null,
+      resume: true,
+      message: "Failed to load session data",
+      recoverable: false,
+    },
+    {
+      name: "native resume rejection",
+      method: "session/resume",
+      resume: true,
+      message: "Session not found",
+      data: { "cognition.ai/errorKind": "session_not_found" },
+      recoverable: true,
+    },
+    {
       name: "native session not found",
       resume: true,
       code: -32016,
@@ -3194,6 +3224,7 @@ describe("Devin stale resume classification", () => {
       ? new AcpTransportError({ detail: testCase.message, cause: new Error(testCase.message) })
       : new AcpRequestError({
           code: testCase.code ?? -32603,
+          ...(testCase.method !== null ? { requestMethod: testCase.method ?? "session/load" } : {}),
           errorMessage: testCase.message,
           data: testCase.data,
         });

@@ -100,7 +100,10 @@ SYNARA_DEVIN_INVENTORY_PROBE=1 bun run --cwd apps/server test src/provider/Layer
 Devin 3000.18.13 rejected three missing local IDs with code `-32016`,
 `cognition.ai/errorKind: session_not_found` and `cognition.ai/retryable: false`.
 The same process then loaded a valid ID without creating a replacement.
-For load errors, Synara checks the structured kind before falling back to the
+Synara only considers a cursor missing when the local ACP client attributes the
+error to `session/load` or `session/resume`. Initialization, authentication and
+unattributed errors preserve the cursor even if the error text matches.
+For reopen errors, Synara checks the structured kind before falling back to the
 legacy message `Failed to load session data`. A retry hint other than boolean
 `false`, when present, prevents a fresh start without the saved cursor.
 

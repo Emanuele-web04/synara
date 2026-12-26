@@ -546,6 +546,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isMissingDevinSession(error: AcpRequestError): boolean {
   // A stale classification allows ProviderService to start without the cursor.
+  if (error.requestMethod !== "session/load" && error.requestMethod !== "session/resume")
+    return false;
   if (isRecord(error.data)) {
     const retryable = error.data["cognition.ai/retryable"];
     if (retryable !== undefined && retryable !== false) return false;

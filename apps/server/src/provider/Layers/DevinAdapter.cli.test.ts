@@ -68,7 +68,11 @@ it.runIf(process.env.SYNARA_DEVIN_ACP_PROBE === "1")(
           );
           expect(missing).toMatchObject({
             reason: "resume-state-unavailable",
-            cause: { code: -32016, data: { "cognition.ai/errorKind": "session_not_found" } },
+            cause: {
+              requestMethod: "session/load",
+              code: -32016,
+              data: { "cognition.ai/errorKind": "session_not_found" },
+            },
           });
           expect(yield* adapter.hasSession(threadId)).toBe(false);
           const resume = () =>
@@ -77,6 +81,7 @@ it.runIf(process.env.SYNARA_DEVIN_ACP_PROBE === "1")(
           expect(busy).toMatchObject({
             _tag: "ProviderAdapterProcessError",
             cause: {
+              requestMethod: "session/load",
               code: -32015,
               data: { "cognition.ai/errorKind": "session_locked", "cognition.ai/retryable": true },
             },

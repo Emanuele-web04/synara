@@ -547,10 +547,15 @@ export const teardownAcpChildProcess = (
     }).pipe(Effect.orDie);
   });
 
-function officialSdkError(acpSdk: AcpSdkModule, error: unknown): AcpErrors.AcpError {
+function officialSdkError(
+  acpSdk: AcpSdkModule,
+  error: unknown,
+  requestMethod?: string,
+): AcpErrors.AcpError {
   return error instanceof acpSdk.RequestError
     ? new AcpErrors.AcpRequestError({
         code: error.code,
+        requestMethod,
         errorMessage: error.message,
         ...(error.data !== undefined ? { data: error.data } : {}),
       })
@@ -753,10 +758,11 @@ const makeOfficialSdkClient = Effect.fnUntraced(function* (
   };
   const fromPromise = <A>(
     thunk: (signal: AbortSignal) => Promise<A>,
+    requestMethod?: string,
   ): Effect.Effect<A, AcpErrors.AcpError> =>
     Effect.tryPromise({
       try: thunk,
-      catch: (error) => officialSdkError(acpSdk, transportFailure ?? error),
+      catch: (error) => officialSdkError(acpSdk, transportFailure ?? error, requestMethod),
     });
   const request = <Method extends Acp.AgentRequestMethod>(
     method: Method,
@@ -764,8 +770,10 @@ const makeOfficialSdkClient = Effect.fnUntraced(function* (
   ): Effect.Effect<Acp.AgentRequestResponsesByMethod[Method], AcpErrors.AcpError> =>
     logProtocol("outgoing", "decoded", { method, payload }).pipe(
       Effect.andThen(
-        fromPromise((signal) =>
-          getConnection().agent.request(method, payload, { cancellationSignal: signal }),
+        fromPromise(
+          (signal) =>
+            getConnection().agent.request(method, payload, { cancellationSignal: signal }),
+          method,
         ),
       ),
       Effect.tap((result) => logProtocol("incoming", "decoded", { method, result })),
@@ -773,10 +781,12 @@ const makeOfficialSdkClient = Effect.fnUntraced(function* (
   const requestCustom = <A>(method: string, payload: unknown) =>
     logProtocol("outgoing", "decoded", { method, payload }).pipe(
       Effect.andThen(
-        fromPromise((signal) =>
-          getConnection().agent.request<A, unknown>(method, payload, {
-            cancellationSignal: signal,
-          }),
+        fromPromise(
+          (signal) =>
+            getConnection().agent.request<A, unknown>(method, payload, {
+              cancellationSignal: signal,
+            }),
+          method,
         ),
       ),
       Effect.tap((result) => logProtocol("incoming", "decoded", { method, result })),
