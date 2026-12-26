@@ -246,6 +246,9 @@ a late failure can still prevent a false success. Both compaction and resume
 recheck activity at the next deadline instead of polling every 50 ms.
 Stopping the session cancels the pending command or quiet wait. A replacement
 session on the same thread cannot inherit the old compaction result.
+If the caller is interrupted or the command times out before Synara can
+confirm the outcome, Synara retires that transport and keeps the session
+recoverable. An explicit `cancelled` response from Devin leaves it usable.
 
 ## Spawn surface (`devin acp` flags)
 

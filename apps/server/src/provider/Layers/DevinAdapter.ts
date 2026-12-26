@@ -5801,6 +5801,34 @@ export function makeDevinAdapter(
         );
       });
 
+    // Neither a timeout nor caller interruption confirms that ACP finished the prompt.
+    const retireDevinCompaction = (ctx: DevinSessionContext, reason: "timeout" | "interrupted") =>
+      withThreadLock(
+        ctx.threadId,
+        Effect.gen(function* () {
+          if (ctx.stopped || sessions.get(ctx.threadId) !== ctx) {
+            return yield* new ProviderAdapterSessionNotFoundError({
+              provider: PROVIDER,
+              threadId: ctx.threadId,
+            });
+          }
+          ctx.transportFailed = true;
+          if (reason === "timeout") {
+            yield* Effect.logWarning("devin.acp.compact_timeout", {
+              threadId: ctx.threadId,
+              timeoutMs: DEVIN_COMPACT_TIMEOUT_MS,
+            });
+          }
+          return yield* failDevinCompaction(
+            ctx,
+            reason === "timeout" ? "Context compaction timed out" : "Context compaction cancelled",
+            reason === "timeout"
+              ? `Devin did not finish context compaction within ${Math.round(DEVIN_COMPACT_TIMEOUT_MS / 1000)}s.`
+              : "Devin context compaction was cancelled before it completed.",
+          ).pipe(Effect.ensuring(stopSessionInternal(ctx, true, "error")));
+        }),
+      );
+
     const runDevinCompaction = (ctx: DevinSessionContext, stopped: Deferred.Deferred<void>) =>
       Effect.gen(function* () {
         if (ctx.contextProbe !== undefined) {
@@ -5828,6 +5856,7 @@ export function makeDevinAdapter(
           ),
           Effect.exit,
           Effect.raceFirst(Deferred.await(stopped)),
+          Effect.onInterrupt(() => Effect.ignore(retireDevinCompaction(ctx, "interrupted"))),
         );
         if (compactResult === undefined || ctx.stopped || sessions.get(ctx.threadId) !== ctx) {
           return yield* new ProviderAdapterSessionNotFoundError({
@@ -5847,27 +5876,7 @@ export function makeDevinAdapter(
 
         const promptResponse = Option.getOrUndefined(compactResult.value);
         if (promptResponse === undefined) {
-          // ACP's cancel notification cannot confirm that the timed-out prompt ended.
-          return yield* withThreadLock(
-            ctx.threadId,
-            Effect.gen(function* () {
-              if (ctx.stopped || sessions.get(ctx.threadId) !== ctx) {
-                return yield* new ProviderAdapterSessionNotFoundError({
-                  provider: PROVIDER,
-                  threadId: ctx.threadId,
-                });
-              }
-              ctx.transportFailed = true;
-              const detail = `Devin did not finish context compaction within ${Math.round(DEVIN_COMPACT_TIMEOUT_MS / 1000)}s.`;
-              return yield* Effect.logWarning("devin.acp.compact_timeout", {
-                threadId: ctx.threadId,
-                timeoutMs: DEVIN_COMPACT_TIMEOUT_MS,
-              }).pipe(
-                Effect.andThen(failDevinCompaction(ctx, "Context compaction timed out", detail)),
-                Effect.ensuring(stopSessionInternal(ctx, true, "error")),
-              );
-            }),
-          );
+          return yield* retireDevinCompaction(ctx, "timeout");
         }
 
         // ACP can answer a /compact prompt successfully with stopReason "cancelled" (user interrupt); that is not a completed compaction.

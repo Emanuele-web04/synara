@@ -7960,7 +7960,31 @@ describe("Devin context compaction", () => {
     },
   );
 
-  it("retires the transport when /compact does not resolve", async () => {
+  it("keeps the session usable when Devin confirms /compact cancellation", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const runtime = makeLifecycleAcpRuntime(() => Effect.succeed({ stopReason: "cancelled" }));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-compact-confirmed-cancel");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        const compacting = yield* adapter.compactThread!(threadId).pipe(Effect.forkScoped);
+        yield* flushTimers();
+        yield* advanceTimers(201);
+        expect(compacting.pollUnsafe()?._tag).toBe("Failure");
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+        yield* adapter.sendTurn({ threadId, input: "follow up" });
+      }).pipe(Effect.scoped, Effect.provide(makeDevinAdapterTestLayer(runtime))),
+    );
+  });
+
+  it.each(["timeout", "interrupt"])("retires transport on /compact %s", async (reason) => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
     const compactTimeoutMs = resolveAcpTurnIdleTimeoutMs({
@@ -7998,8 +8022,13 @@ describe("Devin context compaction", () => {
         );
         yield* flushTimers();
         expect(promptInputs).toEqual(["/compact"]);
-        yield* advanceTimers(compactTimeoutMs);
-        expect(Exit.isFailure(yield* Fiber.join(compacting))).toBe(true);
+        if (reason === "timeout") {
+          yield* advanceTimers(compactTimeoutMs);
+          expect(Exit.isFailure(yield* Fiber.join(compacting))).toBe(true);
+        } else {
+          yield* Fiber.interrupt(compacting);
+          yield* flushTimers();
+        }
 
         expect(yield* adapter.hasSession(threadId)).toBe(false);
         const followUp = yield* adapter
@@ -8012,7 +8041,10 @@ describe("Devin context compaction", () => {
             (event) => event.type === "item.completed" || event.type === "session.exited",
           ),
         ).toMatchObject([
-          { type: "item.completed", payload: { itemType: "context_compaction", status: "failed" } },
+          {
+            type: "item.completed",
+            payload: { itemType: "context_compaction", status: "failed" },
+          },
           { type: "session.exited", payload: { exitKind: "error", recoverable: true } },
         ]);
       }).pipe(Effect.scoped, Effect.provide(makeDevinAdapterTestLayer(runtime))),
