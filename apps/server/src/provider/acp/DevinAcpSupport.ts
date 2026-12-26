@@ -952,7 +952,6 @@ export const makeCachedDevinSkillDiscovery = (discover = discoverDevinSkillsUnca
           env: resolveDevinAcpEnvironment(options.environment),
         });
         const key = devinDiscoveryCacheKey({ ...options, binaryPath: resolvedBinaryPath });
-        if (options.forceReload === true) yield* cache.invalidate(key);
 
         let startedProbe = false;
         const probe = probeSlots.withPermits(1)(
@@ -962,7 +961,7 @@ export const makeCachedDevinSkillDiscovery = (discover = discoverDevinSkillsUnca
             return result.error === undefined ? result : yield* Effect.fail(result);
           }),
         );
-        return yield* cache.get(key, probe).pipe(
+        return yield* cache.get(key, probe, { forceReload: options.forceReload === true }).pipe(
           Effect.map((result) => (startedProbe ? result : { ...result, cached: true })),
           Effect.catch(Effect.succeed),
         );

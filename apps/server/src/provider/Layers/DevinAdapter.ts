@@ -5921,18 +5921,13 @@ export function makeDevinAdapter(
         input.environment,
       );
       const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
-      return discoverDevinSkills(
-        resolveDevinBinaryPath(input.binaryPath?.trim() || devinSettings.binaryPath, {
-          env: resolveDevinAcpEnvironment(environment),
-        }),
-        {
-          childProcessSpawner,
-          ...(cwd !== undefined ? { cwd } : {}),
-          ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-          ...(Object.keys(environment).length > 0 ? { environment } : {}),
-          ...(input.forceReload === true ? { forceReload: true } : {}),
-        },
-      ).pipe(
+      return discoverDevinSkills(input.binaryPath?.trim() || devinSettings.binaryPath || "devin", {
+        childProcessSpawner,
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+        ...(Object.keys(environment).length > 0 ? { environment } : {}),
+        ...(input.forceReload === true ? { forceReload: true } : {}),
+      }).pipe(
         // Discovery is infallible by design: CLI failures land in result.error so the
         // picker degrades to "no skills" instead of tearing down the query path.
         Effect.map((result) => ({

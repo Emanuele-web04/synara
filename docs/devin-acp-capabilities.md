@@ -164,6 +164,17 @@ The median batch time fell from 1,363 ms to 568 ms, with one ACP runtime
 created per batch instead of six. These measurements include probe startup
 and teardown and exclude cached reads from prior batches.
 
+Native skill discovery shares concurrent forced refreshes for the same
+workspace, provider instance, executable and environment. A caller leaving
+does not cancel discovery while another caller still needs the result.
+Failed inventories remain uncached.
+
+On Linux with Devin 3000.18.13, five batches of six concurrent forced skill
+refreshes in a temporary project returned the same two entries per request.
+The median batch took 296.32 ms with one CLI invocation, down from 622.53 ms
+with six. A subsequent cached lookup took a median of 0.375 ms. These times
+exclude the separate Synara catalog scan and merge.
+
 ## Configuration and modes
 
 | Capability                    | Version    | Support observed                                                                                  | Evidence | Consequence for Synara                                                    |

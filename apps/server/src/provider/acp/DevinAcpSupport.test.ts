@@ -1738,6 +1738,38 @@ describe("makeCachedDevinSkillDiscovery", () => {
       ),
     ));
 
+  it("shares a forced refresh even when the first caller cancels", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let calls = 0;
+          const discoverSkills = yield* makeCachedDevinSkillDiscovery(() =>
+            Effect.gen(function* () {
+              calls += 1;
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              return successResult;
+            }),
+          );
+          const refresh = () =>
+            discoverSkills(binary, { ...options, forceReload: true }).pipe(
+              Effect.forkChild({ startImmediately: true }),
+            );
+          const first = yield* refresh();
+          yield* Deferred.await(started);
+          const joined = yield* refresh();
+          yield* Fiber.interrupt(first);
+          yield* Deferred.succeed(release, undefined);
+          const expected = { ...successResult, cached: true };
+          expect(yield* Fiber.join(joined)).toEqual(expected);
+          expect(yield* discoverSkills(binary, options)).toEqual(expected);
+          expect(calls).toBe(1);
+        }),
+      ),
+    ));
+
   it("keys skill inventory by instance and environment", () =>
     Effect.runPromise(
       Effect.scoped(
