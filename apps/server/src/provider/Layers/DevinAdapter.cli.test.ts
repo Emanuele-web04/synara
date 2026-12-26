@@ -165,6 +165,76 @@ function inventoryRuntime(binaryPath: string, cwd: string, resumeSessionId?: str
 }
 
 it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
+  "replaces workspace roots on native resume without moving or duplicating the session",
+  () =>
+    withDevinProfile(async (project, binaryPath) => {
+      const cwd = await realpath(project);
+      const first = join(cwd, "extra café");
+      const second = join(cwd, "other");
+      const observer = join(cwd, "observer");
+      for (const directory of [first, second, observer]) await mkdir(directory);
+      const decodeInventory = Schema.decodeUnknownSync(
+        Schema.Struct({
+          sessions: Schema.Array(
+            Schema.Struct({
+              sessionId: Schema.String,
+              cwd: Schema.String,
+              additionalDirectories: Schema.optional(Schema.Array(Schema.String)),
+              _meta: Schema.Struct({ "cognition.ai/isLocked": Schema.Boolean }),
+            }),
+          ),
+        }),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("devin-inventory-roots");
+          const input = {
+            provider: "devin",
+            threadId,
+            cwd,
+            runtimeMode: "approval-required",
+          } as const;
+          // Observe the adapter from a separate CLI process, including after it releases the lock.
+          const { runtime } = yield* inventoryRuntime(binaryPath, observer);
+          const list = (directory: string) =>
+            runtime.request("session/list", { cwd: directory }).pipe(Effect.map(decodeInventory));
+          const created = yield* adapter.startSession({
+            ...input,
+            additionalDirectories: [first, second],
+          });
+          const cursor = parseDevinResumeCursor(created.resumeCursor);
+          if (!cursor) throw new Error("Devin did not return a resume cursor");
+          const verify = (roots: readonly string[], locked: boolean) =>
+            Effect.gen(function* () {
+              const { sessions } = yield* list(cwd);
+              expect(sessions).toMatchObject([
+                { sessionId: cursor.sessionId, cwd, _meta: { "cognition.ai/isLocked": locked } },
+              ]);
+              expect(sessions[0]?.additionalDirectories ?? []).toEqual(roots);
+            });
+          yield* verify([first, second], true);
+          for (const directory of [first, second])
+            expect((yield* list(directory)).sessions).toEqual([]);
+          yield* adapter.stopSession(threadId);
+          yield* verify([first, second], false);
+          for (const roots of [[second], []]) {
+            const resumed = yield* adapter.startSession({
+              ...input,
+              resumeCursor: created.resumeCursor,
+              ...(roots.length ? { additionalDirectories: roots } : {}),
+            });
+            expect(parseDevinResumeCursor(resumed.resumeCursor)?.sessionId).toBe(cursor.sessionId);
+            yield* verify(roots, true);
+            yield* adapter.stopSession(threadId);
+            yield* verify(roots, false);
+          }
+        }).pipe(Effect.scoped, Effect.provide(cliLayer(cwd, binaryPath))),
+      );
+    }),
+);
+
+it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
   "reopens the correct native session when nested workspaces share a session title",
   () =>
     withDevinProfile(async (project, binaryPath) => {

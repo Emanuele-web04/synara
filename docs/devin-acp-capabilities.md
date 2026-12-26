@@ -64,6 +64,13 @@ only the primary working directory when the list was omitted. Synara forwards ad
 from explicit local Devin session-start inputs on both creation and recovery after negotiation.
 The project-level provider allowlist still governs multi-folder project chats.
 
+On Linux with Devin 3000.18.13, a second ACP process observed the Synara adapter
+create a session with two extra directories, reopen it with only the second, then
+reopen it with neither. Only the primary directory listed that ID. The observer saw
+`_meta["cognition.ai/isLocked"]` switch from true to false after each adapter stop.
+The owning process can report false for its own session, so interpret the flag
+from the caller's perspective.
+
 An isolated Devin 3000.16.16 process listed two persisted sessions created by an earlier
 process using the same disposable profile. `session/list` with `{ cwd }` returned only the
 session for that directory. Each entry carried `sessionId`, `cwd`, `title`, `updatedAt`, and
@@ -96,12 +103,13 @@ in three requests totaling 7.33 ms on an initialized process. A second
 directory had 11 sessions and both lists contained all 11. A missing
 entry in the CLI output is insufficient evidence of a deleted session.
 
-Run the inventory checks below from the repository root. The pagination
+Run the inventory checks below from the repository root. The workspace check uses
+a separate observer process and a disposable local profile. The pagination
 check creates 51 empty sessions in one directory and one in a nested
 directory in a disposable profile. It reopens a later-page ID through
 the adapter and verifies the full inventory again from a fresh process.
 Only the title check sends local `/rename` commands via `session/prompt`.
-Neither check exercises an import picker or restores a populated transcript.
+These checks do not exercise an import picker or restore a populated transcript.
 
 ```sh
 SYNARA_DEVIN_INVENTORY_PROBE=1 bun run --cwd apps/server test src/provider/Layers/DevinAdapter.cli.test.ts
