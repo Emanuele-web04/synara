@@ -3,7 +3,7 @@ import "../../index.css";
 import type { ServerProviderStatus, TerminalEvent, TerminalOpenInput } from "@synara/contracts";
 import { page } from "vitest/browser";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { render } from "vitest-browser-react";
+import { cleanup, render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -88,9 +88,12 @@ beforeEach(() => {
     });
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
-  harness.listeners.clear();
+  await cleanup();
+  // The shared dispatcher unsubscribes only after the asynchronous terminal close.
+  // Clearing its listener early leaves the next dialog subscribed to a dead callback.
+  await expect.poll(() => harness.listeners.size).toBe(0);
 });
 
 async function runLogin() {
