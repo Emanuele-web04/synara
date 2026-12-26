@@ -509,6 +509,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   readonly devinToolCallOwners: Map<string, string | null>;
   readonly devinToolCallLifecycleById: Map<string, "active" | "terminal">;
   readonly devinSubagents: Map<string, DevinSubagentState>;
+  readonly pendingSubagentStops: Map<string, number>;
   readonly devinSubagentIdByToolCallId: Map<string, string>;
   readonly devinBackgroundShells: Map<string, DevinBackgroundShellState>;
   readonly pendingTaskReconciliations: Map<string, ProviderTaskReconciliation>;
@@ -606,6 +607,20 @@ function parseDevinContextUsageMeta(meta: unknown): DevinContextUsage | undefine
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(sections !== undefined && sections.length > 0 ? { sections } : {}),
   };
+}
+
+function isDevinStopPending(
+  ctx: DevinSessionContext | undefined,
+  ownerId: string | undefined,
+): boolean {
+  if (!ctx?.pendingSubagentStops.size) return false;
+  // Walk current ownership so children announced during cancellation are covered too.
+  let id = ownerId;
+  for (let remaining = ctx.devinSubagents.size; id && remaining >= 0; remaining--) {
+    if (ctx.pendingSubagentStops.has(id)) return true;
+    id = ctx.devinSubagents.get(id)?.parentAgentId;
+  }
+  return false;
 }
 
 function collectDevinStopOwners(
@@ -3253,6 +3268,8 @@ export function makeDevinAdapter(
                   ctx?.devinToolCallOwners.set(params.toolCall.toolCallId, ownerAgentId);
                 }
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
+                if (isDevinStopPending(ctx, ownerAgentId))
+                  return { outcome: { outcome: "cancelled" as const } };
                 // Event delivery can keep the turn active after its ACP prompt has ended.
                 const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
                 const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
@@ -3402,8 +3419,14 @@ export function makeDevinAdapter(
                   params._meta ?? undefined,
                 )?.parentAgentId;
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
-                if (ownerAgentId && owner?.status !== "running")
+                // An explicit but invalid child context must never fall back to the root turn.
+                if (
+                  ownerAgentId
+                    ? owner?.status !== "running" || isDevinStopPending(ctx, ownerAgentId)
+                    : params._meta && Object.hasOwn(params._meta, DEVIN_SUBAGENT_CONTEXT_META)
+                ) {
                   return { action: "decline" } satisfies Acp.CreateElicitationResponse;
+                }
                 const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
                 const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const questions = elicitationQuestionsFromRequest(params);
@@ -3608,6 +3631,7 @@ export function makeDevinAdapter(
             devinToolCallOwners: new Map(),
             devinToolCallLifecycleById: new Map(),
             devinSubagents: new Map(),
+            pendingSubagentStops: new Map(),
             devinSubagentIdByToolCallId: new Map(),
             devinBackgroundShells: new Map(),
             pendingTaskReconciliations: new Map([
@@ -5220,6 +5244,19 @@ export function makeDevinAdapter(
         ) {
           return;
         }
+        // Overlapping stop requests must keep the branch closed until the last RPC settles.
+        const stops = ctx.pendingSubagentStops;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            stops.set(agentId, (stops.get(agentId) ?? 0) + 1);
+          }),
+          () =>
+            Effect.sync(() => {
+              const count = stops.get(agentId) ?? 0;
+              if (count <= 1) stops.delete(agentId);
+              else stops.set(agentId, count - 1);
+            }),
+        );
         const cancelPending = (stoppedOwners: ReadonlySet<string>) =>
           Effect.gen(function* () {
             for (const pending of ctx.pendingApprovals.values()) {
@@ -5263,7 +5300,7 @@ export function makeDevinAdapter(
           );
           yield* emitDevinSubagentItemUpdate(ctx, current);
         }
-      });
+      }).pipe(Effect.scoped);
 
     const steerTurn: NonNullable<DevinAdapterShape["steerTurn"]> = (input, options) =>
       Effect.gen(function* () {

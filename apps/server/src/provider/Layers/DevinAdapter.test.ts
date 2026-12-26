@@ -4117,6 +4117,10 @@ function makePermissionRuntime(prompt: AcpSessionRuntimeShape["prompt"] = () => 
   };
 }
 
+const subagentContextMeta = (parentAgentId: string) => ({
+  "cognition.ai/subagent_context": { parentAgentId },
+});
+
 const makePermissionParams = (
   toolCallId: string,
   toolCall?: Partial<Acp.RequestPermissionRequest["toolCall"]>,
@@ -5448,6 +5452,99 @@ it("declines late child approvals and elicitation when a Devin session times out
     clock.mockRestore();
     publish.mockRestore();
   }
+});
+
+it("declines new requests under a cancelling agent until the cancel RPC fails", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1000);
+  const handles = makePermissionRuntime();
+  const started = Effect.runSync(Queue.unbounded<void>());
+  const release = Effect.runSync(Deferred.make<void>());
+  const elicitation = Effect.runSync(
+    Deferred.make<Parameters<AcpSessionRuntimeShape["handleElicitation"]>[0]>(),
+  );
+  const runtime = {
+    ...handles.runtime,
+    handleElicitation: (handler) => Deferred.succeed(elicitation, handler).pipe(Effect.asVoid),
+    request: (method) =>
+      method === "_cognition.ai/subagent/cancel"
+        ? Queue.offer(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(
+              Effect.fail(new AcpRequestError({ code: -32603, errorMessage: "cancel failed" })),
+            ),
+          )
+        : Effect.succeed({}),
+  } satisfies AcpSessionRuntimeShape;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const adapter = yield* DevinAdapter;
+      const threadId = ThreadId.makeUnsafe("stop-in-flight");
+      yield* adapter.startSession({ provider: "devin", threadId, runtimeMode: "full-access" });
+      yield* adapter.sendTurn({ threadId, input: "launch" });
+      for (const agentId of ["target", "sibling"]) {
+        yield* handles.emitToolCall(agentId, "inProgress", {
+          metadata: { "cognition.ai/subagent_started": { agentId, isBackground: true } },
+        });
+      }
+      const stopping = yield* adapter
+        .stopTask(threadId, "target")
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* flushTimers();
+      yield* Queue.take(started);
+      const overlapping = yield* adapter.stopTask(threadId, "target").pipe(Effect.forkScoped);
+      yield* flushTimers();
+      yield* Queue.take(started);
+      yield* Fiber.interrupt(overlapping);
+      yield* handles.emitToolCall("nested-launch", "inProgress", {
+        metadata: {
+          "cognition.ai/subagent_context": { parentAgentId: "target" },
+          "cognition.ai/subagent_started": { agentId: "nested", isBackground: true },
+        },
+      });
+      const permission = (id: string) =>
+        handles.requestPermission(
+          makePermissionParams(id + "-tool", { _meta: subagentContextMeta(id) }),
+        );
+      const allowed = { outcome: { outcome: "selected", optionId: "allow-once" } };
+      const sibling = yield* permission("sibling");
+      const blocked = [];
+      for (const id of ["target", "nested"]) {
+        blocked.push(yield* permission(id));
+      }
+      const ask = yield* Deferred.await(elicitation);
+      const questions = [];
+      for (const owner of ["nested", " "]) {
+        questions.push(
+          yield* ask({
+            mode: "form",
+            sessionId: "devin-test-session",
+            message: "Choose",
+            requestedSchema: { type: "object", properties: { choice: { type: "string" } } },
+            _meta: subagentContextMeta(owner),
+          }).pipe(Effect.forkScoped),
+        );
+      }
+      yield* flushTimers();
+      yield* Deferred.succeed(release, undefined);
+      yield* flushTimers();
+      yield* Fiber.join(stopping);
+      expect(sibling).toEqual(allowed);
+      expect(blocked).toEqual([
+        { outcome: { outcome: "cancelled" } },
+        { outcome: { outcome: "cancelled" } },
+      ]);
+      for (const question of questions) {
+        expect(question.pollUnsafe()?._tag).toBe("Success");
+        expect(yield* Fiber.join(question)).toEqual({ action: "decline" });
+      }
+      expect(yield* permission("nested")).toEqual(allowed);
+      yield* adapter.stopSession(threadId);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(makeDevinAdapterTestLayer(runtime, handles.completeProcessedEvent)),
+    ),
+  );
 });
 
 it("cancels a stopped child's pending approval without cancelling its parent request", async () => {

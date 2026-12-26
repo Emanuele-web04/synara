@@ -316,7 +316,10 @@ ID keep their original message within the running session. Reasoning chunks with
 ID follow the same ownership rules. Whitespace alone can continue the current message
 without starting a new segment for another agent.
 Stopping a subagent also covers descendants reported while Devin processes the cancellation.
-The parent and sibling tasks keep running.
+While cancellation is pending, Synara declines new permission requests and questions
+from that branch. The parent and sibling tasks keep running. If cancellation fails,
+subsequent requests from the still-running branch follow the original approval policy.
+Questions with an explicit but invalid subagent ID are declined before reaching the parent.
 When replay restores a running shell or subagent, a late replay event can still report
 its final outcome, even if the user stopped the task after it reappeared. Repeated
 completions do not create duplicate task events.
