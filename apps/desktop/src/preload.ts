@@ -570,6 +570,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     pointingCommand: (command) => ipcRenderer.send(IPC.miniChat.pointingCommand, command),
     setPointingLook: (look) => ipcRenderer.send(IPC.miniChat.setPointingLook, look),
     choosePrivateApp: () => ipcRenderer.invoke(IPC.miniChat.choosePrivateApp),
+    privateAppIcons: (bundleIds) => ipcRenderer.invoke(IPC.miniChat.privateAppIcons, bundleIds),
     setTucked: (state) => ipcRenderer.invoke(IPC.miniChat.setTucked, state),
     onPointed: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, thing: DesktopPointedThing) =>

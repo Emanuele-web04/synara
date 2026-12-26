@@ -36,12 +36,10 @@ import MiniChatMate from "./MiniChatMate";
 import MiniChatSwitcher, { QuickChatMark, type SwitcherPane } from "./MiniChatSwitcher";
 import { acquireMiniChatWindow, type MiniChatWindowHost } from "./miniChatWindow";
 import type { QuickChatPicks } from "./quickChatPicks";
+import { QUICK_CHAT_NEUTRAL_ACCENT } from "./quickChatRecipients";
 import type { QuickChatTarget } from "./quickChatTargets";
 import { useMiniChatShape } from "./useMiniChatShape";
 import { shouldCloseQuickChatOnEscape } from "./quickDraft";
-
-/** The outline and the name at the pointer, when nobody with a color is asked. */
-const NEUTRAL_ACCENT = "#8d8d96";
 
 const TAKE_TIMEOUT_MS = 1_500;
 
@@ -245,7 +243,7 @@ export function MiniChat({
     if (pointing) {
       window.desktopBridge?.miniChat?.setPointingLook?.({
         name,
-        color: accent ?? NEUTRAL_ACCENT,
+        color: accent ?? QUICK_CHAT_NEUTRAL_ACCENT,
         privateLabel: t("chat:pointedPrivate"),
       });
     }

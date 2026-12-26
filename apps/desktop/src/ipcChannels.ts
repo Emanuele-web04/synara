@@ -51,6 +51,7 @@ export const DESKTOP_IPC_CHANNELS = {
     pointingCommand: "desktop:mini-chat-pointing-command",
     setPointingLook: "desktop:mini-chat-set-pointing-look",
     choosePrivateApp: "desktop:mini-chat-choose-private-app",
+    privateAppIcons: "desktop:mini-chat-private-app-icons",
     setTucked: "desktop:mini-chat-set-tucked",
     dockChat: "desktop:mini-chat-dock-chat",
     openThreadInApp: "desktop:mini-chat-open-thread-in-app",

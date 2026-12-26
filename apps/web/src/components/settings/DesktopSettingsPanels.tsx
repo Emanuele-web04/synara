@@ -14,7 +14,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { AppSettingsBinding } from "~/appSettings";
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
 import { useDesktopNotchIsland, useNotchIslandAltoAccess } from "~/hooks/useDesktopNotchIsland";
-import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
 import { playAppSnapCaptureSound } from "~/lib/appSnapSound";
 import { CentralIcon } from "~/lib/central-icons";
 import { cn } from "~/lib/utils";
@@ -32,9 +31,9 @@ import {
   APP_SNAP_PERMISSION_PANES,
   AppSnapPermissionSection,
   useAppSnapPermissionGuideBridge,
+  useAppSnapState,
 } from "./AppSnapPermissionSection";
 import { AppSnapShortcutControl } from "./AppSnapShortcutControl";
-import { QuickChatPrivateAppsRow } from "./QuickChatPrivateAppsRow";
 import { SettingResetButton } from "./SettingControls";
 import { SettingsCard, SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { Button } from "~/components/ui/button";
@@ -314,38 +313,17 @@ function LocalAppSnapSettingsPanel({
 }: AppSettingsBinding & { readonly active: boolean }) {
   const { t } = useTranslation();
 
-  const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
+  const [appSnapState, setAppSnapState] = useAppSnapState(active);
   const [openGuidePane, setOpenGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
   const [appSnapRequestGuard] = useState(createLatestAppSnapRequestGuard);
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
-
-  useRefreshOnWindowReturn(() => window.desktopBridge?.appSnap?.getState(), active);
 
   // Panel-level because hooks above the `!active` return stay mounted while hidden, so a dismissed coach still clears the pane.
   useAppSnapPermissionGuideBridge({
     onStateChange: setAppSnapState,
     onGuidePaneChange: setOpenGuidePane,
   });
-
-  useEffect(() => {
-    const bridge = window.desktopBridge?.appSnap;
-    if (!bridge) return;
-    let disposed = false;
-    const unsubscribe = bridge.onState((state) => {
-      if (!disposed) setAppSnapState(state);
-    });
-    void bridge
-      .getState()
-      .then((state) => {
-        if (!disposed) setAppSnapState(state);
-      })
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-      unsubscribe();
-    };
-  }, []);
 
   async function setAppSnapEnabled(nextEnabled: boolean) {
     const requestGuard = appSnapRequestGuard;
@@ -509,29 +487,6 @@ function LocalAppSnapSettingsPanel({
             </div>
           }
         />
-
-        <SettingsRow
-          id="setting-quick-chat-pointing"
-          title="settings:quickChatPointing"
-          description="settings:quickChatPointingDescription"
-          control={
-            <Switch
-              checked={supported && settings.quickChatPointing}
-              disabled={!supported}
-              onCheckedChange={(checked) => {
-                updateSettings({ quickChatPointing: Boolean(checked) });
-                if (checked) {
-                  void window.desktopBridge?.appSnap
-                    ?.startPermissionSetup(["accessibility", "screenRecording"])
-                    .then(setAppSnapState)
-                    .catch(() => undefined);
-                }
-              }}
-              aria-label={t("settings:quickChatPointing")}
-            />
-          }
-        />
-        {supported && settings.quickChatPointing ? <QuickChatPrivateAppsRow /> : null}
       </SettingsSection>
 
       {supported && appSnapState ? (

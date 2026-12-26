@@ -1386,6 +1386,8 @@ export interface DesktopBridge {
     setPointingLook?: (look: DesktopPointingLook) => void;
     /** Asks the user for an app to keep private; null when cancelled or unreadable. */
     choosePrivateApp?: () => Promise<QuickChatPrivateApp | null>;
+    /** The icons of those that are on this Mac, by bundle identifier; the others are left out. */
+    privateAppIcons?: (bundleIds: readonly string[]) => Promise<Readonly<Record<string, string>>>;
     /** Resolves with the edge it went to; null once the window is back or when there is none. */
     setTucked?: (state: "open" | "tucked" | "peek") => Promise<DesktopScreenEdge | null>;
     /** Main → renderer: the user clicked something while pointing was on. */

@@ -3,6 +3,8 @@ import { MCP_CONNECTORS_BETA_FEATURE, MATES_BETA_FEATURE } from "@synara/shared/
 import { isBetaFeatureOn } from "~/betaFeatures";
 import { ACCOUNT_BILLING_ENABLED } from "~/lib/accountBillingFlag";
 import { KEYBINDINGS_ICON_NAME } from "~/lib/icons";
+import { getNavigatorPlatform } from "~/lib/utils";
+import { isQuickChatShortcutAvailable } from "~/quickChatSurface";
 
 export const SETTINGS_SECTION_IDS = [
   "general",
@@ -12,6 +14,7 @@ export const SETTINGS_SECTION_IDS = [
   "layout",
   "notifications",
   "behavior",
+  "quickChat",
   "appsnap",
   "computer",
   "shortcuts",
@@ -133,6 +136,15 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
     description: "settings:controlLiveResponsesFollowUpsReviewDefaultsAndSafety",
     icon: "chat-bubbles",
     eyebrow: "Interaction rules",
+  },
+  {
+    id: "quickChat",
+    group: "synara",
+    label: "settings:nav_quickChat",
+    description: "settings:nav_quickChatDescription",
+    icon: "bubble-5",
+    eyebrow: "Ask from any app",
+    badge: "workspace:beta",
   },
   {
     id: "notifications",
@@ -275,8 +287,15 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   },
 ] as const;
 
+function isSettingsSectionOffered(section: SettingsSectionId): boolean {
+  return (
+    isSettingsSectionAvailable(section) &&
+    (section !== "quickChat" || isQuickChatShortcutAvailable(getNavigatorPlatform()))
+  );
+}
+
 export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = ALL_SETTINGS_NAV_ITEMS.filter(
-  (item) => isSettingsSectionAvailable(item.id),
+  (item) => isSettingsSectionOffered(item.id),
 );
 
 export function settingRowAnchorId(title: string): string {
@@ -315,7 +334,7 @@ export function normalizeSettingsSection(value: unknown): SettingsSectionId {
   const section = RENAMED_SETTINGS_SECTIONS[value] ?? value;
   return (
     SETTINGS_SECTION_IDS.find(
-      (candidate) => candidate === section && isSettingsSectionAvailable(candidate),
+      (candidate) => candidate === section && isSettingsSectionOffered(candidate),
     ) ?? "general"
   );
 }

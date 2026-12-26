@@ -426,6 +426,7 @@ import {
   sanitizeNotchIslandSnapshot,
 } from "./notchIslandSnapshot";
 import { isQuickChatAvailable } from "@synara/shared/quickChat";
+import { installedAppIcons } from "./installedAppIcons";
 import { privateAppAt, QuickChatPointer } from "./quickChatPointer";
 import { QuickChatController, quickChatWindowBounds } from "./quickChatShortcut";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
@@ -6002,6 +6003,17 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     return appPath ? privateAppAt(appPath, readBundleIdentifier) : null;
   });
 
+  ipcMain.removeHandler(IPC.miniChat.privateAppIcons);
+  ipcMain.handle(IPC.miniChat.privateAppIcons, (event, rawBundleIds: unknown) =>
+    event.sender === mainWindow?.webContents && process.platform === "darwin"
+      ? installedAppIcons(rawBundleIds, {
+          run: readCommandOutput,
+          readIcon: async (appPath, size) =>
+            (await nativeImage.createThumbnailFromPath(appPath, size)).toDataURL(),
+        })
+      : {},
+  );
+
   ipcMain.removeHandler(IPC.miniChat.setTucked);
   ipcMain.handle(IPC.miniChat.setTucked, (event, rawState: unknown) =>
     event.sender === mainWindow?.webContents ? setMiniChatTucked(rawState) : null,
@@ -6583,16 +6595,27 @@ function setMiniChatTucked(state: unknown): DesktopScreenEdge | null {
   return miniChatEdge;
 }
 
-/** plutil reads both XML and binary property lists. */
-function readBundleIdentifier(infoPlistPath: string): Promise<string> {
+function readCommandOutput(file: string, args: readonly string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     ChildProcess.execFile(
-      "/usr/bin/plutil",
-      ["-extract", "CFBundleIdentifier", "raw", "-o", "-", infoPlistPath],
-      { encoding: "utf8", timeout: 5_000, maxBuffer: 4_096 },
+      file,
+      [...args],
+      { encoding: "utf8", timeout: 5_000, maxBuffer: 256 * 1_024 },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
   });
+}
+
+/** plutil reads both XML and binary property lists. */
+function readBundleIdentifier(infoPlistPath: string): Promise<string> {
+  return readCommandOutput("/usr/bin/plutil", [
+    "-extract",
+    "CFBundleIdentifier",
+    "raw",
+    "-o",
+    "-",
+    infoPlistPath,
+  ]);
 }
 
 function liveMiniChatWindow(): BrowserWindow | null {
