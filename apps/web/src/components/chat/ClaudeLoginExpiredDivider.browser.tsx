@@ -2,7 +2,7 @@ import "../../index.css";
 
 import type { ServerProviderStatus, TerminalEvent, TerminalOpenInput } from "@synara/contracts";
 import { page } from "vitest/browser";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
@@ -60,8 +60,15 @@ const claudeStatus: ServerProviderStatus = {
   checkedAt: "2026-12-22T12:00:00.000Z",
 };
 
+beforeAll(async () => {
+  // Load the terminal chunk before starting the login clock on a cold browser.
+  await import("../settings/accounts/ProviderSignInDialog");
+});
+
 beforeEach(() => {
-  harness.refresh.mockReset().mockResolvedValue([claudeStatus]);
+  // A previous dialog can still refresh after its asynchronous terminal cleanup.
+  // Give each test its own callback so that call stays with the previous test.
+  harness.refresh = vi.fn().mockResolvedValue([claudeStatus]);
   harness.api.terminal.open.mockReset().mockImplementation(async (input: TerminalOpenInput) => ({
     ...input,
     status: "running",
