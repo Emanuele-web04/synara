@@ -20,7 +20,9 @@ beforeAll(async () => {
   if (process.platform !== "win32") return;
   const startedAt = Date.now();
   powerShellWarmup = createPowerShellProcessSnapshotWorker();
-  await powerShellWarmup.capture();
+  const snapshot = await powerShellWarmup.capture();
+  const current = snapshot.get(process.ppid)?.find((entry) => entry.pid === process.pid);
+  expect(current?.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/u);
   powerShellWarmup.dispose();
   console.info(`Windows PowerShell snapshot worker warmed in ${Date.now() - startedAt}ms`);
 });

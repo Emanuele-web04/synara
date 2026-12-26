@@ -127,6 +127,12 @@ owner. Pending Stop commands still replay before recovery decisions. A later
 turn, including one that has already failed or been interrupted, invalidates an
 older automatic continuation; it must not be submitted again by that record.
 
+On Windows, the provider process snapshot compares UTC creation times when
+tracing descendants. A process older than its recorded parent belongs to a
+previous use of that parent PID. Equal or missing timestamps keep the process
+in the tree. Exit checks still inspect previously captured processes by identity
+even if their parent PID has since been reused.
+
 At graceful shutdown, provider exit events have a bounded one-second drain
 window to reach the durable journal before the event consumer closes. Only the
 matching root session/provider/lifecycle exit satisfies that drain; a child-task
