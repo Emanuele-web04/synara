@@ -1579,25 +1579,19 @@ export const makeGitManager = Effect.gen(function* () {
       });
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
 
-      const ensureExistingWorktreeUpstream = (worktreePath: string) =>
-        Effect.gen(function* () {
-          const details = yield* gitCore.statusDetails(worktreePath);
-          yield* configurePullRequestHeadUpstream(
-            worktreePath,
-            {
-              ...pullRequest,
-              ...toPullRequestHeadRemoteInfo(pullRequestSummary),
-            },
-            details.branch ?? pullRequest.headBranch,
-          );
-        });
-
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
       } as const;
       const localPullRequestBranch =
         resolvePullRequestWorktreeLocalBranchName(pullRequestWithRemoteInfo);
+
+      // Both branch discovery and worktree creation already give us the local
+      // branch. Reading full status here would schedule a second upstream fetch.
+      const prepareWorktree = (worktreePath: string, branch: string) =>
+        configurePullRequestHeadUpstream(worktreePath, pullRequestWithRemoteInfo, branch).pipe(
+          Effect.as({ pullRequest, branch, worktreePath }),
+        );
 
       const findLocalHeadBranch = (cwd: string) =>
         Effect.gen(function* () {
@@ -1650,12 +1644,10 @@ export const makeGitManager = Effect.gen(function* () {
         existingBranchBeforeFetch?.worktreePath &&
         existingBranchBeforeFetchPath !== rootWorktreePath
       ) {
-        yield* ensureExistingWorktreeUpstream(existingBranchBeforeFetch.worktreePath);
-        return {
-          pullRequest,
-          branch: existingBranchBeforeFetch.name,
-          worktreePath: existingBranchBeforeFetch.worktreePath,
-        };
+        return yield* prepareWorktree(
+          existingBranchBeforeFetch.worktreePath,
+          existingBranchBeforeFetch.name,
+        );
       }
 
       if (input.mode === "local") {
@@ -1698,12 +1690,10 @@ export const makeGitManager = Effect.gen(function* () {
         existingBranchAfterFetch?.worktreePath &&
         existingBranchAfterFetchPath !== rootWorktreePath
       ) {
-        yield* ensureExistingWorktreeUpstream(existingBranchAfterFetch.worktreePath);
-        return {
-          pullRequest,
-          branch: localPullRequestBranch,
-          worktreePath: existingBranchAfterFetch.worktreePath,
-        };
+        return yield* prepareWorktree(
+          existingBranchAfterFetch.worktreePath,
+          existingBranchAfterFetch.name,
+        );
       }
       if (existingBranchAfterFetchPath === rootWorktreePath) {
         return yield* gitManagerError(
@@ -1717,13 +1707,7 @@ export const makeGitManager = Effect.gen(function* () {
         branch: localPullRequestBranch,
         path: null,
       });
-      yield* ensureExistingWorktreeUpstream(worktree.worktree.path);
-
-      return {
-        pullRequest,
-        branch: worktree.worktree.branch,
-        worktreePath: worktree.worktree.path,
-      };
+      return yield* prepareWorktree(worktree.worktree.path, worktree.worktree.branch);
     },
   );
 
