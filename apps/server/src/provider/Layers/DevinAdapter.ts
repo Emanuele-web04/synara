@@ -2971,6 +2971,14 @@ export function makeDevinAdapter(
           const devinModelSelection =
             input.modelSelection?.provider === PROVIDER ? input.modelSelection : undefined;
           const providerDevinOptions = readDevinProviderStartOptions(input.providerOptions);
+          const execution = providerDevinOptions?.execution ?? devinSettings.execution;
+          // A Cloud override leaves the local launcher behind. Explicit incompatible
+          // options still go through spawn validation.
+          const processModel =
+            providerDevinOptions?.processModel ??
+            (execution === "cloud" && devinSettings.execution !== "cloud"
+              ? undefined
+              : devinSettings.processModel);
           const configuredEnvironment = mergeDevinConfiguredEnvironment(
             devinSettings.environment,
             providerDevinOptions?.environment,
@@ -3044,7 +3052,7 @@ export function makeDevinAdapter(
           // Cloud ignores the local spawn model. Its live ACP catalog resolves
           // the selection on the first turn, without first running local discovery.
           const effectiveModel =
-            providerDevinOptions?.execution === "cloud"
+            execution === "cloud"
               ? undefined
               : yield* resolveDevinStartModel({
                   explicitModel: devinSettings.model,
@@ -3057,8 +3065,7 @@ export function makeDevinAdapter(
                         : {}),
                     }),
                 });
-          const resumeAgentType =
-            providerDevinOptions?.execution === "cloud" ? undefined : resume?.agentType;
+          const resumeAgentType = execution === "cloud" ? undefined : resume?.agentType;
           const agentType = recoverySession
             ? recoverySession.devinStartAgentType
             : (resumeAgentType ??
@@ -3075,12 +3082,8 @@ export function makeDevinAdapter(
             ...(Object.keys(configuredEnvironment).length > 0
               ? { environment: configuredEnvironment }
               : {}),
-            ...(providerDevinOptions?.execution !== undefined
-              ? { execution: providerDevinOptions.execution }
-              : {}),
-            ...(providerDevinOptions?.processModel !== undefined
-              ? { processModel: providerDevinOptions.processModel }
-              : {}),
+            ...(execution !== undefined ? { execution } : {}),
+            ...(processModel !== undefined ? { processModel } : {}),
             ...(agentType !== undefined ? { agentType } : {}),
             ...(providerDevinOptions?.sandbox !== undefined
               ? { sandbox: providerDevinOptions.sandbox }
@@ -5779,7 +5782,7 @@ export function makeDevinAdapter(
           ctx &&
           ctx.sessionConfigReady === undefined &&
           ctx.resumeReplayReady === undefined &&
-          ctx.execution === (input.execution ?? "local") &&
+          ctx.execution === (input.execution ?? devinSettings.execution ?? "local") &&
           (ctx.session.providerInstanceId ?? PROVIDER) === (input.instanceId ?? PROVIDER) &&
           (ctx.session.cwd === input.cwd ||
             ctx.session.cwd === resolveAcpSessionCwd(input.cwd, serverConfig))

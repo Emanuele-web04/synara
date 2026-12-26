@@ -3370,7 +3370,9 @@ describe("Devin resume model pinning", () => {
     liveModelConfigId?: string;
     liveModelValues?: ReadonlyArray<string>;
     agentType?: "review" | "codemap";
-    execution?: "cloud";
+    defaults?: NonNullable<DevinAcpRuntimeInput["devinSettings"]>;
+    execution?: "local" | "cloud";
+    processModel?: "in-process" | "daemon";
     additionalDirectories?: ReadonlyArray<string>;
   }) => {
     const spawns: Array<
@@ -3379,43 +3381,40 @@ describe("Devin resume model pinning", () => {
         "devinSettings" | "resumeSessionId" | "additionalDirectories" | "newSessionMeta"
       >
     > = [];
-    const layer = makeDevinAdapterLive(
-      {},
-      {
-        makeAcpRuntime: (runtimeInput) =>
-          Effect.sync(() => {
-            spawns.push(runtimeInput);
-            const runtime = makeLifecycleAcpRuntime();
-            const liveModel = input.liveModel;
-            if (liveModel === undefined) return runtime;
-            const configOptions = [
-              {
-                id: input.liveModelConfigId ?? "model",
-                ...(input.liveModelConfigId ? { category: "model" as const } : {}),
-                type: "select" as const,
-                name: "Model",
-                currentValue: liveModel,
-                options: (input.liveModelValues ?? [liveModel]).map((value) => ({
-                  value,
-                  name: value,
+    const layer = makeDevinAdapterLive(input.defaults ?? {}, {
+      makeAcpRuntime: (runtimeInput) =>
+        Effect.sync(() => {
+          spawns.push(runtimeInput);
+          const runtime = makeLifecycleAcpRuntime();
+          const liveModel = input.liveModel;
+          if (liveModel === undefined) return runtime;
+          const configOptions = [
+            {
+              id: input.liveModelConfigId ?? "model",
+              ...(input.liveModelConfigId ? { category: "model" as const } : {}),
+              type: "select" as const,
+              name: "Model",
+              currentValue: liveModel,
+              options: (input.liveModelValues ?? [liveModel]).map((value) => ({
+                value,
+                name: value,
+              })),
+            },
+          ] satisfies ReadonlyArray<Acp.SessionConfigOption>;
+          return {
+            ...runtime,
+            start: () =>
+              runtime.start().pipe(
+                Effect.map((started) => ({
+                  ...started,
+                  sessionSetupResult: { ...started.sessionSetupResult, configOptions },
                 })),
-              },
-            ] satisfies ReadonlyArray<Acp.SessionConfigOption>;
-            return {
-              ...runtime,
-              start: () =>
-                runtime.start().pipe(
-                  Effect.map((started) => ({
-                    ...started,
-                    sessionSetupResult: { ...started.sessionSetupResult, configOptions },
-                  })),
-                ),
-              getConfigOptions: Effect.succeed(configOptions),
-            };
-          }),
-        timeouts: { turnIdleMs: 30, toolIdleMs: 60 },
-      },
-    ).pipe(
+              ),
+            getConfigOptions: Effect.succeed(configOptions),
+          };
+        }),
+      timeouts: { turnIdleMs: 30, toolIdleMs: 60 },
+    }).pipe(
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-resume-model-" })),
       Layer.provideMerge(NodeServices.layer),
     );
@@ -3439,10 +3438,11 @@ describe("Devin resume model pinning", () => {
                 }
               : {}),
             ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
-            ...(input.execution || input.agentType
+            ...(input.execution || input.agentType || input.processModel
               ? {
                   providerOptions: {
                     devin: {
+                      ...(input.processModel ? { processModel: input.processModel } : {}),
                       ...(input.execution ? { execution: input.execution } : {}),
                       ...(input.agentType ? { agentType: input.agentType } : {}),
                     },
@@ -3460,6 +3460,38 @@ describe("Devin resume model pinning", () => {
       }).pipe(Effect.provide(layer)),
     );
   };
+
+  it("keeps a Cloud adapter on Cloud when the resume request omits execution", async () => {
+    const { result, spawns } = await startWith({
+      defaults: { execution: "cloud", model: "local-only" },
+      resumeCursor: { schemaVersion: 1, sessionId, agentType: "review" },
+      additionalDirectories: [tmpdir()],
+    });
+    expect(result._tag).toBe("Success");
+    expect(spawns[0]?.devinSettings?.execution).toBe("cloud");
+    expect(spawns[0]?.devinSettings?.model).toBeUndefined();
+    expect(spawns[0]?.devinSettings?.agentType).toBeUndefined();
+    expect(spawns[0]?.additionalDirectories).toBeUndefined();
+    expect(spawns[0]?.newSessionMeta).toBeUndefined();
+  });
+
+  it("uses the configured process model unless the session overrides it", async () => {
+    const defaults = { processModel: "in-process" } as const;
+    const fresh = await startWith({ defaults });
+    expect(fresh.spawns[0]?.devinSettings?.processModel).toBe("in-process");
+    const resumed = await startWith({
+      defaults,
+      processModel: "daemon",
+      resumeCursor: { schemaVersion: 1, sessionId },
+    });
+    expect(resumed.spawns[0]?.devinSettings?.processModel).toBe("daemon");
+    const cloud = await startWith({ defaults, execution: "cloud" });
+    expect(cloud.spawns[0]?.devinSettings?.execution).toBe("cloud");
+    expect(cloud.spawns[0]?.devinSettings?.processModel).toBeUndefined();
+    const incompatible = await startWith({ defaults, execution: "cloud", processModel: "daemon" });
+    expect(incompatible.result._tag).toBe("Failure");
+    expect(incompatible.spawns).toEqual([]);
+  });
 
   it("records the concrete model and reloads only a session created for it", async () => {
     const fresh = await startWith({ modelVariant: "gpt-6-astra-xhigh-priority" });
@@ -3829,29 +3861,36 @@ describe("Devin sandbox and discovery settings forwarding", () => {
   });
 
   it.each([
-    { execution: undefined, otherExecution: "cloud" as const },
-    { execution: "cloud" as const, otherExecution: undefined },
+    { defaults: {}, execution: undefined, otherExecution: "cloud" as const },
+    { defaults: {}, execution: "cloud" as const, otherExecution: undefined },
+    {
+      defaults: { execution: "cloud" as const },
+      execution: undefined,
+      otherExecution: "local" as const,
+    },
+    {
+      defaults: { execution: "cloud" as const },
+      execution: "local" as const,
+      otherExecution: undefined,
+    },
   ])(
-    "uses live Devin commands only for the matching account and execution ($execution)",
-    async ({ execution, otherExecution }) => {
+    "uses live Devin commands only for the matching account and execution ($execution, defaults $defaults)",
+    async ({ defaults, execution, otherExecution }) => {
       let starts = 0;
       const executions: Array<DevinAcpRuntimeInput["devinSettings"]> = [];
-      const layer = makeDevinAdapterLive(
-        {},
-        {
-          makeAcpRuntime: ({ devinSettings }) =>
-            Effect.sync(() => {
-              executions.push(devinSettings);
-              starts++;
-              return {
-                ...makeLifecycleAcpRuntime(),
-                getAvailableCommands: Effect.succeed([
-                  { name: starts === 1 ? "recap" : "share", description: "Native command" },
-                ]),
-              };
-            }),
-        },
-      ).pipe(
+      const layer = makeDevinAdapterLive(defaults, {
+        makeAcpRuntime: ({ devinSettings }) =>
+          Effect.sync(() => {
+            executions.push(devinSettings);
+            starts++;
+            return {
+              ...makeLifecycleAcpRuntime(),
+              getAvailableCommands: Effect.succeed([
+                { name: starts === 1 ? "recap" : "share", description: "Native command" },
+              ]),
+            };
+          }),
+      }).pipe(
         Layer.provideMerge(
           ServerConfig.layerTest(process.cwd(), { prefix: "devin-live-commands-" }),
         ),

@@ -488,7 +488,9 @@ last applied model selection.
 
 Provider instances can also select the execution target (local or `--cloud`), the process
 model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or
-`summarizer`) at spawn time. Cloud execution ignores the agent type and the spawn-time
+`summarizer`) at spawn time. New and resumed sessions use the adapter's execution
+target and process model unless the session overrides them. Switching to Cloud drops
+the inherited local process model. Cloud execution ignores the agent type and the spawn-time
 model flag. Synara skips local model discovery on cloud startup, resolves the requested
 model against the live cloud session when sending a turn, and rejects cloud sessions that set
 a specialized agent type, an explicit local process model, or the local sandbox. The
