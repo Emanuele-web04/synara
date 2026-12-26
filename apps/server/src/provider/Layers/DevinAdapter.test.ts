@@ -8048,6 +8048,26 @@ describe("Devin fast-context harness policy", () => {
           type: "text",
           text: expect.stringContaining("<synara_host_context>"),
         });
+        yield* adapter.sendTurn({
+          threadId,
+          input: "/session-stats",
+          attachments: [
+            {
+              type: "file",
+              id: "thread-devin-native-goal-00000000-0000-4000-8000-000000000001",
+              name: "notes.txt",
+              mimeType: "text/plain",
+              sizeBytes: 5,
+            },
+          ],
+        });
+        yield* Queue.take(completed);
+        expect(prompts[3]?.prompt).toEqual([
+          {
+            type: "text",
+            text: expect.stringMatching(/\/session-stats\s+<attached_files>.*notes\.txt/s),
+          },
+        ]);
         yield* adapter.stopSession(threadId);
       }).pipe(
         Effect.scoped,

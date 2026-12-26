@@ -1493,55 +1493,51 @@ function acpToAdapterError(threadId: ThreadId) {
     });
 }
 
-function devinVerbatimCommand(
-  text: string | undefined,
-  attachments: ReadonlyArray<ChatAttachment> | undefined,
-): string | undefined {
-  const trimmed = text?.trim();
-  return trimmed && !attachments?.length && isVerbatimDevinNativeCommandPrompt(trimmed)
-    ? trimmed
-    : undefined;
-}
-
 function buildDevinPromptParts(input: {
   readonly text: string | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
   readonly attachmentsDir: string;
   readonly interactionMode: ProviderInteractionMode;
   readonly fileSystem: FileSystem.FileSystem;
-}): Effect.Effect<Array<Acp.ContentBlock>, ProviderAdapterRequestError> {
+}) {
   return Effect.gen(function* () {
-    const nativeCommand = devinVerbatimCommand(input.text, input.attachments);
-    if (nativeCommand) return [{ type: "text", text: nativeCommand }];
-
-    const promptText = appendFileAttachmentsPromptBlock({
-      text: input.text
-        ? withAcpPlanModePrompt({
-            text: input.text.trim(),
-            interactionMode: input.interactionMode,
-            promptPrefix: DEVIN_PLAN_MODE_PROMPT_PREFIX,
-          })
-        : undefined,
-      attachments: input.attachments,
-      attachmentsDir: input.attachmentsDir,
-      include: "all-files",
-    });
-
+    const text = input.text?.trim() ?? "";
     const promptParts: Array<Acp.ContentBlock> = [];
+    if (text && !input.attachments?.length && isVerbatimDevinNativeCommandPrompt(text)) {
+      promptParts.push({ type: "text", text });
+      return { promptParts, nativeCommand: text };
+    }
+
+    const taskText = input.text
+      ? withAcpPlanModePrompt({
+          text,
+          interactionMode: input.interactionMode,
+          promptPrefix: DEVIN_PLAN_MODE_PROMPT_PREFIX,
+        })
+      : undefined;
+    const promptText = input.attachments?.length
+      ? appendFileAttachmentsPromptBlock({
+          text: taskText,
+          attachments: input.attachments,
+          attachmentsDir: input.attachmentsDir,
+          include: "all-files",
+        })
+      : taskText;
     if (promptText?.trim()) {
       promptParts.push({ type: "text", text: promptText });
     }
-
-    promptParts.push(
-      ...(yield* loadProviderPromptImageBlocks({
-        attachments: input.attachments,
-        attachmentsDir: input.attachmentsDir,
-        provider: PROVIDER,
-        method: "session/prompt",
-        readFile: input.fileSystem.readFile,
-      })),
-    );
-    return promptParts;
+    if (input.attachments?.length) {
+      promptParts.push(
+        ...(yield* loadProviderPromptImageBlocks({
+          attachments: input.attachments,
+          attachmentsDir: input.attachmentsDir,
+          provider: PROVIDER,
+          method: "session/prompt",
+          readFile: input.fileSystem.readFile,
+        })),
+      );
+    }
+    return { promptParts, nativeCommand: undefined };
   });
 }
 
@@ -4761,7 +4757,7 @@ export function makeDevinAdapter(
           permissionMode: ctx.permissionMode,
         });
 
-        const promptParts = yield* buildDevinPromptParts({
+        const { promptParts, nativeCommand } = yield* buildDevinPromptParts({
           text: input.input,
           attachments: input.attachments,
           attachmentsDir: serverConfig.attachmentsDir,
@@ -4777,7 +4773,6 @@ export function makeDevinAdapter(
           });
         }
 
-        const nativeCommand = devinVerbatimCommand(input.input, input.attachments);
         // Local inspections cannot write a plan. Keep both reads for task commands like /goal.
         const turnPlanFilePath =
           nativeCommand === "/context" || nativeCommand === "/session-stats"
@@ -5236,7 +5231,7 @@ export function makeDevinAdapter(
           });
         }
         const interactionMode = ctx.activeInteractionMode ?? "default";
-        const promptParts = yield* buildDevinPromptParts({
+        const { promptParts } = yield* buildDevinPromptParts({
           text: input.input,
           attachments: input.attachments,
           attachmentsDir: serverConfig.attachmentsDir,
