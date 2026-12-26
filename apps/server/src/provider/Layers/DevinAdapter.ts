@@ -1,6 +1,5 @@
 import { freshMappedRuntimeEvents } from "../providerRuntimeTextBatch.ts";
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
-import { makeKeyedLock } from "../keyedLock.ts";
 import { computeUsagePercent, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
 import { isVerbatimDevinNativeCommandPrompt } from "../nativeSlashCommand.ts";
 /**
@@ -1031,7 +1030,12 @@ export function makeCachedDevinModelDiscovery<E, R>(
       string,
       { readonly expiresAt: number; readonly result: ProviderListModelsResult }
     >();
-    const discoveryLock = makeKeyedLock<string>();
+    // Only share active probes. Ordinary reads can use the last healthy catalog
+    // during a refresh, and a failed refresh must not replace it.
+    const probes = yield* makeKeyedSingleFlightCache<ProviderListModelsResult, E>({
+      maxEntries: 1,
+      ttlMs: 0,
+    });
     const probeSlots = yield* Semaphore.make(3);
     return (
       binaryPath: string | undefined,
@@ -1051,28 +1055,16 @@ export function makeCachedDevinModelDiscovery<E, R>(
           ...(options?.environment ? { environment: options.environment } : {}),
         });
 
-        const initialEntry = cache.get(key);
-        const forceReload = options?.forceReload === true;
-        if (!forceReload && initialEntry && initialEntry.expiresAt > Date.now()) {
-          return { ...initialEntry.result, cached: true };
+        const cached = cache.get(key);
+        if (!options?.forceReload && cached && cached.expiresAt > Date.now()) {
+          return { ...cached.result, cached: true };
         }
 
-        return yield* discoveryLock.withLock(
-          key,
+        let startedProbe = false;
+        const probe = probeSlots.withPermits(1)(
           Effect.gen(function* () {
-            const cached = cache.get(key);
-            // A queued refresh can reuse a catalog that changed while it waited.
-            if (
-              cached &&
-              cached.expiresAt > Date.now() &&
-              (!forceReload || cached !== initialEntry)
-            ) {
-              return { ...cached.result, cached: true };
-            }
-
-            const result = yield* probeSlots.withPermits(1)(
-              Effect.suspend(() => discover(resolvedBinaryPath, options?.environment)),
-            );
+            startedProbe = true;
+            const result = yield* discover(resolvedBinaryPath, options?.environment);
             if (result.error === undefined) {
               setAcpDiscoveryCacheEntry(cache, key, {
                 expiresAt: Date.now() + DEVIN_MODEL_DISCOVERY_CACHE_MS,
@@ -1082,6 +1074,8 @@ export function makeCachedDevinModelDiscovery<E, R>(
             return result;
           }),
         );
+        const result = yield* probes.get(key, probe);
+        return startedProbe || result.error !== undefined ? result : { ...result, cached: true };
       });
   });
 }

@@ -175,6 +175,17 @@ The median batch took 296.32 ms with one CLI invocation, down from 622.53 ms
 with six. A subsequent cached lookup took a median of 0.375 ms. These times
 exclude the separate Synara catalog scan and merge.
 
+Concurrent model lookups for one profile share a CLI probe, including its
+fallback if discovery fails. A refresh leaves a still-valid catalog available
+to ordinary readers. A failed result never replaces it. The last caller
+leaving interrupts a pending probe.
+
+On Linux with Devin 3000.18.13 and a temporary signed-out profile, five
+batches of six concurrent forced model lookups returned the same three
+fallback models and a login error for every request. Median batch time
+fell from 2,249.32 ms to 342.40 ms. This measures the signed-out fallback
+path, excluding inference and authenticated discovery.
+
 ## Configuration and modes
 
 | Capability                    | Version    | Support observed                                                                                  | Evidence | Consequence for Synara                                                    |

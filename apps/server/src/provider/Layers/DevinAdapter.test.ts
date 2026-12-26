@@ -2327,6 +2327,67 @@ describe("resolveDevinStartModel", () => {
     expect(results.map((result) => result.cached)).toEqual([false, true]);
   });
 
+  it("stops model discovery when the last caller leaves and permits a fresh lookup", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        let calls = 0;
+        const discover = yield* makeCachedDevinModelDiscovery(() =>
+          ++calls === 1
+            ? Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
+                ),
+              )
+            : Effect.succeed({ models: [], source: "devin-cli", cached: false }),
+        );
+        const first = yield* discover("devin").pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(first);
+        yield* Deferred.await(interrupted);
+        expect((yield* discover("devin")).cached).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+  });
+
+  it("shares a failed model refresh after caller cancellation and preserves the healthy catalog", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let calls = 0;
+        const discover = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.gen(function* () {
+            const id = ++calls;
+            if (id === 2) {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              return { models: [], source: "devin.static", cached: false, error: "offline" };
+            }
+            return { models: [{ slug: `fixture-${id}`, name: "Fixture" }], source: "devin-cli" };
+          }),
+        );
+        const initial = yield* discover("devin");
+        const refresh = discover("devin", { forceReload: true });
+        const first = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(started);
+        const second = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        const third = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Fiber.interrupt(first);
+        expect(yield* discover("devin")).toEqual({ ...initial, cached: true });
+        yield* Deferred.succeed(release, undefined);
+        for (const waiter of [second, third]) {
+          expect(yield* Fiber.join(waiter)).toMatchObject({ error: "offline", cached: false });
+        }
+        expect(calls).toBe(2);
+        expect(yield* discover("devin")).toEqual({ ...initial, cached: true });
+        expect((yield* refresh).models[0]?.slug).toBe("fixture-3");
+      }).pipe(Effect.scoped),
+    );
+  });
+
   it("shares a completed model refresh with a queued refresh for the same profile", async () => {
     let calls = 0;
     await Effect.runPromise(
