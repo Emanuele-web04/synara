@@ -522,37 +522,89 @@ export function inspectUiSource(
     file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const dictionaries = new Map<string, Map<string, string>>();
+  const dictionaryInitializers = new Map<string, Map<string, ts.Expression>>();
+  const initializerReferences = new Map<string, Set<string>>();
   const translatedDictionaries = new Set<string>();
-  const collectMetadata = (node: ts.Node): void => {
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer &&
-      ts.isObjectLiteralExpression(node.initializer)
-    ) {
-      const entries = node.initializer.properties.flatMap((property): [string, string][] => {
-        if (
-          !ts.isPropertyAssignment(property) ||
-          !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+  const translatorArguments: ts.Expression[] = [];
+  const valueReferences = (root: ts.Node): Set<string> => {
+    const names = new Set<string>();
+    const collect = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) {
+        const parent = node.parent;
+        let isNamePosition =
+          (ts.isBindingElement(parent) && parent.propertyName === node) ||
+          (!ts.isShorthandPropertyAssignment(parent) && "name" in parent && parent.name === node);
+        for (
+          let ancestor: ts.Node | undefined = parent;
+          !isNamePosition && ancestor && ancestor !== root;
+          ancestor = ancestor.parent
         )
-          return [];
-        const value = stringValue(property.initializer);
-        return value === undefined ? [] : [[property.name.text, value]];
-      });
-      dictionaries.set(node.name.text, new Map(entries));
+          if (ts.isTypeNode(ancestor)) isNamePosition = true;
+        if (!isNamePosition) names.add(node.text);
+      }
+      ts.forEachChild(node, collect);
+    };
+    collect(root);
+    return names;
+  };
+  const collectMetadata = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const names = initializerReferences.get(node.name.text) ?? new Set<string>();
+      for (const name of valueReferences(node.initializer)) names.add(name);
+      initializerReferences.set(node.name.text, names);
+      if (ts.isObjectLiteralExpression(node.initializer)) {
+        const entries = node.initializer.properties.flatMap((property): [string, string][] => {
+          if (
+            !ts.isPropertyAssignment(property) ||
+            !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+          )
+            return [];
+          const value = stringValue(property.initializer);
+          return value === undefined ? [] : [[property.name.text, value]];
+        });
+        dictionaries.set(node.name.text, new Map(entries));
+        dictionaryInitializers.set(
+          node.name.text,
+          new Map(
+            node.initializer.properties.flatMap((property): [string, ts.Expression][] =>
+              ts.isPropertyAssignment(property) &&
+              (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+                ? [[property.name.text, property.initializer]]
+                : [],
+            ),
+          ),
+        );
+      }
     }
     if (ts.isCallExpression(node) && TRANSLATORS.has(translatorName(node.expression) ?? "")) {
       const argument = node.arguments[0];
-      if (
-        argument &&
-        ts.isElementAccessExpression(argument) &&
-        ts.isIdentifier(argument.expression)
-      )
-        translatedDictionaries.add(argument.expression.text);
+      if (argument) translatorArguments.push(argument);
     }
     ts.forEachChild(node, collectMetadata);
   };
   collectMetadata(ast);
+  // Message keys are dictionary values that can reach a translator call; lookups carry them through new Map(Object.entries(D)).get() into t(source).
+  const carriedDictionaries = new Map<string, Set<string>>();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [name, names] of initializerReferences) {
+      const carried = carriedDictionaries.get(name) ?? new Set<string>();
+      for (const reference of names) {
+        if (dictionaries.has(reference)) carried.add(reference);
+        for (const dictionary of carriedDictionaries.get(reference) ?? []) carried.add(dictionary);
+      }
+      if (carried.size > (carriedDictionaries.get(name)?.size ?? 0)) {
+        carriedDictionaries.set(name, carried);
+        changed = true;
+      }
+    }
+  }
+  for (const argument of translatorArguments)
+    for (const name of valueReferences(argument)) {
+      if (dictionaries.has(name)) translatedDictionaries.add(name);
+      for (const dictionary of carriedDictionaries.get(name) ?? [])
+        translatedDictionaries.add(dictionary);
+    }
   const hasLocalizedMetadata = (node: ts.Node): boolean => {
     const property = node.parent;
     if (
@@ -728,6 +780,9 @@ export function inspectUiSource(
     if (ts.isJsxText(node) && !isEmbeddedCode(node)) literal(node, node.text);
     ts.forEachChild(node, visit);
   };
+  for (const name of translatedDictionaries)
+    for (const initializer of dictionaryInitializers.get(name)?.values() ?? [])
+      for (const key of staticMessageKeys(initializer)) reference(initializer, key);
   visit(ast);
   result.references = [...new Set(result.references)].toSorted();
   result.errors = sortedDiagnostics(result.errors);
