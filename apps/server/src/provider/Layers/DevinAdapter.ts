@@ -2096,6 +2096,9 @@ function settleDevinActiveTurn(ctx: DevinSessionContext, turnId: TurnId): boolea
     return false;
   }
   for (const itemId of childItems) ctx.activeAssistantItemsWithContent.add(itemId);
+  ctx.activePlanResponseText = "";
+  ctx.turnStartPlanMarkdown = undefined;
+  ctx.lastPlanFingerprint = undefined;
   ctx.lastSettledTurnId = turnId;
   clearDevinActiveToolCallIdleState(ctx);
   return true;
