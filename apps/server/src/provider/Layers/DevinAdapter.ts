@@ -545,6 +545,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isMissingDevinSession(error: AcpRequestError): boolean {
+  // A stale classification allows ProviderService to start without the cursor.
+  if (isRecord(error.data)) {
+    const retryable = error.data["cognition.ai/retryable"];
+    if (retryable !== undefined && retryable !== false) return false;
+    const kind = error.data["cognition.ai/errorKind"];
+    if (kind !== undefined) return kind === "session_not_found";
+  }
+  return error.errorMessage.trim().toLowerCase() === "failed to load session data";
+}
+
 interface DevinContextUsage {
   readonly modelLabel?: string;
   readonly totalTokens?: number;
@@ -3432,9 +3443,7 @@ export function makeDevinAdapter(
                   }
                   return yield* resumeSessionId !== undefined &&
                   cause instanceof AcpRequestError &&
-                  (cause.errorMessage.trim().toLowerCase() === "failed to load session data" ||
-                    (isRecord(cause.data) &&
-                      cause.data["cognition.ai/errorKind"] === "session_not_found"))
+                  isMissingDevinSession(cause)
                     ? new ProviderAdapterProcessError({
                         provider: PROVIDER,
                         threadId: input.threadId,

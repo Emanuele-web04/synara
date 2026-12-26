@@ -82,6 +82,13 @@ or a different directory. After closing and restarting the CLI, the listed
 directory remained the original in all 12 cases. A successful `session/load`
 alone therefore does not establish that a session belongs to a project.
 
+Devin 3000.18.13 rejected three missing local IDs with code `-32016`,
+`cognition.ai/errorKind: session_not_found` and `cognition.ai/retryable: false`.
+The same process then loaded a valid ID without creating a replacement.
+For load errors, Synara checks the structured kind before falling back to the
+legacy message `Failed to load session data`. A retry hint other than boolean
+`false`, when present, prevents a fresh start without the saved cursor.
+
 With Devin 3000.17.16, a separate ACP client authenticated, completed a turn, and closed its
 session. The Synara adapter reopened the same session ID in a new process in 2.08 seconds.
 The next turn returned the exact identifier from the earlier response in 4.22 seconds. This
