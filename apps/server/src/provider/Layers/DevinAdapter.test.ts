@@ -3857,8 +3857,9 @@ describe("Devin sandbox and discovery settings forwarding", () => {
     const firstCwd = process.cwd();
     const secondCwd = tmpdir();
     const spawns: string[] = [];
+    const environment = { DEVIN_API_KEY: "fixture-profile", REGION: "test" };
     const layer = makeDevinAdapterLive(
-      {},
+      { environment },
       {
         makeAcpRuntime: ({ cwd }) =>
           Effect.sync(() => {
@@ -3891,7 +3892,9 @@ describe("Devin sandbox and discovery settings forwarding", () => {
         const input = { provider: "devin", cwd: firstCwd } as const;
         const first = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
         yield* Deferred.await(pending);
-        const duplicate = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
+        const duplicate = yield* adapter.listCommands!({ ...input, environment }).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
         const other = yield* adapter.listCommands!({ ...input, cwd: secondCwd }).pipe(
           Effect.timeout("2 seconds"),
         );
@@ -3906,6 +3909,13 @@ describe("Devin sandbox and discovery settings forwarding", () => {
         expect(yield* adapter.listCommands!(input)).toEqual({ ...result, cached: true });
         expect(spawns).toEqual([firstCwd, secondCwd]);
 
+        const explicit = yield* adapter.listCommands!({
+          ...input,
+          environment: { REGION: "test" },
+        });
+        expect(explicit).toEqual({ ...result, cached: true });
+        expect(spawns).toEqual([firstCwd, secondCwd]);
+
         release = yield* Deferred.make<void>();
         const refresh = () =>
           adapter.listCommands!({ ...input, forceReload: true }).pipe(
@@ -3917,6 +3927,13 @@ describe("Devin sandbox and discovery settings forwarding", () => {
         expect(yield* Fiber.join(owner)).toEqual(result);
         expect(yield* Fiber.join(joined)).toEqual({ ...result, cached: true });
         expect(spawns).toEqual([firstCwd, secondCwd, firstCwd]);
+
+        const switched = yield* adapter.listCommands!({
+          ...input,
+          environment: { DEVIN_API_KEY: "other-fixture-profile" },
+        });
+        expect(switched.cached).toBe(false);
+        expect(spawns).toEqual([firstCwd, secondCwd, firstCwd, firstCwd]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
   });

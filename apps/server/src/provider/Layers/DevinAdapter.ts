@@ -2232,30 +2232,6 @@ export function makeDevinAdapter(
       strategy: () => new DevinRuntimeEventBackPressure(),
     });
 
-    const makeDevinDiscoveryRuntime = (input: {
-      readonly binaryPath?: string;
-      readonly environment?: Readonly<Record<string, string>>;
-      readonly cwd: string;
-    }) => {
-      const mergedEnvironment = mergeDevinConfiguredEnvironment(
-        devinSettings.environment,
-        input.environment,
-      );
-      return createAcpRuntime({
-        devinSettings: {
-          ...(devinSettings.binaryPath ? { binaryPath: devinSettings.binaryPath } : {}),
-          ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-          // Discovery is read-only: never start a background daemon for it.
-          processModel: "in-process",
-          ...(Object.keys(mergedEnvironment).length > 0 ? { environment: mergedEnvironment } : {}),
-        },
-        childProcessSpawner,
-        cwd: input.cwd,
-        runtimeMode: "approval-required",
-        clientInfo: { name: "Synara Command Discovery", version: "0.0.0" },
-      });
-    };
-
     const discoverDevinModelsUncached = (
       binaryPath: string,
       environment?: Readonly<Record<string, string>>,
@@ -5600,7 +5576,10 @@ export function makeDevinAdapter(
         supportsThreadImport: false,
       } satisfies ProviderComposerCapabilities);
 
-    const listCommandsFromProbe: NonNullable<DevinAdapterShape["listCommands"]> = (input) =>
+    const listCommandsFromProbe = (
+      input: Parameters<NonNullable<DevinAdapterShape["listCommands"]>>[0],
+      environment: Readonly<Record<string, string>>,
+    ) =>
       Effect.gen(function* () {
         const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
         if (!cwd) {
@@ -5611,21 +5590,26 @@ export function makeDevinAdapter(
           });
         }
         const binaryPath = input.binaryPath?.trim() || devinSettings.binaryPath?.trim() || "devin";
+        // Key the probe by the same effective launch settings passed to ACP.
+        const configured = Object.keys(environment).length > 0 ? { environment } : {};
         const cacheKey = devinDiscoveryCacheKey({
           binaryPath,
           cwd,
           ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-          ...(input.environment ? { environment: input.environment } : {}),
+          ...configured,
         });
 
         let startedProbe = false;
         const probe = commandProbeSlots.withPermits(1)(
           Effect.gen(function* () {
             startedProbe = true;
-            const runtime = yield* makeDevinDiscoveryRuntime({
-              ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-              ...(input.environment ? { environment: input.environment } : {}),
+            const runtime = yield* createAcpRuntime({
+              // Read-only discovery must not start a background daemon.
+              devinSettings: { binaryPath, processModel: "in-process", ...configured },
+              childProcessSpawner,
               cwd,
+              runtimeMode: "approval-required",
+              clientInfo: { name: "Synara Command Discovery", version: "0.0.0" },
             });
             yield* runtime.start();
             const announced = yield* runtime.getAvailableCommands;
@@ -5684,6 +5668,10 @@ export function makeDevinAdapter(
 
     const listCommands: NonNullable<DevinAdapterShape["listCommands"]> = (input) =>
       Effect.gen(function* () {
+        const environment = mergeDevinConfiguredEnvironment(
+          devinSettings.environment,
+          input.environment,
+        );
         const ctx = input.threadId
           ? getRoutableSession(ThreadId.makeUnsafe(input.threadId))
           : undefined;
@@ -5697,10 +5685,6 @@ export function makeDevinAdapter(
           (ctx.session.cwd === input.cwd ||
             ctx.session.cwd === resolveAcpSessionCwd(input.cwd, serverConfig))
         ) {
-          const environment = mergeDevinConfiguredEnvironment(
-            devinSettings.environment,
-            input.environment,
-          );
           const binaryPath = resolveDevinBinaryPath(
             input.binaryPath?.trim() || devinSettings.binaryPath,
             {
@@ -5721,7 +5705,7 @@ export function makeDevinAdapter(
             }
           }
         }
-        return yield* listCommandsFromProbe(input);
+        return yield* listCommandsFromProbe(input, environment);
       });
 
     const compactThread: NonNullable<DevinAdapterShape["compactThread"]> = (threadId) =>

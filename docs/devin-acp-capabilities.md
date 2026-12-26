@@ -172,6 +172,9 @@ excludes session startup, inference, and subsequent discovery cache hits.
 A transport failure invalidates the live catalog immediately, including reads
 already in flight while the runtime error waits for delivery. A cache miss
 without a matching catalog uses the local in-process discovery probe.
+The probe uses the merged adapter and profile environment for both the launch
+and the cache key. Explicitly repeating inherited values reuses the catalog,
+while switching credentials or workspaces starts a separate probe.
 Overlapping forced refreshes for the same discovery key share one new probe.
 An earlier ordinary lookup can finish for its original callers but cannot
 overwrite the refreshed catalog.
