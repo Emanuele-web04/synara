@@ -13,6 +13,14 @@ import { LiveStatusSpinner } from "../ui/spinner";
 
 type LogoSize = "row" | "stack" | "mini";
 
+export const DELEGATED_THREAD_STATUS_FILL_CLASS_NAME: Record<DelegatedThreadStatus, string> = {
+  needsYou: "bg-amber-500 dark:bg-amber-400",
+  running: "bg-foreground",
+  failed: "bg-rose-600 dark:bg-rose-500",
+  stopped: "bg-muted-foreground/55",
+  done: "bg-emerald-600 dark:bg-emerald-500",
+};
+
 const STATUS_MARK_CLASS_NAME = { md: "size-2.5", sm: "size-2" } as const;
 
 export function DelegatedThreadStatusMark({
@@ -34,17 +42,17 @@ export function DelegatedThreadStatusMark({
       // The icon's 24-unit stroke would be under a pixel at 8px; thicken it to stay legible.
       content: <LiveStatusSpinner className="size-2 stroke-[4]" />,
     },
-    needsYou: { className: "bg-amber-500 dark:bg-amber-400", content: null },
+    needsYou: { className: DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.needsYou, content: null },
     done: {
-      className: "bg-emerald-600 text-white dark:bg-emerald-500",
+      className: cn(DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.done, "text-white"),
       content: withGlyph ? <CheckIcon aria-hidden className="size-1.5" /> : null,
     },
     failed: {
-      className: "bg-rose-600 text-white dark:bg-rose-500",
+      className: cn(DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.failed, "text-white"),
       content: withGlyph ? <XIcon aria-hidden className="size-1.5" /> : null,
     },
     stopped: {
-      className: "bg-muted-foreground/55 text-white",
+      className: cn(DELEGATED_THREAD_STATUS_FILL_CLASS_NAME.stopped, "text-white"),
       content: withGlyph ? <StopIcon aria-hidden className="size-1" /> : null,
     },
   };
@@ -161,6 +169,30 @@ export function useDelegatedThreadCountsLabel(
     .join(", ");
 }
 
+export function DelegatedThreadReviewButton({
+  title,
+  className,
+  onClick,
+}: {
+  readonly title: string;
+  readonly className?: string | undefined;
+  readonly onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      className={cn("shrink-0", className)}
+      aria-label={t("chat:delegatedThreads_reviewThread", { title })}
+      onClick={onClick}
+    >
+      {t("chat:delegatedThreads_review")}
+    </Button>
+  );
+}
+
 export function DelegatedThreadRow({
   title,
   detail,
@@ -178,7 +210,6 @@ export function DelegatedThreadRow({
   readonly elapsed: string | null;
   readonly onOpen?: (() => void) | undefined;
 }) {
-  const { t } = useTranslation();
   const needsYou = status === "needsYou";
   const body = (
     <>
@@ -235,16 +266,7 @@ export function DelegatedThreadRow({
         <div className={bodyClassName}>{body}</div>
       )}
       {onOpen && needsYou ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="mr-2 shrink-0"
-          aria-label={t("chat:delegatedThreads_reviewThread", { title })}
-          onClick={onOpen}
-        >
-          {t("chat:delegatedThreads_review")}
-        </Button>
+        <DelegatedThreadReviewButton title={title} className="mr-2" onClick={onOpen} />
       ) : null}
     </div>
   );

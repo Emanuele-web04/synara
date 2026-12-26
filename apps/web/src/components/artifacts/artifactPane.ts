@@ -61,6 +61,12 @@ export function artifactPageKey(site: InlineVisualActivityPayload) {
   return site.format === "website" || site.converted ? site.artifactId : site.visualId;
 }
 
+export const libraryArtifactKey = (
+  threadId: ThreadId,
+  artifactId: string,
+  ownerScope: string | undefined,
+) => ["account", "library-artifact", ownerScope ?? null, threadId, artifactId] as const;
+
 export function openArtifactPane(threadId: ThreadId, artifactId: string) {
   useRightDockStore.getState().openPane(threadId, { kind: "artifact", artifactId });
 }

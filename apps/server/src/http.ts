@@ -1538,7 +1538,11 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
     }
 
     // Attachments are mutable lifecycle resources: deletion or session revocation must take effect on the next request, even via proxy.
-    const lifecycleHeaders = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
+    const lifecycleHeaders = {
+      "Cache-Control": "private, no-store",
+      Pragma: "no-cache",
+      ...localPreviewCorsHeaders({ config, request, url }),
+    };
 
     if (
       Option.isSome(managedBlob) &&

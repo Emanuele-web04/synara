@@ -87,6 +87,10 @@ import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@synara/share
 import { repositoryHostingServiceName } from "@synara/shared/gitlabRepository";
 import { claudeSelectionRequiresRestart, resolveApiModelId } from "@synara/shared/model";
 import { assessClaudeCache } from "@synara/shared/claudeCache";
+import {
+  isClaudeBypassRejection,
+  isLegacyClaudeBypassRejection,
+} from "../../provider/claudePermissionMode.ts";
 import { claudeCacheForModel } from "../../provider/claudeCacheObservation.ts";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import { gatewayWakeOperationId } from "../../agentGateway/gatewayWake.ts";
@@ -321,6 +325,11 @@ export function classifyProviderAttemptOutcome(
     case "ProviderUnsupportedError":
     case "ProviderSessionNotFoundError":
       return { _tag: "rejected", detail };
+    case "ProviderAdapterRequestError":
+      return failure.value instanceof ProviderAdapterRequestError &&
+        isClaudeBypassRejection(failure.value)
+        ? { _tag: "rejected", detail }
+        : { _tag: "uncertain", detail };
     case "ProviderAdapterProcessError":
       return (failure.value as ProviderAdapterProcessError).reason === "startup-failed"
         ? { _tag: "rejected", detail }
@@ -10736,10 +10745,15 @@ const make = Effect.gen(function* () {
             !expiredInterrupt &&
             isExpiredSendClaimBlocker(blocker) &&
             !(yield* hasUnsettledProviderWork(blocker.threadId));
+          const refusedBypass =
+            blocker.eventType === "thread.turn-start-requested" &&
+            blocker.state === "uncertain" &&
+            isLegacyClaudeBypassRejection(blocker.lastError) &&
+            !(yield* hasUnsettledProviderWork(blocker.threadId));
+          const recoveredControlOrSend = expiredInterrupt || expiredSend || refusedBypass;
           if (
             !settledQuit &&
-            !expiredInterrupt &&
-            !expiredSend &&
+            !recoveredControlOrSend &&
             !isSafeLegacyProviderBlocker(blocker.lastError)
           ) {
             // Surface a surviving blocker once per thread, or "Unblock thread" only appears after another message is skipped.
@@ -10773,13 +10787,15 @@ const make = Effect.gen(function* () {
                 ? EXPIRED_INTERRUPT_CLAIM_NOTE
                 : expiredSend
                   ? EXPIRED_SEND_CLAIM_NOTE
-                  : "Recorded failure proves the provider never executed this command; settled at startup.",
+                  : refusedBypass
+                    ? "Claude refused bypass permissions before prompt admission. Settled without replay."
+                    : "Recorded failure proves the provider never executed this command; settled at startup.",
             reconciledAt: new Date().toISOString(),
           });
           if (Option.isNone(reconciled)) continue;
 
           quarantinedThreads.delete(blocker.threadId);
-          if (settledQuit || expiredInterrupt || expiredSend) {
+          if (settledQuit || recoveredControlOrSend) {
             // Clear only the banner this blocker set; an expired interrupt's banner can sit on a session in any status.
             const remaining = yield* deliveryRepository.firstBlockingDeliveryForThread({
               consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
@@ -10789,10 +10805,15 @@ const make = Effect.gen(function* () {
             if (
               Option.isNone(remaining) &&
               session != null &&
-              (session.status === "error" || expiredInterrupt || expiredSend) &&
+              (session.status === "error" || recoveredControlOrSend) &&
               session.activeTurnId === null &&
               blocker.lastError !== null &&
-              session.lastError === formatProviderDeliveryBlockDetail(blocker.lastError)
+              (session.lastError === formatProviderDeliveryBlockDetail(blocker.lastError) ||
+                (refusedBypass &&
+                  session.lastError ===
+                    formatProviderDeliveryBlockDetail(
+                      sanitizeUserFacingErrorMessage(blocker.lastError, ""),
+                    )))
             ) {
               const createdAt = new Date().toISOString();
               yield* setThreadSession({

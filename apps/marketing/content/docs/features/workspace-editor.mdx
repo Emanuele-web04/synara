@@ -3,7 +3,17 @@ title: Workspace editor & diffs
 description: Edit workspace files with autosave, recover conflicts, compare Git revisions, and review changes beside the task.
 ---
 
-The Explorer, file previews, and diff panel operate on the active task's checkout. Confirm **Local** or **Worktree** and the branch before editing or reviewing files.
+The Explorer, file previews and diff panel use the current chat’s checkout. Choose **Local** or **Worktree** and confirm the branch before sending the first message. Once work starts, compact layouts such as pop-outs and Design hide those pickers.
+
+## Review edited files
+
+When an agent changes several files, start with the card below its reply. Since 2.5.0 the card shows the first three files and the total lines added and removed. Expand the list to see the rest.
+
+- Check the folder alongside the filename to distinguish files with the same name.
+- Hover over a row or focus it with the keyboard to open the file in your editor or copy its path.
+- Choose **View changes** to review the diff. Check its scope and any **Partial diff** warning before using **Undo** in the card header.
+
+For a turn still running, see [captured live turn diffs](/docs/features/workspace-editor#captured-live-turn-diffs). For files changed by a pull or merge, see [incoming Git history](/docs/features/conversation-history#turn-diffs-and-incoming-git-history).
 
 ## Edit and save
 
@@ -12,6 +22,18 @@ Open a file from the Explorer, a workspace search result, or a file link. The in
 Changes autosave after a 400 ms pause. **Saving...**, **Unsaved changes**, and **Saved** reflect the current buffer and write state. **Save** or `mod+s` saves immediately; the shortcut can be remapped in keybindings. Undo, redo, and reload controls remain available.
 
 Switching files, closing an editor, or navigating to another task first attempts to save pending edits. If a save fails, Synara keeps the draft and blocks navigation that would leave it behind. A browser reload or close can show an unsaved-changes warning while a dirty buffer remains. A retained draft is not a guarantee of recovery after a process crash, so resolve visible errors before quitting.
+
+## Preview local HTML
+
+Open an HTML file in Synara desktop and choose **Preview** beside **Source** in the file header. HTML opens in Source by default. Preview runs in an isolated frame with network and navigation restrictions. Open the full file in the editor if the preview says the content was truncated. Use **Reload** if the preview frame stops.
+
+Source evidence: Synara v1.7.5 (`bd36bdd5d0c3d212c1601f6b0bb02c38bd680219`) and `apps/web/src/components/HtmlFilePreview.tsx`.
+
+## Preview local video
+
+Synara can play and seek local MP4, M4V, WebM, MOV and OGV files in the file preview and videos embedded in chat. Playback depends on codec support; if a video cannot play, use Download or Retry. Desktop-proxied remote hosts offer download instead of streaming.
+
+Source: Synara 1.6.2 `packages/shared/src/localPreviewFiles.ts`, `apps/server/src/localImageFiles.ts`, and `apps/web/src/components/LocalVideoPreview.tsx`.
 
 ## Resolve a save conflict
 
@@ -39,15 +61,19 @@ An oversized working-tree patch displays a **Partial diff** warning instead of f
 
 Continue with [Pull requests](/docs/workflows/pull-requests) for remote review and [Organize & navigate](/docs/features/organize) for source search and document previews.
 
-## Editor defaults and insertion fixes in 0.9.0
+<a id="editor-defaults-and-insertion-fixes-in-090" />
 
-Markdown files open in **Preview** by default. Switch to editing when needed. Line insertion, subsequent typing, undo and redo now refresh editor rows correctly, with less repeated edit-time work. Existing autosave and conflict-recovery rules still apply.
+## Preview Markdown files
+
+Markdown files open in **Preview** by default. Switch to editing to change the source of a [Mermaid diagram](/docs/features/inline-visuals#mermaid-diagrams), then return to Preview to check the layout.
+
+File tabs remember their scroll position and the dock Explorer keeps the open file when switching chats. Markdown file previews render sanitized HTML. Horizontal browser, terminal and workspace tabs can be scrolled with the mouse wheel.
 
 <a id="native-editor-and-javascript-debugger-in-beta" />
 
 ## Native editor and JavaScript debugger
 
-The Code OSS editing engine is available in Stable 1.0.9 and later, across file editors, editable diffs and previews. TypeScript and JavaScript use the nearest project configuration for completion, hover, signatures, definitions, references, rename, diagnostics, formatting and text-only quick fixes/refactors. JSON, CSS and HTML offer their language-worker features; other languages retain highlighting and editing. Large lightweight previews keep the existing fallback.
+Synara uses the Code OSS editing engine in file editors, editable diffs and previews. TypeScript and JavaScript use the nearest project configuration for completion, hover, signatures, definitions, references, rename, diagnostics, formatting and text-only quick fixes/refactors. JSON, CSS and HTML offer their language-worker features; other languages retain highlighting and editing. Large lightweight previews keep the existing fallback.
 
 The same native document buffer owns autosave, conflict handling and undo across editing surfaces. Multi-file refactors validate each target, but saving them is not a transactional filesystem commit. No extension host, alternate workbench or crash-recovery guarantee is added.
 
@@ -57,6 +83,8 @@ Debugging launches trusted workspace JavaScript or a TypeScript entry point supp
 
 ## Captured live turn diffs
 
-In Stable 1.0.8 and later, **Turn** diffs can show the last published file-tool snapshot or a complete Codex cumulative patch while work runs. They preserve Ignore whitespace and reconnect state, then switch to the final checkpoint when capture succeeds. They do not read uncaptured edits on demand. Missing baselines, incomplete patches and failed capture can leave a preview unavailable or retain the last valid snapshot. **All turns** still uses completed checkpoints; a live preview is not proof of completion.
+**Turn** diffs can show the last published file-tool snapshot or a complete Codex cumulative patch while work runs. They preserve Ignore whitespace and reconnect state, then switch to the final checkpoint when capture succeeds. They do not read uncaptured edits on demand. Missing baselines, incomplete patches and failed capture can leave a preview unavailable or retain the last valid snapshot. **All turns** still uses completed checkpoints; a live preview is not proof of completion.
 
 Source evidence for 1.0.9: Synara release `ebd0d22b39ce3a0f7c6051dddc6090e9b85dc7c3`; `docs/releases/1.0.9-source-audit.md`, `docs/providers.md`, `docs/core-concepts.md`, `docs/editor/intelligence.md`, `docs/mcp-connectors.md`, `apps/server/src/persistence/MigrationBackup.ts` and `docs/release.md`.
+
+Source evidence for the edited files card comes from `apps/web/src/components/chat/MessagesTimeline.tsx` and `apps/web/src/components/chat/EditedFileRow.tsx`.

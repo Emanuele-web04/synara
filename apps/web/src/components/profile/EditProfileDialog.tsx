@@ -32,7 +32,7 @@ import {
   socialLinkLabel,
 } from "@synara/shared/socialLinks";
 import { parseSocialLinkDrafts, seedSocialLinkDrafts } from "./socialLinkDrafts";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 
 // The visible border keeps fields legible unfocused; the default --input border (~6%) reads as no box.
 const fieldControlClassName = "h-9 rounded-xl border-border";
@@ -340,7 +340,7 @@ function EditProfileDialogContent({
                       openPlan();
                     }}
                   >
-                    See plans
+                    {t("common:seePlans")}
                   </button>
                 </>
               ) : null}
@@ -384,19 +384,19 @@ function EditProfileDialogContent({
           {accountProfile && (
             <>
               <Field
-                label="Use theme color"
+                label={t("common:useThemeColor")}
                 hint="Turn off to choose a color just for your profile."
               >
                 <div className="flex justify-end">
                   <Switch
                     checked={!customAccent}
                     onCheckedChange={(follow) => setCustomAccent(!follow)}
-                    aria-label="Use theme color"
+                    aria-label={t("common:useThemeColor")}
                   />
                 </div>
               </Field>
               {customAccent && (
-                <Field label="Profile color">
+                <Field label={t("common:profileColor")}>
                   <ColorPill
                     color={draftAccent}
                     onChange={setDraftAccent}
@@ -409,10 +409,10 @@ function EditProfileDialogContent({
           )}
           {accountProfile && (
             <Field
-              label="Public profile"
+              label={t("common:publicProfile")}
               hint={
                 draftPublic
-                  ? `Anyone can see your profile at ${publicProfileDisplayUrl(draftHandle)}.`
+                  ? `Anyone can see your profile at ${publicProfileDisplayUrl(draftHandle)}, and it can appear in search engines.`
                   : "Only you can see your profile."
               }
             >
@@ -420,7 +420,7 @@ function EditProfileDialogContent({
                 <Switch
                   checked={draftPublic}
                   onCheckedChange={setDraftPublic}
-                  aria-label="Public profile"
+                  aria-label={t("common:publicProfile")}
                 />
               </div>
             </Field>
@@ -430,9 +430,9 @@ function EditProfileDialogContent({
         {accountProfile && (
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-3 px-1">
-              <span className="text-ui-sm text-muted-foreground">Links</span>
+              <span className="text-ui-sm text-muted-foreground">{t("common:links")}</span>
               <span className="text-ui-xs text-muted-foreground">
-                Optional · shown on your public profile
+                {t("common:optionalShownOnYourPublicProfile")}
               </span>
             </div>
             <div className="divide-y divide-[color:var(--color-border)] overflow-hidden rounded-xl border border-[color:var(--color-border)]">
@@ -466,7 +466,7 @@ function EditProfileDialogContent({
           onClick={() => void handleSave()}
           disabled={processing || saving}
         >
-          {saving ? "Saving…" : t("computer:form_save")}
+          {saving ? t("common:saving3") : t("computer:form_save")}
         </Button>
       </div>
     </>
@@ -504,7 +504,7 @@ function AccountAvatarEditor({
         {hasSsoImage && (
           <AvatarChoiceButton selected={draftSource === "sso"} onClick={onSelectSso}>
             <CentralIcon name="circle-person" className="size-3.5" />
-            Provider picture
+            {t("common:providerPicture")}
           </AvatarChoiceButton>
         )}
         <AvatarChoiceButton
@@ -514,14 +514,14 @@ function AccountAvatarEditor({
         >
           <CentralIcon name="add-image" className="size-3.5" />
           {processing
-            ? "Uploading…"
+            ? t("common:uploading")
             : hasUpload
               ? t("common:edit_replacePhoto")
               : t("common:edit_uploadPhoto")}
         </AvatarChoiceButton>
         <AvatarChoiceButton selected={draftSource === "placeholder"} onClick={onSelectPlaceholder}>
           <CentralIcon name="letter-a-circle" className="size-3.5" />
-          Initials
+          {t("common:initials")}
         </AvatarChoiceButton>
         {hasUpload && (
           <Button
@@ -546,7 +546,7 @@ function AccountAvatarEditor({
 
       {draftSource !== "placeholder" && (
         <p className="text-center text-ui-xs text-muted-foreground">
-          Colors apply to the initials avatar.
+          {t("common:colorsApplyToTheInitialsAvatar")}
         </p>
       )}
     </div>
@@ -718,11 +718,13 @@ function SocialLinkField({
         <InputGroup className={fieldControlClassName}>
           <InputGroupInput
             value={value}
-            aria-label={`${label} username`}
+            aria-label={t("common:labelUsername", { label })}
             aria-invalid={invalid || undefined}
             onChange={(event) => onChange(event.target.value)}
             placeholder={
-              platform === "linkedin" || platform === "github" ? "username" : "@username"
+              platform === "linkedin" || platform === "github"
+                ? t("common:username2")
+                : t("common:username3")
             }
             autoCapitalize="none"
             autoCorrect="off"

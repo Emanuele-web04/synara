@@ -6,6 +6,8 @@ import {
   type ChatRecapServiceShape,
 } from "./chatRecaps/Services/ChatRecapService";
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
+import { SwarmRepository } from "./persistence/Services/SwarmRepository";
+import { makeSwarmRpcHandlers } from "./wsSwarmRpc";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
 import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
 import {
@@ -78,6 +80,7 @@ import {
   WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsSwarmRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
   type DeviceEvent,
@@ -276,6 +279,7 @@ import { getProviderUsageSnapshot } from "./providerUsageSnapshot";
 import { ProfileStatsQuery } from "./profileStats";
 import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
+import { CanvasMediaQuery } from "./canvasMediaQuery";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
 import { SecretRequestError, secretRequestGate } from "./secrets/SecretRequestGate.ts";
@@ -388,6 +392,8 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsMatesRpcGroup)
   .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
+// A separate handler layer: one more method in the group above exceeds TypeScript's instantiation limit.
+const AdmittedWsSwarmRpcGroup = WsSwarmRpcGroup.middleware(WsRequestAdmissionMiddleware);
 
 const CHAT_WORKSPACE_SUBDIRECTORIES = ["work", "outputs"] as const;
 
@@ -697,6 +703,7 @@ const makeWsRpcHandlersLayer = () =>
       const recapStatsQuery = yield* RecapStatsQuery;
       const usageAnalyticsQuery = yield* UsageAnalyticsQuery;
       const threadSearchQuery = yield* ThreadSearchQuery;
+      const canvasMediaQuery = yield* CanvasMediaQuery;
       const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
       const lifecycleEvents = yield* ServerLifecycleEvents;
       const runtimeStartup = yield* ServerRuntimeStartup;
@@ -1467,6 +1474,7 @@ const makeWsRpcHandlersLayer = () =>
               onDroppedEvents: failLiveUiStreamForSnapshotResync,
             }),
           ),
+        listMedia: canvasMediaQuery.list,
         toRpcError: toWsRpcError,
       });
 
@@ -4132,8 +4140,22 @@ const makeWsRpcHandlersLayer = () =>
     }),
   );
 
+const makeWsSwarmRpcHandlersLayer = () =>
+  AdmittedWsSwarmRpcGroup.toLayer(
+    Effect.gen(function* () {
+      return makeSwarmRpcHandlers({
+        repository: Option.getOrUndefined(yield* Effect.serviceOption(SwarmRepository)),
+        toRpcError: toWsRpcError,
+      });
+    }),
+  );
+
 export const makeWsRpcLayer = () =>
-  Layer.merge(makeWsRpcHandlersLayer(), wsRequestAdmissionMiddlewareLayer);
+  Layer.mergeAll(
+    makeWsRpcHandlersLayer(),
+    makeWsSwarmRpcHandlersLayer(),
+    wsRequestAdmissionMiddlewareLayer,
+  );
 
 const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
   // Keep handler-owned jobs alive for the HTTP server lifetime; Effect.provide with a Layer closes its build scope when this returns.
@@ -4148,14 +4170,17 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
     ),
     yield* Effect.scope,
   );
-  return yield* RpcServer.toHttpEffectWebsocket(AdmittedWsFeatureRpcGroup, {
-    spanPrefix: "ws.rpc",
-    spanAttributes: {
-      "rpc.transport": "websocket",
-      "rpc.system": "effect-rpc",
+  return yield* RpcServer.toHttpEffectWebsocket(
+    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup),
+    {
+      spanPrefix: "ws.rpc",
+      spanAttributes: {
+        "rpc.transport": "websocket",
+        "rpc.system": "effect-rpc",
+      },
+      // JSON keeps the wire format symmetric with any web build; a serialization mismatch on this multiplexed socket is a hard failure.
     },
-    // JSON keeps the wire format symmetric with any web build; a serialization mismatch on this multiplexed socket is a hard failure.
-  }).pipe(Effect.provide(handlers));
+  ).pipe(Effect.provide(handlers));
 });
 
 const makeBootstrapWebSocketHttpEffect = RpcServer.toHttpEffectWebsocket(WsBootstrapRpcGroup, {

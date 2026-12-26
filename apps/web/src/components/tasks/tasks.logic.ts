@@ -10,7 +10,11 @@ import {
 
 import { formatRelativeTime, formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { t, getFormatLocale } from "~/i18n";
-import { canSessionAnswerPendingRequests, deriveActiveWorkStartedAt } from "../../session-logic";
+import {
+  canSessionAnswerPendingRequests,
+  deriveActiveWorkStartedAt,
+  type PendingApproval,
+} from "../../session-logic";
 import type { SidebarThreadSummary } from "../../types";
 import { isThreadActivelyWorking } from "../Sidebar.logic";
 
@@ -32,6 +36,14 @@ export interface TaskStatus {
   workStartedAt: string | null;
   chatMissing: boolean;
 }
+
+export const APPROVAL_ASK_KEYS: Record<PendingApproval["requestKind"], string> = {
+  command: "common:task_approval_command",
+  "file-read": "common:task_approval_fileRead",
+  "file-change": "common:task_approval_fileChange",
+  permissions: "common:task_approval_permissions",
+  tool: "common:task_approval_tool",
+};
 
 export const NEEDS_APPROVAL_DETAIL = "Waiting for your approval";
 export const NEEDS_ANSWER_DETAIL = "Asked you a question";

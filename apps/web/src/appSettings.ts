@@ -48,6 +48,7 @@ import { getNavigatorPlatform, isMacPlatform } from "./lib/utils";
 import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
 import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
+import { UI_LANGUAGE_PREFERENCES, normalizeLanguagePreference } from "@synara/shared/uiLocale";
 import { EnvMode } from "./components/BranchToolbar.logic";
 import { normalizeCursorModelVariantBaseId } from "./cursorModelVariants";
 import { formatProviderModelOptionName, type ProviderModelOption } from "./providerModelOptions";
@@ -367,6 +368,16 @@ const PersistedDesktopAppIcon = DesktopAppIcon.pipe(
 );
 
 export const AppSettingsSchema = Schema.Struct({
+  language: Schema.Unknown.pipe(
+    Schema.decodeTo(
+      Schema.Literals(UI_LANGUAGE_PREFERENCES),
+      SchemaTransformation.transform({
+        decode: normalizeLanguagePreference,
+        encode: (value): unknown => value,
+      }),
+    ),
+    withDefaults(() => "system" as const),
+  ),
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
   claudeConfirmColdCacheResume: Schema.Boolean.pipe(withDefaults(() => true)),

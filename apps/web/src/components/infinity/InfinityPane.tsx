@@ -14,10 +14,12 @@ import {
   infinityCellWorldRect,
   type InfinityPane as InfinityPaneModel,
 } from "~/infinity.logic";
+import { clearInfinitySelection } from "~/infinitySelection";
 import { infinityShortcutLabel } from "~/infinityShortcuts";
 import { useTranslation } from "~/i18n";
 import { infinityPaneScopeId } from "~/lib/chatPaneScope";
-import { CollapseToPaneIcon, DragDropVerticalIcon, OpenFullSizeIcon } from "~/lib/icons";
+import { CollapseToPaneIcon, DragDropVerticalIcon, LinkIcon, OpenFullSizeIcon } from "~/lib/icons";
+import { cn } from "~/lib/utils";
 import { useDeviceSupport } from "~/hooks/useDeviceSupport";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { ShortcutTooltip } from "../canvas/editor/ShortcutTooltip";
@@ -36,13 +38,17 @@ import { InfinityStaticPane } from "./InfinityStaticPane";
 import { INFINITY_PANE_WIDTH_VARIABLE } from "./InfinityPaneResize";
 import { InfinityPaneStatus } from "./InfinityPaneStatus";
 import { InfinityWorkingChildren } from "./InfinityWorkingChildren";
-import { useInfinityPaneThread } from "./useInfinityThreads";
+import { useInfinityPaneThread, useInfinityStatusColorClass } from "./useInfinityThreads";
 
 export interface InfinityPaneHandlers {
   /** Selects the pane: no camera move, no caret in its composer. */
   readonly focus: (paneId: string) => void;
+  /** Adds the pane to the panes selected together, or takes it out. */
+  readonly toggleSelected: (paneId: string) => void;
   readonly close: (paneId: string) => void;
   readonly toggleFullScreen: (paneId: string) => void;
+  /** Picks another chat on the canvas for this pane's agent to work with. */
+  readonly connect: (paneId: string) => void;
   /** Starts dragging a pane; `immediate` for the move handle, else after a small slop. */
   readonly startDrag: (
     paneId: string,
@@ -219,6 +225,7 @@ function InfinityLivePane({
   }, [handlers, pane.id]);
   const { t } = useTranslation();
   const emptyTitle = t("workspace:sections_newChat");
+  const connectLabel = t("workspace:infinityConnect");
   const paneChrome = useMemo(
     () => ({
       // The status the sidebar shows, beside the title; a draft is still named.
@@ -226,6 +233,11 @@ function InfinityLivePane({
       emptyTitle,
       // A narrow pane keeps the title's room: secondary actions sit behind "…".
       collapseActions: true,
+      overflowAction: {
+        label: connectLabel,
+        icon: <LinkIcon className="size-4" />,
+        onSelect: () => handlers.connect(pane.id),
+      },
       leading: (
         <>
           {fullScreen ? null : <InfinityMoveHandle paneId={pane.id} handlers={handlers} />}
@@ -237,7 +249,7 @@ function InfinityLivePane({
         <InfinityPaneHeaderControls paneId={pane.id} fullScreen={fullScreen} handlers={handlers} />
       ),
     }),
-    [emptyTitle, fullScreen, handlers, pane.id, threadId],
+    [connectLabel, emptyTitle, fullScreen, handlers, pane.id, threadId],
   );
   const onCloseThreadPane = useCallback(() => handlers.close(pane.id), [handlers, pane.id]);
   return (
@@ -315,11 +327,23 @@ export function useInfinityPaneCanRunLive(threadId: ThreadId): boolean {
   return useInfinityPaneThread(threadId).kind !== "missing";
 }
 
+/** On the pane's own header (its first, never one inside the transcript), outside its buttons. */
+function isPaneHeaderPress(event: ReactPointerEvent<HTMLElement>): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  const header = target?.closest("header");
+  return (
+    !!header &&
+    header === event.currentTarget.querySelector("header") &&
+    !target?.closest("button, a, input, textarea, select, [contenteditable]")
+  );
+}
+
 export const InfinityPane = memo(function InfinityPane({
   covered,
   desktopId,
   pane,
   focused,
+  selected,
   live,
   scrolls,
   greek,
@@ -330,6 +354,7 @@ export const InfinityPane = memo(function InfinityPane({
   desktopId: string;
   pane: InfinityPaneModel;
   focused: boolean;
+  selected: boolean;
   covered: boolean;
   /** Runs the live chat; otherwise the static copy. */
   live: boolean;
@@ -345,6 +370,7 @@ export const InfinityPane = memo(function InfinityPane({
 }) {
   const canRunLive = useInfinityPaneCanRunLive(pane.threadId);
   const showLive = live && canRunLive;
+  const statusColorClass = useInfinityStatusColorClass(pane.threadId);
   return (
     <div
       data-infinity-pane={pane.id}
@@ -356,9 +382,14 @@ export const InfinityPane = memo(function InfinityPane({
       data-infinity-wheel={showLive && (scrolls || fullScreen) ? "native" : undefined}
       // The focused pane is marked by its own border (index.css), not by its composer's
       // outline as in a split view: the whole chat is what the keys and the wheel act on.
-      data-split-pane-focused={focused ? "true" : undefined}
+      data-split-pane-focused={focused || selected ? "true" : undefined}
       data-infinity-full-screen={fullScreen ? "" : undefined}
-      className="group/infinity-pane infinity-pane-surface absolute flex overflow-hidden [contain:layout_style_paint]"
+      data-infinity-status-border={statusColorClass ? "" : undefined}
+      className={cn(
+        "group/infinity-pane infinity-pane-surface absolute flex overflow-hidden [contain:layout_style_paint]",
+        // The border reads it as currentColor; the pane's content sets its own text colour.
+        statusColorClass,
+      )}
       style={paneBoxStyle(pane, fullScreen)}
       onPointerDownCapture={(event) => {
         // The dock toggle needs the pre-click selection to distinguish opening from closing.
@@ -367,21 +398,27 @@ export const InfinityPane = memo(function InfinityPane({
           (event.target instanceof Element && event.target.closest("[data-chat-dock-toggle]"))
         )
           return;
+        const onHeader = isPaneHeaderPress(event);
+        if (event.button === 0 && event.shiftKey && !fullScreen) {
+          // A live chat's body keeps Shift+click for its text selection.
+          const target = event.target instanceof Element ? event.target : null;
+          if (onHeader || (!showLive && !target?.closest("header"))) {
+            event.preventDefault();
+            event.stopPropagation();
+            handlers.toggleSelected(pane.id);
+            return;
+          }
+        }
         handlers.focus(pane.id);
+        // A press on a selected pane's header may drag them all: startDrag tells a click apart.
+        if (event.button === 0 && !event.shiftKey && !(selected && onHeader)) {
+          clearInfinitySelection();
+        }
       }}
       onPointerDown={(event) => {
         if (fullScreen) return;
         // Dragging the chat header (outside its controls) moves the pane, like the handle.
-        const target = event.target instanceof Element ? event.target : null;
-        const header = target?.closest("header");
-        if (
-          !header ||
-          // The chat's own header (the pane's first), never a header inside the transcript.
-          header !== event.currentTarget.querySelector("header") ||
-          target?.closest("button, a, input, textarea, select, [role], [contenteditable]")
-        ) {
-          return;
-        }
+        if (!isPaneHeaderPress(event)) return;
         handlers.startDrag(pane.id, event, false);
       }}
     >

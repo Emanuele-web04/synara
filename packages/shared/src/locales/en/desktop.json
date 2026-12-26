@@ -153,5 +153,7 @@
   "notchIsland_popOut": "Pop out",
   "notchIsland_loadingChat": "Loading chat…",
   "notchIsland_send": "Send",
-  "notchIsland_stop": "Stop"
+  "notchIsland_stop": "Stop",
+  "speech": "Speech",
+  "substitutions": "Substitutions"
 }

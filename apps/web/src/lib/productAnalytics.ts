@@ -119,6 +119,7 @@ function count(value: unknown): number | undefined {
 const TURN_FAILURE_BY_ERROR_CODE: Record<string, ProductAnalyticsTurnFailure> = {
   edge_blocked: "edge_blocked",
   authentication_failed: "auth",
+  login_expired: "auth",
   oauth_org_not_allowed: "auth",
   cloud_credential_error: "auth",
   unauthorized: "auth",

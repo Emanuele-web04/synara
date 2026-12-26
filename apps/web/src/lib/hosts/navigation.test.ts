@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { t } from "~/i18n";
+
 import {
   normalizeSettingsSection,
   SETTINGS_NAV_GROUPS,
@@ -24,7 +26,7 @@ describe("the hosts settings pane", () => {
     const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => entry.section === "connections");
 
     expect(entries.length).toBeGreaterThan(0);
-    expect(entries.map((entry) => entry.title)).toEqual(
+    expect(entries.map((entry) => t(entry.title))).toEqual(
       expect.arrayContaining(["Control this computer", "Control other devices", "SSH"]),
     );
   });

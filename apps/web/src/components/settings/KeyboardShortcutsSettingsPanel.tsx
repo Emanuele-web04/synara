@@ -34,7 +34,7 @@ import {
 } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsEmptyState } from "./SettingsPanelPrimitives";
 import { ShortcutRecorderDialog, type ShortcutRecorderTarget } from "./ShortcutRecorderDialog";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -132,9 +132,9 @@ export function KeyboardShortcutsSettingsPanel() {
   }, [frame]);
   return frame ? (
     <SettingsEmptyState>
-      <p className="mb-3">App shortcuts are managed on this computer.</p>
+      <p className="mb-3">{t("settings:appShortcutsAreManagedOnThisComputer")}</p>
       <Button onClick={() => frame.controller.navigate("/settings?section=shortcuts")}>
-        Edit keybindings on this computer
+        {t("settings:editKeybindingsOnThisComputer")}
       </Button>
     </SettingsEmptyState>
   ) : (

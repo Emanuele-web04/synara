@@ -3,6 +3,7 @@ import { act } from "react";
 import { render } from "vitest-browser-react";
 
 import { useLocalImagePreview } from "~/components/LocalImagePreview";
+import { clearRememberedImageSizes } from "~/lib/imageSizeMemory";
 import { fetchExecutionImageResourceUrl } from "~/lib/wsHttpUrl";
 import { useExecutionImageSource } from "./useExecutionImageSource";
 
@@ -62,6 +63,7 @@ function Preview({
 }
 
 beforeEach(() => {
+  clearRememberedImageSizes();
   vi.mocked(fetchExecutionImageResourceUrl).mockReset();
 });
 afterEach(() => {

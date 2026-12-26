@@ -5,6 +5,20 @@ description: Diagnose provider detection, authentication, model discovery, execu
 
 Verify the provider outside Synara first. Synara can discover and operate a provider runtime, but it cannot repair a missing executable, expired provider session, unavailable model, or account restriction inside that provider.
 
+## Claude refuses Full access
+
+If Claude Code explicitly rejects **Full access** before a turn starts, switch to **Ask for approval** and resend in the same chat. Synara keeps the provider’s permission policy in place. It does not replay the rejected message or skipped follow-ups. For an interrupted turn with uncertain delivery, inspect recent activity before resending.
+
+## Claude works in PowerShell but is missing in Synara
+
+In 2.7.0 the Windows desktop app also checks for `claude.exe` in the host user’s `.local\bin` folder. An explicit account path or an executable already on `PATH` still takes precedence. Run `Get-Command claude` in a fresh PowerShell window and compare its path with the account’s binary setting.
+
+## An account needs a new login
+
+- **Claude Code** — if Synara reports an expired login, sign back in to the affected account and refresh its status. Check the last message before sending again.
+- **Antigravity** — if the CLI is installed but signed out, retry sign-in from **Settings → Accounts** or open the account editor. If the action is unavailable, check that the account is enabled and the CLI is installed.
+- **OpenCode** — if you see **Installed · sign-in not verified**, check the model provider credentials in OpenCode and try a small turn.
+
 ## Missing zod after updating to 0.8.2
 
 If a provider fails with `Cannot find package 'zod'` and the path points inside Synara's `app.asar`, update Synara to **0.8.3 or later** and relaunch it. Version 0.8.2 omitted this dependency from the packaged app. Installing zod in your project or changing provider credentials does not repair the app bundle.
@@ -103,6 +117,8 @@ Provider-health checks are bounded and can time out. A timeout is not proof that
 5. Record the exact provider command and output when the discrepancy remains.
 
 ## Models are missing
+
+For Claude, open **Settings → Claude → Refresh models**. This checks every enabled Claude account. Compare the selected account with the one that has access to the model. If the CLI also lacks the model, check provider access before changing the project.
 
 Model discovery can depend on:
 

@@ -21,7 +21,7 @@ import { ChevronRightIcon, FolderOpenIcon, PlusIcon } from "~/lib/icons";
 import { providerAccountIdentityLabel } from "~/lib/providerInstancePresentation";
 import {
   type ProviderAccountStatusSummary,
-  providerAccountNeedsSignIn,
+  canStartAccountSignIn,
   providerAccountStatusSummary,
 } from "~/lib/providerSetupStatus";
 import { deriveProviderUsageDisplayRows } from "~/lib/providerUsageDisplay";
@@ -197,10 +197,9 @@ export function ProviderAccountsList(props: {
     const identity = providerAccountIdentityLabel(liveStatus);
     const planName =
       usageSnapshot && (usageSnapshot.status ?? "ok") === "ok" ? usageSnapshot.planName : undefined;
-    const needsSignIn = providerAccountNeedsSignIn({
-      status: liveStatus,
-      enabled: account.enabled,
-    });
+    const needsSignIn =
+      liveStatus?.authStatus === "unauthenticated" &&
+      canStartAccountSignIn(liveStatus, account.enabled);
     return (
       <div
         key={instanceId}

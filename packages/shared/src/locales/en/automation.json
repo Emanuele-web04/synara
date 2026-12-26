@@ -197,5 +197,11 @@
   "intentOnceAt": "Once at {{time}}",
   "intentDailyAt": "Daily at {{time}}",
   "intentWeekdaysAt": "Weekdays at {{time}}",
-  "intentWeeklyAt": "Weekly at {{time}}"
+  "intentWeeklyAt": "Weekly at {{time}}",
+  "thisComputer": "This computer",
+  "thisComputer2": "this computer",
+  "runOn": "Run on",
+  "thisComputerMustStayAwakeWithSynaraRunning": "This computer must stay awake with Synara running. Other computers can be closed.",
+  "addAProjectOnThisComputerBeforeCreating": "Add a project on this computer before creating an automation.",
+  "runOnComputer": "Run on {{computer}}. Keep Synara running on that computer."
 }

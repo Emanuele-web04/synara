@@ -162,11 +162,8 @@ import {
 import { stripDiffSearchParams } from "../diffRouteSearch";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { useFeatureFlags } from "../featureFlags";
-import {
-  resolveThreadMentionForThreadId,
-  useComposerCommandMenuItems,
-} from "../hooks/useComposerCommandMenuItems";
-import { MCP_CONNECTORS_ON } from "../betaFeatures";
+import { useComposerCommandMenuItems } from "../hooks/useComposerCommandMenuItems";
+import { MCP_CONNECTORS_ON, SWARMS_ON } from "../betaFeatures";
 import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import { mcpConnectorsQueryOptions } from "../lib/mcpConnectorsReactQuery";
 import { providerSupportsMcpConnectors } from "@synara/shared/mcpConnectors";
@@ -194,6 +191,7 @@ import { isHomeChatContainerProject } from "../lib/chatProjects";
 import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
 import { isGroupContainerProject } from "../lib/groupProjects";
 import { appendComposerPromptText } from "../lib/chatReferences";
+import { appendThreadMentionToComposer } from "../lib/composerThreadMention";
 import { createPastedTextDraft } from "../lib/composerPastedText";
 import {
   buildComposerFileAttachmentsFromFiles,
@@ -2616,21 +2614,24 @@ export default function ChatView({
       }),
     [activeProject?.cwd, activeThread?.branch, branchesQuery.data?.branches],
   );
+  const gitStatus = gitStatusQuery.data;
+  const gitBranches = branchesQuery.data?.branches;
+  const activeProjectCwd = activeProject?.cwd ?? null;
   const currentActiveGitBranch = useMemo(() => {
-    if (gitStatusQuery.data !== undefined) {
-      return gitStatusQuery.data.branch;
+    if (gitStatus !== undefined) {
+      return gitStatus.branch;
     }
 
     return (
-      branchesQuery.data?.branches.find(
+      gitBranches?.find(
         (branch) =>
           branch.current === true &&
           (branch.worktreePath === null ||
             branch.worktreePath === undefined ||
-            branch.worktreePath === activeProject?.cwd),
+            branch.worktreePath === activeProjectCwd),
       )?.name ?? null
     );
-  }, [activeProject?.cwd, branchesQuery.data?.branches, gitStatusQuery.data]);
+  }, [activeProjectCwd, gitBranches, gitStatus]);
   const settledThreadBranchMismatch = resolveSettledThreadBranchMismatch({
     isSettled:
       activeThread?.settledAt != null &&
@@ -2709,6 +2710,8 @@ export default function ChatView({
     activeThread !== undefined &&
     threadExportBlockedReason(activeThread) === null;
   const canOfferDesignCommand = designCanvasAccess !== "pending" && !hideHeader;
+  const canOfferSwarmCommand =
+    SWARMS_ON && !hideHeader && !isContainerLandingProject && activeProject?.kind === "project";
   const connectorsMentionable =
     MCP_CONNECTORS_ON && providerSupportsMcpConnectors(selectedProvider);
   const connectorsQuery = useQuery({
@@ -2753,6 +2756,7 @@ export default function ChatView({
     canOfferSideCommand,
     canOfferExportCommand,
     canOfferDesignCommand,
+    canOfferSwarmCommand,
     providerArtifacts,
     dynamicAgents,
     threadMentionSources: {
@@ -2896,7 +2900,6 @@ export default function ChatView({
   );
   const voiceProviderStatus = voiceProviderTarget?.status ?? null;
   const refreshProviderStatuses = useRefreshProviderStatusesNow();
-  const activeProjectCwd = activeProject?.cwd ?? null;
   const activeThreadWorktreePath = isGroupContainer ? null : (activeThread?.worktreePath ?? null);
   const hasNativeUserMessages = useMemo(
     () =>
@@ -4408,14 +4411,7 @@ export default function ChatView({
     disabled: isSidechatExpired,
     currentThreadId: threadId,
     onDropThread: (droppedThreadId) => {
-      const state = useStore.getState();
-      const mention = resolveThreadMentionForThreadId({
-        threads: createComposerThreadMentionSourcesSelector()(state),
-        projects: state.projects,
-        currentThreadId: threadId,
-        threadId: droppedThreadId,
-      });
-      if (!mention) {
+      if (!appendThreadMentionToComposer(threadId, droppedThreadId)) {
         toastManager.add({
           type: "error",
           title: t("chat:couldNotReferenceThisChat"),
@@ -4424,11 +4420,6 @@ export default function ChatView({
         return;
       }
       discardPromptHistoryNavigationForComposerMutation();
-      appendComposerPromptText(threadId, formatComposerMentionToken(mention.name));
-      updateSelectedComposerMentions((existing) => [
-        ...existing.filter((existingMention) => existingMention.name !== mention.name),
-        mention,
-      ]);
     },
   });
 
@@ -5319,8 +5310,9 @@ export default function ChatView({
     canOfferExportCommand,
     canRunDevinQuickReview,
     canOfferDesignCommand,
+    canOfferSwarmCommand,
     designCanvasLocked: designCanvasAccess === "locked",
-    openDesignLibrary: () => void navigate({ to: "/canvas" }),
+    openDesignLibrary: () => void navigate({ to: "/canvas", search: { type: "designs" } }),
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,

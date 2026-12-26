@@ -15,6 +15,8 @@ import {
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
+  SWARM_PROPOSED_ACTIVITY_KIND,
+  isSwarmTaskTerminal,
   MessageId,
   ProjectId,
   THREAD_GOAL_MAX_CHARS,
@@ -32,7 +34,7 @@ import {
   type ServerProviderStatus,
   type TurnDispatchMode,
 } from "@synara/contracts";
-import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
+import { threadDriveBlock } from "@synara/shared/runtimeMode";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
@@ -99,11 +101,17 @@ import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository"
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository";
 import { ManagedAttachmentRepository } from "../../persistence/Services/ManagedAttachments";
 import { resolveHubWorkSource, renderHubWorkPrompt } from "../hubWorkSource";
+import { withSenderAttribution } from "../senderAttribution.ts";
 import { cloneDelegatedAttachments } from "../delegatedAttachments";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "../../managedAttachmentPrincipal";
 
 import { makeAgentGatewayAutomationTools } from "../automationTools.ts";
 import { makeConnectorTools } from "../connectorTools.ts";
+import { makeSwarmTools } from "../swarmTools.ts";
+import { SwarmRepository } from "../../persistence/Services/SwarmRepository.ts";
+import { listProviderUsage } from "../../providerUsage/index.ts";
+import { isServerSwarmsEnabled } from "../../swarm/swarmGate.ts";
+import { makeSwarmRuntime } from "../../swarm/swarmRuntime.ts";
 import { McpConnectors } from "../../mcpConnectors/Services/McpConnectors.ts";
 import { makeAgentGatewayBrowserTools } from "../browserTools.ts";
 import { makeAgentGatewayComputerBrowserTools } from "../computerBrowserTools.ts";
@@ -301,6 +309,21 @@ export const makeAgentGateway = Effect.gen(function* () {
     }),
   );
 
+  const pruneArchivedWorktrees = Effect.forkDetach(
+    pruneProjectedArchivedManagedWorktrees({
+      homeDir: serverConfig.homeDir,
+      worktreesDir: serverConfig.worktreesDir,
+      snapshotQuery,
+      git,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("agent gateway managed worktree retention failed", {
+          cause: String(cause),
+        }),
+      ),
+    ),
+  ).pipe(Effect.asVoid);
+
   const requireThreadShell = (threadId: string) =>
     snapshotQuery.getThreadShellById(ThreadId.makeUnsafe(threadId)).pipe(
       Effect.mapError((error) => new ToolInputError(errorText(error))),
@@ -337,6 +360,25 @@ export const makeAgentGateway = Effect.gen(function* () {
       });
     });
 
+  const swarmRepository = Option.getOrUndefined(yield* Effect.serviceOption(SwarmRepository));
+  const assertCallerMayDelegate = (callerThreadId: string) =>
+    Effect.gen(function* () {
+      if (!swarmRepository) return;
+      const task = yield* swarmRepository
+        .findTaskByThread(ThreadId.makeUnsafe(callerThreadId))
+        .pipe(
+          Effect.mapError((error) => new GatewayToolError("operation_failed", errorText(error))),
+        );
+      if (task && (!isSwarmTaskTerminal(task) || task.slotHeld)) {
+        return yield* Effect.fail(
+          new GatewayToolError(
+            "capability_denied",
+            "Swarm workers cannot start, schedule or direct other threads; the user approved a fixed number of workers.",
+          ),
+        );
+      }
+    });
+
   // A caller must not drive a thread with more privileges than it holds, or it escalates by proxy.
   const assertCallerMayDriveThread = (
     caller: {
@@ -351,6 +393,11 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   ) =>
     Effect.gen(function* () {
+      if (caller.id && caller.id !== target.id) {
+        yield* assertCallerMayDelegate(caller.id).pipe(
+          Effect.mapError((error) => new ToolInputError(error.message)),
+        );
+      }
       if (matesOn() && caller.id && caller.id !== target.id) {
         const control = yield* mateService!
           .fullControlFor({
@@ -360,14 +407,15 @@ export const makeAgentGateway = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         if (control) return;
       }
-      if (runtimeModeEscalatesPrivilege(caller.runtimeMode, target.runtimeMode)) {
+      const block = threadDriveBlock(caller, target);
+      if (block === "runtime-mode") {
         return yield* Effect.fail(
           new ToolInputError(
             `Thread "${target.id}" runs in "${target.runtimeMode}" mode but your thread runs in "${caller.runtimeMode}"; you cannot drive higher-privileged threads. Ask the user to do this or to elevate your thread.`,
           ),
         );
       }
-      if (caller.envMode === "worktree" && (target.envMode ?? "local") === "local") {
+      if (block === "local-checkout") {
         return yield* Effect.fail(
           new ToolInputError(
             `Thread "${target.id}" runs on the shared local checkout but your thread is isolated in a worktree; you cannot drive local-checkout threads. Ask the user to do this from a local thread.`,
@@ -415,6 +463,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     serverConfig,
     loadProviderAvailabilities,
     requireThreadShell,
+    assertCallerMayDelegate,
     authorizeManagedGoalCreation: (input) =>
       projectAgentService
         .authorizeManagedGoalCreation(input)
@@ -494,6 +543,30 @@ export const makeAgentGateway = Effect.gen(function* () {
           return hasHubs;
         }),
       }),
+    );
+  }
+  const swarmRuntime =
+    swarmRepository && isServerSwarmsEnabled()
+      ? yield* makeSwarmRuntime({
+          repository: swarmRepository,
+          commandReceipts,
+          snapshotQuery,
+          orchestrationEngine,
+          operations: operationRepository,
+          isOutputSettled: operationRepository.completions.isOutputSettled,
+          git,
+          createThreads: runCreateThreads,
+          readUsage: (provider) =>
+            listProviderUsage({ provider }).pipe(
+              Effect.provideService(ServerConfig, serverConfig),
+              Effect.provideService(ServerSettingsService, serverSettings),
+            ),
+          pruneArchivedWorktrees,
+        })
+      : null;
+  if (swarmRuntime && swarmRepository) {
+    yield* Effect.forkScoped(
+      runGatewayScanLoop({ wake: swarmRepository.wake, pass: swarmRuntime.pass }),
     );
   }
   const createWithHubQueue = (
@@ -847,6 +920,18 @@ export const makeAgentGateway = Effect.gen(function* () {
           context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId)),
           yield* requireThreadShell(threadId),
         );
+        const text = sourceMessages.length
+          ? renderHubWorkPrompt({ brief: message, sourceMessages })
+          : "id" in caller && caller.id !== target.id
+            ? withSenderAttribution({
+                message,
+                sender: caller,
+                canReply: yield* assertCallerMayDriveThread(target, caller).pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                ),
+              })
+            : message;
         const followupCommandId = CommandId.makeUnsafe(`agent:${suffix}:send`);
         const admission =
           sourceMessages.length && hubGateway
@@ -863,9 +948,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           message: {
             messageId,
             role: "user",
-            text: sourceMessages.length
-              ? renderHubWorkPrompt({ brief: message, sourceMessages })
-              : message,
+            text,
             attachments,
           },
           dispatchMode,
@@ -1188,20 +1271,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           })
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
         if (archived) {
-          yield* Effect.forkDetach(
-            pruneProjectedArchivedManagedWorktrees({
-              homeDir: serverConfig.homeDir,
-              worktreesDir: serverConfig.worktreesDir,
-              snapshotQuery,
-              git,
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("agent gateway managed worktree retention failed", {
-                  cause: String(cause),
-                }),
-              ),
-            ),
-          );
+          yield* pruneArchivedWorktrees;
         }
         return mcpToolResultJson({ threadId: target.id, archived });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
@@ -1292,6 +1362,7 @@ export const makeAgentGateway = Effect.gen(function* () {
   const automationTools = makeAgentGatewayAutomationTools({
     automationService,
     requireThreadShell,
+    assertCallerMayDelegate,
     assertCallerMayDriveThread,
     resolveAutomationTarget,
     surfaceAutomationProposal: ({ callerThreadId, definition }) => {
@@ -1350,6 +1421,35 @@ export const makeAgentGateway = Effect.gen(function* () {
             .pipe(Effect.asVoid),
       })
     : [];
+  const swarmTools =
+    swarmRuntime && swarmRepository
+      ? makeSwarmTools({
+          repository: swarmRepository,
+          runtime: swarmRuntime,
+          snapshotQuery,
+          projectAgentService,
+          requireThreadShell,
+          resolveTarget: resolveAutomationTarget,
+          surface: (swarm) =>
+            orchestrationEngine
+              .dispatch({
+                type: "thread.activity.append",
+                commandId: CommandId.makeUnsafe(`agent:${swarm.id}:proposed`),
+                threadId: swarm.threadId,
+                activity: {
+                  id: EventId.makeUnsafe(`gateway:${swarm.id}:proposed`),
+                  kind: SWARM_PROPOSED_ACTIVITY_KIND,
+                  tone: "info",
+                  summary: `Swarm plan: ${swarm.title}`,
+                  createdAt: swarm.createdAt,
+                  turnId: null,
+                  payload: { swarmId: swarm.id },
+                },
+                createdAt: swarm.createdAt,
+              })
+              .pipe(Effect.asVoid),
+        })
+      : [];
   const projectAgentTools = makeProjectAgentTools({
     projectAgent: projectAgentService,
   });
@@ -1700,28 +1800,32 @@ export const makeAgentGateway = Effect.gen(function* () {
         sourceTurnId,
       }) => {
         const threadId = ThreadId.makeUnsafe(randomUUID());
-        return orchestrationEngine
-          .dispatch({
-            type: "thread.create",
-            commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:kanban-draft`),
-            threadId,
-            projectId: ProjectId.makeUnsafe(projectId),
-            title,
-            modelSelection,
-            runtimeMode,
-            interactionMode,
-            envMode: "local",
-            branch: null,
-            worktreePath: null,
-            creationSource: "synara_mcp",
-            sourceThreadId: ThreadId.makeUnsafe(sourceThreadId),
-            ...(sourceTurnId !== null ? { sourceTurnId: TurnId.makeUnsafe(sourceTurnId) } : {}),
-            createdAt: isoNow(),
-          })
-          .pipe(
-            Effect.map(() => ({ threadId: String(threadId) })),
-            Effect.mapError((error) => new ToolInputError(errorText(error))),
-          );
+        return assertCallerMayDelegate(sourceThreadId).pipe(
+          Effect.andThen(
+            orchestrationEngine
+              .dispatch({
+                type: "thread.create",
+                commandId: CommandId.makeUnsafe(`agent:${randomUUID()}:kanban-draft`),
+                threadId,
+                projectId: ProjectId.makeUnsafe(projectId),
+                title,
+                modelSelection,
+                runtimeMode,
+                interactionMode,
+                envMode: "local",
+                branch: null,
+                worktreePath: null,
+                creationSource: "synara_mcp",
+                sourceThreadId: ThreadId.makeUnsafe(sourceThreadId),
+                ...(sourceTurnId !== null ? { sourceTurnId: TurnId.makeUnsafe(sourceTurnId) } : {}),
+                createdAt: isoNow(),
+              })
+              .pipe(
+                Effect.map(() => ({ threadId: String(threadId) })),
+                Effect.mapError((error) => new ToolInputError(errorText(error))),
+              ),
+          ),
+        );
       },
       updateThreadMeta: ({ threadId, title, notes, goal }) =>
         orchestrationEngine
@@ -1850,6 +1954,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...secretTools,
       ...automationTools,
       ...connectorTools,
+      ...swarmTools,
       ...browserTools,
       ...kanbanTools,
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
@@ -1900,6 +2005,7 @@ export const makeAgentGateway = Effect.gen(function* () {
                 appendThreadCreationRecap(orchestrationEngine, input),
               assertRemoteWriteAllowed: (callerThreadId) =>
                 Effect.gen(function* () {
+                  yield* assertCallerMayDelegate(callerThreadId);
                   const principal = yield* projectAgentService.resolvePrincipalForThread(
                     ThreadId.makeUnsafe(callerThreadId),
                   );

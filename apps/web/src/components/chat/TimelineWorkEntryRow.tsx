@@ -57,8 +57,9 @@ import {
 } from "./agentActivity.logic";
 import { AutomationCreatedCard } from "./AutomationCreatedCard";
 import { McpConnectorProposalCard } from "../settings/McpConnectorProposalCard";
+import { SwarmCard } from "./SwarmCard";
 import { SecretRequestCard } from "./SecretRequestCard";
-import { MCP_CONNECTORS_ON } from "~/betaFeatures";
+import { MCP_CONNECTORS_ON, SWARMS_ON } from "~/betaFeatures";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { getChatTranscriptTextStyle } from "./chatTypography";
 import { SubagentRunCard } from "./SubagentRunCard";
@@ -638,6 +639,7 @@ function isWorkEntryCard(workEntry: TimelineWorkEntry): boolean {
     workEntry.subagentRun ||
     workEntry.secretRequest ||
     workEntry.connectorProposalId ||
+    workEntry.swarmId ||
     workEntry.automation,
   );
 }
@@ -811,6 +813,9 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
     return MCP_CONNECTORS_ON ? (
       <McpConnectorProposalCard proposalId={workEntry.connectorProposalId} />
     ) : null;
+  }
+  if (workEntry.swarmId) {
+    return SWARMS_ON ? <SwarmCard swarmId={workEntry.swarmId} /> : null;
   }
   if (automation) {
     return (

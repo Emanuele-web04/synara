@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { fetchExecutionResourceUrl } from "../wsHttpUrl";
 import { loadPdfDocument, type PDFDocumentProxy } from "./pdfEngine";
 import type { PdfPageIntrinsicSize } from "./pdfZoom";
 
@@ -86,7 +87,7 @@ async function loadPdfIntoState(
   setState: (state: PdfDocumentState) => void,
 ): Promise<void> {
   try {
-    const response = await fetch(url, { signal: abortController.signal });
+    const response = await fetchExecutionResourceUrl(url, { signal: abortController.signal });
     if (!response.ok) {
       throw new Error(`Failed to load PDF (${response.status})`);
     }

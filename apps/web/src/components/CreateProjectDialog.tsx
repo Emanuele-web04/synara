@@ -57,7 +57,7 @@ import { ComposerPickerSelectPopup } from "./chat/ComposerPickerMenuPopup";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Select, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { CentralIcon } from "~/lib/central-icons";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import { settleAttempt } from "~/lib/settle";
 
 interface CreateLocalProjectSubmitValue {
@@ -533,7 +533,7 @@ export function CreateProjectDialog(props: {
 
   const computerPicker = (
     <div className="flex flex-wrap items-center gap-1 text-ui text-muted-foreground">
-      <span>{source === "github" ? t("git:cloneOnComputer") : "Add a folder on"}</span>
+      <span>{source === "github" ? t("git:cloneOnComputer") : t("workspace:addAFolderOn")}</span>
       <ComputerPicker
         computers={computers}
         value={computerId}
@@ -606,8 +606,8 @@ export function CreateProjectDialog(props: {
                 <InputGroupInput
                   id={nameInputId}
                   value={name}
-                  aria-label="Project name"
-                  placeholder="Project name"
+                  aria-label={t("workspace:projectName")}
+                  placeholder={t("workspace:projectName")}
                   maxLength={120}
                   disabled={submitting}
                   onChange={(event) => {
@@ -700,7 +700,7 @@ export function CreateProjectDialog(props: {
                     </button>
                     {!selectedComputer?.available ? (
                       <p role="status" className="text-ui-sm text-muted-foreground">
-                        This computer is unavailable. Reconnect or choose another computer.
+                        {t("workspace:thisComputerIsUnavailableReconnectOrChooseAnother")}
                       </p>
                     ) : null}
                   </div>

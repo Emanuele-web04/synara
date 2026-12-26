@@ -45,9 +45,13 @@ export function useMateProjectIds(): MateProjectIds {
   return MATES_ON ? sharedMateProjectIdsOf(status, mates) : NO_MATES;
 }
 
+const hasMate = (mates: readonly Pick<Mate, "id">[], projectId: ProjectId | null | undefined) =>
+  MATES_ON && projectId != null && mates.some((mate) => mate.id === projectId);
+
 export function useIsMateProject(projectId: ProjectId | null | undefined): boolean {
-  return useMatesStore(
-    (store) =>
-      MATES_ON && projectId != null && store.data.mates.some((mate) => mate.id === projectId),
-  );
+  return useMatesStore((store) => hasMate(store.data.mates, projectId));
+}
+
+export function isMateProject(projectId: ProjectId | null | undefined): boolean {
+  return hasMate(useMatesStore.getState().data.mates, projectId);
 }

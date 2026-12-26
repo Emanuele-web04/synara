@@ -2132,6 +2132,62 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
         expect(provider.state).not.toHaveBeenCalled();
       });
 
+      it("lists only entitled public profiles, and only for the profiles app", async () => {
+        const profileProxySecret = "directory-test-secret";
+        const { app: writer, pay, billing } = paidProfiles();
+        const publish = async (body: Record<string, unknown>) => {
+          const { token, userId } = await signIn();
+          pay(userId);
+          const base = profileBody(body);
+          expect((await putProfile(writer, token, base)).status).toBe(200);
+          return { userId, handle: base.handle };
+        };
+        const listed = await publish({ public: true });
+        const hidden = await publish({ public: false });
+        const lapsed = await publish({ public: true });
+        const deleting = await publish({ public: true });
+        await pool.query("UPDATE billing_accounts SET access_granted=false WHERE user_id=$1", [
+          lapsed.userId,
+        ]);
+        await pool.query("INSERT INTO account_deletions (user_id) VALUES ($1)", [deleting.userId]);
+
+        const { app } = buildApp({ billing, profileBillingEnforced: true, profileProxySecret });
+        const list = (target: Hono, secret?: string) =>
+          target.request("/api/v1/profiles", {
+            headers: secret ? { "x-synara-proxy-secret": secret } : {},
+          });
+        for (const denied of [
+          await list(app),
+          await list(app, "wrong-secret"),
+          await list(writer, profileProxySecret),
+        ]) {
+          expect(denied.status).toBe(404);
+          expect(await denied.text()).not.toContain(listed.handle);
+        }
+
+        const response = await list(app, profileProxySecret);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        const body = (await response.json()) as { handles: string[] };
+        expect(Object.keys(body)).toEqual(["handles"]);
+        expect(body.handles).toContain(listed.handle);
+        for (const { handle } of [hidden, lapsed, deleting])
+          expect(body.handles).not.toContain(handle);
+
+        const { app: broken } = buildApp({
+          billing: {
+            ...billing,
+            storedAccessByUser: async () => {
+              throw new Error("ledger unavailable");
+            },
+          },
+          profileBillingEnforced: true,
+          profileProxySecret,
+        });
+        expect((await list(broken, profileProxySecret)).status).toBe(503);
+        await pool.query("DELETE FROM account_deletions WHERE user_id=$1", [deleting.userId]);
+      });
+
       it("refuses to publish while the subscription cannot be verified", async () => {
         const { app, provider } = paidProfiles();
         const { token } = await signIn();

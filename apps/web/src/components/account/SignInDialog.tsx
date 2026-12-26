@@ -21,6 +21,8 @@ import {
 import { cn } from "~/lib/utils";
 import { SIGN_IN_ACCENT_CLASS_NAME, SignInOrbit } from "./SignInOrbit";
 import { settleAfter } from "~/lib/settle";
+import { t } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 interface SignInDialogProps {
   readonly open: boolean;
@@ -78,9 +80,9 @@ function DismissRow(props: { onDismiss: () => void }) {
       className="flex items-center gap-2 self-center text-ui-sm text-muted-foreground hover:text-foreground"
       onClick={props.onDismiss}
     >
-      Not now
+      {t("common:notNow")}
       <Kbd aria-hidden className="h-5 bg-foreground/6 px-1.5 font-normal text-ui-xs">
-        esc
+        {t("common:esc2")}
       </Kbd>
     </button>
   );
@@ -235,10 +237,10 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
     <div className="flex flex-col items-center gap-3 py-2 text-center">
       <div className="flex items-center gap-2 text-ui text-muted-foreground">
         <Spinner className="size-3.5" />
-        <span>Waiting for your browser…</span>
+        <span>{t("common:waitingForYourBrowser")}</span>
       </div>
       <p className="text-ui-sm text-muted-foreground">
-        Finish signing in with your provider, then return here.
+        {t("common:finishSigningInWithYourProviderThenReturn")}
       </p>
       <Button
         variant="ghost"
@@ -252,10 +254,10 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
           setSsoWait(null);
         }}
       >
-        Stop waiting
+        {t("common:stopWaiting")}
       </Button>
       <p className="text-ui-sm text-muted-foreground">
-        A page you already approved may still finish signing in.
+        {t("common:aPageYouAlreadyApprovedMayStillFinish")}
       </p>
     </div>
   ) : null;
@@ -271,7 +273,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2.5 pb-1">
           <img src="/app-icons/dark.png" alt="" className="size-7 shrink-0" draggable={false} />
-          <SignInPanelTitle variant={variant}>Sign in to Synara</SignInPanelTitle>
+          <SignInPanelTitle variant={variant}>{t("common:signInToSynara")}</SignInPanelTitle>
         </div>
         {ssoWaiting ?? (
           <>
@@ -283,7 +285,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
               onClick={() => void handleSso("apple")}
             >
               <SiApple className="size-3.5" aria-hidden />
-              Continue with Apple
+              {t("common:continueWithApple")}
             </Button>
             <div className="grid grid-cols-2 gap-2">
               <Button
@@ -320,8 +322,8 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                 <InputGroupInput
                   type="email"
                   autoComplete="email"
-                  placeholder="you@company.com"
-                  aria-label="Email"
+                  placeholder={t("common:youCompanyCom")}
+                  aria-label={t("common:email")}
                   value={email}
                   disabled={busy}
                   aria-invalid={error !== null || undefined}
@@ -331,7 +333,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                 <InputGroupAddon align="inline-end">
                   <Button type="submit" size="xs" shape="capsule" variant="subtle" disabled={busy}>
                     {account.sendOtp.isPending ? <Spinner className="size-3" /> : null}
-                    Send code
+                    {t("common:sendCode")}
                   </Button>
                 </InputGroupAddon>
               </InputGroup>
@@ -350,9 +352,9 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
       <SignInOrbit />
       <div className="flex flex-col gap-4 px-6 pb-5">
         <div className="flex flex-col items-center gap-1.5 pb-1 text-center">
-          <SignInPanelTitle variant={variant}>Sign in to Synara</SignInPanelTitle>
+          <SignInPanelTitle variant={variant}>{t("common:signInToSynara")}</SignInPanelTitle>
           <p className="text-ui leading-snug text-muted-foreground">
-            Your profile and workspace, on every device.
+            {t("common:yourProfileAndWorkspaceOnEveryDevice")}
           </p>
         </div>
 
@@ -370,8 +372,8 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                 <InputGroupInput
                   type="email"
                   autoComplete="email"
-                  placeholder="Email address"
-                  aria-label="Email"
+                  placeholder={t("common:emailAddress")}
+                  aria-label={t("common:email")}
                   className="caret-[var(--sign-in-accent)]"
                   value={email}
                   // Read-only, not disabled, while busy: a disabled field drops focus and a failed send must leave the user typing.
@@ -387,7 +389,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                     disabled={busy}
                   >
                     {account.sendOtp.isPending ? <Spinner className="size-3.5" /> : null}
-                    Send code
+                    {t("common:sendCode")}
                     <Kbd
                       aria-hidden
                       className="h-5 bg-primary-foreground/12 px-1.5 text-ui-xs text-primary-foreground/70"
@@ -408,7 +410,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
                   key={provider}
                   variant="outline"
                   size="lg"
-                  aria-label={`Continue with ${label}`}
+                  aria-label={t("common:continueWithLabel", { label })}
                   className="h-10.5 rounded-xl bg-foreground/3 sm:h-10.5"
                   disabled={busy}
                   onClick={() => void handleSso(provider)}
@@ -555,7 +557,7 @@ function CodeInput(props: {
         // Read-only, not disabled, while a code is checked: a disabled input loses focus so a wrong code leaves nothing to type into.
         readOnly={submitting}
         aria-busy={submitting || undefined}
-        aria-label="Sign-in code"
+        aria-label={t("common:signInCode")}
         aria-invalid={entry.error !== null || undefined}
         aria-describedby={entry.error !== null ? entry.errorId : undefined}
         autoFocus
@@ -625,9 +627,9 @@ function DialogCodeEntryStep({
       <SignInOrbit mail />
       <div className="flex flex-col gap-4 px-6 pb-5">
         <div className="flex flex-col items-center gap-1.5 pb-1 text-center">
-          <SignInPanelTitle variant="dialog">Check your email</SignInPanelTitle>
+          <SignInPanelTitle variant="dialog">{t("common:checkYourEmail")}</SignInPanelTitle>
           <p className="text-ui leading-snug text-muted-foreground">
-            {entry.resent ? "New code sent to " : "Code sent to "}
+            {entry.resent ? t("common:newCodeSentTo") : t("common:codeSentTo")}
             <span className="text-foreground">{email}</span>
             {" · "}
             <button
@@ -635,7 +637,7 @@ function DialogCodeEntryStep({
               className="text-[var(--sign-in-accent)] underline-offset-2 hover:underline"
               onClick={onUseDifferentEmail}
             >
-              Change email
+              {t("common:changeEmail")}
             </button>
           </p>
         </div>
@@ -656,10 +658,10 @@ function DialogCodeEntryStep({
             {submitting ? (
               <>
                 <Spinner className="size-3.5" />
-                Signing you in…
+                {t("common:signingYouIn")}
               </>
             ) : (
-              "Paste works too."
+              t("common:pasteWorksToo")
             )}
           </p>
           <Button
@@ -669,7 +671,7 @@ function DialogCodeEntryStep({
             disabled={entry.resendDisabled}
             onClick={() => void entry.handleResend()}
           >
-            Resend
+            {t("common:resend")}
             {entry.cooldownSecondsLeft > 0 ? (
               <span className="font-mono text-ui-xs text-muted-foreground tabular-nums">
                 {formatResendCountdown(entry.cooldownSecondsLeft)}
@@ -697,14 +699,16 @@ function CodeEntryStep({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col items-center gap-3 text-center">
         <SynaraLogo className="size-8" />
-        <SignInPanelTitle variant="embedded">Check your email</SignInPanelTitle>
+        <SignInPanelTitle variant="embedded">{t("common:checkYourEmail")}</SignInPanelTitle>
         <p className="text-ui leading-snug text-muted-foreground">
           {entry.resent ? (
-            "New code sent"
+            t("common:newCodeSent")
           ) : (
-            <>
-              We sent a 6-digit code to <span className="text-foreground">{email}</span>
-            </>
+            <Translation
+              message="common:sentCodeToEmail"
+              values={{ email }}
+              components={{ email: <span className="text-foreground" /> }}
+            />
           )}
         </p>
       </div>
@@ -721,19 +725,19 @@ function CodeEntryStep({
 
         <Button type="submit" className="mt-1 w-full" disabled={!entry.complete || submitting}>
           {submitting ? <Spinner className="size-3.5" /> : null}
-          Verify
+          {t("common:verify")}
         </Button>
       </form>
 
       <p className="text-center text-ui-sm text-muted-foreground">
-        Didn't get it?{" "}
+        {t("common:didntGetIt")}{" "}
         <button
           type="button"
           className="underline underline-offset-2 enabled:hover:text-foreground disabled:no-underline disabled:opacity-64"
           disabled={entry.resendDisabled}
           onClick={() => void entry.handleResend()}
         >
-          Resend code
+          {t("common:resendCode")}
           {entry.cooldownSecondsLeft > 0
             ? ` (${formatResendCountdown(entry.cooldownSecondsLeft)})`
             : ""}
@@ -745,7 +749,7 @@ function CodeEntryStep({
         className="self-center text-ui-sm text-muted-foreground hover:text-foreground"
         onClick={onUseDifferentEmail}
       >
-        Use a different email
+        {t("common:useADifferentEmail")}
       </button>
     </div>
   );

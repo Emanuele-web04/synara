@@ -1,6 +1,7 @@
 import type { ThreadId } from "@synara/contracts";
 
-import type { ThreadStatusPill } from "./components/Sidebar.logic";
+import { resolveProjectStatusIndicator, type ThreadStatusPill } from "./components/Sidebar.logic";
+import { resolveActivityPriorityTier } from "./components/SidebarActivityView.logic";
 import type { RightDockThreadState } from "./rightDockStore.logic";
 
 /**
@@ -119,6 +120,11 @@ export interface InfinityDesktop {
    * desktop. Canvas-level, not per thread; absent in layouts stored before it existed.
    */
   readonly inspectorOpen?: boolean;
+  /**
+   * One column (Tidy up, Stacked): new panes go under the others instead of beside them.
+   * Absent in layouts stored before it existed.
+   */
+  readonly stacked?: boolean;
 }
 
 export interface InfinityLayoutState {
@@ -271,11 +277,11 @@ function cellBounds(cells: readonly InfinityCell[]): CellBounds | null {
 }
 
 /** The world box around a set of cells (no outer gutter). */
-function boundsWorldRect(bounds: CellBounds): InfinityRect {
+function boundsWorldRect(bounds: CellBounds, pitchX = infinityPitchX()): InfinityRect {
   return {
-    left: bounds.minCol * infinityPitchX(),
+    left: bounds.minCol * pitchX,
     top: bounds.minRow * INFINITY_PITCH_Y,
-    width: (bounds.maxCol - bounds.minCol + 1) * infinityPitchX() - INFINITY_GUTTER,
+    width: (bounds.maxCol - bounds.minCol + 1) * pitchX - INFINITY_GUTTER,
     height: (bounds.maxRow - bounds.minRow + 1) * INFINITY_PITCH_Y - INFINITY_GUTTER,
   };
 }
@@ -731,11 +737,13 @@ export function infinityMinimapFrame(
   panes: readonly InfinityCell[],
   maxWidth: number,
   maxHeight: number,
+  paneWidth = infinityCellWidth(),
 ): InfinityMinimapFrame | null {
   const bounds = cellBounds(panes);
   if (!bounds) return null;
-  const box = boundsWorldRect(bounds);
-  const margin = infinityPitchX() / 2;
+  const pitchX = paneWidth + INFINITY_GUTTER;
+  const box = boundsWorldRect(bounds, pitchX);
+  const margin = pitchX / 2;
   const worldWidth = box.width + 2 * margin;
   const worldHeight = box.height + 2 * margin;
   const scale = Math.min(maxWidth / worldWidth, maxHeight / worldHeight);
@@ -776,6 +784,16 @@ export function infinityPaneAt(
   return panes.find((pane) => pane.id !== ignorePaneId && sameInfinityCell(pane, cell)) ?? null;
 }
 
+/** The first free cell under `anchor` in its column (a stacked desktop's new panes). */
+function nextFreeInfinityCellBelow(
+  panes: readonly InfinityPane[],
+  anchor: InfinityCell,
+): InfinityCell {
+  let row = anchor.row + 1;
+  while (infinityPaneAt(panes, { col: anchor.col, row })) row += 1;
+  return { col: anchor.col, row };
+}
+
 /**
  * Where a new pane goes: the first free cell right of `anchor` in its row (a new thread joins
  * the focused pane's row), or the first free cell of row 0 without an anchor.
@@ -790,23 +808,23 @@ export function nextFreeInfinityCell(
   return { col, row };
 }
 
-/** The free cell nearest `target` (itself when free), ignoring the pane being moved. */
-export function nearestFreeInfinityCell(
-  panes: readonly InfinityPane[],
+/** The cell nearest `target` (itself included) that `fits`, up to `maxRadius` cells away. */
+function nearestInfinityCellWhere(
   target: InfinityCell,
-  ignorePaneId?: string,
-): InfinityCell {
-  if (!infinityPaneAt(panes, target, ignorePaneId)) return target;
+  maxRadius: number,
+  fits: (cell: InfinityCell) => boolean,
+): InfinityCell | null {
+  if (fits(target)) return target;
   // Rings of growing Chebyshev distance; within a ring the straight-line nearest wins, then
   // the one further left/up, so the result never depends on iteration quirks.
-  for (let radius = 1; radius <= panes.length + 1; radius += 1) {
+  for (let radius = 1; radius <= maxRadius; radius += 1) {
     let best: InfinityCell | null = null;
     let bestDistance = Infinity;
     for (let dRow = -radius; dRow <= radius; dRow += 1) {
       for (let dCol = -radius; dCol <= radius; dCol += 1) {
         if (Math.max(Math.abs(dRow), Math.abs(dCol)) !== radius) continue;
         const cell = { col: target.col + dCol, row: target.row + dRow };
-        if (infinityPaneAt(panes, cell, ignorePaneId)) continue;
+        if (!fits(cell)) continue;
         const distance = Math.hypot(dCol, dRow);
         if (distance < bestDistance - 1e-9) {
           best = cell;
@@ -816,7 +834,70 @@ export function nearestFreeInfinityCell(
     }
     if (best) return best;
   }
-  return nextFreeInfinityCell(panes, target);
+  return null;
+}
+
+/** The free cell nearest `target` (itself when free), ignoring the pane being moved. */
+export function nearestFreeInfinityCell(
+  panes: readonly InfinityPane[],
+  target: InfinityCell,
+  ignorePaneId?: string,
+): InfinityCell {
+  return (
+    nearestInfinityCellWhere(
+      target,
+      panes.length + 1,
+      (cell) => !infinityPaneAt(panes, cell, ignorePaneId),
+    ) ?? nextFreeInfinityCell(panes, target)
+  );
+}
+
+const infinityCellKey = (cell: InfinityCell) => `${cell.col}:${cell.row}`;
+
+export function offsetInfinityCell(cell: InfinityCell, offset: InfinityCell): InfinityCell {
+  return { col: cell.col + offset.col, row: cell.row + offset.row };
+}
+
+/**
+ * The offset (in cells) nearest `offset` that lands every pane in `movingIds` on a cell no
+ * other pane has, so panes moved together keep their shape.
+ */
+export function nearestFreeInfinityOffset(
+  panes: readonly InfinityPane[],
+  movingIds: ReadonlySet<string>,
+  offset: InfinityCell,
+): InfinityCell {
+  const moving = panes.filter((pane) => movingIds.has(pane.id));
+  const taken = new Set(panes.filter((pane) => !movingIds.has(pane.id)).map(infinityCellKey));
+  // Never the fallback: the other panes rule out at most moving × others offsets, fewer than
+  // the search visits.
+  return (
+    nearestInfinityCellWhere(offset, panes.length + 1, (candidate) =>
+      moving.every((pane) => !taken.has(infinityCellKey(offsetInfinityCell(pane, candidate)))),
+    ) ?? { col: 0, row: 0 }
+  );
+}
+
+export function infinityPanesInMarquee(
+  panes: readonly InfinityPane[],
+  from: { readonly x: number; readonly y: number },
+  to: { readonly x: number; readonly y: number },
+): string[] {
+  const left = Math.min(from.x, to.x);
+  const right = Math.max(from.x, to.x);
+  const top = Math.min(from.y, to.y);
+  const bottom = Math.max(from.y, to.y);
+  return panes
+    .filter((pane) => {
+      const box = infinityCellWorldRect(pane);
+      return (
+        box.left < right &&
+        box.left + box.width > left &&
+        box.top < bottom &&
+        box.top + box.height > top
+      );
+    })
+    .map((pane) => pane.id);
 }
 
 /** The cell a pane dropped with its top-left corner at this world point snaps to. */
@@ -909,8 +990,8 @@ export function adjacentInfinityDesktopId(
 }
 
 /**
- * Puts a thread on a desktop in the next free cell after the focused pane and focuses it. A
- * thread already on the desktop is focused where it is instead of added twice.
+ * Puts a thread on a desktop in the next free cell after the focused pane (under it on a
+ * stacked desktop) and focuses it. A thread already on the desktop is focused where it is instead of added twice.
  */
 export function addInfinityThreadPane(
   state: InfinityLayoutState,
@@ -928,7 +1009,10 @@ export function addInfinityThreadPane(
     desktop.panes.find((pane) => pane.id === desktop.focusedPaneId) ??
     desktop.panes[desktop.panes.length - 1] ??
     null;
-  const cell = nextFreeInfinityCell(desktop.panes, anchor);
+  const cell =
+    desktop.stacked && anchor
+      ? nextFreeInfinityCellBelow(desktop.panes, anchor)
+      : nextFreeInfinityCell(desktop.panes, anchor);
   return {
     state: updateDesktop(state, desktopId, (current) => ({
       ...current,
@@ -941,8 +1025,8 @@ export function addInfinityThreadPane(
 
 /**
  * Puts a child thread (an orchestration child) next to its parent's pane: in the row below
- * the parent, from the parent's column, in the first free cell to the right. Focus and the
- * camera stay as they are. Null when the parent is not on the desktop or the child already is.
+ * the parent, from the parent's column, in the first free cell to the right (on a stacked
+ * desktop, the first free cell under the parent). Focus and the camera stay as they are. Null when the parent is not on the desktop or the child already is.
  */
 export function addInfinityChildPane(
   state: InfinityLayoutState,
@@ -956,7 +1040,9 @@ export function addInfinityChildPane(
   if (!desktop || !parent || desktop.panes.some((pane) => pane.threadId === threadId)) {
     return null;
   }
-  const cell = nextFreeInfinityCell(desktop.panes, { col: parent.col - 1, row: parent.row + 1 });
+  const cell = desktop.stacked
+    ? nextFreeInfinityCellBelow(desktop.panes, parent)
+    : nextFreeInfinityCell(desktop.panes, { col: parent.col - 1, row: parent.row + 1 });
   const pane: InfinityPane = { id: paneId, threadId, col: cell.col, row: cell.row };
   return {
     state: updateDesktop(state, desktopId, (current) => ({
@@ -966,6 +1052,35 @@ export function addInfinityChildPane(
     })),
     pane,
   };
+}
+
+/**
+ * Puts threads on a desktop after its last pane in reading order, wrapping at Tidy up's width
+ * (on a stacked desktop, under its last pane). Focus and the camera stay as they are.
+ */
+export function appendInfinityPanes(
+  state: InfinityLayoutState,
+  desktopId: string,
+  added: readonly Pick<InfinityPane, "id" | "threadId">[],
+): InfinityLayoutState {
+  if (added.length === 0) return state;
+  return updateDesktop(state, desktopId, (desktop) => {
+    const panes = [...desktop.panes];
+    const bounds = cellBounds(panes) ?? { minCol: 0, maxRow: 0 };
+    const columns = tidyColumns(panes, desktop.stacked);
+    const last = infinityPanesInReadingOrder(panes).at(-1);
+    let col = last ? last.col + 1 : bounds.minCol;
+    let row = bounds.maxRow;
+    for (const pane of added) {
+      if (col >= bounds.minCol + columns) {
+        col = bounds.minCol;
+        row += 1;
+      }
+      panes.push({ id: pane.id, threadId: pane.threadId, col, row });
+      col += 1;
+    }
+    return { ...desktop, panes, focusedPaneId: desktop.focusedPaneId ?? panes[0]!.id };
+  });
 }
 
 /**
@@ -1004,14 +1119,20 @@ export function insertInfinityDesktop(
 
 /**
  * Moves the listed panes to their cells (tidy up, or undoing it). A cell taken by a pane not
- * in the list sends the moved pane to the nearest free cell instead.
+ * in the list sends the moved pane to the nearest free cell instead. `stacked`, when given,
+ * is how the desktop takes new panes from then on.
  */
 export function arrangeInfinityPanes(
   state: InfinityLayoutState,
   desktopId: string,
   cells: Readonly<Record<string, InfinityCell>>,
+  stacked?: boolean,
 ): InfinityLayoutState {
-  return updateDesktop(state, desktopId, (desktop) => {
+  return updateDesktop(state, desktopId, (current) => {
+    const desktop =
+      stacked === undefined || stacked === (current.stacked ?? false)
+        ? current
+        : { ...current, stacked };
     const moving = desktop.panes.filter((pane) => cells[pane.id] !== undefined);
     if (moving.length === 0) return desktop;
     const placed: InfinityPane[] = desktop.panes.filter((pane) => cells[pane.id] === undefined);
@@ -1029,18 +1150,17 @@ export function arrangeInfinityPanes(
 
 /**
  * Tidy up: the panes in `order` laid row by row from the top-left of their current bounds,
- * each row as wide as the widest current row (at least three columns). Panes left out of
- * `order` follow in reading order.
+ * each row as wide as the widest current row (at least three columns), or one under the other
+ * when `stacked`. Panes left out of `order` follow in reading order.
  */
 export function tidyInfinityCells(
   panes: readonly InfinityPane[],
   order: readonly string[],
+  stacked = false,
 ): Record<string, InfinityCell> {
   const bounds = cellBounds(panes);
   if (!bounds) return {};
-  const perRow = new Map<number, number>();
-  for (const pane of panes) perRow.set(pane.row, (perRow.get(pane.row) ?? 0) + 1);
-  const columns = Math.max(TIDY_MIN_COLUMNS, ...perRow.values());
+  const columns = tidyColumns(panes, stacked);
   const known = new Set(order);
   const ids = [
     ...order.filter((id) => panes.some((pane) => pane.id === id)),
@@ -1060,11 +1180,18 @@ export function tidyInfinityCells(
 
 const TIDY_MIN_COLUMNS = 3;
 
+function tidyColumns(panes: readonly InfinityPane[], stacked = false): number {
+  if (stacked) return 1;
+  const perRow = new Map<number, number>();
+  for (const pane of panes) perRow.set(pane.row, (perRow.get(pane.row) ?? 0) + 1);
+  return Math.max(TIDY_MIN_COLUMNS, ...perRow.values());
+}
+
 /** The orders Tidy up lays a desktop's panes out in. */
-export type InfinityTidyMode = "compact" | "status" | "recent";
+export type InfinityTidyMode = "compact" | "stacked" | "status" | "recent";
 
 /**
- * The pane order a Tidy up lays out: reading order ("compact"); grouped by status rank,
+ * The pane order a Tidy up lays out: reading order ("compact", "stacked"); grouped by status rank,
  * reading order within each group ("status"); or most recently active first, panes with no
  * known activity after them in reading order ("recent").
  */
@@ -1215,28 +1342,19 @@ export interface InfinityStatusCount {
 }
 
 /**
- * A desktop chip's dot: "attention" when a thread on it needs you (it wins), "running" when
- * one works, none otherwise (finished work is the top strip's to report). The sidebar's
- * space tabs read pills the same way.
+ * The status a desktop chip's dot shows, in the thread's own colour as on the minimap: a
+ * thread that needs you wins over one that works, which wins over finished work.
  */
-export function infinityDesktopActivityTone(
+export function infinityDesktopStatusPill(
   pills: readonly (ThreadStatusPill | null)[],
-): "attention" | "running" | null {
-  let running = false;
-  for (const pill of pills) {
-    if (!pill || pill.label === "Completed") continue;
-    if (
-      pill.label === "Working" ||
-      pill.label === "Connecting" ||
-      pill.label === "In Background" ||
-      pill.label === "Preparing worktree"
-    ) {
-      running = true;
-      continue;
-    }
-    return "attention";
-  }
-  return running ? "running" : null;
+): ThreadStatusPill | null {
+  const needsYou = pills.filter(
+    (pill) =>
+      pill !== null &&
+      pill.label !== "Completed" &&
+      resolveActivityPriorityTier(pill) !== "working",
+  );
+  return resolveProjectStatusIndicator(needsYou.length > 0 ? needsYou : pills);
 }
 
 /** Counts the desktop's thread statuses the top strip shows; other statuses are left out. */
@@ -1313,6 +1431,7 @@ function sanitizeDesktop(value: unknown): InfinityDesktop | null {
     camera: sanitizeCamera(desktop.camera),
     // Optional: older layouts have no inspector state, and anything but `true` is closed.
     ...(desktop.inspectorOpen === true ? { inspectorOpen: true } : {}),
+    ...(desktop.stacked === true ? { stacked: true } : {}),
   };
 }
 

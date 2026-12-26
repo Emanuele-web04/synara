@@ -104,7 +104,7 @@ export function ExecutionFolderPicker({
     >
       <DialogPopup showCloseButton={!creating}>
         <DialogHeader>
-          <DialogTitle>Choose a folder on {label}</DialogTitle>
+          <DialogTitle>{t("workspace:chooseAFolderOn", { host: label })}</DialogTitle>
           <DialogDescription>
             {createFolder
               ? t("workspace:folderPickerDescription")
@@ -121,7 +121,7 @@ export function ExecutionFolderPicker({
           >
             <div className="min-w-0 flex-1 space-y-1.5">
               <label htmlFor={pathId} className="text-ui-sm text-muted-foreground">
-                Folder path
+                {t("workspace:folderPath")}
               </label>
               <FolderPathInput
                 browse={browse}
@@ -141,7 +141,7 @@ export function ExecutionFolderPicker({
               />
             </div>
             <Button type="submit" variant="outline" disabled={creating || !path.trim()}>
-              Go
+              {t("workspace:go")}
             </Button>
           </form>
           <div className="flex items-center justify-between gap-2">
@@ -149,7 +149,10 @@ export function ExecutionFolderPicker({
               className="min-w-0 truncate text-ui-sm text-muted-foreground"
               title={listing?.parentPath}
             >
-              {listing?.parentPath ?? (error ? "Folder unavailable" : "Loading folders…")}
+              {listing?.parentPath ??
+                (error
+                  ? t("workspace:folderUnavailable")
+                  : t("workspace:projectPicker_loadingFolders"))}
             </p>
             {createFolder && (
               <Button
@@ -172,7 +175,7 @@ export function ExecutionFolderPicker({
               }
               onClick={() => listing && openFolder(`${listing.parentPath}/..`)}
             >
-              Up
+              {t("workspace:up")}
             </Button>
           </div>
           {folderName !== null && listing && createFolder && (
@@ -220,7 +223,7 @@ export function ExecutionFolderPicker({
           ) : null}
           <div
             className="h-64 overflow-y-auto rounded-xl border border-border"
-            aria-label={`Folders on ${label}`}
+            aria-label={t("workspace:foldersOnLabel", { label })}
             aria-busy={!listing && !error}
           >
             {listing?.entries.map((entry) => (
@@ -237,20 +240,20 @@ export function ExecutionFolderPicker({
             ))}
             {listing?.entries.length === 0 ? (
               <p className="px-3 py-4 text-ui text-muted-foreground">
-                No subfolders. You can select this folder.
+                {t("workspace:noSubfoldersYouCanSelectThisFolder")}
               </p>
             ) : null}
           </div>
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={creating} onClick={() => onClose(null)}>
-            Cancel
+            {t("workspace:cancel")}
           </Button>
           <Button
             disabled={creating || !listing || path !== listing.parentPath}
             onClick={() => listing && onClose(listing.parentPath)}
           >
-            Use folder
+            {t("workspace:useFolder")}
           </Button>
         </DialogFooter>
       </DialogPopup>

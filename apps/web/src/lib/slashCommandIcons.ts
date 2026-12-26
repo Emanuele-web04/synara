@@ -15,6 +15,7 @@ import {
   MessageCircleIcon,
   Minimize2,
   TemporaryThreadIcon,
+  WorkflowIcon,
 } from "./icons";
 
 export const SLASH_COMMAND_ICONS: Record<string, LucideIcon> = {
@@ -33,6 +34,7 @@ export const SLASH_COMMAND_ICONS: Record<string, LucideIcon> = {
   feedback: BugIcon,
   automation: ClockIcon,
   design: CanvasIcon,
+  swarm: WorkflowIcon,
   goal: GoalIcon,
   "computer-use": ComputerUseIcon,
 };

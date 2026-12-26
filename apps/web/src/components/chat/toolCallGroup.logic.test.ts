@@ -159,6 +159,7 @@ describe("isSummarizableToolCallEntry", () => {
     expect(
       isSummarizableToolCallEntry(workEntry({ id: "connector", connectorProposalId: "pending" })),
     ).toBe(false);
+    expect(isSummarizableToolCallEntry(workEntry({ id: "swarm", swarmId: "swarm-1" }))).toBe(false);
     expect(isSummarizableToolCallEntry(workEntry({ id: "err", tone: "error" }))).toBe(false);
     expect(isSummarizableToolCallEntry(workEntry({ id: "info", tone: "info" }))).toBe(false);
     expect(

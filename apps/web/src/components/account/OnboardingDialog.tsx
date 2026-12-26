@@ -24,6 +24,7 @@ import {
   sanitizeHandleInput,
 } from "~/lib/accountLogic";
 import { cn } from "~/lib/utils";
+import { t } from "~/i18n";
 
 interface OnboardingDialogProps {
   readonly open: boolean;
@@ -113,7 +114,7 @@ export function ProfileSetupForm({
                 key={color}
                 type="button"
                 onClick={() => setAvatarColor(color)}
-                aria-label={`Use ${color}`}
+                aria-label={t("common:useColor", { color })}
                 className={cn(
                   "size-4 rounded-full transition-transform hover:scale-110",
                   avatarColor === color &&
@@ -126,10 +127,10 @@ export function ProfileSetupForm({
         )}
         {variant === "dialog" ? (
           <DialogTitle className="font-system-ui text-lg font-semibold">
-            Set up your profile
+            {t("common:setUpYourProfile")}
           </DialogTitle>
         ) : (
-          <h3 className="text-ui-lg font-medium text-foreground">Set up your profile</h3>
+          <h3 className="text-ui-lg font-medium text-foreground">{t("common:setUpYourProfile")}</h3>
         )}
       </div>
 
@@ -141,24 +142,24 @@ export function ProfileSetupForm({
         }}
       >
         <label className="flex flex-col gap-1.5">
-          <span className={dialogFieldLabelClassName}>Name</span>
+          <span className={dialogFieldLabelClassName}>{t("common:name")}</span>
           <Input
             value={name}
             autoComplete="name"
-            placeholder="Your name"
+            placeholder={t("common:edit_yourName")}
             disabled={saving}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className={dialogFieldLabelClassName}>Handle</span>
+          <span className={dialogFieldLabelClassName}>{t("common:handle")}</span>
           <InputGroup>
             <InputGroupAddon>
               <InputGroupText>@</InputGroupText>
             </InputGroupAddon>
             <InputGroupInput
               value={handle}
-              placeholder="handle"
+              placeholder={t("common:handle2")}
               disabled={saving}
               aria-invalid={formatError !== null || undefined}
               aria-describedby={handleHelpId}
@@ -179,15 +180,17 @@ export function ProfileSetupForm({
             </span>
           ) : (
             <span id={handleHelpId} className="text-ui-sm leading-snug text-muted-foreground">
-              Your profile link, when published: {publicProfileDisplayUrl(handle || "handle")}
+              {t("common:profileLinkWhenPublished", {
+                url: publicProfileDisplayUrl(handle || "handle"),
+              })}
             </span>
           )}
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className={dialogFieldLabelClassName}>Workspace name</span>
+          <span className={dialogFieldLabelClassName}>{t("common:workspaceName")}</span>
           <Input
             value={workspaceName}
-            placeholder="Workspace"
+            placeholder={t("common:workspace")}
             disabled={saving}
             onChange={(event) => setWorkspaceName(event.target.value)}
           />
@@ -201,7 +204,7 @@ export function ProfileSetupForm({
 
         <Button type="submit" className="mt-1 w-full" disabled={saving}>
           {saving ? <Spinner className="size-3.5" /> : null}
-          Finish
+          {t("common:finish")}
         </Button>
       </form>
     </div>

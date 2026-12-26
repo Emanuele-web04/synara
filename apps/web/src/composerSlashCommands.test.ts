@@ -37,6 +37,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: false,
         canOfferExportCommand: false,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
         providerNativeCommandNames: ["computer-use"],
       });
       expect(commands.filter((command) => command === "computer-use")).toHaveLength(1);
@@ -426,6 +427,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["fast", "/model", "status"],
     });
 
@@ -446,6 +448,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["review"],
     });
 
@@ -464,6 +467,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["review", "status"],
     });
 
@@ -484,6 +488,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: true,
+      canOfferSwarmCommand: false,
     });
 
     expect(commands).toEqual([
@@ -512,6 +517,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("fork");
   });
@@ -527,6 +533,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: false,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("export");
   });
@@ -541,6 +548,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["export"],
     });
 
@@ -575,6 +583,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).toContain("compact");
 
@@ -588,6 +597,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("compact");
   });
@@ -607,6 +617,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
         providerNativeCommandNames: ["fork", "branch"],
       });
 
@@ -628,6 +639,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: true,
+        canOfferSwarmCommand: false,
         providerNativeCommandNames: ["design", "slides"],
       });
 
@@ -641,6 +653,27 @@ describe("composerSlashCommands", () => {
     });
   });
 
+  it("offers /swarm only where a swarm can run, over a native command of the same name", () => {
+    const commandsWith = (provider: "claudeAgent" | "codex", canOfferSwarmCommand: boolean) =>
+      getAvailableComposerSlashCommands({
+        provider,
+        supportsFastSlashCommand: true,
+        canOfferCompactCommand: true,
+        canOfferReviewCommand: true,
+        canOfferForkCommand: true,
+        canOfferSideCommand: true,
+        canOfferExportCommand: true,
+        canOfferDesignCommand: false,
+        canOfferSwarmCommand,
+        providerNativeCommandNames: ["swarm"],
+      });
+    for (const provider of ["claudeAgent", "codex"] as const) {
+      expect(commandsWith(provider, true)).toContain("swarm");
+      expect(commandsWith(provider, false)).not.toContain("swarm");
+      expect(shouldHideProviderNativeCommandFromComposerMenu(provider, "swarm")).toBe(true);
+    }
+  });
+
   it("keeps Claude's /design where Synara Design is not offered", () => {
     expect(
       getAvailableComposerSlashCommands({
@@ -652,6 +685,7 @@ describe("composerSlashCommands", () => {
         canOfferSideCommand: true,
         canOfferExportCommand: true,
         canOfferDesignCommand: false,
+        canOfferSwarmCommand: false,
       }),
     ).not.toContain("design");
     expect(

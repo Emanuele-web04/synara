@@ -8,7 +8,11 @@
     "bun.lock",
     "*.tsbuildinfo",
     "**/routeTree.gen.ts",
-    "apps/web/public/mockServiceWorker.js"
+    "apps/web/public/mockServiceWorker.js",
+    "packages/shared/src/locales/*/web.json",
+    "packages/shared/src/locales/*/desktop.json",
+    "!packages/shared/src/locales/en/desktop.json",
+    "packages/shared/src/locales/translated-source.json"
   ],
   "sortPackageJson": {}
 }

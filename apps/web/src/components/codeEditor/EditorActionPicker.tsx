@@ -1,6 +1,6 @@
 import { useTranslation } from "~/i18n";
 
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import {
   Command,
@@ -32,6 +32,7 @@ export function EditorActionPicker(props: {
   rows: readonly EditorActionRow[];
   busy: boolean;
   message?: string | null;
+  finalFocus?: ComponentProps<typeof CommandDialogPopup>["finalFocus"];
   onQueryChange: (query: string) => void;
   onClose: () => void;
   onChoose: (row: EditorActionRow) => void;
@@ -44,7 +45,7 @@ export function EditorActionPicker(props: {
         if (!open) props.onClose();
       }}
     >
-      <CommandDialogPopup aria-label={props.title}>
+      <CommandDialogPopup aria-label={props.title} finalFocus={props.finalFocus}>
         <Command items={props.rows.map((row) => row.id)} mode="none">
           <CommandInput
             aria-label={props.title}

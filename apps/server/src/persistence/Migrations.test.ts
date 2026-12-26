@@ -204,7 +204,7 @@ layer("reconcileMigrationLineage", (it) => {
         executed.map(([id]) => id),
         [
           136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-          154, 155, 156, 157,
+          154, 155, 156, 157, 158,
         ],
       );
       assert.deepStrictEqual(yield* read(), before);
@@ -794,6 +794,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
         [157, "MateParallelTasks"],
+        [158, "Swarms"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -903,6 +904,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 155, name: "MateMemoryCapture" },
           { migration_id: 156, name: "ShellSnapshotRevision" },
           { migration_id: 157, name: "MateParallelTasks" },
+          { migration_id: 158, name: "Swarms" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1092,6 +1094,7 @@ agentGatewayRetentionLegacyLayer(
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
           [157, "MateParallelTasks"],
+          [158, "Swarms"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1242,6 +1245,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
         [157, "MateParallelTasks"],
+        [158, "Swarms"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1335,6 +1339,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
           [157, "MateParallelTasks"],
+          [158, "Swarms"],
         ],
       );
 
@@ -1479,6 +1484,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
         [157, "MateParallelTasks"],
+        [158, "Swarms"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1568,6 +1574,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
           [157, "MateParallelTasks"],
+          [158, "Swarms"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`

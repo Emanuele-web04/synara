@@ -101,7 +101,13 @@ decoration pauses while its chat is hidden.
   chat too, unless what is under the pointer scrolls sideways. Each scroll gesture keeps the
   target it started on until the wheel goes quiet. Space + drag or the middle button pans from
   anywhere. Clicking a pane selects it without moving the view or the caret, and the selected
-  pane wears an accent border. An expanded image covers the window containing the chat.
+  pane wears an accent border. Shift+click (on a live chat, its header) or Shift+drag from the
+  empty canvas selects several panes, and dragging one by its header moves them all, keeping
+  their arrangement, as one undo step. A live pane's "…" holds **Connect to…**: pick another chat
+  on the canvas and a message mentioning it is drafted in the pane's composer, asking its agent
+  to work with that chat's through `synara_send_message`; nothing is sent until you send it. The
+  draft says when the other chat cannot reply (it has less access, or is in a worktree while
+  this one is local), and connecting is refused when this chat cannot message the other. An expanded image covers the window containing the chat.
   On the canvas (no text field focused) the arrows, N/⇧N and 1–9 select
   and centre a pane, C centres the selected one, F toggles full screen and Enter puts the caret
   in its composer; Esc leaves the composer for the canvas. Full screen maximizes the pane over
@@ -114,7 +120,7 @@ decoration pauses while its chat is hidden.
   holds a scrollable row of desktops, like macOS Spaces (switch, add, and a desktop's menu to rename, tidy up or
   delete it; deleting removes the layout only), each with a dot for work in flight or work that
   needs you. A small dock floats at the bottom centre of the canvas, like the macOS Dock: New chat
-  (⌘N while the canvas is open, a pane right of the selected one), Centered mode and the
+  (⌘N while the canvas is open, a pane right of the selected one, or under it on a stacked desktop), Centered mode and the
   inspector; a compact field named after the selected pane's chat ("Reply in …"), which sends
   through that chat's own composer and brings the pane into view if it is off screen (on an
   empty desktop it starts a new chat with that first message; Esc goes back to the canvas); and
@@ -124,8 +130,9 @@ decoration pauses while its chat is hidden.
   corner shows the desktop while the view moves, when zoomed out, or under the pointer (above
   the dock when the canvas is too narrow for both); click or drag it to move. ⌘⌥←/→ (Ctrl+Alt
   elsewhere, the Space shortcuts)
-  switch desktops. A desktop's **Tidy up** (Compact, By status, By recent activity) lays its
-  panes out row by row. On the
+  switch desktops. A desktop's **Tidy up** (Compact, Stacked, By status, By recent activity) lays its
+  panes out row by row; Stacked lays them in one column, and new panes then join under the
+  others until the desktop is tidied up another way. On the
   canvas ⌘Z and ⇧⌘Z undo and redo layout changes this session (moving, closing and adding
   panes, tidying up, renaming and deleting desktops); closing a pane or deleting a desktop also
   shows an Undo toast. / opens a picker of every pane on every desktop, ? opens the shortcuts
@@ -133,7 +140,11 @@ decoration pauses while its chat is hidden.
   attention, on this desktop first. Panes needing attention that are out of view get a marker at
   the canvas's edge; click it to go there. A thread an agent creates for a pane's chat joins that
   desktop below its parent, linked to it by a line, and the parent counts its children still
-  working. **Centered** mode (L or the dock button) keeps the selected pane in the middle
+  working. While Infinity is open, every chat the sidebar lists under **Priority** (running, waiting
+  for you, or finished and unread, in any project) that is on no desktop gets a pane on the
+  active one, after its last pane, without taking focus. A pane stays when its chat leaves
+  Priority; one you close stays away until its chat runs again or returns to Priority.
+  **Centered** mode (L or the dock button) keeps the selected pane in the middle
   even while zooming. A two-finger swipe moves one pane at a time, slowing near the next
   pane so a long gesture stays within that step. Once a swipe picks a chat, keyboard
   shortcuts act on it even as it moves into place. Swipe sideways over the canvas or a chat
@@ -874,6 +885,10 @@ one up.
 
 Parallelism is useful only when ownership is clear.
 
+For many independent tasks in one project, type `/swarm` and an objective in a project chat. The
+agent proposes a plan, and workers start only after you approve it. Read the
+[Swarms guide](./swarms.md) for limits, the usage stop and verification.
+
 Good parallel tasks:
 
 - Touch independent files or subsystems
@@ -920,7 +935,9 @@ complete current list.
 
 ## Canvas
 
-Open **Canvas** from the sidebar to browse named works, folders and Archive. Works
+Open **Synara Design** from the sidebar to browse every design, artifact, image and PDF from
+your chats, filtered by type. Artifacts, images and PDFs are available to everyone. Designs are
+named works with folders and an Archive. Works
 exist independently of chats and can optionally reference a project. Each work has
 ordered pages, its own saved camera and a native chat panel. Continue an associated
 chat or start another; the normal composer, approvals and provider lifecycle apply.
@@ -931,8 +948,9 @@ design editor (layers, inspector, comments, export) beside the chat. Changing a
 heading does not replace its siblings or reset frame placement. Designs are static and
 isolated from the host.
 
-Synara Design is part of Synara Alto (Pro), in Stable and Beta. Without Pro the Synara Design entry
-stays and opens **Upgrade to Alto (Pro)**; saved works are kept and return with Pro.
+Designs are part of Synara Alto (Pro), in every flavor. Without Pro the Designs tab shows
+**Upgrade to Alto (Pro)** and the rest of the page keeps working; saved works are kept and return
+with Pro.
 
 The work stays on its execution computer and uses that app's separate Stable or Beta
 state home. Documents from the earlier canvas format are not migrated. See

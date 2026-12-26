@@ -117,6 +117,12 @@ export const PublicProfile = Schema.Struct({
 });
 export type PublicProfile = typeof PublicProfile.Type;
 
+/** Handles only: the directory must not reveal more than the published pages do. */
+export const PublicProfileDirectory = Schema.Struct({
+  handles: Schema.Array(Schema.String),
+});
+export type PublicProfileDirectory = typeof PublicProfileDirectory.Type;
+
 export const UsageSummaryDay = Schema.Struct({
   day: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/)),
   tokens: NonNegativeInt,

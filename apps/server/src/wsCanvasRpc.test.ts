@@ -5,12 +5,14 @@ import path from "node:path";
 import {
   type CanvasStreamEvent,
   DESIGN_CANVAS_PRO_REQUIRED_CODE,
+  ThreadId,
   WS_METHODS,
   WsRpcError,
 } from "@synara/contracts";
 import { Cause, Effect, Exit, Fiber, Schema, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { CanvasMediaQueryShape } from "./canvasMediaQuery";
 import { DESIGN_CANVAS_OPT_IN_ENV } from "./designCanvasAccess";
 import {
   emitProEntitlementChange,
@@ -20,6 +22,7 @@ import {
 import { makeCanvasRpcHandlers } from "./wsCanvasRpc";
 
 const directories: string[] = [];
+const noMedia: CanvasMediaQueryShape["list"] = () => Effect.succeed({ items: [], total: 0 });
 afterEach(async () => {
   vi.unstubAllEnvs();
   registerProEntitlement(undefined);
@@ -28,13 +31,14 @@ afterEach(async () => {
   );
 });
 
-async function setup() {
+async function setup(listMedia = noMedia) {
   const stateDir = await mkdtemp(path.join(tmpdir(), "synara-canvas-rpc-"));
   directories.push(stateDir);
   const handlers = makeCanvasRpcHandlers({
     stateDir,
     projectExists: () => Effect.succeed(true),
     guardEventStream: (_clientId, stream) => stream,
+    listMedia,
     toRpcError: (cause, fallbackMessage) =>
       Schema.is(WsRpcError)(cause) ? cause : new WsRpcError({ message: fallbackMessage }),
   });
@@ -73,12 +77,13 @@ describe("canvas RPCs", () => {
     expect(Object.keys(handlers).toSorted()).toEqual(canvasMethods.toSorted());
   });
 
-  it("refuse every method and the event stream without Synara Pro, writing nothing", async () => {
+  it("refuse every design method and the event stream without Synara Pro, writing nothing", async () => {
     vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "");
     proState.pro = false;
     registerProEntitlement(proSource);
     const { stateDir, handlers } = await setup();
     for (const [method, handler] of Object.entries(handlers) as Array<[string, AnyHandler]>) {
+      if (method === WS_METHODS.canvasLibraryItems) continue;
       const result = handler(inputs[method] ?? {}, { clientId: 1 });
       const exit = Stream.isStream(result)
         ? await Effect.runPromiseExit(Stream.runCollect(result as Stream.Stream<unknown, unknown>))
@@ -102,6 +107,42 @@ describe("canvas RPCs", () => {
     registerProEntitlement(proSource);
     const listed = await Effect.runPromise(handlers[WS_METHODS.canvasList]({}));
     expect(listed.works.map((work) => work.id)).toEqual(["work"]);
+  });
+
+  it("merges works with chat media by date, and serves the media alone without Synara Pro", async () => {
+    vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
+    const image = (id: string, updatedAt: string) => ({
+      kind: "image" as const,
+      id,
+      title: id,
+      threadId: ThreadId.makeUnsafe("thread"),
+      threadTitle: "Chat",
+      updatedAt,
+    });
+    const media = [
+      image("newer", "2999-01-01T00:00:00.000Z"),
+      image("older", "2001-01-01T00:00:00.000Z"),
+    ];
+    const listMedia = vi.fn<CanvasMediaQueryShape["list"]>(({ limit }) =>
+      Effect.succeed({ items: media.slice(0, limit), total: media.length }),
+    );
+    const { handlers } = await setup(listMedia);
+    await Effect.runPromise(handlers[WS_METHODS.canvasCreate]({ id: "work", title: "Work" }));
+    const read = async (input: Parameters<(typeof handlers)["canvas.libraryItems"]>[0]) => {
+      const result = await Effect.runPromise(handlers[WS_METHODS.canvasLibraryItems](input));
+      return { ids: result.items.map((item) => item.id), total: result.total };
+    };
+
+    expect(await read({})).toEqual({ ids: ["newer", "work", "older"], total: 3 });
+    expect(await read({ offset: 1, limit: 1 })).toEqual({ ids: ["work"], total: 3 });
+    expect(await read({ kind: "image" })).toEqual({ ids: ["newer", "older"], total: 2 });
+    expect(listMedia).toHaveBeenLastCalledWith({ kind: "image", search: undefined, limit: 50 });
+
+    vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "");
+    proState.pro = false;
+    registerProEntitlement(proSource);
+    expect(await read({})).toEqual({ ids: ["newer", "older"], total: 2 });
+    expect(await read({ kind: "image" })).toEqual({ ids: ["newer", "older"], total: 2 });
   });
 
   it("goes quiet when Pro lapses mid-subscription and repairs with a full refetch when it returns", async () => {

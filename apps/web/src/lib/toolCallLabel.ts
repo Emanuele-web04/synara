@@ -536,6 +536,26 @@ const SYNARA_MCP_TOOL_PRESENTATIONS = {
     completed: "Synara added a project",
     failed: "Synara couldn't add a project",
   },
+  synara_swarm_propose: {
+    running: "Synara is proposing a swarm",
+    completed: "Synara proposed a swarm",
+    failed: "Synara couldn't propose a swarm",
+  },
+  synara_swarm_status: {
+    running: "Synara is checking the swarm",
+    completed: "Synara checked the swarm",
+    failed: "Synara couldn't check the swarm",
+  },
+  synara_swarm_control: {
+    running: "Synara is updating the swarm",
+    completed: "Synara updated the swarm",
+    failed: "Synara couldn't update the swarm",
+  },
+  synara_swarm_report: {
+    running: "Synara is reporting its result",
+    completed: "Synara reported its result",
+    failed: "Synara couldn't report its result",
+  },
   ...SYNARA_BROWSER_TOOL_PRESENTATIONS,
   ...SYNARA_COMPUTER_TOOL_PRESENTATIONS,
 } as const satisfies Record<string, SynaraMcpToolSourcePresentation>;
@@ -1032,6 +1052,30 @@ const SYNARA_MCP_TOOL_PRESENTATION_KEYS = {
     completed: "chat:synaraCheckedHandOffs",
     failed: "chat:synaraCouldnTCheckHandOffs",
     cancelled: "common:synaraStoppedCheckingHandOffs",
+  },
+  synara_swarm_propose: {
+    running: "chat:swarm_tool_propose_running",
+    completed: "chat:swarm_tool_propose_completed",
+    failed: "chat:swarm_tool_propose_failed",
+    cancelled: "chat:swarm_tool_propose_cancelled",
+  },
+  synara_swarm_status: {
+    running: "chat:swarm_tool_status_running",
+    completed: "chat:swarm_tool_status_completed",
+    failed: "chat:swarm_tool_status_failed",
+    cancelled: "chat:swarm_tool_status_cancelled",
+  },
+  synara_swarm_control: {
+    running: "chat:swarm_tool_control_running",
+    completed: "chat:swarm_tool_control_completed",
+    failed: "chat:swarm_tool_control_failed",
+    cancelled: "chat:swarm_tool_control_cancelled",
+  },
+  synara_swarm_report: {
+    running: "chat:swarm_tool_report_running",
+    completed: "chat:swarm_tool_report_completed",
+    failed: "chat:swarm_tool_report_failed",
+    cancelled: "chat:swarm_tool_report_cancelled",
   },
   synara_mate_propose: {
     running: "chat:synaraIsProposingABot",

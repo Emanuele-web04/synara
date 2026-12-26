@@ -19,7 +19,7 @@ Synara works with coding-agent runtimes installed on your machine. These guides 
 | [Codex](/docs/providers/codex)                 | `codex`            | ChatGPT account, API key, or configured model provider | Yes                  |
 | [OpenCode](/docs/providers/opencode)           | `opencode`         | Credentials configured inside OpenCode                 | No                   |
 | [Cursor](/docs/providers/cursor)               | `cursor-agent`     | Cursor browser login or API key                        | No                   |
-| [Antigravity](/docs/providers/antigravity)     | `agy`              | Secure keyring and Google sign-in                      | No                   |
+| [Antigravity](/docs/providers/antigravity)     | `agy`              | Secure keyring and Google sign-in                      | Yes (1.5.0+)         |
 | [Grok Build](/docs/providers/grok)             | `grok`             | Cached account session or xAI API key                  | No                   |
 | [Devin CLI](/docs/providers/devin)             | `devin`            | Devin account login or `WINDSURF_API_KEY`              | No                   |
 | [Pi](/docs/providers/pi)                       | `pi`               | Subscription login or provider API key                 | Yes                  |
@@ -52,7 +52,7 @@ Use the provider’s official installation method. Avoid similarly named third-p
 
 ### Authenticate outside Synara
 
-Start the runtime in a normal terminal and complete its own login or credential flow.
+Start the runtime in a terminal to verify its login. If you use [separate accounts](/docs/features/provider-accounts), choose **Sign in** on the matching account in **Settings → Accounts** so the runtime uses that account’s directory and environment.
 
 </Step>
 <Step>
@@ -77,6 +77,20 @@ Use a disposable repository or harmless read-only request before granting broad 
 
 </Step>
 </Steps>
+
+## Choose how to handle approvals
+
+For a first task, select **Ask for approval** and ask the agent to inspect a file. Review any requests in the conversation. **Full access** allows the runtime to proceed without routine prompts where its policy permits. Synara features with their own confirmation steps can still ask you to decide.
+
+**Auto** lets a provider reviewer handle routine decisions and block or escalate riskier actions. It requires Codex CLI 0.124.0 or newer, or Claude Code 2.1.111 or newer with a supported model and account. A model appearing in the picker does not guarantee that Claude can use Auto.
+
+## Prepare long chats for compaction
+
+Turn on **Settings → Chats → Conversation → Background compaction** to prepare a summary before a long chat fills its context window. It is off by default because preparing a summary uses tokens even when you never use it. Existing chats pick up the change once they can safely resume after active tasks and approvals finish.
+
+[Codex 0.169.0 or newer](/docs/providers/codex#background-compaction) handles this in its own runtime. [Claude Code](/docs/providers/claude-code#background-compaction) prepares a copy between turns. Both can still pause to compact a long turn.
+
+Source evidence: Synara v2.7.0, `docs/providers.md`, `.docs/runtime-modes.md`, `apps/server/src/provider/codexCliVersion.ts` and `apps/server/src/provider/claudeCliVersion.ts`.
 
 ## Provider guides
 

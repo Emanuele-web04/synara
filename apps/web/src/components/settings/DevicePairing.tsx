@@ -13,6 +13,7 @@ import { pendingApprovals, remotePairingLink } from "@synara/shared/remotePairin
 import { Button } from "../ui/button";
 import { RemoteDeviceIcon } from "./ConnectionsRows";
 import { settleAfter } from "~/lib/settle";
+import { t } from "~/i18n";
 
 export type PendingDeviceApproval = ReturnType<typeof pendingApprovals>[number];
 
@@ -179,11 +180,15 @@ export function PendingDeviceApprovalCard({
           >
             {entry.pendingDevice.label}
           </p>
-          <p className="text-ui-sm text-muted-foreground">Wants to control this {computerNoun}</p>
+          <p className="text-ui-sm text-muted-foreground">
+            {t("settings:wantsToControlThis", { computerNoun })}
+          </p>
         </div>
       </div>
       <div className="space-y-1.5 border-t border-border pt-3">
-        <p className="text-ui-xs text-muted-foreground">The device should show this fingerprint</p>
+        <p className="text-ui-xs text-muted-foreground">
+          {t("settings:theDeviceShouldShowThisFingerprint")}
+        </p>
         <code className="block font-mono text-ui-xs break-all text-foreground">
           {entry.pendingDevice.deviceJkt}
         </code>
@@ -196,10 +201,10 @@ export function PendingDeviceApprovalCard({
           disabled={busy}
           onClick={onReject}
         >
-          Reject
+          {t("settings:reject")}
         </Button>
         <Button shape="capsule" className="flex-1" disabled={busy} onClick={onApprove}>
-          Approve
+          {t("settings:approve")}
         </Button>
       </div>
     </div>
@@ -209,7 +214,9 @@ export function PendingDeviceApprovalCard({
 export function PairingCode({ code }: { code: string }) {
   return (
     <div className="flex flex-col items-center gap-2.5">
-      <span className="text-ui-xs font-medium text-muted-foreground">Pairing code</span>
+      <span className="text-ui-xs font-medium text-muted-foreground">
+        {t("settings:pairingCode")}
+      </span>
       <span className="font-mono text-4xl font-medium tracking-[0.12em] text-foreground">
         {code}
       </span>

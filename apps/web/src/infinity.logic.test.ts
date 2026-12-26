@@ -18,6 +18,7 @@ import {
   addInfinityDesktop,
   addInfinityThreadPane,
   adjacentInfinityDesktopId,
+  appendInfinityPanes,
   centreInfinityCamera,
   clampInfinityCellWidth,
   clampInfinityZoom,
@@ -31,7 +32,7 @@ import {
   infinityPitchX,
   infinityCellVisibleShare,
   infinityChildConnectors,
-  infinityDesktopActivityTone,
+  infinityDesktopStatusPill,
   infinityEdgeIndicators,
   infinityMetrics,
   infinityLeasedThreadIds,
@@ -45,7 +46,9 @@ import {
   isCellInRange,
   keepInfinityCellInView,
   moveInfinityPane,
+  infinityPanesInMarquee,
   nearestFreeInfinityCell,
+  nearestFreeInfinityOffset,
   newInfinityPaneCamera,
   nextFreeInfinityCell,
   nextInfinityAttentionPane,
@@ -503,6 +506,60 @@ describe("cells", () => {
   });
 });
 
+describe("several panes at once", () => {
+  const panes = [pane("a", 0, 0), pane("b", 1, 0), pane("c", 2, 0), pane("d", 0, 1)];
+
+  it("moves a group by the offset asked for when every pane lands on a free cell", () => {
+    // Onto cells the group itself leaves.
+    expect(nearestFreeInfinityOffset(panes, new Set(["b", "c"]), { col: 1, row: 0 })).toEqual({
+      col: 1,
+      row: 0,
+    });
+    expect(nearestFreeInfinityOffset(panes, new Set(["a", "d"]), { col: 0, row: 2 })).toEqual({
+      col: 0,
+      row: 2,
+    });
+  });
+
+  it("takes the nearest offset that fits the whole group when one pane has no room", () => {
+    // Down and left puts b on d; straight down is the nearest that clears it for both.
+    expect(nearestFreeInfinityOffset(panes, new Set(["b", "c"]), { col: -1, row: 1 })).toEqual({
+      col: 0,
+      row: 1,
+    });
+    const offset = nearestFreeInfinityOffset(panes, new Set(["a", "d"]), { col: 1, row: 0 });
+    const others = ["1:0", "2:0"];
+    expect(others).not.toContain(`${offset.col}:${offset.row}`);
+    expect(others).not.toContain(`${offset.col}:${1 + offset.row}`);
+    expect(Math.max(Math.abs(offset.col - 1), Math.abs(offset.row))).toBe(1);
+  });
+
+  it("places a single pane where nearestFreeInfinityCell does", () => {
+    for (let col = -1; col <= 3; col += 1) {
+      for (let row = -1; row <= 2; row += 1) {
+        const cell = nearestFreeInfinityCell(panes, { col, row }, "b");
+        const offset = nearestFreeInfinityOffset(panes, new Set(["b"]), { col: col - 1, row });
+        expect([1 + offset.col, offset.row]).toEqual([cell.col, cell.row]);
+      }
+    }
+  });
+
+  it("picks the panes a marquee touches, drawn in any direction", () => {
+    const inB = { x: INFINITY_PITCH_X + 10, y: 10 };
+    const inD = { x: 10, y: INFINITY_PITCH_Y + 10 };
+    expect(infinityPanesInMarquee(panes, inB, inD)).toEqual(["a", "b", "d"]);
+    expect(infinityPanesInMarquee(panes, inD, inB)).toEqual(["a", "b", "d"]);
+    // The gutter between two panes touches neither.
+    expect(
+      infinityPanesInMarquee(
+        panes,
+        { x: INFINITY_PITCH_X - 7, y: 10 },
+        { x: INFINITY_PITCH_X - 1, y: 40 },
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("desktop and pane edits", () => {
   it("puts a new pane in the first free cell right of the focused pane, in its row", () => {
     const panes = [pane("a", 0, 0), pane("b", 1, 0), pane("c", 3, 0), pane("d", 0, 1)];
@@ -777,6 +834,79 @@ describe("tidy up", () => {
   });
 });
 
+describe("a stacked desktop", () => {
+  const stackedLayout = (panes: InfinityPane[], focusedPaneId: string) => {
+    const state = layoutWith(panes, focusedPaneId);
+    return { ...state, desktops: [{ ...state.desktops[0]!, stacked: true }] };
+  };
+
+  it("tidies into one column from the layout's top-left", () => {
+    const panes = [pane("a", 1, 2), pane("b", 3, 2), pane("c", 2, 5)];
+    expect(tidyInfinityCells(panes, ["a", "b", "c"], true)).toEqual({
+      a: { col: 1, row: 2 },
+      b: { col: 1, row: 3 },
+      c: { col: 1, row: 4 },
+    });
+  });
+
+  it("adds new chats and children under the column, leaving every pane where it is", () => {
+    const panes = [pane("a", 0, 0), pane("b", 0, 1), pane("c", 0, 2)];
+    const state = stackedLayout(panes, "a");
+    const added = addInfinityThreadPane(state, "d1", thread("thread-n"), "n").state.desktops[0]!;
+    expect(added.panes.slice(0, 3)).toEqual(panes);
+    expect(added.panes[3]).toMatchObject({ id: "n", col: 0, row: 3 });
+    const child = addInfinityChildPane(state, "d1", thread("thread-k"), "k", thread("thread-b"));
+    expect(child?.pane).toMatchObject({ col: 0, row: 3 });
+  });
+
+  it("is kept in a stored layout, and any other value reads as off", () => {
+    const stored = stackedLayout([pane("a", 0, 0)], "a");
+    expect(sanitizeInfinityLayout(stored)!.desktops[0]!.stacked).toBe(true);
+    const odd = { ...stored, desktops: [{ ...stored.desktops[0]!, stacked: "yes" }] };
+    expect(sanitizeInfinityLayout(odd)!.desktops[0]).not.toHaveProperty("stacked");
+  });
+});
+
+describe("chats added without the user placing them", () => {
+  const added = (...ids: string[]) => ids.map((id) => ({ id, threadId: thread(`thread-${id}`) }));
+  const cells = (state: InfinityLayoutState) =>
+    state.desktops[0]!.panes.map((entry) => [entry.id, entry.col, entry.row]);
+
+  it("follow the last pane and wrap, leaving panes, focus and camera alone", () => {
+    const panes = [pane("a", 2, 1), pane("b", 3, 1)];
+    const state = layoutWith(panes, "b");
+    const next = appendInfinityPanes(state, "d1", added("n", "m", "o"));
+    expect(cells(next)).toEqual([
+      ["a", 2, 1],
+      ["b", 3, 1],
+      ["n", 4, 1],
+      ["m", 2, 2],
+      ["o", 3, 2],
+    ]);
+    expect(next.desktops[0]).toMatchObject({ focusedPaneId: "b", camera: null });
+  });
+
+  it("fill an empty desktop from its first cell and focus the first of them", () => {
+    const next = appendInfinityPanes(layoutWith([]), "d1", added("n", "m", "o", "p"));
+    expect(cells(next)).toEqual([
+      ["n", 0, 0],
+      ["m", 1, 0],
+      ["o", 2, 0],
+      ["p", 0, 1],
+    ]);
+    expect(next.desktops[0]!.focusedPaneId).toBe("n");
+  });
+
+  it("join under the column of a stacked desktop", () => {
+    const state = layoutWith([pane("a", 0, 0), pane("b", 0, 1)], "a");
+    const stacked = { ...state, desktops: [{ ...state.desktops[0]!, stacked: true }] };
+    expect(cells(appendInfinityPanes(stacked, "d1", added("n", "m"))).slice(2)).toEqual([
+      ["n", 0, 2],
+      ["m", 0, 3],
+    ]);
+  });
+});
+
 describe("children next to their parent", () => {
   it("adds a child in the row below its parent, from its column, without taking focus", () => {
     const state = layoutWith([pane("p", 2, 0), pane("x", 2, 1), pane("y", 3, 1)], "x");
@@ -885,12 +1015,16 @@ describe("attention", () => {
 });
 
 describe("desktop chip dots", () => {
-  it("flags work that needs you over work in flight, and nothing for finished work", () => {
-    expect(infinityDesktopActivityTone([null, pill("Completed")])).toBeNull();
-    expect(infinityDesktopActivityTone([pill("Working"), null])).toBe("running");
-    expect(infinityDesktopActivityTone([pill("Working"), pill("Pending Approval")])).toBe(
-      "attention",
-    );
-    expect(infinityDesktopActivityTone([pill("Awaiting Input")])).toBe("attention");
+  it.each([
+    [[null], null],
+    [[null, "Completed"], "Completed"],
+    [["Completed", "Working"], "Working"],
+    [["Working", "Awaiting Input"], "Awaiting Input"],
+    [["Awaiting Input", "Pending Approval"], "Pending Approval"],
+    [["Working", "Plan Ready"], "Plan Ready"],
+    [["In Background", "Reminder"], "Reminder"],
+  ] as const)("shows the most pressing status of %j: %s", (labels, expected) => {
+    const pills = labels.map((label) => (label ? pill(label) : null));
+    expect(infinityDesktopStatusPill(pills)?.label ?? null).toBe(expected);
   });
 });

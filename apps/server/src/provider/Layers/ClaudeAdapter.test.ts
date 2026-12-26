@@ -1756,6 +1756,43 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect.each(["sendTurn", "steerTurn"] as const)(
+    "keeps a prompt out of the queue when Claude disables bypass during %s",
+    (operation) => {
+      const harness = makeHarness();
+      const detail =
+        "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration";
+      const control = vi
+        .spyOn(harness.query, "setPermissionMode")
+        .mockRejectedValueOnce(new Error(detail));
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId, input: "First" });
+        const failure = yield* adapter[operation]({ threadId, input: "Refused" }).pipe(Effect.flip);
+        assert.instanceOf(failure, ProviderAdapterRequestError);
+        assert.equal(control.mock.calls[0]?.[0], "bypassPermissions");
+        assert.include(failure, {
+          provider: "claudeAgent",
+          method: "turn/setPermissionMode",
+          detail,
+        });
+
+        yield* adapter.sendTurn({ threadId, input: "Next", interactionMode: "plan" });
+        const iterator = harness.getLastCreateQueryInput()!.prompt[Symbol.asyncIterator]();
+        yield* Effect.promise(() => iterator.next());
+        const next = yield* Effect.promise(() => iterator.next());
+        assert.include(next.value?.message.content[0]?.text ?? "", "User request:\nNext");
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => control.mockRestore())),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
   it.effect("steers a live turn through the prompt queue without opening a new turn", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -6227,6 +6264,58 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
         Effect.provide(harness.layer),
       );
     });
+
+    const STARTUP_LOGIN_ERROR =
+      "Claude Code couldn't verify your sign-in with Anthropic yet (its sign-in token was still being refreshed, often by another Claude Code process), so it couldn't load your organization's settings.";
+    const failStartupLogin = {
+      result: (query: FakeClaudeQuery) =>
+        query.emit({
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [STARTUP_LOGIN_ERROR],
+          session_id: "sdk-startup-login",
+          uuid: "result-startup-login",
+        } as unknown as SDKMessage),
+      "stream exit": (query: FakeClaudeQuery) =>
+        query.fail(new Error(`Claude Code returned an error result: ${STARTUP_LOGIN_ERROR}`)),
+    };
+
+    for (const [source, fail] of Object.entries(failStartupLogin)) {
+      it.effect(`renews once and asks to sign in when startup fails by ${source}`, () => {
+        const { refreshes, refreshClaudeCredential } = recordRefreshes();
+        const harness = makeHarness({ refreshClaudeCredential });
+        return Effect.gen(function* () {
+          const { adapter, observed, turn } = yield* startInPlaceRetryTurn(harness);
+
+          fail(harness.query);
+          harness.query.fail(
+            new Error(`Claude Code returned an error result: ${STARTUP_LOGIN_ERROR}`),
+          );
+          const completed = yield* observed.next("turn.completed");
+          yield* observed.next("session.exited");
+
+          assert.equal(refreshes.length, 1);
+          assert.equal(completed.type, "turn.completed");
+          if (completed.type === "turn.completed") {
+            assert.equal(String(completed.turnId), String(turn.turnId));
+            assert.equal(completed.payload.state, "failed");
+            assert.equal(completed.payload.errorCode, "login_expired");
+            assert.equal(
+              completed.payload.errorMessage,
+              "Claude login expired. Run `claude auth login`, then retry.",
+            );
+          }
+          for (const type of ["turn.completed", "runtime.error"]) {
+            assert.equal(observed.events.filter((event) => event.type === type).length, 1);
+          }
+          assert.isFalse(yield* adapter.hasSession(THREAD_ID));
+        }).pipe(
+          Effect.provideService(Random.Random, makeDeterministicRandomService()),
+          Effect.provide(harness.layer),
+        );
+      });
+    }
 
     it.effect("settles the turn stopped while the login refreshes", () => {
       let markRefreshStarted!: () => void;

@@ -3,4 +3,6 @@
 import "react";
 import "react-dom/client";
 import "zustand";
-import "./i18n";
+import { initializeI18n } from "./i18n";
+
+void initializeI18n();

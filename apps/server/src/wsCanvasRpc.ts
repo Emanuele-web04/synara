@@ -4,6 +4,7 @@ import {
   type CanvasCopyAssetsInput,
   type CanvasChatSelectionInput,
   type CanvasImportImageInput,
+  type CanvasLibraryItemsInput,
   type CanvasStreamEvent,
   type CanvasSubmitRenderInput,
   type CanvasTurnActivityInput,
@@ -18,6 +19,7 @@ import { canvasImageAsset } from "./canvasAssets";
 import { setCanvasChatSelection } from "./canvasChatSelection";
 import { makeCanvasFontService } from "./canvasFonts";
 import { makeCanvasLibraryStore } from "./canvasLibraryStore";
+import type { CanvasMediaQueryShape } from "./canvasMediaQuery";
 import { registerCanvasRenderClient, submitCanvasRender } from "./canvasRenderRequests";
 import {
   designCanvasProRequiredError,
@@ -34,6 +36,7 @@ export interface CanvasRpcHandlerDeps {
     clientId: number,
     stream: Stream.Stream<CanvasStreamEvent>,
   ) => Stream.Stream<CanvasStreamEvent, WsRpcError>;
+  readonly listMedia: CanvasMediaQueryShape["list"];
   readonly toRpcError: (cause: unknown, fallbackMessage: string) => WsRpcError;
 }
 
@@ -43,12 +46,10 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
   const gate = Effect.suspend(() =>
     isDesignCanvasEnabled() ? Effect.void : Effect.fail(designCanvasProRequiredError()),
   );
+  const withRpcError = <A>(effect: Effect.Effect<A, unknown>) =>
+    effect.pipe(Effect.mapError((cause) => deps.toRpcError(cause, "Canvas operation failed")));
   const canvasEffect = <A>(make: () => Effect.Effect<A, unknown>) =>
-    gate.pipe(
-      Effect.flatMap(() =>
-        make().pipe(Effect.mapError((cause) => deps.toRpcError(cause, "Canvas operation failed"))),
-      ),
-    );
+    gate.pipe(Effect.flatMap(() => withRpcError(make())));
   const canvasRpc = <A>(run: () => Promise<A>) =>
     canvasEffect(() => Effect.tryPromise({ try: run, catch: (error) => error }));
   const withDesignProject = <A>(projectId: ProjectId | null | undefined, run: () => Promise<A>) =>
@@ -99,6 +100,30 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
         : Stream.fail(designCanvasProRequiredError()),
     [WS_METHODS.canvasList]: (input: Parameters<CanvasLibraryStore["list"]>[0]) =>
       canvasRpc(() => canvasLibrary.list(input)),
+    [WS_METHODS.canvasLibraryItems]: ({
+      kind,
+      search,
+      offset = 0,
+      limit = 50,
+    }: CanvasLibraryItemsInput) =>
+      // Chat media is free; only the designs mixed into it need Pro.
+      withRpcError(
+        Effect.gen(function* () {
+          const window = { search, limit: offset + limit };
+          const media = yield* deps.listMedia({ ...window, kind });
+          const designs =
+            kind || !isDesignCanvasEnabled()
+              ? null
+              : yield* Effect.tryPromise(() => canvasLibrary.list({ ...window, archived: false }));
+          return {
+            items: [...media.items, ...(designs?.works ?? [])]
+              .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(offset, offset + limit),
+            total: media.total + (designs?.total ?? 0),
+            unavailableIds: designs?.unavailableIds ?? [],
+          };
+        }),
+      ),
     [WS_METHODS.canvasGet]: (input: CanvasWorkInput) =>
       canvasRpc(() => canvasLibrary.get(input.workId)),
     [WS_METHODS.canvasGetAsset]: (input: CanvasAssetInput) =>

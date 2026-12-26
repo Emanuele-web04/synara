@@ -1115,6 +1115,11 @@ export function createWsNativeApi(): NativeApi {
       },
       onEvent: projectAgentEventListeners.subscribe,
     },
+    swarms: {
+      get: (input) => executionRequest(WS_METHODS.swarmGet, input),
+      resolve: (input) => executionRequest(WS_METHODS.swarmResolve, input),
+      stop: (input) => executionRequest(WS_METHODS.swarmStop, input),
+    },
     mates: {
       list: () => executionRequest(WS_METHODS.matesList, {}),
       ensureMain: (input) => executionRequest(WS_METHODS.matesEnsureMain, input),
@@ -1178,6 +1183,7 @@ export function createWsNativeApi(): NativeApi {
       onEvent: (listener) =>
         transport.subscribe(WS_CHANNELS.canvasEvent, (message) => listener(message.data)),
       list: (input) => executionRequest(WS_METHODS.canvasList, input),
+      libraryItems: (input) => executionRequest(WS_METHODS.canvasLibraryItems, input),
       get: (input) => executionRequest(WS_METHODS.canvasGet, input),
       getAsset: (input) => executionRequest(WS_METHODS.canvasGetAsset, input),
       copyAssets: (input) => executionRequest(WS_METHODS.canvasCopyAssets, input),

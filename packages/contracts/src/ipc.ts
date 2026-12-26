@@ -5,6 +5,8 @@ import type {
   CanvasDuplicateInput,
   CanvasFolder,
   CanvasListInput,
+  CanvasLibraryItemsInput,
+  CanvasLibraryItemsResult,
   CanvasListResult,
   CanvasPageChangeInput,
   CanvasPageLayoutInput,
@@ -38,6 +40,7 @@ import type {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import type { RemoteResourceReference } from "./remoteResources";
+import { UiLanguagePreference } from "./uiLocale";
 import type { DesktopProductAnalyticsBridge } from "./productAnalytics";
 import type {
   EditorDebugStartInput,
@@ -226,6 +229,13 @@ import type {
   MatesUpdateInput,
   MatesUpdateSettingsInput,
 } from "./mates";
+import type {
+  Swarm,
+  SwarmGetInput,
+  SwarmGetResult,
+  SwarmResolveInput,
+  SwarmStopInput,
+} from "./swarm";
 import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -564,6 +574,8 @@ export type DesktopUpdateStatus =
 
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
+export const DesktopLanguagePreference = UiLanguagePreference;
+export type DesktopLanguagePreference = typeof DesktopLanguagePreference.Type;
 
 export const DESKTOP_WINDOW_BLUR_RADIUS_MAX = 64;
 export const DESKTOP_WINDOW_BLUR_RADIUS_MIN = 1;
@@ -1221,6 +1233,10 @@ export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
+  /** Mirrors the renderer language onto native menus and startup dialogs; absent on older builds. */
+  setLanguagePreference?: (preference: DesktopLanguagePreference) => Promise<void>;
+  /** Current OS preference order; synchronous so bootstrap copy and native menus agree. */
+  getSystemLanguages?: () => readonly string[];
   /** Present only when the main process enables Remote's baked-in diagnostics; the historical name is kept for the IPC surface. */
   betaDiagnostics?: {
     rendererReady: () => void;
@@ -1870,6 +1886,11 @@ export interface NativeApi {
       onAccessError?: (error: unknown) => void,
     ) => () => void;
   };
+  swarms: {
+    get: (input: SwarmGetInput) => Promise<SwarmGetResult>;
+    resolve: (input: SwarmResolveInput) => Promise<Swarm>;
+    stop: (input: SwarmStopInput) => Promise<Swarm>;
+  };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
     markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
@@ -1897,6 +1918,7 @@ export interface NativeApi {
   canvas: {
     onEvent: (listener: (event: CanvasStreamEvent) => void) => () => void;
     list: (input: CanvasListInput) => Promise<CanvasListResult>;
+    libraryItems: (input: CanvasLibraryItemsInput) => Promise<CanvasLibraryItemsResult>;
     get: (input: CanvasWorkInput) => Promise<CanvasWork>;
     getAsset: (input: CanvasAssetInput) => Promise<CanvasAssetData>;
     copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;

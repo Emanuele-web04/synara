@@ -132,6 +132,15 @@ export function storedModelDisplaySlug(model: string, provider: ProviderKind): s
     : model;
 }
 
+export function modelSelectionDisplayName(
+  selection: Pick<ModelSelection, "provider" | "model">,
+): string {
+  return (
+    formatModelDisplayName(storedModelDisplaySlug(selection.model, selection.provider)) ??
+    selection.model
+  );
+}
+
 export function parseCursorCliReasoningEffort(model: string): string | undefined {
   const tokens = model.trim().toLowerCase().split("-");
   for (let index = tokens.length - 1; index >= 0; index -= 1) {

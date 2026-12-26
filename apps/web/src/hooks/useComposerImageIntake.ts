@@ -126,13 +126,18 @@ export class ComposerImageIntakeQueue {
   }
 }
 
+// React Compiler drops memo dependencies the callback never reads, so the thread is passed in to key the queue.
+function createThreadImageIntakeQueue(_threadId: ThreadId): ComposerImageIntakeQueue {
+  return new ComposerImageIntakeQueue();
+}
+
 export function useComposerImageIntake(input: {
   readonly threadId: ThreadId;
   readonly existingAttachmentCount: () => number;
   readonly commitImages: (images: ComposerImageAttachment[]) => number;
   readonly onError: (error: string | null) => void;
 }) {
-  const queue = useMemo(() => new ComposerImageIntakeQueue(), [input.threadId]);
+  const queue = useMemo(() => createThreadImageIntakeQueue(input.threadId), [input.threadId]);
   useEffect(() => {
     // StrictMode replays effect cleanup/setup with the same memoized queue; reactivate while keeping earlier-lifetime preparations stale.
     queue.activate();

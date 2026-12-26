@@ -16,6 +16,7 @@ import { installGlassOverlayCutout } from "./lib/glassOverlayCutout";
 import { trackProductNavigation } from "./lib/productAnalytics";
 import { installRendererErrorDiagnostics } from "./lib/rendererErrorDiagnostics";
 import { installFeedbackLog } from "./lib/feedbackLog";
+import { initializeI18n, useTranslation } from "./i18n";
 const disposeFeedbackLog = installFeedbackLog();
 if (import.meta.hot) import.meta.hot.dispose(() => disposeFeedbackLog?.());
 const disposeRendererDiagnostics = installRendererErrorDiagnostics();
@@ -47,8 +48,16 @@ if (isDesktopPresentation) {
   }
 }
 
-ReactDOM.createRoot(rootElement).render(
-  <React.StrictMode>
-    <RouterProvider router={router} />
-  </React.StrictMode>,
+// React Compiler caches rendered copy per component instance, so a language change remounts the tree.
+function LocalizedApp() {
+  const { locale } = useTranslation();
+  return <RouterProvider key={locale} router={router} />;
+}
+
+void initializeI18n().then(() =>
+  ReactDOM.createRoot(rootElement).render(
+    <React.StrictMode>
+      <LocalizedApp />
+    </React.StrictMode>,
+  ),
 );

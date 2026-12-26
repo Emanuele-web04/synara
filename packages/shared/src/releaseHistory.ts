@@ -16,6 +16,125 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.7.0": {
+    date: "Dec 23",
+    features: [
+      {
+        id: "plan-a-swarm-from-one-chat-beta",
+        title: "Plan a swarm from one chat (Beta)",
+        description:
+          "Type /swarm followed by an objective in a project chat. Try asking one team to update independent API routes and another to write tests. Choose providers you already use, review the proposed teams and select Approve to start. Each worker uses your connected account’s allowance.",
+      },
+      {
+        id: "test-a-few-tasks-before-starting-the-rest",
+        title: "Test a few tasks before starting the rest",
+        description:
+          "A plan can contain up to 100 tasks. For more than five tasks, three run first by default. A failed trial pauses the rest. Four workers run at once by default, with a ceiling of eight across swarms on the computer. The default usage cutoff stops new assignments to an account at 80%.",
+      },
+      {
+        id: "review-the-workers-that-need-you",
+        title: "Review the workers that need you",
+        description:
+          "Open the swarm card to see who is waiting for input. Review takes you to the relevant chat. Stop interrupts active workers and cancels queued tasks while keeping finished work. Once the tasks settle, the original chat resumes with a summary.",
+      },
+      {
+        id: "choose-where-workers-make-changes",
+        title: "Choose where workers make changes",
+        description:
+          "In Git projects, each worker gets a worktree based on the chat’s checkout. If the repository has a remote, Synara pushes each worker branch when it names it. Outside Git, workers share the project folder. Pick independent tasks to avoid overlapping edits.",
+      },
+      {
+        id: "use-synara-in-17-languages",
+        title: "Use Synara in 17 languages",
+        description:
+          "Open Settings → General → Interface language to switch immediately, including native menus. System follows your device. Choose English, Italian, Spanish, Latin American Spanish, French, German, Brazilian Portuguese, Polish, Russian, Ukrainian, Turkish, Swedish, Japanese, Korean, Simplified Chinese, Traditional Chinese or Thai. Missing translations fall back to English.",
+      },
+      {
+        id: "find-a-pdf-without-remembering-the-chat",
+        title: "Find a PDF without remembering the chat",
+        description:
+          "Open Synara Design and filter by Artifacts, Images or PDFs. The library collects the latest artifact revisions and attachments from active chats. These files are available without Alto. Opening designs still requires Alto.",
+      },
+      {
+        id: "bring-priority-chats-into-infinity",
+        title: "Bring Priority chats into Infinity",
+        description:
+          "While Infinity is open, a running chat, a request for input or an unread result can appear on the active desktop without taking focus. Chats already on another desktop stay there. Close a pane to set it aside until the chat runs again or returns to Priority.",
+      },
+      {
+        id: "read-status-at-a-glance",
+        title: "Read status at a glance",
+        description:
+          "Blue borders show work in progress, indigo marks questions, amber marks approvals and green means a finished reply is unread. Desktop indicators help you find activity outside the current view.",
+      },
+      {
+        id: "move-a-group-or-keep-one-column",
+        title: "Move a group or keep one column",
+        description:
+          "Choose Tidy up → Stacked to put new chats below the previous ones. Shift-click panes or Shift-drag to select several, then drag a header to move them together. Undo reverses the whole move.",
+      },
+      {
+        id: "introduce-two-chats",
+        title: "Introduce two chats",
+        description:
+          "Choose Connect to… in a pane menu and pick a chat. Synara drafts a mention for you to edit and send. When connecting a local checkout with a worktree, start from the local chat.",
+      },
+      {
+        id: "fold-away-long-environment-lists",
+        title: "Fold away long Environment lists",
+        description:
+          "Collapse Threads and Pull requests independently. Both headings keep their counts visible, and the Threads heading shows status dots even when the list is closed.",
+      },
+      {
+        id: "see-which-models-account-for-your-usage",
+        title: "See which models account for your usage",
+        description:
+          "Public profiles list up to ten models with token share, turns and tokens. The ring counts all models used. Public pages also have canonical links and a dedicated sitemap so search engines can discover them.",
+      },
+      {
+        id: "keep-reading-while-replies-arrive",
+        title: "Keep reading while replies arrive",
+        description:
+          "Scrolling through long conversations is smoother while a reply streams. Images loading into the transcript cause fewer jumps, and the scrollbar and edge fades take less work to draw.",
+      },
+      {
+        id: "navigate-a-busy-canvas",
+        title: "Navigate a busy canvas",
+        description:
+          "Infinity reduces redraws during pans, zooms and drags. You can drag a live pane by its header again, double-click its title to rename it and see the minimap update when panes change width.",
+      },
+      {
+        id: "keep-queued-messages-and-images-with-the-right-chat",
+        title: "Keep queued messages and images with the right chat",
+        description:
+          "Queued messages wait for an active send to start its turn instead of disappearing unsent. Switching threads now gives the composer a separate image queue.",
+      },
+      {
+        id: "recover-a-claude-conversation",
+        title: "Recover a Claude conversation",
+        description:
+          "If Claude refuses full access, switch to Ask for approval and resend in the same thread. An expired login now points you back to sign-in. On Windows, Synara also checks the native Claude installation in your profile’s .local/bin when the desktop search path is stale.",
+      },
+      {
+        id: "retry-antigravity-sign-in",
+        title: "Retry Antigravity sign-in",
+        description:
+          "When the CLI is installed but signed out, retry from Accounts or the account editor. Antigravity and Oh My Pi logos stay visible in the picker, and the macOS notch shows the Antigravity icon and refreshes newly loaded icons.",
+      },
+      {
+        id: "open-more-ssh-configurations-and-codex-histories",
+        title: "Open more SSH configurations and Codex histories",
+        description:
+          "SSH now follows quoted Include paths containing spaces. Codex imports recognize conversation IDs even when the rollout filename uses different capitalization, including when tracing fork history.",
+      },
+      {
+        id: "retry-after-a-failed-operation",
+        title: "Retry after a failed operation",
+        description:
+          "Computer control can be enabled again after a failed settings write. A late update check error no longer hides Install when an update has already downloaded.",
+      },
+    ],
+  },
   "2.6.0": {
     date: "Dec 21",
     features: [

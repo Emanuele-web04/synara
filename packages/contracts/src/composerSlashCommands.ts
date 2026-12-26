@@ -22,4 +22,5 @@ export const BUILT_IN_COMPOSER_SLASH_COMMANDS = [
   "feedback",
   "automation",
   "design",
+  "swarm",
 ] as const;

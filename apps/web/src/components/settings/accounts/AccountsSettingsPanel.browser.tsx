@@ -291,6 +291,34 @@ it("lists every account of a provider, default included, with a status title and
   expect(editor.getByRole("button", { name: "Remove" }).elements()).toHaveLength(0);
 });
 
+it("lets a signed-out Antigravity account retry sign-in from the list and editor", async () => {
+  const instanceId = "antigravity_work";
+  harness.statuses = [
+    ...harness.statuses,
+    {
+      ...WORK_STATUS,
+      instanceId,
+      driver: "antigravity",
+      provider: "antigravity",
+      status: "warning",
+      available: false,
+      version: "1.6.3",
+      message: "Antigravity CLI is installed but not signed in.",
+    },
+  ];
+  const { props: panelProps } = accountProps({
+    providerInstances: {
+      [instanceId]: { driver: "antigravity", displayName: "Work", enabled: true, config: {} },
+    },
+  });
+  await render(<AccountsHarness {...panelProps} />);
+  const signIn = page.getByRole("button", { name: "Sign in to Work", exact: true });
+  await expect.element(signIn).toBeEnabled();
+  await page.getByRole("button", { name: "Select Work", exact: true }).click();
+  await signIn.click();
+  await expect.element(page.getByRole("dialog", { name: "Sign in to Work" })).toBeVisible();
+});
+
 it("enables accounts from the list and edits one in its own view with one-click sign-in", async () => {
   harness.statuses = [...harness.statuses, WORK_STATUS];
   const { props: panelProps, updateSettings } = accountProps();

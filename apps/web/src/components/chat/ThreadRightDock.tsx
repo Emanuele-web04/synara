@@ -89,6 +89,7 @@ const BackgroundTasksDockPane = lazy(() =>
     default: module.BackgroundTasksDockPane,
   })),
 );
+const SwarmDockPane = lazy(() => import("./SwarmDockPane"));
 const CanvasDockPaneLocked = lazy(() =>
   import("../canvas/CanvasProLocked").then((module) => ({
     default: module.CanvasDockPaneLocked,
@@ -612,6 +613,14 @@ export function ThreadRightDock({
           <Suspense fallback={null}>
             <BackgroundTasksDockPane hostThreadId={threadId} />
           </Suspense>
+        );
+      case "swarm":
+        return pane.swarmId ? (
+          <Suspense fallback={null}>
+            <SwarmDockPane swarmId={pane.swarmId} />
+          </Suspense>
+        ) : (
+          <RightDockPanePlaceholder kind={pane.kind} />
         );
       case "sidechat":
         return (

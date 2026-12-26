@@ -152,11 +152,13 @@ describe("resolveInfinityKey: undo, the picker and the sheet", () => {
   it("lists the three-finger swipe, with what macOS needs for it, only on macOS", () => {
     const mac = infinityGestureSheetRows("MacIntel");
     expect(mac.map((row) => row.id)).toEqual([
+      "infinity:gesture:select",
       "infinity:gesture:two-finger",
       "infinity:gesture:three-finger",
     ]);
-    expect(mac[1]?.note).toBe("workspace:infinityGestureThreeFingerSwipeNote");
+    expect(mac[2]?.note).toBe("workspace:infinityGestureThreeFingerSwipeNote");
     expect(infinityGestureSheetRows("Win32").map((row) => row.id)).toEqual([
+      "infinity:gesture:select",
       "infinity:gesture:two-finger",
     ]);
   });

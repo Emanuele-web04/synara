@@ -31,12 +31,26 @@ missing profile. Social preview responses also use `private, no-store`.
 External social services may retain previews they fetched while a profile was
 public. The app does not need persistent R2/DO caching for this read path.
 
+## Search engines
+
+Making a profile public also makes it eligible for search results. Each page
+sends a canonical URL on `PROFILES_PUBLIC_ORIGIN` and `ProfilePage` structured
+data built only from fields the page already shows. `/profiles-sitemap.xml` lists
+the profiles that are public right now. It reads `GET /api/v1/profiles`, which
+returns handles only and requires `PROFILE_PROXY_SECRET`; without the secret, or
+when the API fails, the sitemap answers 503 instead of an empty list. A profile
+made private leaves the sitemap and returns 404 at once, but search engines drop
+it only after they crawl it again.
+
+The website must route `https://www.trysynara.com/profiles-sitemap.xml` to this
+app and name it in `robots.txt`. Deploy the account API before this app.
+
 ## Configuration
 
 | Variable                 | Purpose                                                                                                                                                                                                         |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ACCOUNT_API_URL`        | Verified account API origin. The historical deployment defaults to `https://api.synara.vrbty.dev`; the isolated trial deliberately uses a non-routable placeholder until configured.                            |
-| `PROFILES_PUBLIC_ORIGIN` | Public origin used for absolute social preview URLs. The trial uses `https://trysynara.com`, served through the marketing proxy.                                                                                |
+| `PROFILES_PUBLIC_ORIGIN` | Public origin used for absolute social preview URLs. The trial uses `https://www.trysynara.com`, served through the marketing proxy.                                                                            |
 | `PROFILE_PROXY_SECRET`   | Optional shared secret matching the account API; allows per-visitor rate limiting. Set as a Worker secret, never in source.                                                                                     |
 | `PROFILES_ASSET_PREFIX`  | Asset prefix for proxied deployments, set at build time for Next.js bundles and at runtime for the favicon. The trial uses `https://www.trysynara.com/profiles-assets`; leave unset for standalone deployments. |
 | `MARKETING_ORIGIN`       | Optional origin for non-profile routes in the historical single-domain deployment. Unset on the trial.                                                                                                          |
@@ -213,3 +227,15 @@ do not change a user's publication setting merely to run a smoke test.
 
 See the [implementation plan](../../docs/implementation/cloudflare-profiles/PLAN.md)
 for evidence, remaining dependencies and rollback.
+
+## API equivalent
+
+Public profiles value all historical tokens at the snapshot's standard USD input
+rate for each original model before grouping dated builds. This comparison does
+not represent a bill or use output, cache, tier or subscription prices. Unknown
+rates are excluded from the lifetime subtotal and incomplete rows show a dash.
+
+Refresh the bundled LiteLLM snapshot with `bun run --cwd apps/profiles prices:refresh`
+before a Profiles deployment and review the diff. The generator uses the same
+[LiteLLM catalog](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)
+and rate parser as Synara. No profile data is sent to the catalog.

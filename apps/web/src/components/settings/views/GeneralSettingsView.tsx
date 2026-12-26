@@ -9,6 +9,11 @@ import { SelectItem } from "~/components/ui/select";
 import { useDesktopKeepAwake } from "~/hooks/useDesktopKeepAwake";
 import { useKeepAwakeState } from "~/hooks/useKeepAwakeState";
 import { useTranslation } from "~/i18n";
+import {
+  UI_LOCALES,
+  UI_LOCALE_REGISTRY,
+  normalizeLanguagePreference,
+} from "@synara/shared/uiLocale";
 import { useOnboardingDialogStore } from "~/onboarding/onboardingDialogStore";
 
 const TIMESTAMP_FORMAT_LABELS = {
@@ -24,6 +29,46 @@ export function GeneralSettingsView(binding: AppSettingsBinding) {
   const desktopKeepAwake = useDesktopKeepAwake();
   return (
     <div className="space-y-6">
+      <SettingsSection title="settings:general_language">
+        <SettingsRow
+          id="setting-language"
+          title="settings:general_interfaceLanguage"
+          description="settings:general_interfaceLanguageDescription"
+          resetAction={
+            settings.language !== defaults.language ? (
+              <SettingResetButton
+                label={t("settings:general_interfaceLanguage")}
+                onClick={() => updateSettings({ language: defaults.language })}
+              />
+            ) : null
+          }
+          control={
+            <SettingsSelectControl
+              value={settings.language}
+              onValueChange={(language) =>
+                updateSettings({ language: normalizeLanguagePreference(language) })
+              }
+              ariaLabel={t("settings:general_interfaceLanguage")}
+              triggerClassName="w-full sm:w-48"
+              valueContent={
+                settings.language === "system"
+                  ? t("common:themeOptions_system")
+                  : UI_LOCALE_REGISTRY[settings.language].nativeName
+              }
+            >
+              <SelectItem hideIndicator value="system">
+                {t("common:themeOptions_system")}
+              </SelectItem>
+              {UI_LOCALES.map((locale) => (
+                <SelectItem hideIndicator key={locale} value={locale}>
+                  {UI_LOCALE_REGISTRY[locale].nativeName}
+                </SelectItem>
+              ))}
+            </SettingsSelectControl>
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection title="settings:general_newChats">
         <DefaultNewChatAccountRow
           settings={settings}

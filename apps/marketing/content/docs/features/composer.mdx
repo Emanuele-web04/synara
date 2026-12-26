@@ -1,9 +1,9 @@
 ---
 title: Composer & attachments
-description: Everything you can feed an agent — files, images, folders, screenshots, inline comments, and pasted context.
+description: Choose a workspace and model, attach context, manage queued messages and open a floating chat on macOS.
 ---
 
-The composer is more than a text box. The more precise the context you attach, the less the agent has to guess — these are the tools for that.
+Start by choosing the project and checkout where the agent should work. Attach the files, screenshots or comments it needs. For a task that spans several turns, set a [thread goal](/docs/features/thread-goals). For independent tasks that can run in parallel, propose a [swarm](/docs/features/swarms).
 
 ## Quick chat and mini chat on Mac
 
@@ -15,11 +15,11 @@ With the Synara window open in the background, press **Shift–Command–Space**
 
 To float an existing thread, right-click the chat in the sidebar and choose **Pop Out in New Window**.
 
-If the main window is closed, the shortcut brings Synara forward. If another app uses the shortcut, change or remove **Quick chat** in [Keyboard shortcuts](/docs/reference/keyboard-shortcuts).
+If the main window is closed, the shortcut brings Synara forward. If another app uses the shortcut, change or remove **Quick chat** in [Keyboard shortcuts](/docs/reference/keyboard-shortcuts). The shortcut works system-wide on Mac. Choose a different shortcut if you use Shift–Command–Space for editor parameter hints.
 
 ## Background compaction
 
-Turn on Background compaction in Settings → Chats → Conversation to reduce pauses when context fills up. It is off by default because a summary can cost tokens even if you never use it.
+Turn on **Background compaction** in **Settings → Chats → Conversation** to reduce pauses when context fills up. It is off by default because a summary can cost tokens even if you never use it.
 
 With auto-compact enabled, Claude Code compacts a copy between turns. Send a message before it finishes and the original session continues immediately. Synara uses the copy only after checking the summary, the smaller context and both transcripts. Codex 0.169.0 and later handle compaction natively and respect your existing account or profile setting. A long turn can still fill the context window while tools are running.
 
@@ -48,19 +48,33 @@ Source evidence: Synara v2.4.1 `KEYBINDINGS.md`, `apps/desktop/src/notchIsland.t
 
 ## Compact composer and work capsules
 
-In Stable 1.0.5 and later, a started chat uses a single row while its draft fits on one line. A newline or longer draft expands it; shortening the draft collapses it again. Goals, active tasks and changes appear in floating capsules above the input. Open a capsule for details, use **+** for extras, and open the plan from its control even when no task capsule is present. Queue and permission notices remain actionable above the composer.
+In a new project chat, choose the project and **Local** or **Worktree** above the input when available. Once the chat has started, the controls below the input cover permissions, model and context. Since 2.4.1, the Local and branch pickers also disappear from started chats in pop-outs, mini chat, the editor and Design.
 
-Empty chats show a dithered backdrop in your accent color: a Greek temple by default, or soft gradient waves that slowly drift. Pick **Temple**, **Gradient** or **Off** in **Settings → Appearance → Empty chat background**. Clicks on empty space send a ripple, reduced motion keeps it still (no ripples, no drift), and forced-colors or high-contrast modes hide it.
+The composer expands for longer drafts. Open a goal, active task or changes capsule above the input to inspect it. Use **+** for attachments and other actions. The plan stays accessible even without a task capsule. In a narrow column the Environment panel floats over the chat, and long model names shorten to leave room for the controls.
 
-Source evidence: feature head `4b2441d`; `ChatView.tsx`, `chat/useComposerSingleRow.ts`, `chat/ComposerCapsule.tsx`, `chat/ChatComposerFooter.tsx` and `chat/AsciiWaveBackground.tsx` under `apps/web/src/components`.
+In **Settings → Appearance → Empty chat background**, choose **Temple**, **Gradient** or **Off**. Adjust **Backdrop intensity** to change the strength. Click empty space for a ripple. Reduced motion keeps the image still and disables ripples. Forced colors and high contrast hide the background.
+
+## Follow-up suggestions
+
+After a reply finishes in the main chat, the empty composer can suggest a follow-up. Press **Tab** or **Right Arrow** to insert an editable draft. A suggestion is never sent automatically. Typing hides it. Clearing the draft can bring it back.
+
+Suggestions use recent conversation text and require provider support. They stay hidden in side chats and read-only subagent views. Turn them off under **Settings → Chats → Conversation → Show suggestions**.
+
+## Resume interrupted work
+
+An eligible interrupted or failed task can show **Resume task** in the empty composer. Select it or press Enter with an empty draft. Synara continues without adding a new chat message, or resends the existing message if its turn never started. Inspect partial changes before resuming. Pending approvals, active work and usage-limit waits can prevent resume.
+
+When a usage limit is reached, the card above the composer shows available reset and recovery controls. Automatic resume depends on eligibility and the selected policy; enabling the policy after a turn already failed does not arm that past turn.
+
+Source evidence: Synara 1.6.1 release head `68e4589be9e8a3b0b99c26e9a04d4ecffebdda29`, `packages/shared/src/turnResume.ts` and `apps/web/src/components/chat/ComposerUsageLimitCapsules.tsx`.
 
 ## Attach files and images
 
-Drag files or images into the composer, paste them, or use mentions. Attachments render as chips and cards, previews are worktree-aware, and paths with spaces or parentheses survive intact. Browsing your prompt history keeps a draft's attachments instead of stripping them.
+Drag files or images into the composer, paste them, or use mentions. Attachments render as chips and cards, previews are worktree-aware, and paths with spaces or parentheses survive intact. Browsing your prompt history keeps a draft's attachments instead of stripping them. A message can contain up to 20 attachments. Each chat has its own image queue, so changing chats while an image loads keeps it with the original draft. Draft and queued images are kept in browser storage for reload recovery; if storage is unavailable, keep the draft open and check the attachment before sending. Sent image tiles request small thumbnails where available; expanding a tile loads the original, and older images fall back to their original.
 
 ## Mention folders
 
-A folder mention opens a real local directory picker, so you can drill into nearby files without typing paths by hand.
+Use a folder mention to open the directory picker and browse to the folder you want to share.
 
 ## Paste large text as cards
 
@@ -68,13 +82,13 @@ Big pasted blocks collapse into attachment-style cards with line and character c
 
 ## Comment on several Artifact elements
 
-Open the Artifact preview and enter comment mode. Select each element that needs the same change, such as a chart and its legend. Click an element again or remove its chip below the preview to drop it from the selection. Write one instruction and press **Enter** or use the arrow to submit the targets together. If the selection cannot be added to your draft, it stays available to correct.
+Open the Artifact preview and choose **Comment on an element**. Select each element that needs the same change, such as a chart and its legend. Click an element again or remove its chip below the preview to drop it from the selection. Write one instruction and press **Enter** or use the arrow to add all selections to the chat draft. Review the draft, then send it. If the selections cannot be added together, they stay available to correct.
 
 Source evidence: Synara v2.4.0 `apps/web/src/components/artifacts/ArtifactPreview.tsx`.
 
 ## Comment on specific lines
 
-From file previews you can leave focused, line-level comments and send them with your next prompt. This is the highest-signal way to say "change _this_, not the whole file."
+In a file preview, select the lines that need attention and add a comment. Send it with your next prompt so the agent can locate the exact code you mean.
 
 ## Reuse assistant output
 
@@ -88,27 +102,30 @@ Select text in a rendered Markdown file preview and choose **Add to chat** to at
 
 ## AppSnap: capture any window
 
-On macOS, press **both Option keys** to capture the active window of any app and attach it to the current task. It is opt-in with a setup panel and permission guidance; captures persist through navigation and restarts until you send them. Perfect for "make it look like this" or attaching an error dialog from another app.
+On macOS, enable AppSnap and grant the permissions requested during setup. Press **both Option keys** to capture the active window and attach it to the current task. For example, capture an error dialog before dismissing it. Unsent captures stay with your draft across navigation and restarts.
 
 Use the composer **+** panel to attach a visible app window without using the keyboard trigger. The **Attach [app name]** row captures the frontmost available app; its **Choose another window** arrow opens the full window list. AppSnap must be enabled and ready with its requested macOS permissions. A closed or unavailable window produces an error instead of attaching a different window.
 
 ## Effort and composer extras
 
-Choose a model, then set reasoning with the effort slider. The available stops and default depend on that provider and model; selecting another model keeps the slider available so you can review the new options. Fast mode remains a separate capability where supported.
+Choose a provider and model, then check which reasoning levels it offers. In **Settings → Chats → Conversation → Effort in the composer**, choose **Bars**, **Name** or **Both**. On a model with ordered levels, click a bar or scroll over it to change effort. With the composer focused, press **Shift–Tab** to cycle through levels. Fast mode is a separate option on supported models.
 
-The **+** panel groups attachments, AppSnap, goals, and supported composer actions in one keyboard-navigable menu. Use the arrow keys to move, Enter to activate, and Escape to close.
+The **+** menu groups attachments, AppSnap, goals and supported composer actions. Move with the arrow keys, press **Enter** to choose an action or **Escape** to close the menu.
 
 ## Thread modes
 
-- **`/plan`** switches the thread into plan mode: the agent proposes an approach before executing, and can pause to ask you multi-select questions you answer with "Submit answers". `/default` returns to normal mode.
-- **`/fast`** toggles fast mode for the thread; **`/compact`** frees context; **`/status`** shows context usage and rate limits.
-- **`/side [provider] [prompt]`** opens a guarded side chat. Put an available provider name first when the child task should use a different runtime. An empty side chat lets you choose its provider and model before the first turn; that first send establishes its session.
-- **Checkpoints** let you revert a thread to an earlier state — Synara refuses the revert while a turn is still running, so you can't pull the rug out from under an active agent.
+- **`/swarm <objective>`** asks for a [parallel work plan](/docs/features/swarms) in a project chat. Workers start only after you approve the card.
+- **`/goal <objective>`** gives one chat a [persistent objective](/docs/features/thread-goals). It can start a turn immediately.
+- **`/plan`** asks the agent to propose an approach before executing. If a question allows several answers, select them and choose **Submit answers**. `/default` returns to normal mode.
+- **`/fast`** toggles fast mode where supported. **`/compact`** frees context. **`/status`** shows context usage and rate limits.
+- **`/side [provider] [prompt]`** opens a guarded side chat. Put an available provider name first when the child task should use a different runtime. An empty side chat lets you choose its provider and model before the first turn. That first send establishes its session.
+- **Checkpoints** let you revert a thread to an earlier state once the active turn has finished.
 
 The full command list is in the [slash-commands reference](/docs/reference/slash-commands).
 
 ## Quick keys
 
+- `shift+tab` cycles through available effort levels with the composer focused.
 - `cmd+l` focuses (or blurs) the composer from anywhere outside the terminal.
 - `mod+shift+m` opens the model picker; `alt+]` / `alt+[` cycle models without it.
 - `mod+shift+e` opens the reasoning/effort picker.
@@ -125,7 +142,7 @@ Use `/computer-use` followed by a task to request [Computer Use beta](/docs/feat
 
 Drag a chat into the composer to mention it as context, or into a supported workspace drop zone to open a split pane. The tabbed model picker lets you star a model together with its effort setting and reuse that combination later.
 
-Supported Codex question cards can be non-blocking, so the agent may continue while you answer. Blocking choice questions support cancellation. Live tool work appears as a compact expandable line with the latest human-readable status. GitHub-style Markdown alerts render as note, tip, important, warning and caution callouts.
+Supported Codex question cards can be non-blocking, so the agent may continue while you answer. Blocking choice questions support cancellation. Hide the question panel to read the conversation without cancelling the request; reopen it to answer. The working indicator shows the active tool call. Expand the current tool summary in [conversation history](/docs/features/conversation-history) to inspect earlier steps while the turn runs. GitHub-style Markdown alerts render as note, tip, important, warning and caution callouts.
 
 ## Link to another Mate
 
@@ -135,6 +152,16 @@ If a Mate saves an Artifact, choose **Open** on the preview to see it in the ori
 
 ## Pause and resume queued messages
 
-In 1.0.2 Stable and later, **Stop** holds waiting follow-ups after the active turn settles. A failed turn or a usage-limit rejection also pauses the queue. The notice offers **Resume** when you are ready. Stop markers persist with the composer draft through reload; sending a message manually or emptying the queue also clears a Stop hold. Resume acknowledges the failed or limited turn. An older turn's rate-limit event does not pause a newer unrelated turn.
+Queue a follow-up to run after the current turn. If another message is still being sent, Synara waits for that send to start its turn before taking the next item. After a reconnect, the queue waits for the server to confirm the chat state. A failed send or failed chat creation keeps the draft and attachments available for retry.
 
-A cached conversation cannot automatically dispatch queued work until authoritative synchronization returns. Draft text and attachments remain recoverable after a failed send or thread creation. See [conversation history](/docs/features/conversation-history) for reload and connection behavior.
+**Stop** holds waiting follow-ups after the active turn settles. The hold survives a reload. Choose **Resume** to continue, send a message manually or empty the queue to clear the hold. A failed turn or usage-limit rejection can also pause the queue. Inspect the error before resuming.
+
+If you try to steer a turn that has already ended, Synara rejects the steer. Check the draft and the latest reply before sending a new message. For more on reconnects, see [conversation history](/docs/features/conversation-history).
+
+Source evidence includes `apps/web/src/lib/queuedComposerDrain.ts`, `apps/web/src/lib/queuedComposerPause.ts` and `apps/web/src/components/settings/views/ChatsSettingsView.tsx`.
+
+## Private secret requests
+
+An agent can request a password or token in a private card. Choose **Save securely** or **Decline**. Synara stores the value in a temporary file on the execution host and gives the agent its path; it does not place the value in transcript events. The agent can use that file, so share secrets only with a task you trust. Files are swept after 24 hours; stopping the turn cancels a pending request.
+
+Source evidence: Synara v1.8.0 `apps/server/src/secrets/SecretRequestGate.ts`, `apps/server/src/agentGateway/secretTools.ts`, `apps/web/src/components/chat/SecretRequestCard.tsx`, and `apps/web/src/composerImageBlobHydration.ts`.

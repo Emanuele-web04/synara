@@ -9,6 +9,7 @@ import {
   startRemoteAuthorization,
 } from "./cloudflare/authorization";
 import { reportReliabilityIssue } from "./reliability";
+import { makeRetryableTeardown } from "./retryableTeardown";
 import { recordRemoteBillingPolicyHint } from "./remoteBillingPolicy";
 import { registerHostAuthorizationNudge } from "./hostConnectivitySignals";
 import { accountStateDirectory } from "./accountAuth";
@@ -268,19 +269,12 @@ export async function startHostConnectivity(
     finishSetup = resolve;
   });
   let activeTunnelId: string | undefined;
-  let stopping: Promise<void> | undefined;
+  // A revocation can arrive while a listener is still binding; own all resources from that setup before declaring teardown complete.
+  const runTeardown = makeRetryableTeardown(stops, setupDone);
   const stop = () => {
     controller.abort();
     remoteSessions.closeAll();
-    return (stopping ??= (async () => {
-      // A revocation can arrive while a listener is still binding; own all resources from that setup before declaring teardown complete.
-      await setupDone;
-      const results = await Promise.allSettled(
-        stops.splice(0).map((cleanup) => Promise.resolve().then(cleanup)),
-      );
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed?.status === "rejected") throw failed.reason;
-    })());
+    return runTeardown();
   };
   try {
     const tunnel = new RemoteTlsServer({
@@ -405,7 +399,8 @@ export async function startHostConnectivity(
     admissionAvailable = () =>
       authorizationPoll.available() &&
       (!remoteSessions.remoteBillingEnforced || remoteSessions.canAdmitRemoteSession());
-    stops.push(() => authorizationPoll.done);
+    // The loop handles its own failure. Teardown only waits for it to end, and retrying could not change a settled outcome.
+    stops.push(() => authorizationPoll.done.catch(() => {}));
     let connectorReady = false;
     const ingress = await startCloudflareIngress(
       tunnel,

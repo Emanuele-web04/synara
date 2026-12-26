@@ -189,7 +189,7 @@ export const InfinityStaticPane = memo(function InfinityStaticPane({
       className={cn(
         // The copy sits on an opaque pane: the composer's backdrop blur would cost a layer per
         // pane and show nothing, so it is switched off here.
-        "flex min-h-0 min-w-0 flex-1 flex-col select-none [--composer-glass-filter:none]",
+        "flex min-h-0 min-w-0 flex-1 flex-col text-foreground select-none [--composer-glass-filter:none]",
         CHAT_BACKGROUND_CLASS_NAME,
       )}
     >

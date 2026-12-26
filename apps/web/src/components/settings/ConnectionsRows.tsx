@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { CopyTextButton } from "../ui/copyTextButton";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SettingsListRow } from "./SettingsPanelPrimitives";
+import { t } from "~/i18n";
 
 const ICON_CLASS_NAME = "size-5";
 
@@ -47,7 +48,7 @@ export function RootFingerprint({ value, className }: { value: string; className
           <span key={group.offset}>{group.text}</span>
         ))}
       </p>
-      <CopyTextButton text={value} label="fingerprint" iconOnly />
+      <CopyTextButton text={value} label={t("settings:fingerprint")} iconOnly />
     </div>
   );
 }
@@ -68,7 +69,7 @@ export function TrustedDeviceRow({
       description={trustedDeviceActivityLabel(device)}
       actions={
         <Button size="xs" shape="capsule" variant="subtle" disabled={busy} onClick={onRevoke}>
-          Revoke access
+          {t("settings:revokeAccess")}
         </Button>
       }
     />
@@ -160,11 +161,11 @@ export function HostRow({
           {connection.kind === "connected" ? (
             connection.active ? (
               <Button size="xs" shape="capsule" variant="subtle" onClick={onDeactivate}>
-                Back to this computer
+                {t("settings:backToThisComputer")}
               </Button>
             ) : (
               <Button size="xs" shape="capsule" variant="subtle" onClick={onActivate}>
-                Open
+                {t("settings:open")}
               </Button>
             )
           ) : (
@@ -175,7 +176,7 @@ export function HostRow({
               disabled={!host.linked || connection.busy}
               onClick={onConnect}
             >
-              {connection.busy ? "Connecting…" : "Connect"}
+              {connection.busy ? t("settings:connecting") : t("settings:connect")}
             </Button>
           )}
           <Menu>
@@ -184,7 +185,7 @@ export function HostRow({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={`More actions for ${host.name}`}
+                  aria-label={t("settings:moreActionsForHostname", { hostName: host.name })}
                 />
               }
             >
@@ -193,12 +194,14 @@ export function HostRow({
             <ComposerPickerMenuPopup align="end" side="bottom" className="min-w-52">
               {onProbe ? (
                 <MenuItem disabled={reachability.state === "probing"} onClick={onProbe}>
-                  {reachability.state === "probing" ? "Checking…" : "Check availability"}
+                  {reachability.state === "probing"
+                    ? t("settings:checking2")
+                    : t("settings:checkAvailability")}
                 </MenuItem>
               ) : null}
               {connection.kind === "connected" ? (
                 <MenuItem disabled={connection.busy} onClick={onDisconnect}>
-                  Disconnect
+                  {t("settings:disconnect")}
                 </MenuItem>
               ) : null}
               {owned && host.kind !== "ssh-managed" ? (
@@ -208,14 +211,14 @@ export function HostRow({
                   disabled={busy}
                   onCheckedChange={(checked) => onToggleDiscoverable(Boolean(checked))}
                 >
-                  Share with workspace
+                  {t("settings:shareWithWorkspace")}
                 </MenuCheckboxItem>
               ) : null}
               {onForget ? (
                 <>
                   <MenuSeparator />
                   <MenuItem variant="destructive" onClick={onForget}>
-                    Forget pairing
+                    {t("settings:forgetPairing")}
                   </MenuItem>
                 </>
               ) : null}
@@ -252,13 +255,13 @@ export function DeviceRow({
       title={device.displayName}
       description={
         <span className="flex flex-col gap-0.5">
-          <span>{revoked ? "Device key revoked" : usedLabel(device.lastUsedAt)}</span>
+          <span>{revoked ? t("settings:deviceKeyRevoked") : usedLabel(device.lastUsedAt)}</span>
           {device.revocationDeliveries?.map((delivery) => (
             <span key={delivery.hostId} className="text-ui-sm">
               {delivery.hostName}:{" "}
               {delivery.confirmedAt
-                ? "revocation confirmed"
-                : "delivery pending; existing sessions expire normally"}
+                ? t("settings:revocationConfirmed")
+                : t("settings:deliveryPendingExistingSessionsExpireNormally")}
             </span>
           ))}
         </span>
@@ -273,7 +276,7 @@ export function DeviceRow({
               disabled={busy}
               onClick={onRevokeAccountSessions}
             >
-              Sign out
+              {t("settings:signOut")}
             </Button>
           ) : null}
           {!revoked ? (
@@ -284,7 +287,7 @@ export function DeviceRow({
               disabled={busy}
               onClick={onRevoke}
             >
-              Revoke key
+              {t("settings:revokeKey")}
             </Button>
           ) : null}
         </>
@@ -337,7 +340,7 @@ export function SessionRow({
           disabled={busy}
           onClick={onEnd}
         >
-          End session
+          {t("settings:endSession")}
         </Button>
       }
     />

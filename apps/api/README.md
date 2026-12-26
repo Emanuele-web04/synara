@@ -78,8 +78,10 @@ period end (the grace keeps paying subscribers' pages up while a renewal webhook
 lands; revocations still apply at once). The page read never calls
 Polar: it uses the ledger that webhooks and signed-in reconciles keep current,
 so a lapsed subscription hides the page without changing the owner's stored
-visibility, and resubscribing restores it. Private profiles (including the
-onboarding handle setup) never need a subscription.
+visibility, and resubscribing restores it. `GET /profiles` applies the same
+rules to every public profile and returns handles only, for the profiles sitemap;
+it answers 404 unless the caller sends `PROFILE_PROXY_SECRET`. Private profiles
+(including the onboarding handle setup) never need a subscription.
 
 ### Billing status and host polling
 
@@ -862,7 +864,7 @@ trusting an instance against real WorkOS, confirm by hand:
 | `WORKOS_ISSUER`                                                                                   | no           | discovered (`issuer`)    | Expected `iss` claim. Set only for a custom auth domain.                                                                                             |
 | `IDENTITY_PROVIDER`                                                                               | no           | `workos`                 | `dev` selects the offline dev identity provider. Refused with `NODE_ENV=production` or a set `WORKOS_API_KEY`.                                       |
 | `TRUSTED_PROXY_HOPS`                                                                              | no           | `0`                      | Proxies trusted to append to `x-forwarded-for`. `0` (no proxy) keys rate limits on the socket; Railway and similar TLS-terminating proxies need `1`. |
-| `PROFILE_PROXY_SECRET`                                                                            | no           | unset                    | Shared secret from the profiles SSR deployment; when matched, public-profile rate limits key on the forwarded viewer IP. Keying only, not auth.      |
+| `PROFILE_PROXY_SECRET`                                                                            | no           | unset                    | Shared secret from the profiles SSR deployment. A match keys rate limits on the forwarded viewer IP and unlocks the `GET /profiles` list.            |
 | `TEST_DATABASE_URL`                                                                               | tests        | —                        | Database the Vitest suites use. Without it they skip.                                                                                                |
 
 A missing required variable fails the boot with an explicit

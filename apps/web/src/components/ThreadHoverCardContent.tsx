@@ -24,7 +24,7 @@ import {
   SIDEBAR_HOVER_CARD_CONTAINER_PADDING_CLASS_NAME,
   SIDEBAR_HOVER_CARD_ROW_CLASS_NAME,
 } from "./sidebarHoverCardStyles";
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 
 export type ThreadHoverCardContentProps = {
   threadId: ThreadId;
@@ -201,7 +201,7 @@ export function ThreadHoverCardContent({
           {hostName ? (
             <span className={META_ROW_CLASS_NAME}>
               <GlobeIcon className={REMOTE_GLOBE_CLASS_NAME} aria-hidden />
-              <span className="sr-only">Computer:</span>
+              <span className="sr-only">{t("workspace:computer")}</span>
               <span className="min-w-0 truncate">{hostName}</span>
             </span>
           ) : null}

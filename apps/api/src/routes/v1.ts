@@ -44,6 +44,7 @@ import {
   OtpAuthenticateRequest,
   OtpSendRequest,
   type PublicProfile,
+  type PublicProfileDirectory,
   PushUsageRequest,
   type PushUsageResponse,
   type UsageSummary,
@@ -146,6 +147,9 @@ export const REFRESH_RATE_LIMIT_PER_MINUTE = 10;
 export const USAGE_PUSH_RATE_LIMIT_PER_MINUTE = 30;
 
 export const PUBLIC_PROFILE_RATE_LIMIT_PER_MINUTE = 60;
+
+/** The sitemap protocol allows 50,000 URLs per file. */
+const PUBLIC_PROFILE_DIRECTORY_LIMIT = 50_000;
 export const LINK_DEVICE_RATE_LIMIT_PER_MINUTE = 10;
 export const LINK_APPROVE_RATE_LIMIT_PER_MINUTE = 10;
 export const GRANT_RATE_LIMIT_PER_MINUTE = 60;
@@ -2502,6 +2506,47 @@ export function createV1Routes(deps: {
       skills: skillRows,
       environments: environmentRows,
     };
+    return c.json(body);
+  });
+
+  v1.get("/profiles", async (c) => {
+    // The secret keeps the account list from being an open bulk endpoint; the 404 matches an unknown profile.
+    if (
+      profileProxySecret === undefined ||
+      !secretHeaderMatches(profileProxySecret, c.req.header("x-synara-proxy-secret"))
+    ) {
+      return errorResponse(c, 404, "profile_not_found", "No public profile by that handle");
+    }
+    c.header("Cache-Control", "no-store");
+    const rows = await db
+      .select({ userId: profiles.userId, handle: profiles.handle })
+      .from(profiles)
+      .where(
+        and(
+          eq(profiles.public, true),
+          sql`NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = ${profiles.userId})`,
+        ),
+      )
+      .orderBy(profiles.createdAt, profiles.userId)
+      .limit(PUBLIC_PROFILE_DIRECTORY_LIMIT);
+    let listed = rows;
+    if (deps.profileBillingEnforced === true) {
+      try {
+        if (!deps.billing) throw new Error("Billing is not configured");
+        const access = await deps.billing.storedAccessByUser(rows.map((row) => row.userId));
+        listed = rows.filter((row) =>
+          isProfileBillingEntitled({ enforcementEnabled: true, stored: access.get(row.userId) }),
+        );
+      } catch {
+        return errorResponse(
+          c,
+          503,
+          "billing_unavailable",
+          "Subscription verification is temporarily unavailable",
+        );
+      }
+    }
+    const body: PublicProfileDirectory = { handles: listed.map((row) => row.handle) };
     return c.json(body);
   });
 

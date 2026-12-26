@@ -19,6 +19,7 @@ import { toastManager } from "../ui/toast";
 import { ConnectionsAddComputerDialog } from "./ConnectionsAddComputerDialog";
 import { HostRow } from "./ConnectionsRows";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
+import { t } from "~/i18n";
 
 function fail(title: string, cause: unknown, fallback = "Try again in a moment.") {
   return toastManager.add({
@@ -135,41 +136,41 @@ export function ConnectionsOtherComputers() {
   return (
     <>
       <SettingsSectionShell
-        title="Computers you can control"
+        title={t("settings:computersYouCanControl")}
         action={
           <div className="flex items-center gap-1.5">
-            <IconButton label="Refresh" variant="ghost" onClick={refresh}>
+            <IconButton label={t("settings:refresh")} variant="ghost" onClick={refresh}>
               <RotateCcwIcon className="size-3.5" />
             </IconButton>
             <Button size="xs" shape="capsule" onClick={() => setAddOpen(true)}>
-              Add
+              {t("settings:add")}
             </Button>
           </div>
         }
       >
         <SettingsCard>
           {remote.hostsQuery.isPending || connections.connectionsQuery.isPending ? (
-            <SettingsListRow title={<Muted>Loading computers…</Muted>} />
+            <SettingsListRow title={<Muted>{t("settings:loadingComputers")}</Muted>} />
           ) : hostsError ? (
             <SettingsListRow
-              title="Computers unavailable"
+              title={t("settings:computersUnavailable")}
               description={
                 <span className="text-destructive">
                   {hostsError instanceof HostsUnsupportedError
-                    ? "This Synara server is too old to manage hosts. Update it and try again."
+                    ? t("settings:thisSynaraServerIsTooOldToManage")
                     : accountErrorMessage(hostsError, "Could not load your computers.")}
                 </span>
               }
             />
           ) : pairedHosts === undefined ? (
             <SettingsListRow
-              title="Update Synara on this computer"
-              description="Update and restart the app to list your paired computers."
+              title={t("settings:updateSynaraOnThisComputer")}
+              description={t("settings:updateAndRestartTheAppToListYour")}
             />
           ) : hosts.length === 0 ? (
             <SettingsListRow
-              title={<Muted>No other computers yet</Muted>}
-              description="Click Add and enter a pairing code from the other computer."
+              title={<Muted>{t("settings:noOtherComputersYet")}</Muted>}
+              description={t("settings:clickAddAndEnterAPairingCodeFrom")}
             />
           ) : (
             hosts.map((host) => {
@@ -215,7 +216,7 @@ export function ConnectionsOtherComputers() {
         </SettingsCard>
       </SettingsSectionShell>
 
-      <SettingsSectionShell title="This window">
+      <SettingsSectionShell title={t("settings:thisWindow")}>
         <SettingsCard className="p-1">
           <HostConnectionControl />
         </SettingsCard>

@@ -12,11 +12,11 @@ import {
   serverLocalServersQueryOptions,
   serverStopLocalServerMutationOptions,
 } from "~/lib/serverReactQuery";
-import { StatusDot } from "~/components/ui/status-chip";
 import { cn } from "~/lib/utils";
 import {
   ENVIRONMENT_ROW_CLASS_NAME,
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
+  EnvironmentCount,
   EnvironmentRowBody,
   EnvironmentRowChevron,
 } from "./EnvironmentRow";
@@ -131,10 +131,14 @@ export function EnvironmentLocalServersSection({ enabled }: { enabled: boolean }
       {isBusy ? (
         <RefreshCwIcon className="size-3 animate-spin text-muted-foreground" />
       ) : (
-        <span className="flex items-center gap-1.5">
-          {serverCount > 0 ? <StatusDot className="bg-success" aria-hidden /> : null}
-          <span className="text-ui-sm tabular-nums text-muted-foreground">{serverCount}</span>
-        </span>
+        <EnvironmentCount
+          count={serverCount}
+          dots={
+            serverCount > 0
+              ? [{ className: "bg-success", label: describeServerCount(serverCount) }]
+              : []
+          }
+        />
       )}
       <EnvironmentRowChevron />
     </>

@@ -88,6 +88,10 @@
       "types": "./src/socialLinks.ts",
       "import": "./src/socialLinks.ts"
     },
+    "./modelRate": {
+      "types": "./src/modelRate.ts",
+      "import": "./src/modelRate.ts"
+    },
     "./modelName": {
       "types": "./src/modelName.ts",
       "import": "./src/modelName.ts"
@@ -587,6 +591,10 @@
     "./wsRequestClass": {
       "types": "./src/wsRequestClass.ts",
       "import": "./src/wsRequestClass.ts"
+    },
+    "./translationSource": {
+      "types": "./src/translationSource.ts",
+      "import": "./src/translationSource.ts"
     },
     "./uiLocale": {
       "types": "./src/uiLocale.ts",

@@ -60,6 +60,7 @@ import {
 } from "../../chat/MessageActionButton";
 import { MessageCopyButton } from "../../chat/MessageCopyButton";
 import { ThreadDetailHydrationState } from "../../chat/ThreadDetailHydrationState";
+import { ClaudeLoginExpiredDivider } from "../../chat/ClaudeLoginExpiredDivider";
 import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
 import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
@@ -405,9 +406,15 @@ const Row = memo(function Row({
               onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
               continueDisabled={recovery.disabled}
             />
+          ) : failure.loginExpired ? (
+            <ClaudeLoginExpiredDivider
+              threadId={thread}
+              onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
+              continueDisabled={recovery.disabled}
+            />
           ) : (
             <ThreadErrorBanner
-              title={t("chat:taskInterrupted")}
+              title={row.entry.label}
               error={failure.message}
               {...(recoverable
                 ? {

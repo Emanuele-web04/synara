@@ -4,6 +4,7 @@ import {
   normalizeRuntimeModeForProvider,
   providerSupportsAutoRuntimeMode,
   runtimeModeEscalatesPrivilege,
+  threadDriveBlock,
 } from "./runtimeMode";
 
 describe("runtime mode compatibility", () => {
@@ -28,5 +29,15 @@ describe("runtime mode compatibility", () => {
     expect(runtimeModeEscalatesPrivilege("approval-required", "auto")).toBe(true);
     expect(runtimeModeEscalatesPrivilege("auto", "full-access")).toBe(true);
     expect(runtimeModeEscalatesPrivilege("auto", "approval-required")).toBe(false);
+  });
+
+  it("stops a thread from driving one with more access or, from a worktree, the local checkout", () => {
+    const local = { runtimeMode: "auto", envMode: "local" } as const;
+    const worktree = { runtimeMode: "auto", envMode: "worktree" } as const;
+    expect(threadDriveBlock(local, { ...local, runtimeMode: "full-access" })).toBe("runtime-mode");
+    expect(threadDriveBlock(worktree, local)).toBe("local-checkout");
+    expect(threadDriveBlock(worktree, { runtimeMode: "auto" })).toBe("local-checkout");
+    expect(threadDriveBlock(local, worktree)).toBeNull();
+    expect(threadDriveBlock(worktree, worktree)).toBeNull();
   });
 });

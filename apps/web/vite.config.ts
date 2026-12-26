@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
+import { currentTranslations } from "@synara/shared/translationSource";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -238,8 +239,48 @@ function bootPreloadManifestPlugin(): Plugin {
   };
 }
 
+// Filter at build time so browsers never need the source hashes or crypto on the startup path.
+function translatedCatalogsPlugin(): Plugin {
+  return {
+    name: "synara-translated-catalogs",
+    enforce: "pre",
+    transform: {
+      filter: { id: /\/packages\/shared\/src\/locales\/[^/]+\/web\.json(?:\?|$)/ },
+      async handler(code, id) {
+        const directory = path.dirname(id.split("?")[0]!);
+        const root = path.dirname(directory);
+        const read = async (file: string) => {
+          this.addWatchFile(file);
+          return JSON.parse(await fs.readFile(file, "utf8")) as Record<string, string>;
+        };
+        const en = path.join(root, "en");
+        const english = Object.fromEntries(
+          await Promise.all(
+            (await fs.readdir(en))
+              .filter((file) => file.endsWith(".json") && file !== "desktop.json")
+              .map(async (file) => [path.basename(file, ".json"), await read(path.join(en, file))]),
+          ),
+        );
+        const translatedFrom = await read(path.join(root, "translated-source.json"));
+        return {
+          code: JSON.stringify(
+            currentTranslations(
+              english,
+              path.basename(directory),
+              JSON.parse(code),
+              translatedFrom,
+            ),
+          ),
+          map: null,
+        };
+      },
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    translatedCatalogsPlugin(),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,

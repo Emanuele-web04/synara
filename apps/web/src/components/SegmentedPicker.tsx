@@ -36,7 +36,7 @@ export function SegmentedPicker<T extends string>({
   onValueChange: (value: T) => void;
   ariaLabel: string;
   disabled?: boolean;
-  variant?: "capsule" | "buttons" | "inline";
+  variant?: "capsule" | "buttons" | "inline" | "underline";
   size?: "default" | "sm";
   iconOnly?: boolean;
   shape?: "pill" | "field";
@@ -56,6 +56,7 @@ export function SegmentedPicker<T extends string>({
   const activeIndex = options.findIndex((option) => option.value === value);
   const capsule = variant === "capsule";
   const inline = variant === "inline";
+  const underline = variant === "underline";
   const field = capsule && shapeProp === "field";
 
   return (
@@ -73,7 +74,7 @@ export function SegmentedPicker<T extends string>({
             )
           : inline
             ? "flex min-w-0 items-center gap-0.5 rounded-full bg-[var(--color-background-button-secondary)] p-0.5"
-            : "flex flex-wrap items-center gap-1",
+            : cn("flex flex-wrap items-center", underline ? "gap-x-6 gap-y-1" : "gap-1"),
         className,
       )}
       style={
@@ -121,7 +122,14 @@ export function SegmentedPicker<T extends string>({
                         )
                       : "h-8 rounded-lg px-3",
                     small && cn("h-6 px-2 text-ui-sm", !capsule && "rounded-md"),
-                    !capsule && (active ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.03]"),
+                    underline
+                      ? cn(
+                          "rounded-sm px-0",
+                          active &&
+                            "after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:rounded-full after:bg-current",
+                        )
+                      : !capsule &&
+                          (active ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.03]"),
                   ),
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}

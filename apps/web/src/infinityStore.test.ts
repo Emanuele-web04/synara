@@ -351,6 +351,62 @@ describe("infinityStore", () => {
     expect(cellsOf()).toEqual(tidy);
   });
 
+  it("stacks a desktop until it is tidied up another way, undo included", async () => {
+    const { useInfinityStore } = await freshStore();
+    const desktopId = useInfinityStore.getState().desktops[0]!.id;
+    const add = (name: string) =>
+      useInfinityStore.getState().addThreadPane(ThreadId.makeUnsafe(`thread-${name}`)).paneId;
+    const cellsOf = () =>
+      useInfinityStore.getState().desktops[0]!.panes.map((pane) => [pane.col, pane.row]);
+    const ids = [add("a"), add("b")];
+    useInfinityStore.getState().tidyDesktop(desktopId, ids, true);
+    add("c");
+    const column = [
+      [0, 0],
+      [0, 1],
+      [0, 2],
+    ];
+    expect(cellsOf()).toEqual(column);
+    useInfinityStore.getState().undo();
+    useInfinityStore.getState().undo();
+    // Before stacking: side by side, and new chats go right again.
+    add("d");
+    expect(cellsOf()).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+  });
+
+  it("moves panes together as one undoable step, without gliding them", async () => {
+    const { useInfinityStore } = await freshStore();
+    const desktopId = useInfinityStore.getState().desktops[0]!.id;
+    const ids = ["a", "b", "c"].map(
+      (name) =>
+        useInfinityStore.getState().addThreadPane(ThreadId.makeUnsafe(`thread-${name}`)).paneId,
+    );
+    const cellsOf = () =>
+      useInfinityStore.getState().desktops[0]!.panes.map((pane) => [pane.col, pane.row]);
+    const nonce = useInfinityStore.getState().arrangeNonce;
+    useInfinityStore
+      .getState()
+      .movePanes(desktopId, new Set([ids[0]!, ids[2]!]), { col: 0, row: 2 });
+    expect(cellsOf()).toEqual([
+      [0, 2],
+      [1, 0],
+      [2, 2],
+    ]);
+    expect(useInfinityStore.getState().arrangeNonce).toBe(nonce);
+    useInfinityStore.getState().undo();
+    expect(cellsOf()).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    useInfinityStore.getState().redo();
+    expect(cellsOf()[2]).toEqual([2, 2]);
+  });
+
   it("puts a new child below its parent without taking focus, as an undoable add", async () => {
     const { useInfinityStore } = await freshStore();
     const desktopId = useInfinityStore.getState().desktops[0]!.id;
@@ -386,5 +442,65 @@ describe("infinityStore", () => {
     expect(useInfinityStore.getState().desktops[0]!.panes.some((pane) => pane.id === childId)).toBe(
       false,
     );
+  });
+
+  describe("chats in the sidebar's Priority", () => {
+    const chat = (id: string, turnId: string | null = "turn-1") => ({
+      id: ThreadId.makeUnsafe(id),
+      turnId,
+    });
+
+    it("get one pane each on the active desktop, without taking focus or an undo step", async () => {
+      const { useInfinityStore } = await freshStore();
+      const store = useInfinityStore.getState();
+      const firstId = store.desktops[0]!.id;
+      store.addThreadPane(ThreadId.makeUnsafe("elsewhere"), firstId);
+      const secondId = store.addDesktop();
+      const { paneId } = store.addThreadPane(ThreadId.makeUnsafe("open"), secondId);
+      const panesOf = (desktopId: string) =>
+        useInfinityStore
+          .getState()
+          .desktops.find((desktop) => desktop.id === desktopId)!
+          .panes.map((pane) => pane.threadId);
+
+      const priority = [chat("elsewhere"), chat("running"), chat("open"), chat("waiting", null)];
+      store.addPriorityPanes(priority);
+      store.addPriorityPanes(priority);
+      expect(panesOf(firstId)).toEqual(["elsewhere"]);
+      expect(panesOf(secondId)).toEqual(["open", "running", "waiting"]);
+      expect(
+        useInfinityStore.getState().desktops.find((desktop) => desktop.id === secondId)!
+          .focusedPaneId,
+      ).toBe(paneId);
+      // The last step is still the user's own add.
+      useInfinityStore.getState().undo();
+      expect(panesOf(secondId)).toEqual(["running", "waiting"]);
+    });
+
+    it("stay off the canvas once closed, reload included, until they run again", async () => {
+      const first = await freshStore();
+      first.useInfinityStore.getState().addPriorityPanes([chat("a")]);
+      const desktop = first.useInfinityStore.getState().desktops[0]!;
+      first.useInfinityStore.getState().removePane(desktop.id, desktop.panes[0]!.id);
+
+      const { useInfinityStore } = await freshStore();
+      const threadsOnCanvas = () =>
+        useInfinityStore.getState().desktops[0]!.panes.map((pane) => pane.threadId);
+      useInfinityStore.getState().addPriorityPanes([chat("a")]);
+      expect(threadsOnCanvas()).toEqual([]);
+      useInfinityStore.getState().addPriorityPanes([chat("a", "turn-2")]);
+      expect(threadsOnCanvas()).toEqual(["a"]);
+    });
+
+    it("come back after leaving Priority and entering it again", async () => {
+      const { useInfinityStore } = await freshStore();
+      const store = useInfinityStore.getState();
+      store.addPriorityPanes([chat("a")]);
+      const desktop = useInfinityStore.getState().desktops[0]!;
+      store.removePane(desktop.id, desktop.panes[0]!.id);
+      store.addPriorityPanes([]);
+      store.addPriorityPanes([chat("a")]);
+      expect(useInfinityStore.getState().desktops[0]!.panes).toHaveLength(1);
+    });
   });
 });

@@ -1158,14 +1158,14 @@ export function AutomationDialog({
 
         <div className="px-5 pb-3 text-ui-sm text-muted-foreground">
           <div className="flex items-center gap-2">
-            <span>Run on</span>
+            <span>{t("automation:runOn")}</span>
             {computerPicker ?? (
-              <span>{readExecutionContext()?.execution.label ?? "This computer"}</span>
+              <span>{readExecutionContext()?.execution.label ?? t("automation:thisComputer")}</span>
             )}
           </div>
-          <p>This computer must stay awake with Synara running. Other computers can be closed.</p>
+          <p>{t("automation:thisComputerMustStayAwakeWithSynaraRunning")}</p>
           {projects.length === 0 ? (
-            <p>Add a project on this computer before creating an automation.</p>
+            <p>{t("automation:addAProjectOnThisComputerBeforeCreating")}</p>
           ) : null}
         </div>
 

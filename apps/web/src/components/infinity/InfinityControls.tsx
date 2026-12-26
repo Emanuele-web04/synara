@@ -4,7 +4,7 @@ import {
   INFINITY_MAX_ZOOM,
   INFINITY_MIN_ZOOM,
   INFINITY_ZOOM_STEPS,
-  infinityDesktopActivityTone,
+  infinityDesktopStatusPill,
   infinityTidyOrder,
   isSameInfinityZoom,
   type InfinityDesktop,
@@ -24,7 +24,6 @@ import { ShortcutTooltip } from "../canvas/editor/ShortcutTooltip";
 import { SurfaceTabStrip } from "../chat/chatHeaderControls";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { RenameDialog } from "../RenameDialog";
-import { SPACE_ACTIVITY_DOT_CLASS_NAME } from "../SpaceSwitcher";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -62,19 +61,18 @@ export function ControlTooltip({
   );
 }
 
-/** Tidy up: the desktop's panes (as they are now) laid out row by row in the chosen order. */
+/** Tidy up: the desktop's panes (as they are now) laid out in the chosen order. */
 function tidyDesktop(desktopId: string, mode: InfinityTidyMode): void {
   const store = useInfinityStore.getState();
   const desktop = store.desktops.find((entry) => entry.id === desktopId);
   if (!desktop) return;
   const input = readInfinityTidyInput(desktop.panes.map((pane) => pane.threadId));
-  store.tidyDesktop(desktopId, infinityTidyOrder(desktop.panes, mode, input));
+  store.tidyDesktop(desktopId, infinityTidyOrder(desktop.panes, mode, input), mode === "stacked");
 }
 
 /**
- * A desktop's chip: name and pane count, and a dot when a thread on it needs you (amber) or
- * works (sky), in the sidebar space tabs' colours. Its context menu renames, tidies up or
- * deletes it.
+ * A desktop's chip: name and pane count, and a dot in the colour of its most pressing thread
+ * status, as on the minimap. Its context menu renames, tidies up or deletes it.
  */
 function DesktopChip({
   desktop,
@@ -90,7 +88,7 @@ function DesktopChip({
   const { t } = useTranslation();
   const setActiveDesktop = useInfinityStore((state) => state.setActiveDesktop);
   const pills = useInfinityStatusPills(desktop.panes.map((pane) => pane.threadId));
-  const tone = infinityDesktopActivityTone(pills);
+  const statusPill = infinityDesktopStatusPill(pills);
   const openMenu = (event: React.MouseEvent) => {
     const api = readNativeApi();
     if (!api) return;
@@ -103,6 +101,7 @@ function DesktopChip({
           ...(desktop.panes.length > 1
             ? contextMenuGroup<string>({ id: "tidy", label: t("workspace:infinityTidyUp") }, [
                 { id: "tidy:compact", label: t("workspace:infinityTidyCompact") },
+                { id: "tidy:stacked", label: t("workspace:infinityTidyStacked") },
                 { id: "tidy:status", label: t("workspace:infinityTidyByStatus") },
                 { id: "tidy:recent", label: t("workspace:infinityTidyByRecent") },
               ])
@@ -145,10 +144,10 @@ function DesktopChip({
       onDoubleClick={() => onRename(desktop.id)}
       onContextMenu={openMenu}
     >
-      {tone ? (
+      {statusPill ? (
         <StatusDot
-          data-infinity-desktop-activity={tone}
-          className={SPACE_ACTIVITY_DOT_CLASS_NAME[tone]}
+          data-infinity-desktop-status={statusPill.label}
+          className={statusPill.dotClass}
         />
       ) : null}
       {/* A narrow top bar shows a desktop by its count alone; the name is its label. */}

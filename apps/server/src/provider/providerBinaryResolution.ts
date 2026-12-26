@@ -270,3 +270,22 @@ export function appendDirectoriesToPathEnv(
   if (appended.length === 0) return resolved.env;
   return { ...resolved.env, [pathKey]: [...existing, ...appended].join(separator) };
 }
+
+export function withClaudeNativePath(
+  env: NodeJS.ProcessEnv,
+  options: ProviderBinaryResolutionOptions = {},
+): NodeJS.ProcessEnv {
+  const resolved = resolveOptions({ ...options, env });
+  const profile = env.USERPROFILE;
+  if (
+    resolved.platform !== "win32" ||
+    !profile ||
+    !win32.isAbsolute(profile) ||
+    profile.includes(";")
+  )
+    return env;
+  const bin = win32.join(profile, ".local", "bin");
+  return resolved.isExecutable(win32.join(bin, "claude.exe"))
+    ? appendDirectoriesToPathEnv(env, [bin], resolved)
+    : env;
+}

@@ -349,16 +349,16 @@ function HighlightedText(props: { text: string; query: string; className?: strin
   } else {
     const pattern = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
     const parts = props.text.split(pattern).filter((part) => part.length > 0);
+    segments = [];
     let offset = 0;
-    segments = parts.map((part) => {
-      const segment = {
+    for (const part of parts) {
+      segments.push({
         key: `${offset}-${part.length}`,
         text: part,
         highlighted: tokens.some((token) => token === part.toLowerCase()),
-      };
+      });
       offset += part.length;
-      return segment;
-    });
+    }
   }
 
   return (
@@ -1115,7 +1115,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                                 {thread.host ? (
                                   <span className="min-w-0 truncate" title={thread.host.name}>
                                     <HighlightedText text={thread.host.name} query={query} />
-                                    {thread.host.unavailable ? " · Unavailable" : null}
+                                    {thread.host.unavailable ? t("workspace:unavailable2") : null}
                                   </span>
                                 ) : null}
                               </span>
@@ -1214,7 +1214,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                           {project.host ? (
                             <span className="min-w-0 truncate" title={project.host.name}>
                               <HighlightedText text={project.host.name} query={query} />
-                              {project.host.unavailable ? " · Unavailable" : null}
+                              {project.host.unavailable ? t("workspace:unavailable2") : null}
                             </span>
                           ) : null}
                           <span className="min-w-0 truncate">

@@ -1,4 +1,4 @@
-import React, { useMemo, type ReactNode } from "react";
+import React, { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import {
   collectCaseInsensitiveSubstringRanges,
@@ -121,13 +121,28 @@ export function FindAwareCodeFallback(props: {
   );
 }
 
-export function FindAwareShikiHtml(props: { html: string; sourceOffset: number }) {
+export function FindAwareShikiHtml(props: {
+  html: string;
+  sourceOffset: number;
+  /** Streamed code that `html` does not cover yet. */
+  pendingCode: string;
+}) {
+  const { pendingCode } = props;
   const highlight = React.useContext(ChatFindRenderContext);
+  const rootRef = useRef<HTMLDivElement>(null);
   const html =
     normalizeFindQuery(highlight.query).length > 0
       ? wrapFindQueryInHtml(props.html, highlight.query, props.sourceOffset, highlight.activeRange)
       : props.html;
-  return <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: html }} />;
+  // React rewrites innerHTML, dropping the pending text, whenever this object's identity changes.
+  const markup = useMemo(() => ({ __html: html }), [html]);
+  useLayoutEffect(() => {
+    if (!pendingCode) return;
+    const pending = document.createTextNode(pendingCode);
+    rootRef.current?.querySelector("code")?.append(pending);
+    return () => pending.remove();
+  }, [markup, pendingCode]);
+  return <div ref={rootRef} className="chat-markdown-shiki" dangerouslySetInnerHTML={markup} />;
 }
 
 /** True while in-thread find has a query, so code-like blocks stay searchable. */

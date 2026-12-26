@@ -11,6 +11,7 @@ import {
   McpConnectorCardHeader,
   McpConnectorDetails,
 } from "./McpConnectorCard";
+import { t } from "~/i18n";
 
 export const MCP_CONNECTOR_PROPOSALS_QUERY_KEY = ["server", "mcpConnectorProposals"] as const;
 export function mcpConnectorProposalsQueryOptions() {
@@ -44,8 +45,8 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
     return (
       <p className="text-ui-sm text-muted-foreground">
         {query.isError
-          ? "Open Connectors on the owning computer to review this proposal."
-          : "Loading connector proposal…"}
+          ? t("settings:openConnectorsOnTheOwningComputerToReview")
+          : t("settings:loadingConnectorProposal")}
       </p>
     );
   const connector = proposal.connector;
@@ -54,14 +55,18 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
   return (
     <section
       className={`${MCP_CONNECTOR_CARD_CLASS_NAME} w-full max-w-xl`}
-      aria-label={`${connector.name} connector proposal`}
+      aria-label={t("settings:connectornameConnectorProposal", { connectorName: connector.name })}
     >
       <McpConnectorCardHeader connector={connector} />
       {pending ? (
         <p className="mt-4 text-ui-sm text-muted-foreground">
           {proposal.action === "remove"
-            ? `Remove ${connector.name} from Synara and stop access from its chats.`
-            : `Connect ${connector.name} to use its tools in new chats.`}
+            ? t("settings:removeConnectornameFromSynaraAndStopAccessFrom", {
+                connectorName: connector.name,
+              })
+            : t("settings:connectConnectornameToUseItsToolsInNew", {
+                connectorName: connector.name,
+              })}
         </p>
       ) : null}
       {reviewOpen ? (
@@ -74,7 +79,7 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
           onClick={() => setReviewingId(null)}
           className="mt-4"
         >
-          Connection details
+          {t("settings:connectionDetails")}
           <DisclosureChevron open={reviewOpen} className="size-3.5" />
         </Button>
       ) : null}
@@ -82,15 +87,15 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
         <div id={detailsId} className="space-y-4 pt-4">
           {proposal.source ? (
             <p className="text-ui-sm text-muted-foreground [overflow-wrap:anywhere]">
-              Found in {proposal.source}
+              {t("settings:foundInSource", { source: proposal.source })}
             </p>
           ) : null}
           <McpConnectorDetails connector={connector} />
           {proposal.action === "add" ? (
             <p className="text-ui-sm text-muted-foreground">
               {connector.transport === "stdio"
-                ? "Approval runs this command on this computer. Its tools become available in new chats."
-                : "Approval connects to this URL and opens OAuth sign-in if required. Its tools become available in new chats."}
+                ? t("settings:approvalRunsThisCommandOnThisComputerIts")
+                : t("settings:approvalConnectsToThisUrlAndOpensOauth")}
             </p>
           ) : null}
         </div>
@@ -116,16 +121,16 @@ export function McpConnectorProposalCard({ proposalId }: { proposalId: string })
         <p className="mt-4 text-ui-sm text-muted-foreground">
           {proposal.state === "accepted"
             ? proposal.action === "remove"
-              ? "Connector removed"
-              : "Approved · available in new chats after connection"
-            : "Dismissed"}
+              ? t("settings:connectorRemoved")
+              : t("settings:approvedAvailableInNewChatsAfterConnection")
+            : t("settings:dismissed")}
         </p>
       )}
       {mutation.isError ? (
         <p role="alert" className="mt-3 text-ui-sm text-destructive">
           {mutation.error instanceof Error
             ? mutation.error.message
-            : "Could not apply this proposal."}
+            : t("settings:couldNotApplyThisProposal")}
         </p>
       ) : null}
     </section>

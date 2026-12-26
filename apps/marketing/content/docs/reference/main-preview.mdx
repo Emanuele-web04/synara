@@ -1,26 +1,28 @@
 ---
-title: Features on main
-description: Understand important Synara capabilities on main — and where earlier preview-track features shipped in stable releases.
+title: Stable, Remote and development builds
+description: Check which Synara build you use, what a Beta label means and where to find released features.
 ---
-
-<Callout type="info" title="Preview track: main">
-  Synara ships a stable desktop release. This page follows the active `main` branch and gives an
-  early look at capabilities newer than the latest stable release (v0.7.0); those details can change
-  before the next release. Preview-track features that have since shipped in stable releases are
-  covered by the [changelog](/changelog) instead.
-</Callout>
-
-The public documentation tracks the user-facing parts of `main` without presenting them as stable release behavior.
 
 ## Shipped in stable releases
 
-Several capabilities this page previously presented as main-only have shipped in the 0.6.x stable releases. Each is documented on its own page and in the [changelog](/changelog):
+Use [Stable](/install) for the public desktop release. The [changelog](/changelog) lists each version. The version installed on your computer determines which features you can use. A change merged into `main` can still be waiting for a release.
 
-- **Agent Gateway and app control** — an app-owned MCP tool surface that lets capable agents create and steer Synara tasks under the app's project and worktree rules. → [Parallel agents](/docs/workflows/parallel-agents) · shipped in 0.6.0
-- **External MCP integrations** — pair Codex, Claude Code, Claude Desktop, or any other MCP client through **Settings → Integrations** with a guided pairing flow and a scoped, revocable Synara tool surface. → [External MCP](/docs/workflows/external-mcp) · shipped in 0.6.0
-- **Project spaces** — organize threads into named spaces per project, with a switcher tab bar and `mod+alt+←` / `mod+alt+→` navigation. → [Features overview](/docs/features/overview) · shipped in 0.6.0
-- **Native subagents and workflows** — subagents appear as child threads with their own usage meters, and workflow run cards show live agent rows, workflow phases, and pause/resume/stop controls. → [Parallel agents](/docs/workflows/parallel-agents) · shipped in 0.6.0
-- **Provider and model updates** — Claude Fable 5 and Opus 4.8 in Pi, namespaced Cursor and Grok model identifiers, prefetched provider model choices, and safer provider update paths. → [Changelog](/changelog) · shipped in 0.6.0
+A **Beta** label beside a feature means it is still evolving. You can use [Swarms](/docs/features/swarms) and [Infinity](/docs/features/organize#synara-infinity) in Stable. [Mates](/docs/features/mates) also carries this label and requires Alto. The separate [Synara Beta app](/docs/features/synara-beta) is retired. Keep its files in their original location.
+
+## Find a change by version
+
+| Stable version | Where to look                                                                                                                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2.7.0          | [Swarms](/docs/features/swarms), [interface language](/docs/features/customization#interface-language), [chat media](/docs/features/synara-design) and [Priority chats in Infinity](/docs/features/organize#synara-infinity) |
+| 2.6.0          | [Infinity desktops](/docs/features/organize#synara-infinity) and [Claude model refresh](/docs/providers/claude-code)                                                                                                         |
+| 2.5.0          | [Edited files](/docs/features/workspace-editor#review-edited-files), [reconnects](/docs/troubleshooting/tasks-and-runtime) and [headless approval](/docs/workflows/headless-server)                                          |
+| 2.4.2          | [Storage](/docs/features/storage), [project import](/docs/features/project-import) and [Mates on another computer](/docs/features/mates)                                                                                     |
+| 2.4.1          | [Background compaction](/docs/features/composer#background-compaction), [Mermaid controls](/docs/features/inline-visuals) and [marking chats as read](/docs/features/organize#mark-chats-as-read)                            |
+| 2.4.0          | [Quick chat, mini chat and the Mac notch](/docs/features/composer), [worktree bases](/docs/workflows/worktrees) and [External MCP follow-ups](/docs/workflows/external-mcp)                                                  |
+
+## Synara Remote early access
+
+The **Synara Remote** desktop app installs alongside Stable for early access testing. It has its own update feed and data directory (`~/.synara-remote`). Stable uses `~/.synara`. Keep both directories separate. To control another computer from Stable, see [Remote Connections](/docs/features/remote-connections).
 
 ## Canary workflow for contributors
 

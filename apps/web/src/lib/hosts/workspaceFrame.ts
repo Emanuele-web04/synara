@@ -161,6 +161,7 @@ export interface WorkspaceFrameBinding {
     readonly requestResource?: WorkspaceResourceRequester;
     readonly presentation?: {
       readWindowTranslucency?(): DesktopWindowTranslucency | null;
+      readSystemLanguages?(): readonly string[] | undefined;
       readZoomFactor(): number;
       subscribeZoomFactor(listener: (zoomFactor: number) => void): () => void;
       readCustomTitleBarState(): Promise<DesktopCustomTitleBarState> | undefined;

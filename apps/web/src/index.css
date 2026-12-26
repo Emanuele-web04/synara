@@ -1205,6 +1205,17 @@ input {
   --chat-scrollbar-thumb: rgb(255 255 255 / var(--chat-scrollbar-alpha));
 }
 
+/* These change on every frame of a fade and inherit: without the reset, each frame restyles every row in the transcript. */
+[data-chat-scroll-container="true"] > * {
+  --chat-scrollbar-thumb: initial;
+  --chat-scrollbar-track: initial;
+}
+
+:where(.scroll-edge-fade) > * {
+  --_scroll-edge-fade-b-start: initial;
+  --scroll-edge-fade-edges: initial;
+}
+
 [data-chat-scroll-container="true"][data-chat-scrollbar-active="true"],
 [data-chat-scroll-container="true"][data-chat-scrollbar-edge="true"] {
   --chat-scrollbar-alpha: 0.14;
@@ -2304,7 +2315,7 @@ label:has(> select#reasoning-effort) select {
   position: relative;
   display: inline-block;
   margin: 0.55rem 0;
-  width: fit-content;
+  width: var(--chat-image-reserved-width, fit-content);
   max-width: min(255px, 100%);
   vertical-align: top;
   isolation: isolate;
@@ -3303,6 +3314,19 @@ diffs-container {
   border-color: color-mix(in srgb, var(--info) 55%, transparent);
   box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
     color-mix(in srgb, var(--info) 30%, transparent);
+}
+/* A chat with a status wears its colour (currentColor) instead, stronger when selected. */
+.infinity-pane-surface[data-infinity-status-border]:not([data-infinity-full-screen]) {
+  border-color: color-mix(in srgb, currentColor 50%, transparent);
+  box-shadow: 0 0 0 calc(1px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, currentColor 25%, transparent);
+}
+.infinity-pane-surface[data-infinity-status-border][data-split-pane-focused="true"]:not(
+    [data-infinity-full-screen]
+  ) {
+  border-color: currentColor;
+  box-shadow: 0 0 0 calc(2px / var(--infinity-world-zoom, 1))
+    color-mix(in srgb, currentColor 60%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
   .infinity-pane-surface {
