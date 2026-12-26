@@ -138,4 +138,38 @@ describe("bounded Node HTTP server socket lifecycle", () => {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
   });
+
+  it("stops with a request left that came in after the handlers were gone", async () => {
+    const scope = await Effect.runPromise(Scope.make("sequential"));
+    const nodeServer = http.createServer();
+    let client: Socket | undefined;
+    // Runs between the two: a window reconnects while the rest of the server shuts down.
+    const reconnect = Effect.promise(async () => {
+      const received = new Promise((resolve) => nodeServer.once("request", resolve));
+      const { port } = nodeServer.address() as net.AddressInfo;
+      client = net.createConnection({ host: "127.0.0.1", port });
+      client.on("error", () => undefined);
+      await waitForConnect(client);
+      client.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+      await received;
+    });
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const server = yield* makeBoundedNodeHttpServer(() => nodeServer, {
+            host: "127.0.0.1",
+            port: 0,
+          });
+          yield* Effect.addFinalizer(() => reconnect);
+          yield* server.serve(Effect.succeed(HttpServerResponse.text("ok")));
+        }).pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
+      );
+
+      await withTimeout(Effect.runPromise(Scope.close(scope, Exit.void)), "the server to stop");
+      await withTimeout(waitForClose(client!), "the late connection to close");
+    } finally {
+      client?.destroy();
+      nodeServer.closeAllConnections();
+    }
+  });
 });
