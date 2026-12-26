@@ -58,6 +58,8 @@ function sliceCondition(project: ChatProject): string {
 
 export default defineConfig({
   ...stableConfig,
+  // Parallel CI shards can find their preferred loopback port occupied. Let Vite bind the next free one.
+  server: { ...stableConfig.server, strictPort: false },
   // Separate Vite's optimizer and Vitest results when two processes share a runner.
   cacheDir: process.env.VITEST_BROWSER_CACHE_DIR ?? stableConfig.cacheDir,
   test: {
