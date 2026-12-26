@@ -2439,17 +2439,22 @@ const processSessionUpdate = ({
         continue;
       }
       if (event._tag === "ContentDelta") {
+        const requestedItemScope = assistantItemScope?.(event.metadata);
         if (event.streamKind === "reasoning_text") {
           if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-          yield* offer(event);
+          yield* offer(
+            event.itemId && requestedItemScope !== undefined
+              ? {
+                  ...event,
+                  itemId: scopedAssistantMessageId(
+                    runtimeInstanceId,
+                    requestedItemScope,
+                    event.itemId,
+                  ),
+                }
+              : event,
+          );
           continue;
-        }
-        if (event.text.trim().length === 0) {
-          if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-          const assistantSegmentState = yield* Ref.get(assistantSegmentRef);
-          if (!assistantSegmentState.activeItemId) {
-            continue;
-          }
         }
         const itemId = yield* ensureActiveAssistantSegment({
           getSessionEpoch,
@@ -2459,8 +2464,10 @@ const processSessionUpdate = ({
           epoch,
           runtimeInstanceId,
           requestedItemId: event.itemId,
-          requestedItemScope: assistantItemScope?.(event.metadata),
+          requestedItemScope,
+          text: event.text,
         });
+        if (itemId === undefined) continue;
         yield* offer({
           ...event,
           itemId,
@@ -2506,7 +2513,11 @@ function shouldEmitToolCallUpdate(
 const assistantItemId = (sessionId: string, runtimeInstanceId: string, segmentIndex: number) =>
   `assistant:${sessionId}:${runtimeInstanceId}:segment:${segmentIndex}`;
 
+const scopedAssistantMessageId = (runtimeInstanceId: string, scope: string, messageId: string) =>
+  `assistant:${runtimeInstanceId}:owner:${JSON.stringify([scope, messageId])}`;
+
 const ensureActiveAssistantSegment = ({
+  text,
   getSessionEpoch,
   offer,
   assistantSegmentRef,
@@ -2524,14 +2535,15 @@ const ensureActiveAssistantSegment = ({
   readonly runtimeInstanceId: string;
   readonly requestedItemId?: string | undefined;
   readonly requestedItemScope?: string | undefined;
+  readonly text: string;
 }) =>
   Effect.gen(function* () {
     if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) {
-      return requestedItemId ?? assistantItemId(sessionId, runtimeInstanceId, 0);
+      return undefined;
     }
     const segment = yield* Ref.modify<
       AcpAssistantSegmentState,
-      string | { itemId: string; previous: string | undefined }
+      string | undefined | { itemId: string; previous: string | undefined }
     >(assistantSegmentRef, (current) => {
       if (
         current.activeItemId &&
@@ -2540,6 +2552,9 @@ const ensureActiveAssistantSegment = ({
       ) {
         return [current.activeItemId, current] as const;
       }
+      // Whitespace can continue a matching stream but must never start a new
+      // segment or close another agent's active message.
+      if (text.trim().length === 0) return [undefined, current] as const;
       // A native message ID can recur across tools and be shared by independent
       // Devin subagents. Only qualify child IDs, once per segment.
       const itemId =
@@ -2547,7 +2562,7 @@ const ensureActiveAssistantSegment = ({
           ? assistantItemId(sessionId, runtimeInstanceId, current.nextSegmentIndex)
           : requestedItemScope === undefined
             ? requestedItemId
-            : `assistant:${runtimeInstanceId}:owner:${JSON.stringify([requestedItemScope, requestedItemId])}`;
+            : scopedAssistantMessageId(runtimeInstanceId, requestedItemScope, requestedItemId);
       return [
         { itemId, previous: current.activeItemId },
         {
@@ -2558,7 +2573,7 @@ const ensureActiveAssistantSegment = ({
         },
       ] as const;
     });
-    if (typeof segment === "string") return segment;
+    if (segment === undefined || typeof segment === "string") return segment;
     if (segment.previous) {
       yield* offer({ _tag: "AssistantItemCompleted", itemId: segment.previous });
     }

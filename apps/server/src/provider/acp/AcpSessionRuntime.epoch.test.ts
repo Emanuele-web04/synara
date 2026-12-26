@@ -370,12 +370,18 @@ it("separates owner streams with implicit and reused message IDs and completes e
         Stream.runForEach((event) => Effect.sync(() => events.push(event))),
         Effect.forkChild,
       );
-      for (const [owner, text, messageId] of [
+      for (const [owner, text, messageId, thought] of [
         ["first", "One"],
         ["second", "Two"],
         ["first", "Three"],
         ["first", "Four", "shared"],
-        ["first", " continued", "shared"],
+        ["second", " ", "shared"],
+        ["first", "\n", "different"],
+        ["first", "Thought A", "shared", true],
+        ["second", "Thought B", "shared", true],
+        [undefined, "Root thought", "shared", true],
+        ["first", " "],
+        ["first", "continued", "shared"],
         ["second", "Five", "shared"],
         [undefined, "Six", "shared"],
         ["first", "Seven", "shared"],
@@ -384,7 +390,7 @@ it("separates owner streams with implicit and reused message IDs and completes e
           getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
             sessionId: FINAL_SESSION_ID,
             update: {
-              sessionUpdate: "agent_message_chunk",
+              sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
               content: { type: "text", text },
               ...(messageId ? { messageId } : {}),
               ...(owner ? { _meta: { owner } } : {}),
@@ -408,18 +414,35 @@ it("separates owner streams with implicit and reused message IDs and completes e
       );
       yield* Effect.promise(() => flushTransport());
       const deltas = events.filter((event) => event._tag === "ContentDelta");
-      const ids = deltas.map((event) => event.itemId);
-      expect(ids).toHaveLength(8);
+      const messages = deltas.filter((event) => event.streamKind === "assistant_text");
+      expect(messages.map((event) => event.text)).toEqual([
+        "One",
+        "Two",
+        "Three",
+        "Four",
+        " ",
+        "continued",
+        "Five",
+        "Six",
+        "Seven",
+      ]);
+      const ids = messages.map((event) => event.itemId);
+      const [one, two, three, first, space, continuation, second, root, resumed] = ids;
       expect(ids.every((id) => typeof id === "string")).toBe(true);
       expect(new Set(ids).size).toBe(6);
-      expect(ids[4]).toBe(ids[3]);
-      expect(ids[6]).toBe("shared");
-      expect(ids[7]).toBe(ids[3]);
+      expect([space, continuation, resumed]).toEqual([first, first, first]);
+      expect(root).toBe("shared");
       expect(
-        events
-          .filter((event) => event._tag === "AssistantItemCompleted")
+        deltas
+          .filter((event) => event.streamKind === "reasoning_text")
           .map((event) => event.itemId),
-      ).toEqual(ids.filter((_, index) => index !== 4));
+      ).toEqual([first, second, root]);
+      const segments = [one, two, three, first, second, root, resumed];
+      for (const tag of ["AssistantItemStarted", "AssistantItemCompleted"] as const) {
+        expect(events.flatMap((event) => (event._tag === tag ? [event.itemId] : []))).toEqual(
+          segments,
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 }, 15_000);
