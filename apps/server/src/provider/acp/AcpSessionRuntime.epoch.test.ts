@@ -351,7 +351,7 @@ describe("AcpSessionRuntime session epoch transition", () => {
   }, 30_000);
 });
 
-it("separates concurrent owner streams without message IDs and completes each segment", async () => {
+it("separates owner streams with implicit and reused message IDs and completes each segment", async () => {
   const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner();
   const layer = AcpSessionRuntime.layer({
     spawn: { command: "in-memory-acp-agent", args: [] },
@@ -370,18 +370,24 @@ it("separates concurrent owner streams without message IDs and completes each se
         Stream.runForEach((event) => Effect.sync(() => events.push(event))),
         Effect.forkChild,
       );
-      for (const [owner, text] of [
+      for (const [owner, text, messageId] of [
         ["first", "One"],
         ["second", "Two"],
         ["first", "Three"],
-      ]) {
+        ["first", "Four", "shared"],
+        ["first", " continued", "shared"],
+        ["second", "Five", "shared"],
+        [undefined, "Six", "shared"],
+        ["first", "Seven", "shared"],
+      ] as const) {
         yield* Effect.promise(() =>
           getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
             sessionId: FINAL_SESSION_ID,
             update: {
               sessionUpdate: "agent_message_chunk",
               content: { type: "text", text },
-              _meta: { owner },
+              ...(messageId ? { messageId } : {}),
+              ...(owner ? { _meta: { owner } } : {}),
             },
           }),
         );
@@ -403,14 +409,17 @@ it("separates concurrent owner streams without message IDs and completes each se
       yield* Effect.promise(() => flushTransport());
       const deltas = events.filter((event) => event._tag === "ContentDelta");
       const ids = deltas.map((event) => event.itemId);
-      expect(ids).toHaveLength(3);
+      expect(ids).toHaveLength(8);
       expect(ids.every((id) => typeof id === "string")).toBe(true);
-      expect(new Set(ids).size).toBe(3);
+      expect(new Set(ids).size).toBe(6);
+      expect(ids[4]).toBe(ids[3]);
+      expect(ids[6]).toBe("shared");
+      expect(ids[7]).toBe(ids[3]);
       expect(
         events
           .filter((event) => event._tag === "AssistantItemCompleted")
           .map((event) => event.itemId),
-      ).toEqual(ids);
+      ).toEqual(ids.filter((_, index) => index !== 4));
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 }, 15_000);

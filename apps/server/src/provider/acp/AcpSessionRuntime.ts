@@ -524,15 +524,7 @@ interface AcpAssistantSegmentState {
   readonly nextSegmentIndex: number;
   readonly activeItemId?: string;
   readonly activeItemScope?: string;
-}
-
-interface EnsureActiveAssistantSegmentResult {
-  readonly itemId: string;
-  readonly completedEvent?: Extract<
-    AcpParsedSessionEvent,
-    { readonly _tag: "AssistantItemCompleted" }
-  >;
-  readonly startedEvent?: Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>;
+  readonly requestedItemId?: string;
 }
 
 interface AcpOwnedChildProcess {
@@ -2537,66 +2529,41 @@ const ensureActiveAssistantSegment = ({
     if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) {
       return requestedItemId ?? assistantItemId(sessionId, runtimeInstanceId, 0);
     }
-    return yield* Ref.modify<AcpAssistantSegmentState, EnsureActiveAssistantSegmentResult>(
-      assistantSegmentRef,
-      (current) => {
-        if (
-          current.activeItemId &&
-          current.activeItemId === requestedItemId &&
-          current.activeItemScope === requestedItemScope
-        ) {
-          return [{ itemId: current.activeItemId }, current] as const;
-        }
-        if (
-          current.activeItemId &&
-          requestedItemId === undefined &&
-          current.activeItemScope === requestedItemScope
-        ) {
-          return [{ itemId: current.activeItemId }, current] as const;
-        }
-        // Cursor can provide stable message ids for chunks that resume after tool calls.
-        // Keep those ids so projection appends the pieces instead of displaying broken segments.
-        const itemId =
-          requestedItemId ??
-          assistantItemId(sessionId, runtimeInstanceId, current.nextSegmentIndex);
-        const completedEvent = current.activeItemId
-          ? ({
-              _tag: "AssistantItemCompleted",
-              itemId: current.activeItemId,
-            } satisfies Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemCompleted" }>)
-          : undefined;
-        return [
-          {
-            itemId,
-            ...(completedEvent ? { completedEvent } : {}),
-            startedEvent: {
-              _tag: "AssistantItemStarted",
-              itemId,
-            } satisfies Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>,
-          },
-          {
-            nextSegmentIndex:
-              requestedItemId === undefined
-                ? current.nextSegmentIndex + 1
-                : current.nextSegmentIndex,
-            activeItemId: itemId,
-            ...(requestedItemScope !== undefined ? { activeItemScope: requestedItemScope } : {}),
-          } satisfies AcpAssistantSegmentState,
-        ] as const;
-      },
-    ).pipe(
-      Effect.flatMap((result) =>
-        Effect.gen(function* () {
-          if (result.completedEvent) {
-            yield* offer(result.completedEvent);
-          }
-          if (result.startedEvent) {
-            yield* offer(result.startedEvent);
-          }
-          return result.itemId;
-        }),
-      ),
-    );
+    const segment = yield* Ref.modify<
+      AcpAssistantSegmentState,
+      string | { itemId: string; previous: string | undefined }
+    >(assistantSegmentRef, (current) => {
+      if (
+        current.activeItemId &&
+        current.activeItemScope === requestedItemScope &&
+        (requestedItemId === undefined || current.requestedItemId === requestedItemId)
+      ) {
+        return [current.activeItemId, current] as const;
+      }
+      // A native message ID can recur across tools and be shared by independent
+      // Devin subagents. Only qualify child IDs, once per segment.
+      const itemId =
+        requestedItemId === undefined
+          ? assistantItemId(sessionId, runtimeInstanceId, current.nextSegmentIndex)
+          : requestedItemScope === undefined
+            ? requestedItemId
+            : `assistant:${runtimeInstanceId}:owner:${JSON.stringify([requestedItemScope, requestedItemId])}`;
+      return [
+        { itemId, previous: current.activeItemId },
+        {
+          nextSegmentIndex: current.nextSegmentIndex + (requestedItemId === undefined ? 1 : 0),
+          activeItemId: itemId,
+          ...(requestedItemId !== undefined ? { requestedItemId } : {}),
+          ...(requestedItemScope !== undefined ? { activeItemScope: requestedItemScope } : {}),
+        },
+      ] as const;
+    });
+    if (typeof segment === "string") return segment;
+    if (segment.previous) {
+      yield* offer({ _tag: "AssistantItemCompleted", itemId: segment.previous });
+    }
+    yield* offer({ _tag: "AssistantItemStarted", itemId: segment.itemId });
+    return segment.itemId;
   });
 
 const closeActiveAssistantSegment = ({

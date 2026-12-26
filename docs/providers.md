@@ -310,7 +310,10 @@ received messages; previously stored concatenated replies are not rewritten.
 
 Devin ACP subagents and background shells use the existing task and subagent controls. Their
 activity stays with the launching turn and child thread, including nested work that continues
-after the parent response ends. Stopping one task leaves the parent and sibling tasks running.
+after the parent response ends. Synara distinguishes assistant text by subagent even when
+multiple agents supply the same message ID. Later chunks from the same subagent with that
+ID keep their original message within the running session.
+Stopping one task leaves the parent and sibling tasks running.
 A local stop remains subject to a later native completion; after restart, session replay can
 restore the original ownership and correct the recorded outcome. If native resume fails, Synara
 reports that the old task can no longer be tracked or controlled rather than claiming it completed.
