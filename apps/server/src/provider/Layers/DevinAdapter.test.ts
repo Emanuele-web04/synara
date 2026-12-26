@@ -1674,52 +1674,100 @@ describe("Devin adapter lifecycle", () => {
             }),
           }),
         );
-        for (const status of ["inProgress", "inProgress", "completed", "completed"] as const) {
-          const done = status === "completed";
-          yield* eventRuntime.emitToolCall(
-            "late-shell-call",
-            status,
-            {
-              metadata: {
-                "cognition.ai/background": true,
-                "cognition.ai/backgroundShellId": "late-shell",
-                ...(done ? { "cognition.ai/exitCode": 1 } : {}),
-              },
-            },
-            true,
-          );
-          yield* eventRuntime.emitToolCall(
-            "late-agent-call",
-            status,
-            {
-              metadata: {
-                "cognition.ai/subagent_started": { agentId: "late-agent", task: "Review" },
-                ...(done
-                  ? { "cognition.ai/subagent_completed": { agentId: "late-agent", success: true } }
-                  : {}),
-              },
-            },
-            true,
-          );
-        }
-        yield* flushTimers();
-        for (const [taskId, finalStatus] of [
-          ["late-shell", "failed"],
-          ["late-agent", "completed"],
-        ]) {
-          expect(
-            events.flatMap((event) =>
-              (event.type === "task.updated" || event.type === "task.completed") &&
-              event.payload.taskId === taskId
-                ? [event.payload.status]
-                : [],
-            ),
-          ).toEqual(["running", finalStatus]);
-        }
         yield* adapter.stopSession(threadId);
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
   });
+
+  it.each([false, true])(
+    "settles duplicate late replay updates once (local stop %s)",
+    async (stop) => {
+      const eventRuntime = makeEventAcpRuntime(() => Effect.never);
+      const layer = makeDevinAdapterTestLayer(
+        { ...eventRuntime.runtime, request: () => Effect.succeed({}) },
+        eventRuntime.completeProcessedEvent,
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-late-replay");
+          const events: ProviderRuntimeEvent[] = [];
+          yield* adapter.streamEvents.pipe(
+            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            resumeCursor: { schemaVersion: 1, sessionId: "previous-session" },
+          });
+          for (const [index, status] of (
+            ["inProgress", "inProgress", "completed", "completed"] as const
+          ).entries()) {
+            if (stop && index === 2) {
+              yield* adapter.stopTask(threadId, "late-shell");
+              yield* adapter.stopTask(threadId, "late-agent");
+            }
+            const done = status === "completed";
+            yield* eventRuntime.emitToolCall(
+              "late-shell-call",
+              status,
+              {
+                metadata: {
+                  "cognition.ai/background": true,
+                  "cognition.ai/backgroundShellId": "late-shell",
+                  ...(done ? { "cognition.ai/exitCode": 1 } : {}),
+                },
+              },
+              true,
+            );
+            yield* eventRuntime.emitToolCall(
+              "late-agent-call",
+              status,
+              {
+                metadata: {
+                  "cognition.ai/subagent_started": { agentId: "late-agent", task: "Review" },
+                  ...(done
+                    ? {
+                        "cognition.ai/subagent_completed": { agentId: "late-agent", success: true },
+                      }
+                    : {}),
+                },
+              },
+              true,
+            );
+          }
+          yield* flushTimers();
+          for (const [taskId, finalStatus] of [
+            ["late-shell", "failed"],
+            ["late-agent", "completed"],
+          ]) {
+            expect(
+              events.flatMap((event) =>
+                (event.type === "task.updated" || event.type === "task.completed") &&
+                event.payload.taskId === taskId
+                  ? [event.payload.status]
+                  : [],
+              ),
+            ).toEqual(stop ? ["running", "stopped", finalStatus] : ["running", finalStatus]);
+            expect(events).toContainEqual(
+              expect.objectContaining({
+                type: "task.completed",
+                payload: expect.objectContaining({
+                  taskId,
+                  status: finalStatus,
+                  ...(stop ? { reconcilesStop: true } : {}),
+                }),
+              }),
+            );
+          }
+          yield* adapter.stopSession(threadId);
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+      );
+    },
+  );
 
   it("rejects an overlapping send without replacing the active turn", async () => {
     const promptStarted = await Effect.runPromise(Deferred.make<void>());

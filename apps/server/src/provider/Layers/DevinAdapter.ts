@@ -621,6 +621,30 @@ function taskReconciliation(
   };
 }
 
+// A local stop is provisional until Devin reports the native outcome, including during replay.
+function canCompleteDevinTask(
+  ctx: DevinSessionContext,
+  task: DevinSubagentState | DevinBackgroundShellState,
+) {
+  return (
+    task.status === "running" ||
+    task.locallyStopped ||
+    ctx.pendingTaskReconciliations.has("agentId" in task ? task.agentId : task.shellId)
+  );
+}
+
+function consumeDevinTaskStop(
+  ctx: DevinSessionContext,
+  task: DevinSubagentState | DevinBackgroundShellState,
+) {
+  const pending = ctx.pendingTaskReconciliations.delete(
+    "agentId" in task ? task.agentId : task.shellId,
+  );
+  const reconcilesStop = pending || task.locallyStopped === true;
+  task.locallyStopped = false;
+  return reconcilesStop;
+}
+
 function restoreTaskCorrelation<T extends DevinSubagentState | DevinBackgroundShellState>(
   ctx: DevinSessionContext,
   taskId: string,
@@ -3763,13 +3787,11 @@ export function makeDevinAdapter(
                             status: "running",
                           };
                           subagent = restoreTaskCorrelation(ctx, subagent.agentId, subagent);
-                          if (subagent.status === "running") {
+                          if (canCompleteDevinTask(ctx, subagent)) {
                             subagent.status = replayCompletion.success ? "completed" : "failed";
                             if (replayCompletion.summary)
                               subagent.summary = replayCompletion.summary;
-                            const reconcilesStop = ctx.pendingTaskReconciliations.delete(
-                              subagent.agentId,
-                            );
+                            const reconcilesStop = consumeDevinTaskStop(ctx, subagent);
                             if (
                               reconcilesStop ||
                               ctx.replayRegisteredTaskIds.has(subagent.agentId)
@@ -3814,12 +3836,10 @@ export function makeDevinAdapter(
                           shell = restoreTaskCorrelation(ctx, shell.shellId, shell);
                           if (
                             typeof replayShell.exitCode === "number" &&
-                            shell.status === "running"
+                            canCompleteDevinTask(ctx, shell)
                           ) {
                             shell.status = replayShell.exitCode === 0 ? "completed" : "failed";
-                            const reconcilesStop = ctx.pendingTaskReconciliations.delete(
-                              shell.shellId,
-                            );
+                            const reconcilesStop = consumeDevinTaskStop(ctx, shell);
                             if (reconcilesStop || ctx.replayRegisteredTaskIds.has(shell.shellId)) {
                               yield* emitDevinBackgroundShellCompleted(
                                 ctx,
@@ -3923,18 +3943,9 @@ export function makeDevinAdapter(
                         ) {
                           yield* emitDevinSubagentStarted(ctx, subagent, subagent.turnId);
                         }
-                        if (
-                          subagent.status === "running" ||
-                          subagent.locallyStopped ||
-                          ctx.pendingTaskReconciliations.has(subagent.agentId)
-                        ) {
-                          const locallyStopped = subagent.locallyStopped === true;
-                          const awaitingConfirmation = ctx.pendingTaskReconciliations.delete(
-                            subagent.agentId,
-                          );
-                          const reconcilesStop = locallyStopped || awaitingConfirmation;
+                        if (canCompleteDevinTask(ctx, subagent)) {
+                          const reconcilesStop = consumeDevinTaskStop(ctx, subagent);
                           subagent.status = completion.success ? "completed" : "failed";
-                          subagent.locallyStopped = false;
                           if (completion.summary) subagent.summary = completion.summary;
                           yield* emitDevinSubagentCompleted(
                             ctx,
@@ -3982,17 +3993,10 @@ export function makeDevinAdapter(
                       if (
                         shell &&
                         typeof exitCode === "number" &&
-                        (shell.status === "running" ||
-                          shell.locallyStopped ||
-                          ctx.pendingTaskReconciliations.has(shell.shellId))
+                        canCompleteDevinTask(ctx, shell)
                       ) {
-                        const locallyStopped = shell.locallyStopped === true;
-                        const awaitingConfirmation = ctx.pendingTaskReconciliations.delete(
-                          shell.shellId,
-                        );
-                        const reconcilesStop = locallyStopped || awaitingConfirmation;
+                        const reconcilesStop = consumeDevinTaskStop(ctx, shell);
                         shell.status = exitCode === 0 ? "completed" : "failed";
-                        shell.locallyStopped = false;
                         yield* emitDevinBackgroundShellCompleted(
                           ctx,
                           shell,
