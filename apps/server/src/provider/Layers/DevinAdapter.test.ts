@@ -4926,10 +4926,35 @@ it("routes late child tools, text and completion to the launch turn after a new 
         title: "Late tool",
       });
       yield* runtime.emitProgress("Late child text", context, "child-message");
-      yield* adapter.sendTurn({ threadId, input: "new foreground", attachments: [] });
+      const second = yield* adapter.sendTurn({
+        threadId,
+        input: "new foreground",
+        attachments: [],
+      });
+      yield* runtime.emitProgress("Child continuation", context, "child-message");
+      yield* runtime.emitAssistantCompleted("child-message");
+      yield* runtime.emitProgress("Foreground reuse", undefined, "child-message");
       yield* runtime.emitAssistantCompleted("child-message");
       yield* flushTimers();
       const late = events.slice(start);
+      expect(
+        late
+          .filter(
+            (event) => event.type === "item.completed" && event.itemId?.endsWith(":child-message"),
+          )
+          .map((event) => event.itemId),
+      ).toEqual([
+        scopeAcpRuntimeItemIdForTurn("devin", first.turnId, "child-message"),
+        scopeAcpRuntimeItemIdForTurn("devin", second.turnId, "child-message"),
+      ]);
+      expect(late).toContainEqual(
+        expect.objectContaining({
+          type: "content.delta",
+          itemId: scopeAcpRuntimeItemIdForTurn("devin", first.turnId, "child-message"),
+          providerRefs: refs,
+          payload: expect.objectContaining({ delta: "Child continuation" }),
+        }),
+      );
       expect(late).toContainEqual(
         expect.objectContaining({ type: "item.updated", turnId: first.turnId, providerRefs: refs }),
       );

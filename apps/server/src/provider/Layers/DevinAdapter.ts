@@ -459,7 +459,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   readonly replayRegisteredTaskIds: Set<string>;
   readonly assistantItemOwners: Map<
     string,
-    { turnId: TurnId | undefined; parentAgentId: string | undefined }
+    { turnId: TurnId | undefined; parentAgentId: string | undefined; scopedItemId: string }
   >;
   activeTurnFailedToolDetail: string | undefined;
   activePromptFiber: Fiber.Fiber<void, never> | undefined;
@@ -2086,16 +2086,13 @@ export function summarizeDevinPermissionToolCall(toolCall: AcpToolCallState | un
 }
 
 function settleDevinActiveTurn(ctx: DevinSessionContext, turnId: TurnId): boolean {
-  const childItems = [...ctx.assistantItemOwners]
-    .filter(([, owner]) => owner.parentAgentId)
-    .map(([itemId, owner]) =>
-      owner.turnId ? scopeAcpRuntimeItemIdForTurn(PROVIDER, owner.turnId, itemId) : itemId,
-    )
-    .filter((itemId) => ctx.activeAssistantItemsWithContent.has(itemId));
   if (!clearAcpActiveTurn(ctx, turnId)) {
     return false;
   }
-  for (const itemId of childItems) ctx.activeAssistantItemsWithContent.add(itemId);
+  // Background children can keep streaming after the foreground turn settles.
+  for (const owner of ctx.assistantItemOwners.values()) {
+    if (owner.parentAgentId) ctx.activeAssistantItemsWithContent.add(owner.scopedItemId);
+  }
   ctx.activePlanResponseText = "";
   ctx.turnStartPlanMarkdown = undefined;
   ctx.lastPlanFingerprint = undefined;
@@ -2620,9 +2617,7 @@ export function makeDevinAdapter(
       Effect.gen(function* () {
         for (const [itemId, owner] of ctx.assistantItemOwners) {
           if (!owner.parentAgentId || (owners && !owners.has(owner.parentAgentId))) continue;
-          const scopedItemId = owner.turnId
-            ? scopeAcpRuntimeItemIdForTurn(PROVIDER, owner.turnId, itemId)
-            : itemId;
+          const { scopedItemId } = owner;
           if (!ctx.activeAssistantItemsWithContent.has(scopedItemId)) continue;
           yield* offerRuntimeEvent(
             ctx.lifecycleGeneration,
@@ -3660,9 +3655,11 @@ export function makeDevinAdapter(
                       if (activeTurnId === undefined && !owner) {
                         return;
                       }
-                      const scopedItemId = activeTurnId
-                        ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
-                        : event.itemId;
+                      const scopedItemId =
+                        owner?.scopedItemId ??
+                        (activeTurnId
+                          ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
+                          : event.itemId);
                       if (!ctx.activeAssistantItemsWithContent.has(scopedItemId)) {
                         if (isDevinAcpDebugEnabled()) {
                           yield* Effect.logInfo("devin.acp.empty_assistant_item_suppressed", {
@@ -4097,11 +4094,18 @@ export function makeDevinAdapter(
                         return;
                       }
                       yield* logNative(ctx.threadId, "session/update", event.rawPayload);
-                      const scopedItemId = event.itemId
-                        ? activeTurnId
-                          ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
-                          : event.itemId
+                      const owner = event.itemId
+                        ? ctx.assistantItemOwners.get(event.itemId)
                         : undefined;
+                      const sameOwner =
+                        owner !== undefined &&
+                        owner.turnId === activeTurnId &&
+                        owner.parentAgentId === subagentContext?.parentAgentId;
+                      const scopedItemId = sameOwner
+                        ? owner.scopedItemId
+                        : event.itemId && activeTurnId
+                          ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
+                          : event.itemId;
                       if (isRenderableAcpAssistantDelta(event)) {
                         if (!parent) ctx.activeTurnHadAssistantContent = true;
                         if (
@@ -4111,9 +4115,10 @@ export function makeDevinAdapter(
                         ) {
                           ctx.activePlanResponseText += event.text;
                         }
-                        if (scopedItemId !== undefined) {
+                        if (!sameOwner && event.itemId && scopedItemId) {
                           ctx.activeAssistantItemsWithContent.add(scopedItemId);
-                          ctx.assistantItemOwners.set(event.itemId ?? scopedItemId, {
+                          ctx.assistantItemOwners.set(event.itemId, {
+                            scopedItemId,
                             turnId: activeTurnId,
                             parentAgentId: subagentContext?.parentAgentId,
                           });
@@ -4828,9 +4833,7 @@ export function makeDevinAdapter(
         for (const [itemId, owner] of ctx.assistantItemOwners) {
           if (owner.parentAgentId) continue;
           ctx.assistantItemOwners.delete(itemId);
-          ctx.activeAssistantItemsWithContent.delete(
-            owner.turnId ? scopeAcpRuntimeItemIdForTurn(PROVIDER, owner.turnId, itemId) : itemId,
-          );
+          ctx.activeAssistantItemsWithContent.delete(owner.scopedItemId);
         }
         ctx.activeTurnFailedToolDetail = undefined;
         ctx.activePromptResolved = false;
