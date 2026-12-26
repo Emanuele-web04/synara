@@ -1077,6 +1077,9 @@ describe("ProviderCommandReactor", () => {
         captureCheckpoint,
       },
     });
+    // An ancestor of the temp directory can itself be a Git workspace.
+    const independentRoot = path.join(harness.stateDir, "independent");
+    await fs.promises.mkdir(path.join(independentRoot, ".git"), { recursive: true });
     const acknowledgementReadSizes: number[] = [];
     const readEventSequencePage = harness.deliveryRepository.readEventSequencePage;
     vi.spyOn(harness.deliveryRepository, "readEventSequencePage").mockImplementation((input) =>
@@ -1097,7 +1100,7 @@ describe("ProviderCommandReactor", () => {
         runtimeMode: "approval-required",
         branch: null,
         envMode: "worktree",
-        worktreePath: "/tmp/provider-project-isolated",
+        worktreePath: independentRoot,
         createdAt: now,
       }),
     );
