@@ -250,6 +250,18 @@ If the caller is interrupted or the command times out before Synara can
 confirm the outcome, Synara retires that transport and keeps the session
 recoverable. An explicit `cancelled` response from Devin leaves it usable.
 
+With an empty temporary profile on Linux, Devin CLI 3000.18.13 returned
+`end_turn` before sending a separate `Nothing to compact.` display message.
+That response alone does not prove that context was reduced. The following
+opt-in test sends only `/compact` on an empty session. It interrupts the
+Synara caller at the native response, checks that the adapter has retired
+the session and reloads the same ID. It does not test cancellation during
+model inference.
+
+```sh
+SYNARA_DEVIN_COMPACT_PROBE=1 bun run --cwd apps/server test src/provider/Layers/DevinAdapter.cli.test.ts
+```
+
 ## Spawn surface (`devin acp` flags)
 
 | Flag                                              | Version    | Support observed                              | Evidence          | Consequence for Synara                                                            |
