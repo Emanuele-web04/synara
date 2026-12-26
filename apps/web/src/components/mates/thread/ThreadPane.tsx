@@ -35,6 +35,7 @@ import { MateFace, mateMood } from "../MateFace";
 import { MateInfoPanel } from "../info/MateInfoPanel";
 import { Strip } from "../kit/controls";
 import { mateAccent } from "../kit/mascotTones";
+import type { QuickComposerSlots } from "../../ChatView";
 import { useMarkMateReadWhileOpen } from "../useMateUnread";
 import { ApprovalTray } from "./ApprovalTray";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
@@ -153,9 +154,12 @@ function useReadAtOnOpen(mate: Mate): string | null {
 export function ThreadPane({
   mate,
   openWorkerThreadId,
+  quickComposer,
 }: {
   readonly mate: Mate;
   readonly openWorkerThreadId: ThreadId | null;
+  /** The quick chat's one-line composer: see ChatView. */
+  readonly quickComposer?: QuickComposerSlots | undefined;
 }) {
   const { t } = useTranslation();
   const pane = useRef<HTMLElement>(null);
@@ -165,7 +169,7 @@ export function ThreadPane({
   const answering = useMateAnswering(mate.threadId);
   const [infoOpen, setInfoOpen] = useState(false);
   const readAtOnOpen = useReadAtOnOpen(mate);
-  useMarkMateReadWhileOpen(mate);
+  useMarkMateReadWhileOpen(mate, quickComposer === undefined);
   const [controls, setControls] = useState<HTMLDivElement | null>(null);
   const [bannerTarget, setBannerTarget] = useState<HTMLDivElement | null>(null);
   const { openTurnDiff, openBrowserUrl } = useEmbeddedChatPanels(mate.threadId);
@@ -243,6 +247,7 @@ export function ThreadPane({
               composerPlaceholder={t("mates:placeholder", { name: mate.name })}
               composerStatusTarget={controls}
               composerReply={composerReply}
+              quickComposer={quickComposer}
               mateEngine={mate}
             />
           ) : (

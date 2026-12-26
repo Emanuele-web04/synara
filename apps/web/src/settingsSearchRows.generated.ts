@@ -457,6 +457,24 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:playAShortShutterCueWhenAWindowIs",
   },
   {
+    target: "setting-quick-chat-shortcut",
+    section: "quickChat",
+    title: "settings:quickChatShortcut",
+    description: "settings:quickChatShortcutDescription",
+  },
+  {
+    target: "setting-quick-chat-pointing",
+    section: "quickChat",
+    title: "settings:quickChatPointing",
+    description: "settings:quickChatPointingDescription",
+  },
+  {
+    target: "setting-quick-chat-private-apps",
+    section: "quickChat",
+    title: "settings:quickChatPrivateApps",
+    description: "settings:quickChatPrivateAppsDescription",
+  },
+  {
     target: "setting-keybindings",
     section: "shortcuts",
     title: "common:advanced_keybindings",

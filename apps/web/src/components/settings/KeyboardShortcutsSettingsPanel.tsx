@@ -1,10 +1,4 @@
-import type {
-  ResolvedKeybindingsConfig,
-  ServerConfig,
-  ServerKeybindingEdit,
-} from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -14,19 +8,16 @@ import { ShortcutKbd } from "~/components/ui/kbd";
 import { toastManager } from "~/components/ui/toast";
 import { showConfirmDialogFallback } from "~/confirmDialogFallback";
 import {
-  buildShortcutEditorRows,
   filterShortcutEditorRows,
   shortcutRemoveEdits,
   type ShortcutEditorBinding,
   type ShortcutEditorRow,
-  type ShortcutEditorSource,
 } from "~/keybindingEditor";
 import { CentralIcon } from "~/lib/central-icons";
 import { AddPlusIcon, PencilIcon, ResetIcon, TrashCanIcon } from "~/lib/icons";
-import { ensureNativeApi, readNativeApi } from "~/nativeApi";
-import { serverConfigQueryOptions, serverQueryKeys } from "~/lib/serverReactQuery";
+import { readNativeApi } from "~/nativeApi";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
-import { cn, getNavigatorPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import {
   SETTINGS_CARD_ROW_CLASS_NAME,
   SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME,
@@ -36,46 +27,7 @@ import { SettingsCard, SettingsEmptyState } from "./SettingsPanelPrimitives";
 import { ShortcutRecorderDialog, type ShortcutRecorderTarget } from "./ShortcutRecorderDialog";
 import { t, useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
-
-const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
-
-function useShortcutEditor() {
-  const { t } = useTranslation();
-
-  const serverConfigQuery = useQuery(serverConfigQueryOptions());
-  const queryClient = useQueryClient();
-  const source: ShortcutEditorSource = {
-    keybindings: serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS,
-    defaultKeybindings: serverConfigQuery.data?.defaultKeybindings,
-    platform: getNavigatorPlatform(),
-  };
-
-  const applyEdits = async (edits: ServerKeybindingEdit[]): Promise<boolean> => {
-    if (edits.length === 0) return true;
-    try {
-      const result = await ensureNativeApi().server.editKeybindings({ edits });
-      queryClient.setQueryData(serverQueryKeys.config(), (current: ServerConfig | undefined) =>
-        current ? { ...current, keybindings: result.keybindings } : current,
-      );
-      return true;
-    } catch (error) {
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.config() });
-      toastManager.add({
-        type: "error",
-        title: t("settings:couldNotChangeShortcuts"),
-        description: error instanceof Error ? error.message : t("chat:tryAgain"),
-      });
-      return false;
-    }
-  };
-
-  return {
-    source,
-    rows: buildShortcutEditorRows(source),
-    isLoading: serverConfigQuery.data === undefined,
-    applyEdits,
-  };
-}
+import { useShortcutEditor } from "./useShortcutEditor";
 
 export function KeyboardShortcutsResetButton() {
   return readWorkspaceFrame() ? null : <LocalKeyboardShortcutsResetButton />;

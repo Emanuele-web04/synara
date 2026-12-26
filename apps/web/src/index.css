@@ -3403,15 +3403,182 @@ diffs-container {
 /* The window's corners are round, so the tray keeps the same distance from the bottom
    edge as from the sides. */
 [data-mini-chat] [data-chat-composer-bottom-gap] {
+  padding-top: 0;
   padding-bottom: var(--app-density-chat-gutter-x, 0.75rem);
 }
 
-/* The quick chat: a new chat in the mini chat window is the app's own new-chat screen with
-   only its composer showing, since the window is the size of the composer until the
-   first message. */
-[data-mini-chat][data-mini-chat-compact] [data-empty-chat-backdrop],
-[data-mini-chat][data-mini-chat-compact] [data-empty-chat-backdrop-quiet] {
+/* Registered so the open chat can raise its composer out of the line as it moves. */
+@property --mini-chat-raise {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+
+/* The mini chat window is see-through and draws its own shape in the color of the mate it
+   asks: one line until it is opened or asked something, then a card with its controls floating over it. */
+[data-mini-chat-frame] {
+  --mini-chat-gap: 7px;
+  --mini-chat-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* The Space tabs draw their dots a ring in the color behind them. */
+  --sidebar: var(--mini-chat-base);
+  --mini-chat-base: var(--popover);
+  --mini-chat-tint: 8%;
+  --mini-chat-raise: 4%;
+  --mini-chat-surface: color-mix(
+    in oklab,
+    var(--mini-chat-accent, var(--mini-chat-base)) var(--mini-chat-tint),
+    var(--mini-chat-base)
+  );
+}
+.dark [data-mini-chat-frame] {
+  --mini-chat-base: color-mix(in oklab, var(--foreground) 5%, var(--popover));
+  --mini-chat-tint: 14%;
+  --mini-chat-raise: 7%;
+}
+[data-mini-chat] {
+  --background: var(--mini-chat-surface);
+  --app-content-surface: transparent;
+  --composer-tray-tone: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  --mini-chat-controls-height: 48px;
+  background: var(--background);
+  border-radius: 24px;
+  transition: background-color 160ms ease;
+}
+/* Over the translucent-window rules, which are for the main window. */
+[data-mini-chat] .chat-composer-surface {
+  background: color-mix(
+    in oklab,
+    var(--foreground) var(--mini-chat-raise),
+    var(--background)
+  ) !important;
+  transition: none;
+}
+[data-mini-chat]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+[data-mini-chat] .thread-pane {
+  --thread-top: var(--mini-chat-controls-height) !important;
+}
+[data-mini-chat] .thread-pane__top {
+  display: none !important;
+}
+[data-mini-chat] .scroll-edge-fade {
+  --_scroll-fade-size-t: calc(var(--mini-chat-controls-height) + 1rem);
+  padding-top: calc(var(--mini-chat-controls-height) + 0.75rem);
+}
+[data-mini-chat] [data-chat-column-banner] {
+  padding-top: var(--mini-chat-controls-height);
+}
+
+/* The one line is the app's own composer, laid over everything else the chat would show. */
+[data-mini-chat-compact] > * {
+  visibility: hidden;
+}
+/* It is laid out at the size it opens to, so opening it moves nothing but the outline. */
+[data-mini-chat-compact] [data-mini-chat-body] {
+  height: 580px;
+}
+[data-mini-chat-compact] [data-chat-composer-column] {
+  position: fixed;
+  inset: 0 0 auto;
+  max-width: none;
+  visibility: visible;
+}
+[data-mini-chat-compact] .thread-pane {
+  container-type: normal;
+  overflow: visible;
+}
+[data-mini-chat][data-mini-chat-compact] .chat-composer-surface {
+  align-items: end;
+  border-color: transparent;
+  background: none !important;
+  box-shadow: none;
+}
+[data-mini-chat][data-mini-chat-compact] .chat-composer-surface::before {
   display: none;
+}
+/* There is no title bar to hold, so the pill moves by whatever is not text or a button. */
+[data-mini-chat-compact] .chat-composer-surface {
+  -webkit-app-region: drag;
+}
+[data-mini-chat-compact]
+  .chat-composer-surface
+  :is(button, [contenteditable], [data-attachment-card], [data-composer-command-menu]) {
+  -webkit-app-region: no-drag;
+}
+/* Hints and activity can wait for the card; a lost connection or an open question cannot. */
+[data-mini-chat-compact] [data-composer-capsule-row] {
+  padding: 0;
+}
+[data-mini-chat-compact] [data-composer-capsule-row] > * {
+  display: none;
+}
+[data-mini-chat-compact]
+  [data-composer-capsule-row]
+  > :is([role="status"], [data-testid="composer-pending-question-capsule"]) {
+  display: flex;
+  margin: 8px 8px 0;
+}
+/* What was pointed at is a small line in the pill, not a card. */
+[data-mini-chat-compact] [data-attachment-card] {
+  width: auto;
+  height: 28px;
+  padding: 0 26px 0 11px;
+  border-color: transparent;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+[data-mini-chat-compact] [data-attachment-card] > span:first-child,
+[data-mini-chat-compact] [data-attachment-card] > span > span + span {
+  display: none;
+}
+[data-mini-chat-compact] [data-attachment-card] > span > span {
+  font-size: var(--app-font-size-ui);
+}
+[data-mini-chat-compact] [data-attachment-card] > button {
+  top: 4px;
+  right: 3px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+}
+[data-mini-chat-compact] [data-app-snap-card] {
+  width: 64px;
+  height: 28px;
+  border-radius: 8px;
+}
+[data-mini-chat-compact] [data-app-snap-card] > button {
+  padding: 0;
+}
+[data-mini-chat-compact] [data-app-snap-card] img {
+  border-radius: 0;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+[data-mini-chat-compact] [data-app-snap-card] > button > span {
+  display: none;
+}
+[data-mini-chat-compact] [data-composer-command-menu] {
+  top: calc(100% + var(--mini-chat-gap));
+  bottom: auto;
+  margin: 0;
+  padding: 0;
+}
+/* Nothing can be sent while the provider is signed out, so its notice hangs below too. */
+[data-mini-chat-compact] [data-chat-column-banner] {
+  position: fixed;
+  inset: calc(var(--mini-chat-line-height) + var(--mini-chat-gap)) 0 auto;
+  padding: 0;
+  visibility: visible;
 }
 
 /* Electron: leading inset for sidebar toggle + route nav past the window controls at the

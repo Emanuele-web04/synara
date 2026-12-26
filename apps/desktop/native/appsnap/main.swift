@@ -140,6 +140,30 @@ do {
         withExtendedLifetime((controller, commandListener, parentProcessMonitor)) {
             NSApplication.shared.run()
         }
+    case let .point(outputDirectory, privateBundleIdentifiers):
+        // With neither permission a click could hand over nothing, so it is left to the app below.
+        guard AXIsProcessTrusted() || CGPreflightScreenCaptureAccess() else { exit(EXIT_SUCCESS) }
+        _ = umask(0o077)
+        privatePointBundleIdentifiers = privateBundleIdentifiers
+        PointLookup.limitWaiting()
+        try preparePrivateOutputDirectory(outputDirectory)
+        _ = NSApplication.shared.setActivationPolicy(.accessory)
+
+        let overlay = PointOverlay(emitter: emitter, outputDirectory: outputDirectory)
+        overlay.start()
+        let parentProcessMonitor = ParentProcessMonitor()
+        parentProcessMonitor.start()
+        FileHandle.standardInput.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty { exit(EXIT_SUCCESS) }
+            let commands = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+            DispatchQueue.main.async { commands.forEach(overlay.handle) }
+        }
+        emitter.emitReady()
+
+        withExtendedLifetime((overlay, parentProcessMonitor)) {
+            NSApplication.shared.run()
+        }
     case .listAudioInputs:
         emitter.emit(["type": "audio-inputs", "devices": listAudioInputDevices()])
     case let .audioLevel(sources, inputDeviceUID):

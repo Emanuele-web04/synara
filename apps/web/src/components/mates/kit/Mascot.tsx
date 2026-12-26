@@ -241,12 +241,14 @@ export function MateMascot({
                 className="hb-mate__img hb-mate__img--ink"
                 src={mascotImageUrl(known, "ink", box.px)}
                 alt=""
+                decoding="sync"
                 draggable={false}
               />
               <img
                 className="hb-mate__img hb-mate__img--paper"
                 src={mascotImageUrl(known, "paper", box.px)}
                 alt=""
+                decoding="sync"
                 draggable={false}
               />
             </>
@@ -255,6 +257,7 @@ export function MateMascot({
               className="hb-mate__img"
               src={mascotImageUrl(known, mascotToneKey(color), box.px)}
               alt=""
+              decoding="sync"
               draggable={false}
             />
           )}

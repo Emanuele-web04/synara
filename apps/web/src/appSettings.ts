@@ -472,6 +472,17 @@ export const AppSettingsSchema = Schema.Struct({
   ),
   railItemOrder: RailOrderableItemIdList.pipe(withDefaults(() => [...RAIL_ORDERABLE_ITEM_IDS])),
   hiddenRailItems: RailOrderableItemIdList.pipe(withDefaults(() => [...DEFAULT_HIDDEN_RAIL_ITEMS])),
+  quickChatPointing: Schema.Boolean.pipe(withDefaults(() => false)),
+  quickChatMateId: Schema.NullOr(Schema.String).pipe(withDefaults((): string | null => null)),
+  quickChatPrivateAppChoices: Schema.Struct({
+    added: Schema.Array(
+      Schema.Struct({
+        bundleId: Schema.String.check(Schema.isMaxLength(255)),
+        name: Schema.String.check(Schema.isMaxLength(256)),
+      }),
+    ),
+    removed: Schema.Array(Schema.String.check(Schema.isMaxLength(255))),
+  }).pipe(withDefaults(() => ({ added: [], removed: [] }))),
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),
   nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => false)),
   environmentPanelDefaultOpen: Schema.Boolean.pipe(withDefaults(() => false)),

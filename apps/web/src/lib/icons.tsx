@@ -59,6 +59,7 @@ import {
   IconPlus,
   IconRefresh,
   IconRotate2,
+  IconScreenshot,
   IconSelector,
   IconStar,
   IconStarFilled,
@@ -262,6 +263,7 @@ export const ReplyIcon = adaptIcon(IconArrowBackUp);
 export const SmileIcon = adaptIcon(IconMoodSmile);
 export const ResetIcon: LucideIcon = centralIconWrapper("arrow-rotate-counter-clockwise");
 export const Redo2Icon = adaptIcon(IconArrowForwardUp);
+export const ScreenshotIcon = adaptIcon(IconScreenshot);
 export const XIcon = adaptIcon(IconX);
 export const ZapIcon = adaptIcon(IconBolt);
 export const FastModeIcon: LucideIcon = centralIconWrapper("zap", "fill");

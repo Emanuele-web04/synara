@@ -88,7 +88,11 @@ import type {
   DesktopWindowState,
   DesktopWindowTranslucency,
 } from "@synara/contracts";
-import { DESKTOP_MINI_CHAT_WINDOW_NAME } from "@synara/contracts";
+import {
+  DESKTOP_MINI_CHAT_HANDLE_WINDOW_NAME,
+  DESKTOP_MINI_CHAT_WINDOW_NAME,
+  type DesktopScreenEdge,
+} from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent, UpdateInfo } from "electron-updater";
 
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
@@ -406,7 +410,12 @@ import {
 } from "./notchIsland";
 import {
   attachMiniChatWindow,
+  followMiniChatOutline,
+  attachPageSurface,
   MINI_CHAT_COMPACT_SIZE,
+  miniChatHandleBounds,
+  nearestScreenEdge,
+  resolveMiniChatHandleOptions,
   resolveMiniChatWindowOptions,
   setMiniChatCompact,
   setMiniChatCompactHeight,
@@ -417,6 +426,8 @@ import {
   sanitizeNotchIslandSnapshot,
 } from "./notchIslandSnapshot";
 import { isQuickChatAvailable } from "@synara/shared/quickChat";
+import { installedAppIcons } from "./installedAppIcons";
+import { privateAppAt, QuickChatPointer } from "./quickChatPointer";
 import { QuickChatController, quickChatWindowBounds } from "./quickChatShortcut";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
@@ -5586,7 +5597,10 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (event.sender !== mainWindow?.webContents) return controller.state;
     return controller.setShortcuts(rawShortcuts);
   });
-  app.once("will-quit", () => quickChatController?.dispose());
+  app.once("will-quit", () => {
+    quickChatController?.dispose();
+    quickChatPointer?.setActive(false);
+  });
 
   ipcMain.removeAllListeners(IPC.getSystemLanguages);
   ipcMain.on(IPC.getSystemLanguages, (event: IpcMainEvent) => {
@@ -5893,22 +5907,37 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   // The page draws the mini chat, so it knows when a new chat got its first message:
   // the window then grows from the composer to the full chat, where it is.
   ipcMain.removeAllListeners(IPC.miniChat.setCompact);
-  ipcMain.on(IPC.miniChat.setCompact, (event: IpcMainEvent, rawCompact: unknown) => {
+  ipcMain.on(
+    IPC.miniChat.setCompact,
+    (event: IpcMainEvent, rawCompact: unknown, rawTop: unknown) => {
+      if (
+        event.sender !== mainWindow?.webContents ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
+        return;
+      }
+      const child = liveMiniChatWindow();
+      if (!child || typeof rawCompact !== "boolean" || rawCompact === miniChatCompact) return;
+      miniChatCompact = rawCompact;
+      const at = rawCompact ? pendingQuickChatBounds : null;
+      pendingQuickChatBounds = null;
+      setMiniChatCompact({
+        child,
+        compact: rawCompact,
+        workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
+        lineTop: typeof rawTop === "number" && rawTop > 0 ? Math.round(rawTop) : 0,
+        at,
+      });
+    },
+  );
+
+  ipcMain.removeAllListeners(IPC.miniChat.outlineMoves);
+  ipcMain.on(IPC.miniChat.outlineMoves, (event: IpcMainEvent, rawDuration: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
       return;
     }
     const child = liveMiniChatWindow();
-    if (!child || typeof rawCompact !== "boolean" || rawCompact === miniChatCompact) return;
-    miniChatCompact = rawCompact;
-    const at = rawCompact ? pendingQuickChatBounds : null;
-    pendingQuickChatBounds = null;
-    setMiniChatCompact({
-      child,
-      compact: rawCompact,
-      workArea: screen.getDisplayMatching(at ?? child.getBounds()).workArea,
-      animate: !systemPreferences.getAnimationSettings().prefersReducedMotion,
-      at,
-    });
+    if (child) followMiniChatOutline(child, rawDuration);
   });
 
   // A compact mini chat is as tall as its composer, which the page measures.
@@ -5926,6 +5955,69 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       workArea: screen.getDisplayMatching(child.getBounds()).workArea,
     });
   });
+
+  ipcMain.removeAllListeners(IPC.miniChat.setPointing);
+  ipcMain.on(
+    IPC.miniChat.setPointing,
+    (event: IpcMainEvent, rawPointing: unknown, rawPrivateBundleIds: unknown) => {
+      if (
+        event.sender !== mainWindow?.webContents ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
+        return;
+      }
+      getQuickChatPointer().setActive(
+        rawPointing === true && liveMiniChatWindow() !== null,
+        rawPrivateBundleIds,
+      );
+    },
+  );
+
+  ipcMain.removeAllListeners(IPC.miniChat.pointingCommand);
+  ipcMain.on(IPC.miniChat.pointingCommand, (event: IpcMainEvent, rawCommand: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    if (rawCommand === "take" || rawCommand === "grow" || rawCommand === "shrink") {
+      getQuickChatPointer().command(rawCommand);
+    }
+  });
+
+  ipcMain.removeAllListeners(IPC.miniChat.setPointingLook);
+  ipcMain.on(IPC.miniChat.setPointingLook, (event: IpcMainEvent, rawLook: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    getQuickChatPointer().setLook(rawLook);
+  });
+
+  ipcMain.removeHandler(IPC.miniChat.choosePrivateApp);
+  ipcMain.handle(IPC.miniChat.choosePrivateApp, async (event) => {
+    if (event.sender !== mainWindow?.webContents || !mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      defaultPath: "/Applications",
+      properties: ["openFile"],
+      filters: [{ name: "Applications", extensions: ["app"] }],
+    });
+    const appPath = result.canceled ? undefined : result.filePaths[0];
+    return appPath ? privateAppAt(appPath, readBundleIdentifier) : null;
+  });
+
+  ipcMain.removeHandler(IPC.miniChat.privateAppIcons);
+  ipcMain.handle(IPC.miniChat.privateAppIcons, (event, rawBundleIds: unknown) =>
+    event.sender === mainWindow?.webContents && process.platform === "darwin"
+      ? installedAppIcons(rawBundleIds, {
+          run: readCommandOutput,
+          readIcon: async (appPath, size) =>
+            (await nativeImage.createThumbnailFromPath(appPath, size)).toDataURL(),
+        })
+      : {},
+  );
+
+  ipcMain.removeHandler(IPC.miniChat.setTucked);
+  ipcMain.handle(IPC.miniChat.setTucked, (event, rawState: unknown) =>
+    event.sender === mainWindow?.webContents ? setMiniChatTucked(rawState) : null,
+  );
 
   // The mini chat's "Dock in notch": the island opens that chat itself.
   ipcMain.removeAllListeners(IPC.miniChat.dockChat);
@@ -6432,12 +6524,30 @@ function getQuickChatController(): QuickChatController {
   return quickChatController;
 }
 
+let quickChatPointer: QuickChatPointer | null = null;
+
+function getQuickChatPointer(): QuickChatPointer {
+  quickChatPointer ??= new QuickChatPointer({
+    available: isQuickChatAvailable({ platform: process.platform, flavor: desktopFlavor }),
+    helperPath: resolveAppSnapHelperPath(),
+    captureDirectory: Path.join(app.getPath("userData"), "quick-chat-pointer"),
+    onPointed: (thing) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      mainWindow.webContents.send(IPC.miniChat.pointed, thing);
+      // The click was on another app's window; the next key belongs to the quick chat.
+      liveMiniChatWindow()?.focus();
+    },
+    onError: (message) => safeConsoleError(`[desktop] quick chat pointer: ${message}`),
+  });
+  return quickChatPointer;
+}
+
 /**
  * Windows that show the app itself. The mini chat has no page of its own to receive menu
  * commands: while it is focused, commands go to the app window behind it.
  */
 function isAppWindow(window: BrowserWindow): boolean {
-  return window !== miniChatWindow;
+  return window !== miniChatWindow && window !== miniChatHandle;
 }
 
 function appWindows(): BrowserWindow[] {
@@ -6460,6 +6570,53 @@ function isMiniChatAvailable(): boolean {
 let pendingQuickChatBounds: Electron.Rectangle | null = null;
 /** Whether the open mini chat is compact: a new chat with no message yet. */
 let miniChatCompact = false;
+
+let miniChatHandle: BrowserWindow | null = null;
+let miniChatEdge: DesktopScreenEdge | null = null;
+let pendingHandleBounds: Electron.Rectangle | null = null;
+
+function setMiniChatTucked(state: unknown): DesktopScreenEdge | null {
+  const child = liveMiniChatWindow();
+  if (!child || (state !== "tucked" && state !== "peek")) {
+    miniChatEdge = null;
+    pendingHandleBounds = null;
+    if (miniChatHandle && !miniChatHandle.isDestroyed()) miniChatHandle.destroy();
+    child?.show();
+    child?.focus();
+    return null;
+  }
+  const bounds = child.getBounds();
+  const { workArea } = screen.getDisplayMatching(bounds);
+  miniChatEdge ??= nearestScreenEdge(bounds, workArea);
+  const handle = miniChatHandleBounds(bounds, workArea, miniChatEdge, state === "peek");
+  if (miniChatHandle && !miniChatHandle.isDestroyed()) miniChatHandle.setBounds(handle);
+  else pendingHandleBounds = handle;
+  child.hide();
+  return miniChatEdge;
+}
+
+function readCommandOutput(file: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    ChildProcess.execFile(
+      file,
+      [...args],
+      { encoding: "utf8", timeout: 5_000, maxBuffer: 256 * 1_024 },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+  });
+}
+
+/** plutil reads both XML and binary property lists. */
+function readBundleIdentifier(infoPlistPath: string): Promise<string> {
+  return readCommandOutput("/usr/bin/plutil", [
+    "-extract",
+    "CFBundleIdentifier",
+    "raw",
+    "-o",
+    "-",
+    infoPlistPath,
+  ]);
+}
 
 function liveMiniChatWindow(): BrowserWindow | null {
   return miniChatWindow && !miniChatWindow.isDestroyed() ? miniChatWindow : null;
@@ -6607,6 +6764,8 @@ function createWindow(): BrowserWindow {
   });
 
   attachAppPageHandlers(window, ({ url, frameName }) => {
+    const handle = resolveMiniChatHandleOptions({ url, frameName, openAt: pendingHandleBounds });
+    if (handle) return handle;
     // The mini chat: a blank native window the page draws a chat into.
     return resolveMiniChatWindowOptions({
       url,
@@ -6618,6 +6777,20 @@ function createWindow(): BrowserWindow {
     });
   });
   window.webContents.on("did-create-window", (child, details) => {
+    if (details.frameName === DESKTOP_MINI_CHAT_HANDLE_WINDOW_NAME && pendingHandleBounds) {
+      pendingHandleBounds = null;
+      miniChatHandle = child;
+      attachPageSurface({
+        opener: window,
+        child,
+        onClosed: () => {
+          if (miniChatHandle === child) miniChatHandle = null;
+          // The mini chat still needs the page awake.
+          if (liveMiniChatWindow()) window.webContents.setBackgroundThrottling(false);
+        },
+      });
+      return;
+    }
     // Only the mini chat passes the handler above; anything else is closed unseen.
     if (details.frameName !== DESKTOP_MINI_CHAT_WINDOW_NAME || miniChatWindow !== null) {
       child.destroy();
@@ -6632,7 +6805,10 @@ function createWindow(): BrowserWindow {
       compact: miniChatCompact,
       onClosed: () => {
         if (miniChatWindow !== child) return;
+        // The page may be gone before it can say so (a reload); nothing of it may stay on screen.
+        quickChatPointer?.setActive(false);
         miniChatWindow = null;
+        setMiniChatTucked("open");
         miniChatCompact = false;
       },
     });
