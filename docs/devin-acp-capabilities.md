@@ -244,6 +244,8 @@ After the `/compact` response and queued updates drain, Synara waits for 200 ms
 of inactivity, up to two seconds. Tool updates restart that quiet period so
 a late failure can still prevent a false success. Both compaction and resume
 recheck activity at the next deadline instead of polling every 50 ms.
+Stopping the session cancels the pending command or quiet wait. A replacement
+session on the same thread cannot inherit the old compaction result.
 
 ## Spawn surface (`devin acp` flags)
 

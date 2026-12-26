@@ -529,7 +529,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   resumeReplayLastSuppressedAt: number | undefined;
   turnStarting: boolean;
   pendingTurnInterrupted: boolean;
-  compactingThread: boolean;
+  compactionStopped: Deferred.Deferred<void> | undefined;
   compactionFailedToolDetail: string | undefined;
   latestSessionCostUsd: number | undefined;
   contextProbe: { readonly done: Deferred.Deferred<void>; usage?: DevinContextUsage } | undefined;
@@ -2663,6 +2663,9 @@ export function makeDevinAdapter(
           });
         }
         ctx.stopped = true;
+        if (ctx.compactionStopped !== undefined) {
+          yield* Deferred.succeed(ctx.compactionStopped, undefined);
+        }
         clearDevinActiveToolCallIdleState(ctx);
         ctx.devinStallWatchDetectedAt = undefined;
         ctx.devinSpawnStalls.clear();
@@ -2765,7 +2768,7 @@ export function makeDevinAdapter(
           yield* noteSuppressedDevinRuntimeEvent(ctx, eventTag, "resume-replay");
           return undefined;
         }
-        if (ctx.compactingThread) {
+        if (ctx.compactionStopped !== undefined) {
           return undefined;
         }
         if (ctx.activeTurnId === undefined) {
@@ -3602,7 +3605,7 @@ export function makeDevinAdapter(
             resumeReplayLastSuppressedAt: resumeReplayStartedAt,
             turnStarting: false,
             pendingTurnInterrupted: false,
-            compactingThread: false,
+            compactionStopped: undefined,
             compactionFailedToolDetail: undefined,
             latestSessionCostUsd: undefined,
             contextProbe: undefined,
@@ -3720,7 +3723,7 @@ export function makeDevinAdapter(
                         ctx.devinToolCallStateById.get(event.toolCall.toolCallId),
                         event.toolCall,
                       );
-                      if (ctx.compactingThread) {
+                      if (ctx.compactionStopped !== undefined) {
                         ctx.lastTurnActivityAt = Date.now();
                         ctx.devinToolCallStateById.set(event.toolCall.toolCallId, toolCall);
                         const failedToolDetail = readAcpFailedToolDetail(event.toolCall);
@@ -4556,7 +4559,7 @@ export function makeDevinAdapter(
           ctx.lastSettledTurnId !== turnId ||
           ctx.activeTurnId !== undefined ||
           ctx.turnStarting ||
-          ctx.compactingThread ||
+          ctx.compactionStopped !== undefined ||
           ctx.contextProbe !== undefined ||
           !commands.some((command) => command.name.trim().toLowerCase() === "context")
         ) {
@@ -4602,7 +4605,7 @@ export function makeDevinAdapter(
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         // compactThread holds the thread lock but sendTurn does not (turns are long), so reject rather than race a second prompt.
-        if (ctx.compactingThread) {
+        if (ctx.compactionStopped !== undefined) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
             operation: "sendTurn",
@@ -5730,11 +5733,14 @@ export function makeDevinAdapter(
           yield* Deferred.await(preLockCtx.resumeReplayReady);
         }
         // Run the long /compact prompt outside the thread lock; stopSession/restart take it and a hung compaction must not block killing the child.
-        const ctx = yield* withThreadLock(threadId, claimDevinCompactionSlot(threadId, preLockCtx));
-        return yield* runDevinCompaction(ctx).pipe(
+        const { ctx, stopped } = yield* withThreadLock(
+          threadId,
+          claimDevinCompactionSlot(threadId, preLockCtx),
+        );
+        return yield* runDevinCompaction(ctx, stopped).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              ctx.compactingThread = false;
+              ctx.compactionStopped = undefined;
             }),
           ),
         );
@@ -5758,7 +5764,7 @@ export function makeDevinAdapter(
             issue: "Cannot compact while the resumed Devin thread is still replaying history.",
           });
         }
-        if (ctx.compactingThread) {
+        if (ctx.compactionStopped !== undefined) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
             operation: "compactThread",
@@ -5772,9 +5778,10 @@ export function makeDevinAdapter(
             issue: "Cannot compact while a Devin turn is still active.",
           });
         }
-        ctx.compactingThread = true;
+        const stopped = yield* Deferred.make<void>();
+        ctx.compactionStopped = stopped;
         ctx.compactionFailedToolDetail = undefined;
-        return ctx;
+        return { ctx, stopped };
       });
 
     const failDevinCompaction = (ctx: DevinSessionContext, title: string, detail: string) =>
@@ -5794,7 +5801,7 @@ export function makeDevinAdapter(
         );
       });
 
-    const runDevinCompaction = (ctx: DevinSessionContext) =>
+    const runDevinCompaction = (ctx: DevinSessionContext, stopped: Deferred.Deferred<void>) =>
       Effect.gen(function* () {
         if (ctx.contextProbe !== undefined) {
           yield* Deferred.await(ctx.contextProbe.done);
@@ -5816,8 +5823,18 @@ export function makeDevinAdapter(
             mapAcpToAdapterError(PROVIDER, ctx.threadId, "session/prompt", error),
           ),
           Effect.timeoutOption(DEVIN_COMPACT_TIMEOUT_MS),
+          Effect.tap((response) =>
+            Option.isSome(response) ? settleDevinCompactionOutcome(ctx) : Effect.void,
+          ),
           Effect.exit,
+          Effect.raceFirst(Deferred.await(stopped)),
         );
+        if (compactResult === undefined || ctx.stopped || sessions.get(ctx.threadId) !== ctx) {
+          return yield* new ProviderAdapterSessionNotFoundError({
+            provider: PROVIDER,
+            threadId: ctx.threadId,
+          });
+        }
 
         if (Exit.isFailure(compactResult)) {
           if (Cause.hasInterruptsOnly(compactResult.cause)) {
@@ -5852,8 +5869,6 @@ export function makeDevinAdapter(
             }),
           );
         }
-
-        yield* settleDevinCompactionOutcome(ctx);
 
         // ACP can answer a /compact prompt successfully with stopReason "cancelled" (user interrupt); that is not a completed compaction.
         if (promptResponse.stopReason === "cancelled") {

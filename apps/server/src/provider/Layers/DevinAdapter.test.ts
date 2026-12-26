@@ -7915,6 +7915,51 @@ describe("Devin context compaction", () => {
     },
   );
 
+  it.each(["prompt", "quiet window"] as const)(
+    "stops compaction during the %s without publishing success to a replacement session",
+    async (phase) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      const runtime = makeLifecycleAcpRuntime(() =>
+        phase === "prompt" ? Effect.never : Effect.succeed({ stopReason: "end_turn" }),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-compact-stop");
+          const events: ProviderRuntimeEvent[] = [];
+          yield* adapter.streamEvents.pipe(
+            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const input = {
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          } as const;
+          yield* adapter.startSession(input);
+          const compacting = yield* adapter.compactThread!(threadId).pipe(Effect.forkScoped);
+          yield* flushTimers();
+          yield* advanceTimers(100);
+          expect(compacting.pollUnsafe()).toBeUndefined();
+          yield* adapter.stopSession(threadId);
+          yield* adapter.startSession(input);
+          yield* flushTimers();
+          const exit = compacting.pollUnsafe();
+          if (!exit || !Exit.isFailure(exit)) throw new Error("Expected compaction to stop");
+          expect(Cause.squash(exit.cause)).toMatchObject({
+            _tag: "ProviderAdapterSessionNotFoundError",
+            threadId,
+          });
+          yield* advanceTimers(250);
+          expect(events.filter((event) => event.type === "thread.state.changed")).toEqual([]);
+          expect(yield* adapter.hasSession(threadId)).toBe(true);
+        }).pipe(Effect.scoped, Effect.provide(makeDevinAdapterTestLayer(runtime))),
+      );
+    },
+  );
+
   it("retires the transport when /compact does not resolve", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
