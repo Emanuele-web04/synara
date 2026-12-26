@@ -2786,32 +2786,40 @@ export function makeDevinAdapter(
         }
       });
 
+    const registerReplayedDevinTask = (
+      ctx: DevinSessionContext,
+      task: DevinSubagentState | DevinBackgroundShellState,
+    ) =>
+      Effect.gen(function* () {
+        if (task.status !== "running") return;
+        const taskId = "agentId" in task ? task.agentId : task.shellId;
+        if (ctx.replayRegisteredTaskIds.has(taskId)) return;
+        ctx.replayRegisteredTaskIds.add(taskId);
+        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
+          type: "task.updated",
+          ...(yield* makeEventStamp()),
+          provider: PROVIDER,
+          threadId: ctx.threadId,
+          turnId: task.turnId,
+          providerRefs: devinProviderRefsForAgent(ctx, task.parentAgentId),
+          payload: {
+            taskId: RuntimeTaskId.makeUnsafe(taskId),
+            status: "running",
+            reconcilesStop: true,
+            isBackgrounded: "agentId" in task ? task.isBackground : true,
+            toolUseId: task.toolCallId,
+          },
+        });
+        if ("agentId" in task) yield* emitDevinSubagentItemUpdate(ctx, task);
+      });
+
     const registerReplayedDevinTasks = (ctx: DevinSessionContext) =>
       Effect.gen(function* () {
-        for (const task of [
-          ...ctx.devinSubagents.values(),
-          ...ctx.devinBackgroundShells.values(),
-        ]) {
-          if (task.status !== "running") continue;
-          const taskId = "agentId" in task ? task.agentId : task.shellId;
-          if (ctx.replayRegisteredTaskIds.has(taskId)) continue;
-          ctx.replayRegisteredTaskIds.add(taskId);
-          yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-            type: "task.updated",
-            ...(yield* makeEventStamp()),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId: task.turnId,
-            providerRefs: devinProviderRefsForAgent(ctx, task.parentAgentId),
-            payload: {
-              taskId: RuntimeTaskId.makeUnsafe(taskId),
-              status: "running",
-              reconcilesStop: true,
-              isBackgrounded: "agentId" in task ? task.isBackground : true,
-              toolUseId: task.toolCallId,
-            },
-          });
-          if ("agentId" in task) yield* emitDevinSubagentItemUpdate(ctx, task);
+        for (const task of ctx.devinSubagents.values()) {
+          if (task.status === "running") yield* registerReplayedDevinTask(ctx, task);
+        }
+        for (const task of ctx.devinBackgroundShells.values()) {
+          if (task.status === "running") yield* registerReplayedDevinTask(ctx, task);
         }
       });
 
@@ -3759,14 +3767,20 @@ export function makeDevinAdapter(
                             subagent.status = replayCompletion.success ? "completed" : "failed";
                             if (replayCompletion.summary)
                               subagent.summary = replayCompletion.summary;
-                            if (ctx.pendingTaskReconciliations.delete(subagent.agentId)) {
+                            const reconcilesStop = ctx.pendingTaskReconciliations.delete(
+                              subagent.agentId,
+                            );
+                            if (
+                              reconcilesStop ||
+                              ctx.replayRegisteredTaskIds.has(subagent.agentId)
+                            ) {
                               yield* emitDevinSubagentCompleted(
                                 ctx,
                                 subagent,
                                 subagent.status,
                                 subagent.turnId,
                                 replayCompletion.summary,
-                                true,
+                                reconcilesStop,
                               );
                               yield* emitDevinSubagentItemUpdate(ctx, subagent);
                             }
@@ -3803,7 +3817,10 @@ export function makeDevinAdapter(
                             shell.status === "running"
                           ) {
                             shell.status = replayShell.exitCode === 0 ? "completed" : "failed";
-                            if (ctx.pendingTaskReconciliations.delete(shell.shellId)) {
+                            const reconcilesStop = ctx.pendingTaskReconciliations.delete(
+                              shell.shellId,
+                            );
+                            if (reconcilesStop || ctx.replayRegisteredTaskIds.has(shell.shellId)) {
                               yield* emitDevinBackgroundShellCompleted(
                                 ctx,
                                 shell,
@@ -3811,7 +3828,7 @@ export function makeDevinAdapter(
                                 replayShell.exitCode === 0
                                   ? undefined
                                   : `Exited with code ${replayShell.exitCode}`,
-                                true,
+                                reconcilesStop,
                               );
                             }
                           }
@@ -3819,7 +3836,14 @@ export function makeDevinAdapter(
                         }
                         yield* noteSuppressedDevinRuntimeEvent(ctx, event._tag, "resume-replay");
                         if (ctx.resumeReplayReady === undefined) {
-                          yield* registerReplayedDevinTasks(ctx);
+                          if (replayStart) {
+                            const task = ctx.devinSubagents.get(replayStart.agentId);
+                            if (task) yield* registerReplayedDevinTask(ctx, task);
+                          }
+                          if (replayShell) {
+                            const task = ctx.devinBackgroundShells.get(replayShell.shellId);
+                            if (task) yield* registerReplayedDevinTask(ctx, task);
+                          }
                         }
                         return;
                       }

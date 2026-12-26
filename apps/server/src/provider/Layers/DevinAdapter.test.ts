@@ -146,9 +146,11 @@ function makeEventAcpRuntime(prompt: AcpSessionRuntimeShape["prompt"]) {
       toolCallId: string,
       status: "pending" | "inProgress" | "completed" | "failed",
       extra?: Partial<AcpToolCallState>,
+      replayed = false,
     ) =>
       emit({
         _tag: "ToolCallUpdated",
+        ...(replayed ? { replayed: true } : {}),
         toolCall: { toolCallId, status, data: {}, ...extra },
         rawPayload: { toolCallId, status },
       }),
@@ -1672,6 +1674,48 @@ describe("Devin adapter lifecycle", () => {
             }),
           }),
         );
+        for (const status of ["inProgress", "inProgress", "completed", "completed"] as const) {
+          const done = status === "completed";
+          yield* eventRuntime.emitToolCall(
+            "late-shell-call",
+            status,
+            {
+              metadata: {
+                "cognition.ai/background": true,
+                "cognition.ai/backgroundShellId": "late-shell",
+                ...(done ? { "cognition.ai/exitCode": 1 } : {}),
+              },
+            },
+            true,
+          );
+          yield* eventRuntime.emitToolCall(
+            "late-agent-call",
+            status,
+            {
+              metadata: {
+                "cognition.ai/subagent_started": { agentId: "late-agent", task: "Review" },
+                ...(done
+                  ? { "cognition.ai/subagent_completed": { agentId: "late-agent", success: true } }
+                  : {}),
+              },
+            },
+            true,
+          );
+        }
+        yield* flushTimers();
+        for (const [taskId, finalStatus] of [
+          ["late-shell", "failed"],
+          ["late-agent", "completed"],
+        ]) {
+          expect(
+            events.flatMap((event) =>
+              (event.type === "task.updated" || event.type === "task.completed") &&
+              event.payload.taskId === taskId
+                ? [event.payload.status]
+                : [],
+            ),
+          ).toEqual(["running", finalStatus]);
+        }
         yield* adapter.stopSession(threadId);
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );

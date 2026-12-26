@@ -316,6 +316,8 @@ ID keep their original message within the running session. Reasoning chunks with
 ID follow the same ownership rules. Whitespace alone can continue the current message
 without starting a new segment for another agent.
 Stopping one task leaves the parent and sibling tasks running.
+When replay restores a running shell or subagent, a late replay event can still report
+its final outcome. Repeated completions do not create duplicate task events.
 A local stop remains subject to a later native completion; after restart, session replay can
 restore the original ownership and correct the recorded outcome. If native resume fails, Synara
 reports that the old task can no longer be tracked or controlled rather than claiming it completed.
