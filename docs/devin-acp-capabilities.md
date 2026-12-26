@@ -69,6 +69,13 @@ process using the same disposable profile. `session/list` with `{ cwd }` returne
 session for that directory. Each entry carried `sessionId`, `cwd`, `title`, `updatedAt`, and
 `_meta`. `session/load` reopened the selected ID in the new process.
 
+With Devin 3000.18.13 on Linux, a fresh process listed 56 empty, persisted local
+sessions across two directories. Following `nextCursor` returned all 50 distinct
+IDs in the first directory and all six in the second. Adding a trailing slash to
+the first directory returned zero results, as did querying the parent. Preserve
+the exact `cwd` used at creation across pages. The first and last sessions in
+each directory reopened in 14.55–17.53 ms per raw `session/load` request.
+
 With Devin 3000.17.16, a separate ACP client authenticated, completed a turn, and closed its
 session. The Synara adapter reopened the same session ID in a new process in 2.08 seconds.
 The next turn returned the exact identifier from the earlier response in 4.22 seconds. This
@@ -107,8 +114,10 @@ only those two requests. Creation, prompt delivery, resume, and teardown of a
 running Cloud session remain unverified.
 
 Slash-command discovery reuses an active session's catalog only when the thread,
-profile, directory, launcher, environment, and local or Cloud target match. A
-cache miss without a matching catalog uses the local in-process discovery probe.
+profile, directory, launcher, environment, and local or Cloud target match.
+A transport failure invalidates the live catalog immediately, including reads
+already in flight while the runtime error waits for delivery. A cache miss
+without a matching catalog uses the local in-process discovery probe.
 
 ## Configuration and modes
 

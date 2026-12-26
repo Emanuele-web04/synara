@@ -2587,9 +2587,14 @@ export function makeDevinAdapter(
         });
       });
 
-    const requireSession = (threadId: ThreadId) => {
+    const getRoutableSession = (threadId: ThreadId) => {
       const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped || ctx.transportFailed) {
+      return ctx && !ctx.stopped && !ctx.transportFailed ? ctx : undefined;
+    };
+
+    const requireSession = (threadId: ThreadId) => {
+      const ctx = getRoutableSession(threadId);
+      if (!ctx) {
         return Effect.fail(
           new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
@@ -5561,10 +5566,7 @@ export function makeDevinAdapter(
       Effect.sync(() => Array.from(sessions.values(), (c) => ({ ...c.session })));
 
     const hasSession: DevinAdapterShape["hasSession"] = (threadId) =>
-      Effect.sync(() => {
-        const c = sessions.get(threadId);
-        return c !== undefined && !c.stopped && !c.transportFailed;
-      });
+      Effect.sync(() => getRoutableSession(threadId) !== undefined);
 
     const getComposerCapabilities: NonNullable<DevinAdapterShape["getComposerCapabilities"]> = () =>
       Effect.succeed({
@@ -5663,11 +5665,12 @@ export function makeDevinAdapter(
 
     const listCommands: NonNullable<DevinAdapterShape["listCommands"]> = (input) =>
       Effect.gen(function* () {
-        const ctx = input.threadId ? sessions.get(ThreadId.makeUnsafe(input.threadId)) : undefined;
+        const ctx = input.threadId
+          ? getRoutableSession(ThreadId.makeUnsafe(input.threadId))
+          : undefined;
         if (
           input.forceReload !== true &&
           ctx &&
-          !ctx.stopped &&
           ctx.sessionConfigReady === undefined &&
           ctx.resumeReplayReady === undefined &&
           ctx.execution === (input.execution ?? "local") &&
@@ -5693,7 +5696,7 @@ export function makeDevinAdapter(
             const commands = mapDevinAcpCommands(
               yield* ctx.acp.getAvailableCommands.pipe(Effect.orElseSucceed(() => [])),
             );
-            if (commands.length > 0 && !ctx.stopped && sessions.get(ctx.threadId) === ctx) {
+            if (commands.length > 0 && getRoutableSession(ctx.threadId) === ctx) {
               return { commands, source: "devin-acp", cached: false };
             }
           }

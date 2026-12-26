@@ -5764,6 +5764,37 @@ describe("Devin proposed plans", () => {
       );
     });
     const handles = makeDevinFeatureRuntime();
+    const reading = Effect.runSync(Deferred.make<void>());
+    const resumeRead = Effect.runSync(Deferred.make<void>());
+    let reads = 0;
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: ({ runtimeMode }) =>
+          Effect.succeed(
+            runtimeMode === "approval-required"
+              ? {
+                  ...makeLifecycleAcpRuntime(),
+                  getAvailableCommands: Effect.succeed([{ name: "share", description: "Fresh" }]),
+                }
+              : {
+                  ...handles.runtime,
+                  awaitExit: Deferred.await(exit),
+                  getAvailableCommands: Effect.gen(function* () {
+                    reads++;
+                    yield* Deferred.succeed(reading, undefined);
+                    yield* Deferred.await(resumeRead);
+                    return [{ name: "recap", description: "Stale" }];
+                  }),
+                },
+          ),
+        onSessionUpdateProcessed: handles.completeProcessedEvent,
+        timeouts: DEVIN_FEATURE_TEST_TIMEOUTS,
+      },
+    ).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-exit-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
     try {
       await Effect.runPromise(
         Effect.gen(function* () {
@@ -5775,28 +5806,28 @@ describe("Devin proposed plans", () => {
             runtimeMode: "full-access",
             cwd: process.cwd(),
           });
+          const input = { provider: "devin" as const, threadId, cwd: process.cwd() };
+          const pending = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
+          yield* Deferred.await(reading);
           yield* Deferred.succeed(exit, undefined);
           yield* Deferred.await(publishing);
+          yield* Deferred.succeed(resumeRead, undefined);
+          const duringExit = yield* Fiber.join(pending);
+          const afterExit = yield* adapter.listCommands!(input);
           const routable = yield* adapter.hasSession(threadId);
           const sent = yield* adapter
             .sendTurn({ threadId, input: "Follow up", attachments: [] })
             .pipe(Effect.result);
           yield* Deferred.succeed(release, undefined);
           const events = yield* Fiber.join(collected);
+          expect(duringExit.commands.map(({ name }) => name)).toEqual(["share"]);
+          expect(afterExit.commands).toEqual(duringExit.commands);
+          expect(reads).toBe(1);
           expect(routable).toBe(false);
           expect(sent._tag).toBe("Failure");
           expect(events.filter((event) => event.type === "turn.started")).toEqual([]);
           expect(handles.calls).toEqual([]);
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(
-            makeDevinAdapterTestLayer(
-              { ...handles.runtime, awaitExit: Deferred.await(exit) },
-              handles.completeProcessedEvent,
-              DEVIN_FEATURE_TEST_TIMEOUTS,
-            ),
-          ),
-        ),
+        }).pipe(Effect.scoped, Effect.provide(layer)),
       );
     } finally {
       publish.mockRestore();
