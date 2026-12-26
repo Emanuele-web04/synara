@@ -6,7 +6,11 @@ export interface KeyedSingleFlightCacheOptions<A> {
 }
 
 export interface KeyedSingleFlightCache<A, E> {
-  readonly get: <R>(key: string, load: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  readonly get: <R>(
+    key: string,
+    load: Effect.Effect<A, E, R>,
+    options?: { readonly forceReload: boolean },
+  ) => Effect.Effect<A, E, R>;
   readonly getCached: (key: string) => Effect.Effect<Option.Option<A>>;
   readonly invalidate: (key: string) => Effect.Effect<void>;
   readonly invalidateWhere: (predicate: (key: string) => boolean) => Effect.Effect<void>;
@@ -24,6 +28,7 @@ interface InFlight<A, E> {
   readonly deferred: Deferred.Deferred<A, E>;
   readonly generation: number;
   readonly inFlightKey: string;
+  readonly forced: boolean;
   fiber: Fiber.Fiber<void, never> | null;
   waiters: number;
   settled: boolean;
@@ -146,11 +151,20 @@ export const makeKeyedSingleFlightCache = <A, E>(
       return Option.none();
     };
 
-    const get: KeyedSingleFlightCache<A, E>["get"] = (key, load) =>
+    const get: KeyedSingleFlightCache<A, E>["get"] = (key, load, request) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const selection = yield* lock.withPermits(1)(
             Effect.gen(function* () {
+              const forced = request?.forceReload === true;
+              if (forced) {
+                // Refreshes supersede ordinary loads, but share an overlapping refresh.
+                const current = generations.get(key);
+                if (current !== undefined && !inFlight.get(`${current}\u0000${key}`)?.forced) {
+                  cache.delete(key);
+                  generations.delete(key);
+                }
+              }
               const cached = readCached(key);
               if (Option.isSome(cached)) return { _tag: "cached" as const, value: cached.value };
 
@@ -168,6 +182,7 @@ export const makeKeyedSingleFlightCache = <A, E>(
                 deferred,
                 generation,
                 inFlightKey,
+                forced,
                 fiber: null,
                 waiters: 1,
                 settled: false,

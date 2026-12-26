@@ -154,6 +154,15 @@ excludes session startup, inference, and subsequent discovery cache hits.
 A transport failure invalidates the live catalog immediately, including reads
 already in flight while the runtime error waits for delivery. A cache miss
 without a matching catalog uses the local in-process discovery probe.
+Overlapping forced refreshes for the same discovery key share one new probe.
+An earlier ordinary lookup can finish for its original callers but cannot
+overwrite the refreshed catalog.
+
+On Linux with Devin 3000.18.13, three batches of six concurrent forced
+refreshes in a temporary profile returned the same 22 commands per request.
+The median batch time fell from 1,363 ms to 568 ms, with one ACP runtime
+created per batch instead of six. These measurements include probe startup
+and teardown and exclude cached reads from prior batches.
 
 ## Configuration and modes
 

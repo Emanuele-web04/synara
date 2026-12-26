@@ -3761,7 +3761,7 @@ describe("Devin sandbox and discovery settings forwarding", () => {
 
   it("shares concurrent command probes for one workspace without blocking another", async () => {
     const pending = Effect.runSync(Deferred.make<void>());
-    const release = Effect.runSync(Deferred.make<void>());
+    let release = Effect.runSync(Deferred.make<void>());
     const firstCwd = process.cwd();
     const secondCwd = tmpdir();
     const spawns: string[] = [];
@@ -3814,7 +3814,16 @@ describe("Devin sandbox and discovery settings forwarding", () => {
         expect(yield* adapter.listCommands!(input)).toEqual({ ...result, cached: true });
         expect(spawns).toEqual([firstCwd, secondCwd]);
 
-        expect(yield* adapter.listCommands!({ ...input, forceReload: true })).toEqual(result);
+        release = yield* Deferred.make<void>();
+        const refresh = () =>
+          adapter.listCommands!({ ...input, forceReload: true }).pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        const owner = yield* refresh();
+        const joined = yield* refresh();
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(owner)).toEqual(result);
+        expect(yield* Fiber.join(joined)).toEqual({ ...result, cached: true });
         expect(spawns).toEqual([firstCwd, secondCwd, firstCwd]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );

@@ -5615,7 +5615,6 @@ export function makeDevinAdapter(
           ...(input.instanceId ? { instanceId: input.instanceId } : {}),
           ...(input.environment ? { environment: input.environment } : {}),
         });
-        if (input.forceReload === true) yield* commandDiscoveryCache.invalidate(cacheKey);
 
         let startedProbe = false;
         const probe = commandProbeSlots.withPermits(1)(
@@ -5671,6 +5670,7 @@ export function makeDevinAdapter(
                 result.commands.length > 0 ? Effect.succeed(result) : Effect.fail(result),
               ),
             ),
+            { forceReload: input.forceReload === true },
           )
           .pipe(
             Effect.map((result) => (startedProbe ? result : { ...result, cached: true })),
