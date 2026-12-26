@@ -2345,10 +2345,11 @@ export function makeDevinAdapter(
       ctx: DevinSessionContext,
       turnId: TurnId,
       interactionMode: ProviderInteractionMode | undefined,
+      planFilePath: string | undefined,
     ) =>
       Effect.gen(function* () {
         if (interactionMode !== "plan" || ctx.lastPlanFingerprint !== undefined) return;
-        const { activePlanResponseText, planFilePath, turnStartPlanMarkdown } = ctx;
+        const { activePlanResponseText, turnStartPlanMarkdown } = ctx;
         let planMarkdown: string | undefined;
         let source: "file" | "tags" | undefined;
         let fileReadStatus: string | undefined;
@@ -4776,14 +4777,19 @@ export function makeDevinAdapter(
           });
         }
 
+        const nativeCommand = devinVerbatimCommand(input.input, input.attachments);
+        // Local inspections cannot write a plan. Keep both reads for task commands like /goal.
+        const turnPlanFilePath =
+          nativeCommand === "/context" || nativeCommand === "/session-stats"
+            ? undefined
+            : ctx.planFilePath;
         const turnStartPlanFile =
-          interactionMode === "plan" && ctx.planFilePath !== undefined
-            ? yield* readDevinPlanFile(ctx.planFilePath)
+          interactionMode === "plan" && turnPlanFilePath !== undefined
+            ? yield* readDevinPlanFile(turnPlanFilePath)
             : undefined;
 
         // An extra text part turns a native control command into model input.
         // Leave the one-time host policy for the next ordinary prompt.
-        const nativeCommand = devinVerbatimCommand(input.input, input.attachments);
         if (!nativeCommand) {
           const harnessPolicy = takeDevinSynaraHarnessPolicyTextPart(
             ctx,
@@ -5007,6 +5013,7 @@ export function makeDevinAdapter(
                   ctx,
                   turnId,
                   turnSettleInteractionMode,
+                  turnPlanFilePath,
                 );
                 if (ctx.activeTurnId !== turnId) return;
                 if (proposedPlan !== undefined && ctx.lastPlanFingerprint === undefined) {

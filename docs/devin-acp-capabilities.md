@@ -381,6 +381,14 @@ The command returned one assistant message about the empty session and ended the
 without tool requests. Synara sends it as a single text block, preserving any pending
 transcript restoration and host instructions for the next ordinary turn.
 
+In an isolated Linux session on Devin 3000.18.13, `/session-stats`, `/rename` with a
+disposable title, `/context`, and `/help` each returned `end_turn`. With revert negotiated,
+`_cognition.ai/revert/listSteps` remained empty after each command. Preview rejected an
+unknown step with `-32602`. The probe did not execute a revert.
+
+In plan mode Synara skips the initial and final plan file reads for standalone
+`/session-stats` and `/context` inspections. Task commands such as `/goal` retain both reads.
+
 ## CLI inventory surface
 
 | Capability                             | Version    | Support observed | Evidence | Consequence for Synara                                                                                                                                                                |

@@ -6230,6 +6230,59 @@ describe("Devin proposed plans", () => {
     }
   });
 
+  it("skips both plan file reads for local inspections and resumes them on task turns", async () => {
+    const planPath = join(tmpdir(), "plans", "plan-inspection.md");
+    const readPlan = vi
+      .spyOn(DevinPlanFiles, "readDevinPlanFile")
+      .mockReturnValue(Effect.succeed({ status: "missing", filePath: planPath }));
+    try {
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        prompt: () => Effect.succeed({ stopReason: "end_turn" }),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-inspection");
+          const completed = yield* Queue.unbounded<ProviderRuntimeEvent>();
+          yield* adapter.streamEvents.pipe(
+            Stream.filter((event) => event.type === "turn.completed"),
+            Stream.runForEach((event) => Queue.offer(completed, event)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          for (const [input, reads] of [
+            [" /session-stats ", 0],
+            ["/context", 0],
+            ["/goal implement it", 2],
+            ["continue", 4],
+          ] as const) {
+            yield* adapter.sendTurn({ threadId, input, interactionMode: "plan" });
+            yield* Queue.take(completed);
+            expect(readPlan).toHaveBeenCalledTimes(reads);
+          }
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      readPlan.mockRestore();
+    }
+  });
+
   it("does not open a turn after the session stops during the initial plan read", async () => {
     const planPath = join(tmpdir(), "plans", "plan-stop-during-read.md");
     const readStarted = Effect.runSync(Deferred.make<void>());
