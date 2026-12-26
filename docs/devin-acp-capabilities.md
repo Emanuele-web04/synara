@@ -76,6 +76,12 @@ the first directory returned zero results, as did querying the parent. Preserve
 the exact `cwd` used at creation across pages. The first and last sessions in
 each directory reopened in 14.55–17.53 ms per raw `session/load` request.
 
+In three additional runs per path, Devin 3000.18.13 accepted the same kind of
+empty session by ID with the original directory, a trailing slash, a symlink,
+or a different directory. After closing and restarting the CLI, the listed
+directory remained the original in all 12 cases. A successful `session/load`
+alone therefore does not establish that a session belongs to a project.
+
 With Devin 3000.17.16, a separate ACP client authenticated, completed a turn, and closed its
 session. The Synara adapter reopened the same session ID in a new process in 2.08 seconds.
 The next turn returned the exact identifier from the earlier response in 4.22 seconds. This
@@ -115,6 +121,16 @@ running Cloud session remain unverified.
 
 Slash-command discovery reuses an active session's catalog only when the thread,
 profile, directory, launcher, environment, and local or Cloud target match.
+Directory matching uses the same path resolution as session startup, so a
+trailing separator or `/.` does not trigger another discovery process. Symlinks
+are not followed to combine catalogs.
+
+On Linux with Devin 3000.18.13, eight runs per adapter version queried an
+already open local session by its exact path and then by an equivalent path.
+The first equivalent lookup (alternating which suffix came first between
+batches) dropped from a median of 146.8 ms to 0.195 ms for 22 commands. This
+excludes session startup, inference, and subsequent discovery cache hits.
+
 A transport failure invalidates the live catalog immediately, including reads
 already in flight while the runtime error waits for delivery. A cache miss
 without a matching catalog uses the local in-process discovery probe.

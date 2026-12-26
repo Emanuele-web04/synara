@@ -3639,11 +3639,18 @@ describe("Devin sandbox and discovery settings forwarding", () => {
             ...(execution === undefined ? {} : { providerOptions: { devin: { execution } } }),
           });
           const request = { provider: "devin" as const, cwd, threadId, instanceId };
-          const commands = yield* adapter.listCommands!({
+          const liveRequest = {
             ...request,
             ...(execution === undefined ? {} : { execution }),
-          });
+          };
+          const commands = yield* adapter.listCommands!(liveRequest);
           expect(commands.commands.map((command) => command.name)).toEqual(["recap"]);
+          expect(starts).toBe(1);
+          for (const equivalent of [cwd + "/", cwd + "/."]) {
+            expect(yield* adapter.listCommands!({ ...liveRequest, cwd: equivalent })).toEqual(
+              commands,
+            );
+          }
           expect(starts).toBe(1);
           const otherTarget = {
             ...request,
@@ -3663,6 +3670,12 @@ describe("Devin sandbox and discovery settings forwarding", () => {
           });
           expect(differentAccount.commands.map((command) => command.name)).toEqual(["share"]);
           expect(starts).toBe(3);
+          const otherDirectory = yield* adapter.listCommands!({
+            ...liveRequest,
+            cwd: join(cwd, "src"),
+          });
+          expect(otherDirectory.commands.map((command) => command.name)).toEqual(["share"]);
+          expect(starts).toBe(4);
         }).pipe(Effect.scoped, Effect.provide(layer)),
       );
     },

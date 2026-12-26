@@ -5675,7 +5675,8 @@ export function makeDevinAdapter(
           ctx.resumeReplayReady === undefined &&
           ctx.execution === (input.execution ?? "local") &&
           (ctx.session.providerInstanceId ?? PROVIDER) === (input.instanceId ?? PROVIDER) &&
-          ctx.session.cwd === input.cwd
+          (ctx.session.cwd === input.cwd ||
+            ctx.session.cwd === resolveAcpSessionCwd(input.cwd, serverConfig))
         ) {
           const environment = mergeDevinConfiguredEnvironment(
             devinSettings.environment,
