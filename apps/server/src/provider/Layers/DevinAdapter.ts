@@ -608,6 +608,36 @@ function parseDevinContextUsageMeta(meta: unknown): DevinContextUsage | undefine
   };
 }
 
+function collectDevinStopOwners(
+  agents: ReadonlyMap<string, DevinSubagentState>,
+  agentId: string,
+): Set<string> {
+  const owners = new Set([agentId]);
+  // Most sessions announce parents first. Avoid an index for leaves and ordered trees.
+  let unresolved = false;
+  for (const child of agents.values()) {
+    if (!child.parentAgentId) continue;
+    if (owners.has(child.parentAgentId)) owners.add(child.agentId);
+    else unresolved = true;
+  }
+  if (!unresolved || owners.size === 1) return owners;
+
+  const waiting = new Map<string, string[]>();
+  for (const child of agents.values()) {
+    const parent = child.parentAgentId;
+    if (!parent || owners.has(child.agentId)) continue;
+    const siblings = waiting.get(parent);
+    if (siblings) siblings.push(child.agentId);
+    else waiting.set(parent, [child.agentId]);
+  }
+  // Set iteration visits newly added owners once, including out-of-order chains and cycles.
+  for (const owner of owners) {
+    const children = waiting.get(owner);
+    if (children) for (const child of children) owners.add(child);
+  }
+  return owners;
+}
+
 function taskReconciliation(
   taskId: string,
   task: DevinSubagentState | DevinBackgroundShellState,
@@ -5190,32 +5220,28 @@ export function makeDevinAdapter(
         ) {
           return;
         }
-        const stoppedOwners = new Set([agentId]);
-        for (let changed = true; changed; ) {
-          changed = false;
-          for (const child of ctx.devinSubagents.values()) {
-            if (
-              child.parentAgentId &&
-              stoppedOwners.has(child.parentAgentId) &&
-              !stoppedOwners.has(child.agentId)
-            ) {
-              stoppedOwners.add(child.agentId);
-              changed = true;
+        const cancelPending = (stoppedOwners: ReadonlySet<string>) =>
+          Effect.gen(function* () {
+            for (const pending of ctx.pendingApprovals.values()) {
+              if (pending.ownerAgentId && stoppedOwners.has(pending.ownerAgentId))
+                yield* Deferred.succeed(pending.decision, "cancel");
             }
-          }
-        }
-        for (const pending of ctx.pendingApprovals.values()) {
-          if (pending.ownerAgentId && stoppedOwners.has(pending.ownerAgentId))
-            yield* Deferred.succeed(pending.decision, "cancel");
-        }
-        for (const pending of ctx.pendingUserInputs.values()) {
-          if (pending.ownerAgentId && stoppedOwners.has(pending.ownerAgentId))
-            yield* Deferred.succeed(pending.answers, {});
+            for (const pending of ctx.pendingUserInputs.values()) {
+              if (pending.ownerAgentId && stoppedOwners.has(pending.ownerAgentId))
+                yield* Deferred.succeed(pending.answers, {});
+            }
+          });
+        if (ctx.pendingApprovals.size || ctx.pendingUserInputs.size) {
+          yield* cancelPending(collectDevinStopOwners(ctx.devinSubagents, agentId));
         }
         yield* ctx.acp
           .request("_cognition.ai/subagent/cancel", { sessionId: ctx.acpSessionId, agentId })
           .pipe(Effect.mapError(acpToAdapterError(ctx.threadId)), Effect.asVoid);
         yield* ctx.sessionUpdateDrain.wait;
+        // Descendants and requests can arrive while the cancel RPC is in flight.
+        const stoppedOwners = collectDevinStopOwners(ctx.devinSubagents, agentId);
+        if (ctx.pendingApprovals.size || ctx.pendingUserInputs.size)
+          yield* cancelPending(stoppedOwners);
         yield* closeOwnedChildAssistantItems(ctx, stoppedOwners);
         for (const stoppedAgent of stoppedOwners) {
           const current = ctx.devinSubagents.get(stoppedAgent);

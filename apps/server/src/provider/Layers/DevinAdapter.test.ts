@@ -5866,6 +5866,28 @@ it("marks all owned descendants locally stopped and preserves their reconciliati
   vi.useFakeTimers();
   vi.setSystemTime(1000);
   const handles = makeEventAcpRuntime(() => Effect.never);
+  const runtime = {
+    ...handles.runtime,
+    request: (method: string) =>
+      Effect.gen(function* () {
+        if (method === "_cognition.ai/subagent/cancel") {
+          // ACP can deliver descendants out of order before acknowledging cancellation.
+          for (const [agentId, parentAgentId] of [
+            ["leaf", "branch"],
+            ["unrelated", "other-parent"],
+            ["branch", "child"],
+          ] as const) {
+            yield* handles.emitToolCall(agentId + "-call", "inProgress", {
+              metadata: {
+                "cognition.ai/subagent_context": { parentAgentId },
+                "cognition.ai/subagent_started": { agentId },
+              },
+            });
+          }
+        }
+        return {};
+      }),
+  };
   await Effect.runPromise(
     Effect.gen(function* () {
       const adapter = yield* DevinAdapter;
@@ -5888,7 +5910,12 @@ it("marks all owned descendants locally stopped and preserves their reconciliati
       });
       yield* adapter.stopTask(threadId, "parent");
       yield* flushTimers();
-      for (const taskId of ["parent", "child"])
+      expect(
+        events
+          .filter((event) => event.type === "task.completed")
+          .map((event) => event.payload.taskId),
+      ).toEqual(["parent", "child", "branch", "leaf"]);
+      for (const taskId of ["parent", "child", "branch", "leaf"])
         expect(events).toContainEqual(
           expect.objectContaining({
             type: "task.completed",
@@ -5914,7 +5941,7 @@ it("marks all owned descendants locally stopped and preserves their reconciliati
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        makeDevinAdapterTestLayer(handles.runtime, handles.completeProcessedEvent, {
+        makeDevinAdapterTestLayer(runtime, handles.completeProcessedEvent, {
           turnIdleMs: 3600000,
           toolIdleMs: 3600000,
         }),

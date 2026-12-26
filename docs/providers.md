@@ -315,7 +315,8 @@ multiple agents supply the same message ID. Later chunks from the same subagent 
 ID keep their original message within the running session. Reasoning chunks with a message
 ID follow the same ownership rules. Whitespace alone can continue the current message
 without starting a new segment for another agent.
-Stopping one task leaves the parent and sibling tasks running.
+Stopping a subagent also covers descendants reported while Devin processes the cancellation.
+The parent and sibling tasks keep running.
 When replay restores a running shell or subagent, a late replay event can still report
 its final outcome, even if the user stopped the task after it reappeared. Repeated
 completions do not create duplicate task events.
