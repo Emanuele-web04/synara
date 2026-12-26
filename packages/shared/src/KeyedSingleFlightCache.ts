@@ -2,6 +2,7 @@ import { Deferred, Effect, Exit, Fiber, Option, Scope, Semaphore } from "effect"
 
 export interface KeyedSingleFlightCacheOptions<A> {
   readonly maxEntries: number;
+  /** A nonpositive TTL shares work only while it is in flight. */
   readonly ttlMs: number | ((value: A) => number);
 }
 
@@ -34,6 +35,8 @@ interface InFlight<A, E> {
   settled: boolean;
 }
 
+const flightKey = (generation: number, key: string) => `${generation}\u0000${key}`;
+
 /** Work runs in a cache-owned scope so owner cancellation cannot poison joiners; generations stop invalidated work publishing stale results. */
 export const makeKeyedSingleFlightCache = <A, E>(
   options: KeyedSingleFlightCacheOptions<A>,
@@ -59,9 +62,7 @@ export const makeKeyedSingleFlightCache = <A, E>(
     const releaseGenerationIfUnused = (key: string, generation: number): void => {
       if (generations.get(key) !== generation) return;
       if (cache.get(key)?.generation === generation) return;
-      for (const entry of inFlight.values()) {
-        if (entry.generation === generation && entry.inFlightKey.endsWith(`\u0000${key}`)) return;
-      }
+      if (inFlight.has(flightKey(generation, key))) return;
       generations.delete(key);
     };
 
@@ -86,17 +87,18 @@ export const makeKeyedSingleFlightCache = <A, E>(
     const finish = (key: string, entry: InFlight<A, E>, exit: Exit.Exit<A, E>) =>
       Effect.gen(function* () {
         // A functional TTL may throw: resolve it before mutating the entry and treat failure as do-not-cache so waiters still get the result.
-        const ttlMs = Exit.isSuccess(exit)
-          ? yield* Effect.sync(() => {
-              try {
-                const configured =
-                  typeof options.ttlMs === "function" ? options.ttlMs(exit.value) : options.ttlMs;
-                return Number.isNaN(configured) ? 0 : Math.max(0, configured);
-              } catch {
-                return null;
-              }
-            })
-          : null;
+        const ttlMs =
+          Exit.isSuccess(exit) && options.ttlMs !== 0
+            ? yield* Effect.sync(() => {
+                try {
+                  const configured =
+                    typeof options.ttlMs === "function" ? options.ttlMs(exit.value) : options.ttlMs;
+                  return Number.isNaN(configured) ? 0 : Math.max(0, configured);
+                } catch {
+                  return null;
+                }
+              })
+            : null;
 
         yield* lock.withPermits(1)(
           Effect.gen(function* () {
@@ -105,7 +107,10 @@ export const makeKeyedSingleFlightCache = <A, E>(
               inFlight.delete(entry.inFlightKey);
             }
             const published =
-              Exit.isSuccess(exit) && ttlMs !== null && generations.get(key) === entry.generation;
+              Exit.isSuccess(exit) &&
+              ttlMs !== null &&
+              ttlMs > 0 &&
+              generations.get(key) === entry.generation;
             if (published) {
               const now = Date.now();
               pruneForInsert(now);
@@ -160,7 +165,7 @@ export const makeKeyedSingleFlightCache = <A, E>(
               if (forced) {
                 // Refreshes supersede ordinary loads, but share an overlapping refresh.
                 const current = generations.get(key);
-                if (current !== undefined && !inFlight.get(`${current}\u0000${key}`)?.forced) {
+                if (current !== undefined && !inFlight.get(flightKey(current, key))?.forced) {
                   cache.delete(key);
                   generations.delete(key);
                 }
@@ -169,7 +174,7 @@ export const makeKeyedSingleFlightCache = <A, E>(
               if (Option.isSome(cached)) return { _tag: "cached" as const, value: cached.value };
 
               const generation = generationFor(key);
-              const inFlightKey = `${generation}\u0000${key}`;
+              const inFlightKey = flightKey(generation, key);
               const existing = inFlight.get(inFlightKey);
               if (existing) {
                 existing.waiters += 1;

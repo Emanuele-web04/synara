@@ -150,6 +150,33 @@ describe("KeyedSingleFlightCache", () => {
     );
   });
 
+  it("shares pending zero-TTL probes without retaining results or evicting a valid entry", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cache = yield* makeKeyedSingleFlightCache<number, never>({
+            maxEntries: 1,
+            ttlMs: (value) => (value === 1 ? 60_000 : 0),
+          });
+          const release = yield* Deferred.make<number>();
+          const first = yield* cache
+            .get("probe", Deferred.await(release))
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          const joined = yield* cache
+            .get("probe", Effect.succeed(99))
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(release, 2);
+          expect(yield* Fiber.join(first)).toBe(2);
+          expect(yield* Fiber.join(joined)).toBe(2);
+          expect(yield* cache.size).toEqual({ cached: 0, inFlight: 0 });
+          yield* cache.get("healthy", Effect.succeed(1));
+          expect(yield* cache.get("probe", Effect.succeed(3))).toBe(3);
+          expect(yield* cache.get("healthy", Effect.succeed(4))).toBe(1);
+        }),
+      ),
+    );
+  });
+
   it("bounds cached values and invalidates only matching keys", async () => {
     const result = await Effect.runPromise(
       Effect.scoped(
