@@ -105,7 +105,7 @@ export function ComposerSlashStatusDialog(props: {
                 {interactionMode === "plan"
                   ? t("workspace:plan_badge")
                   : interactionMode === "ask"
-                    ? "Ask"
+                    ? t("chat:devinAskMode")
                     : interactionMode === "debug"
                       ? t("chat:debug")
                       : t("settings:reasoningModes_default")}

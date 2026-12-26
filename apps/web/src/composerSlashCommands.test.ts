@@ -356,6 +356,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: ["compact", "context", "fast", "goal", "plan", "smart", "status"],
     });
 
@@ -394,6 +395,7 @@ describe("composerSlashCommands", () => {
       canOfferSideCommand: true,
       canOfferExportCommand: true,
       canOfferDesignCommand: false,
+      canOfferSwarmCommand: false,
       providerNativeCommandNames: [],
     };
     const devinCommands = getAvailableComposerSlashCommands({ ...input, provider: "devin" });

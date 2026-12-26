@@ -27,6 +27,7 @@
   "idle": "Idle",
   "lost": "Lost",
   "mode_label": "Mode",
+  "devinAskMode": "Ask",
   "none": "None",
   "note": "Note",
   "detail_read": "Read",

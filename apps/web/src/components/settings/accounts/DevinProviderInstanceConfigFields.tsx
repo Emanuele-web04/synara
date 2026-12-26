@@ -166,23 +166,23 @@ export function DevinProviderInstanceMainFields(props: DevinInstanceFieldsProps)
   return (
     <>
       <DevinConfigSelect
-        label="Execution target"
+        label={t("settings:devinExecutionTarget")}
         accountLabel={props.accountLabel}
         value={execution}
         options={DEVIN_EXECUTION_OPTIONS}
         onChange={(execution) => props.updateConfig(devinExecutionConfigPatch(execution))}
       />
       <DevinConfigSelect
-        label="Process model"
+        label={t("settings:devinProcessModel")}
         accountLabel={props.accountLabel}
         value={processModel}
         options={DEVIN_PROCESS_MODEL_OPTIONS}
         disabled={cloud}
-        description={cloud ? "Local execution only." : undefined}
+        description={cloud ? t("settings:devinLocalOnly") : undefined}
         onChange={(processModel) => props.updateConfig({ processModel })}
       />
       <DevinConfigSelect
-        label="Agent type"
+        label={t("settings:devinAgentType")}
         accountLabel={props.accountLabel}
         value={agentType}
         options={DEVIN_AGENT_TYPE_OPTIONS}
@@ -190,19 +190,21 @@ export function DevinProviderInstanceMainFields(props: DevinInstanceFieldsProps)
       />
       <div className="block sm:col-span-2">
         <label className="flex items-center justify-between gap-3">
-          <span className="text-ui-sm font-medium text-foreground">Sandbox</span>
+          <span className="text-ui-sm font-medium text-foreground">
+            {t("settings:devinSandbox")}
+          </span>
           <Switch
             checked={sandbox}
             disabled={cloud}
             onCheckedChange={(checked) => props.updateConfig({ sandbox: checked })}
             aria-label={t("settings:for", {
-              value0: "Sandbox",
+              value0: t("settings:devinSandbox"),
               value1: props.accountLabel,
             })}
           />
         </label>
         <span className="mt-1 block text-ui-sm text-muted-foreground">
-          {cloud ? "Local execution only." : "Runs the local agent's commands in a sandbox."}
+          {cloud ? t("settings:devinLocalOnly") : t("settings:devinSandboxHelp")}
         </span>
       </div>
       {cloud ? (
@@ -212,8 +214,7 @@ export function DevinProviderInstanceMainFields(props: DevinInstanceFieldsProps)
             cloudConflict ? "text-destructive" : "text-muted-foreground",
           )}
         >
-          Cloud execution does not use the agent type, process model, or sandbox; incompatible
-          combinations are rejected when a session starts.
+          {t("settings:devinCloudConflict")}
         </span>
       ) : null}
     </>
@@ -222,6 +223,7 @@ export function DevinProviderInstanceMainFields(props: DevinInstanceFieldsProps)
 
 /** Rarely changed Devin CLI details, kept inside the account editor's Advanced disclosure. */
 export function DevinProviderInstanceAdvancedFields(props: DevinInstanceFieldsProps) {
+  const { t } = useTranslation();
   const permissionMode =
     readConfigEnum(props.config, "permissionMode", DEVIN_PERMISSION_MODE_VALUES) ?? "auto";
   const verbosity = readConfigEnum(props.config, "verbosity", DEVIN_VERBOSITY_VALUES) ?? "compact";
@@ -231,15 +233,15 @@ export function DevinProviderInstanceAdvancedFields(props: DevinInstanceFieldsPr
   return (
     <>
       <DevinConfigSelect
-        label="Permission mode"
+        label={t("settings:devinPermissionMode")}
         accountLabel={props.accountLabel}
         value={permissionMode}
         options={DEVIN_PERMISSION_MODE_OPTIONS}
-        description="Refines approval behavior when a session requires approval."
+        description={t("settings:devinPermissionHelp")}
         onChange={(permissionMode) => props.updateConfig({ permissionMode })}
       />
       <DevinConfigSelect
-        label="Verbosity"
+        label={t("settings:devinVerbosity")}
         accountLabel={props.accountLabel}
         value={verbosity}
         options={DEVIN_VERBOSITY_OPTIONS}
@@ -250,7 +252,7 @@ export function DevinProviderInstanceAdvancedFields(props: DevinInstanceFieldsPr
           htmlFor={refusalFallbackInputId}
           className="block text-ui-sm font-medium text-foreground"
         >
-          Refusal fallback
+          {t("settings:devinRefusalFallback")}
         </label>
         <DebouncedSettingTextInput
           id={refusalFallbackInputId}
@@ -261,11 +263,11 @@ export function DevinProviderInstanceAdvancedFields(props: DevinInstanceFieldsPr
           onCommit={(value) =>
             props.updateConfig({ refusalFallback: parseDevinRefusalFallback(value) })
           }
-          placeholder="model-a, model-b"
+          placeholder={t("settings:devinRefusalPlaceholder")}
           spellCheck={false}
         />
         <span className="mt-1 block text-ui-sm text-muted-foreground">
-          Comma-separated models tried after a refusal.
+          {t("settings:devinRefusalHelp")}
         </span>
       </div>
     </>
