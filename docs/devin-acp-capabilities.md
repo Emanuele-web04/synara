@@ -186,6 +186,8 @@ Consequences, all verified against production failures:
   through the announced enum, while retaining the logical family in the session.
 - When the local session cursor contains a possible alias for the requested spawn UID,
   reusing it requires confirmation from the loaded session's current model and its live enum.
+  The replay quiet window runs during confirmation. Suppressed updates restart the
+  window. The existing time limits for draining queued updates still apply.
   Cloud selections apply through the live config channel because cloud startup ignores `--model`.
   If Cloud offers no model values, Synara skips local discovery and only retains a
   selection that exactly matches the current UID. The live current value reported

@@ -3454,6 +3454,9 @@ export function makeDevinAdapter(
             return model === liveModel.currentValue ? model : undefined;
           };
 
+          // Alias confirmation waits for ACP replay too. Count that time toward quiet
+          // startup while still restarting the window on suppressed updates.
+          const resumeReplayStartedAt = resumeSessionId !== undefined ? Date.now() : undefined;
           if (localModelMismatch !== undefined && devinModelSelection !== undefined) {
             const configOptions = yield* acp.getConfigOptions.pipe(
               Effect.mapError(acpToAdapterError(input.threadId)),
@@ -3578,7 +3581,7 @@ export function makeDevinAdapter(
             ),
             sessionConfigReady,
             resumeReplayReady,
-            resumeReplayLastSuppressedAt: resumeReplayReady !== undefined ? Date.now() : undefined,
+            resumeReplayLastSuppressedAt: resumeReplayStartedAt,
             turnStarting: false,
             pendingTurnInterrupted: false,
             compactingThread: false,

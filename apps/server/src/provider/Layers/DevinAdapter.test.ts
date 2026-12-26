@@ -3283,6 +3283,51 @@ describe("Devin resume model pinning", () => {
     expect(spawns[0]?.additionalDirectories).toEqual(additionalDirectories);
   });
 
+  it("overlaps alias confirmation with the resume replay quiet window", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const model = "swe-2-1-medium";
+    const runtime = {
+      ...makeLifecycleAcpRuntime(),
+      getConfigOptions: Effect.succeed([
+        {
+          id: "model",
+          type: "select",
+          name: "Model",
+          currentValue: model,
+          options: [{ value: model, name: model }],
+        },
+      ] satisfies ReadonlyArray<Acp.SessionConfigOption>).pipe(Effect.delay(350)),
+    };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-resume-alias");
+        const start = yield* adapter
+          .startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            modelSelection: {
+              provider: "devin",
+              model: "swe-2.1",
+              options: { modelVariant: "swe-2-1-high" },
+            },
+            resumeCursor: { schemaVersion: 1, sessionId, model },
+          })
+          .pipe(Effect.forkScoped);
+        yield* flushTimers();
+        yield* advanceTimers(349);
+        expect(start.pollUnsafe()).toBeUndefined();
+        yield* advanceTimers(2);
+        expect(start.pollUnsafe()?._tag).toBe("Success");
+        yield* Fiber.join(start);
+        yield* adapter.stopSession(threadId);
+      }).pipe(Effect.scoped, Effect.provide(makeDevinAdapterTestLayer(runtime))),
+    );
+  });
+
   it.each([undefined, "provider-model"])(
     "keeps a confirmed model alias on resume (config ID=%s)",
     async (liveModelConfigId) => {
