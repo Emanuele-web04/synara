@@ -113,6 +113,8 @@ export const makeBoundedNodeHttpServer = Effect.fnUntraced(function* (
         if (error) resume(Effect.die(error));
         else resume(Effect.void);
       });
+      // Its handlers are gone by now, so a client that reconnected meanwhile is never answered.
+      server.closeAllConnections();
     }),
   );
 
