@@ -2807,13 +2807,12 @@ export function makeDevinAdapter(
         while (true) {
           const now = Date.now();
           const lastActivityAt = Math.max(ctx.lastTurnActivityAt ?? 0, startedAt);
-          if (
-            now - lastActivityAt >= DEVIN_COMPACT_OUTCOME_QUIET_MS ||
-            now - startedAt >= DEVIN_COMPACT_OUTCOME_MAX_WAIT_MS
-          ) {
-            return;
-          }
-          yield* Effect.sleep(50);
+          const remainingMs = Math.min(
+            lastActivityAt + DEVIN_COMPACT_OUTCOME_QUIET_MS - now,
+            startedAt + DEVIN_COMPACT_OUTCOME_MAX_WAIT_MS - now,
+          );
+          if (remainingMs <= 0) return;
+          yield* Effect.sleep(remainingMs);
         }
       });
 
@@ -2879,7 +2878,12 @@ export function makeDevinAdapter(
             yield* Deferred.succeed(ready, undefined);
             return;
           }
-          yield* Effect.sleep(Math.min(DEVIN_RESUME_REPLAY_QUIET_MS - quietForMs, 50));
+          yield* Effect.sleep(
+            Math.min(
+              DEVIN_RESUME_REPLAY_QUIET_MS - quietForMs,
+              DEVIN_RESUME_REPLAY_HARD_TIMEOUT_MS - elapsedMs,
+            ),
+          );
         }
         yield* Deferred.succeed(ready, undefined);
       });
@@ -3717,6 +3721,7 @@ export function makeDevinAdapter(
                         event.toolCall,
                       );
                       if (ctx.compactingThread) {
+                        ctx.lastTurnActivityAt = Date.now();
                         ctx.devinToolCallStateById.set(event.toolCall.toolCallId, toolCall);
                         const failedToolDetail = readAcpFailedToolDetail(event.toolCall);
                         if (failedToolDetail !== undefined) {

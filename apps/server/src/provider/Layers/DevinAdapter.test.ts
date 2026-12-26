@@ -7867,6 +7867,54 @@ describe("Devin fast-context harness policy", () => {
 });
 
 describe("Devin context compaction", () => {
+  it.each(["late failure", "continuous progress"] as const)(
+    "settles compaction after tool activity within the deadline (%s)",
+    async (scenario) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      const { runtime, emitToolCall, completeProcessedEvent } = makeEventAcpRuntime(() =>
+        Effect.succeed({ stopReason: "end_turn" }),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-compact-late");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          const compacting = yield* adapter.compactThread!(threadId).pipe(Effect.forkScoped);
+          yield* flushTimers();
+          if (scenario === "continuous progress") {
+            for (let i = 0; i < 10; i++) {
+              yield* advanceTimers(190);
+              yield* emitToolCall("compact", "inProgress");
+            }
+            yield* advanceTimers(99);
+            expect(compacting.pollUnsafe()).toBeUndefined();
+            yield* advanceTimers(2);
+            expect(compacting.pollUnsafe()?._tag).toBe("Success");
+            return;
+          }
+          yield* advanceTimers(171);
+          yield* emitToolCall("compact", "inProgress");
+          yield* advanceTimers(80);
+          expect(compacting.pollUnsafe()).toBeUndefined();
+          yield* emitToolCall("compact", "failed", { detail: "Compaction failed" });
+          yield* advanceTimers(199);
+          expect(compacting.pollUnsafe()).toBeUndefined();
+          yield* advanceTimers(2);
+          expect(compacting.pollUnsafe()?._tag).toBe("Failure");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(makeDevinAdapterTestLayer(runtime, completeProcessedEvent)),
+        ),
+      );
+    },
+  );
+
   it("retires the transport when /compact does not resolve", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
