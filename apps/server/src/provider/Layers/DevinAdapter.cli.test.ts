@@ -165,7 +165,7 @@ function inventoryRuntime(binaryPath: string, cwd: string, resumeSessionId?: str
 }
 
 it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
-  "matches CLI and ACP inventories and reopens a native session without moving or duplicating it",
+  "reopens the correct native session when nested workspaces share a session title",
   () =>
     withDevinProfile(async (project, binaryPath) => {
       const cwd = await realpath(project);
@@ -190,19 +190,26 @@ it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
         });
       await Effect.runPromise(
         Effect.gen(function* () {
+          const title = "Revisão do café";
           const create = (directory: string) =>
             Effect.scoped(
               Effect.gen(function* () {
                 const { runtime, sessionId } = yield* inventoryRuntime(binaryPath, directory);
+                const renamed = yield* runtime.prompt({
+                  prompt: [{ type: "text", text: `/rename ${title}` }],
+                });
+                expect(renamed.stopReason).toBe("end_turn");
                 const inventory = yield* runtime.request("session/list", { cwd: directory });
-                expect(inventory).toMatchObject({ sessions: [{ sessionId, cwd: directory }] });
+                expect(inventory).toMatchObject({
+                  sessions: [{ sessionId, cwd: directory, title }],
+                });
                 return sessionId;
               }),
             );
           const childId = yield* create(nested);
           const id = yield* create(cwd);
           expect(id).not.toBe(childId);
-          expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd }]);
+          expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd, title }]);
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("devin-native-reopen");
           const resumed = yield* adapter.startSession({
@@ -214,8 +221,10 @@ it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
           });
           expect(parseDevinResumeCursor(resumed.resumeCursor)?.sessionId).toBe(id);
           yield* adapter.stopSession(threadId);
-          expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd }]);
-          expect(yield* list(nested)).toMatchObject([{ id: childId, working_directory: nested }]);
+          expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd, title }]);
+          expect(yield* list(nested)).toMatchObject([
+            { id: childId, working_directory: nested, title },
+          ]);
         }).pipe(Effect.scoped, Effect.provide(cliLayer(cwd, binaryPath))),
       );
     }),

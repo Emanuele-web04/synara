@@ -85,9 +85,10 @@ alone therefore does not establish that a session belongs to a project.
 In a separate Linux test with Devin 3000.18.13, the native CLI's
 `devin list --format json` reported the same IDs and directories as ACP
 `session/list`. The CLI fields were `id` and `working_directory`, corresponding
-to `sessionId` and `cwd` in ACP. The Synara adapter reopened the parent
-project's session by ID. After shutdown, the parent and nested project
-each listed only their own original session.
+to `sessionId` and `cwd` in ACP. Both sessions received the same accented title
+through the native `/rename` command. The Synara adapter reopened the parent
+project's session by ID. After shutdown, the parent and nested project each
+listed only their own original session with the title intact.
 
 For a larger Linux inventory on 3000.18.13, `devin list --format json`
 returned only 50 of 106 empty sessions. ACP returned 50, 50 and 6 rows
@@ -99,8 +100,8 @@ Run the inventory checks below from the repository root. The pagination
 check creates 51 empty sessions in one directory and one in a nested
 directory in a disposable profile. It reopens a later-page ID through
 the adapter and verifies the full inventory again from a fresh process.
-These checks send no prompts and do not exercise an import picker or
-restore a populated transcript.
+Only the title check sends local `/rename` commands via `session/prompt`.
+Neither check exercises an import picker or restores a populated transcript.
 
 ```sh
 SYNARA_DEVIN_INVENTORY_PROBE=1 bun run --cwd apps/server test src/provider/Layers/DevinAdapter.cli.test.ts
