@@ -1,13 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@synara/contracts";
+import { execProcessFile } from "@synara/shared/processRuntime";
 import { Deferred, Effect, Fiber, Layer } from "effect";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { ChildProcessSpawner } from "effect/unstable/process";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
-import { makeDevinAcpRuntime, resolveDevinBinaryPath } from "../acp/DevinAcpSupport.ts";
+import {
+  buildDevinCliEnvironment,
+  makeDevinAcpRuntime,
+  resolveDevinBinaryPath,
+} from "../acp/DevinAcpSupport.ts";
 import { DEVIN_RESUME_VERSION, parseDevinResumeCursor } from "../devinResumeCursor.ts";
 import { DevinAdapter } from "../Services/DevinAdapter.ts";
 import { makeDevinAdapterLive } from "./DevinAdapter.ts";
@@ -132,6 +138,72 @@ it.runIf(process.env.SYNARA_DEVIN_COMPACT_PROBE === "1")(
           expect(parseDevinResumeCursor(resumed.resumeCursor)?.sessionId).toBe(cursor.sessionId);
           yield* adapter.stopSession(threadId);
         }).pipe(Effect.scoped, Effect.provide(layer)),
+      );
+    }),
+);
+
+it.runIf(process.env.SYNARA_DEVIN_INVENTORY_PROBE === "1")(
+  "matches CLI and ACP inventories and reopens a native session without moving or duplicating it",
+  () =>
+    withDevinProfile(async (project, binaryPath) => {
+      const cwd = await realpath(project);
+      const nested = join(cwd, "projeto café");
+      await mkdir(nested);
+      const list = (directory: string) =>
+        Effect.promise(async (signal) => {
+          const stdout = await new Promise<string>((resolve, reject) => {
+            execProcessFile(
+              binaryPath,
+              ["list", "--format", "json", "--process-model", "in-process"],
+              {
+                cwd: directory,
+                signal,
+                encoding: "utf8",
+                env: buildDevinCliEnvironment(process.env),
+              },
+              (error, text) => (error ? reject(error) : resolve(text)),
+            );
+          });
+          return JSON.parse(stdout) as unknown;
+        });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const create = (directory: string) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const runtime = yield* makeDevinAcpRuntime({
+                  childProcessSpawner,
+                  devinSettings: { binaryPath, processModel: "in-process" },
+                  runtimeMode: "approval-required",
+                  cwd: directory,
+                  clientInfo: { name: "Synara inventory probe", version: "0.0.0" },
+                  newSessionMeta: { "cognition.ai/persistOnCreate": true },
+                });
+                const { sessionId } = yield* runtime.start();
+                const inventory = yield* runtime.request("session/list", { cwd: directory });
+                expect(inventory).toMatchObject({ sessions: [{ sessionId, cwd: directory }] });
+                return sessionId;
+              }),
+            );
+          const childId = yield* create(nested);
+          const id = yield* create(cwd);
+          expect(id).not.toBe(childId);
+          expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd }]);
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("devin-native-reopen");
+          const resumed = yield* adapter.startSession({
+            threadId,
+            cwd,
+            provider: "devin",
+            runtimeMode: "approval-required",
+            resumeCursor: { schemaVersion: DEVIN_RESUME_VERSION, sessionId: id },
+          });
+          expect(parseDevinResumeCursor(resumed.resumeCursor)?.sessionId).toBe(id);
+          yield* adapter.stopSession(threadId);
+          expect(yield* list(cwd)).toMatchObject([{ id, working_directory: cwd }]);
+          expect(yield* list(nested)).toMatchObject([{ id: childId, working_directory: nested }]);
+        }).pipe(Effect.scoped, Effect.provide(cliLayer(cwd, binaryPath))),
       );
     }),
 );

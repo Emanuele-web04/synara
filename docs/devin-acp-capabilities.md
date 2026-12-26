@@ -82,6 +82,21 @@ or a different directory. After closing and restarting the CLI, the listed
 directory remained the original in all 12 cases. A successful `session/load`
 alone therefore does not establish that a session belongs to a project.
 
+In a separate Linux test with Devin 3000.18.13, the native CLI's
+`devin list --format json` reported the same IDs and directories as ACP
+`session/list`. The CLI fields were `id` and `working_directory`, corresponding
+to `sessionId` and `cwd` in ACP. The Synara adapter reopened the parent
+project's session by ID. After shutdown, the parent and nested project
+each listed only their own original session.
+
+To repeat this check with two empty sessions in a temporary profile, run
+the following from the repository root. The test sends no prompts and
+does not exercise an import picker or restore a populated transcript.
+
+```sh
+SYNARA_DEVIN_INVENTORY_PROBE=1 bun run --cwd apps/server test src/provider/Layers/DevinAdapter.cli.test.ts
+```
+
 Devin 3000.18.13 rejected three missing local IDs with code `-32016`,
 `cognition.ai/errorKind: session_not_found` and `cognition.ai/retryable: false`.
 The same process then loaded a valid ID without creating a replacement.
