@@ -10,11 +10,14 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = resolve(repoRoot, "apps/server/dist");
 const entryPath = join(distDir, "index.mjs");
 
+const runtimePath = join(distDir, "serverRuntime.mjs");
+
 const MULTIPLIER = Math.max(1, Number(process.env.SYNARA_PERF_BUDGET_MULTIPLIER ?? "1") || 1);
 
 const BUDGETS = {
   entryBytes: Math.round(5.5 * 1024 * 1024),
   totalMjsBytes: Math.round(7.5 * 1024 * 1024),
+  rootHelpP50Ms: Math.round(200 * MULTIPLIER),
   coldModuleLoadP50Ms: Math.round(1_500 * MULTIPLIER),
   existingDbStartupReadyMs: Math.round(3_000 * MULTIPLIER),
 } as const;
@@ -153,7 +156,7 @@ async function main(): Promise<void> {
 
   let entryBytes: number;
   try {
-    entryBytes = statSync(entryPath).size;
+    entryBytes = statSync(entryPath).size + statSync(runtimePath).size;
   } catch {
     throw new Error(
       `Missing built server bundle at ${entryPath}. Run "bun run --cwd apps/server build" first.`,
@@ -164,7 +167,7 @@ async function main(): Promise<void> {
 
   if (entryBytes > BUDGETS.entryBytes) {
     failures.push(
-      `dist/index.mjs size ${formatMb(entryBytes)} exceeds budget ${formatMb(BUDGETS.entryBytes)}`,
+      `Combined CLI and runtime size ${formatMb(entryBytes)} exceeds budget ${formatMb(BUDGETS.entryBytes)}`,
     );
   }
   if (totalMjsBytes > BUDGETS.totalMjsBytes) {
@@ -173,43 +176,53 @@ async function main(): Promise<void> {
     );
   }
 
-  const eagerImports = collectEagerBootImports(entryPath);
+  const eagerImports = collectEagerBootImports(runtimePath);
+  for (const spec of collectEagerBootImports(entryPath)) eagerImports.add(spec);
   const nonBuiltinImports = [...eagerImports]
     .filter((spec) => !spec.startsWith("node:"))
     .toSorted();
   if (eagerImports.size === 0) {
-    failures.push("Failed to parse any static imports from dist/index.mjs (parser regression).");
+    failures.push("Failed to parse any static imports from the server bundle (parser regression).");
   }
   const forbiddenHits = FORBIDDEN_BOOT_STATIC_IMPORTS.filter(
     (pkg) => eagerImports.has(pkg) || [...eagerImports].some((spec) => spec.startsWith(`${pkg}/`)),
   );
   if (forbiddenHits.length > 0) {
     failures.push(
-      `Forbidden lazy-loaded packages found in static boot imports of dist/index.mjs: ${forbiddenHits.join(", ")}`,
+      `Forbidden lazy-loaded packages found in static boot imports of the server bundle: ${forbiddenHits.join(", ")}`,
     );
   }
 
-  const moduleLoadRuns: number[] = [];
-  for (let i = 0; i < 3; i += 1) {
-    const t0 = performance.now();
-    const res = spawnSync(process.execPath, [entryPath, "--help"], {
-      cwd: repoRoot,
-      env: { ...process.env, NODE_COMPILE_CACHE: "" },
-      encoding: "utf8",
-      timeout: 15_000,
-    });
-    const elapsed = performance.now() - t0;
-    if (res.status !== 0) {
-      failures.push(`Server --help exited with status ${res.status}: ${res.stderr}`);
-      break;
+  // Keep measuring the full runtime even when the public entry can answer without importing it.
+  function measureHelp(file: string, expected?: string) {
+    const runs: number[] = [];
+    let output = "";
+    for (let i = 0; i < 3; i += 1) {
+      const t0 = performance.now();
+      const res = spawnSync(process.execPath, [file, "--help"], {
+        cwd: repoRoot,
+        env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" },
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      runs.push(performance.now() - t0);
+      if (res.status !== 0 || !res.stdout || (expected !== undefined && res.stdout !== expected)) {
+        throw new Error(`Invalid --help output from ${file} (status ${res.status}): ${res.stderr}`);
+      }
+      output = res.stdout;
     }
-    moduleLoadRuns.push(elapsed);
+    return { output, p50: runs.toSorted((a, b) => a - b)[1]! };
   }
-  moduleLoadRuns.sort((a, b) => a - b);
-  const coldModuleLoadP50Ms = moduleLoadRuns[Math.floor(moduleLoadRuns.length / 2)] ?? 0;
-  if (coldModuleLoadP50Ms > BUDGETS.coldModuleLoadP50Ms) {
+  const runtime = measureHelp(runtimePath);
+  const rootHelp = measureHelp(entryPath, runtime.output);
+  if (runtime.p50 > BUDGETS.coldModuleLoadP50Ms) {
     failures.push(
-      `Cold --help module-load p50 ${coldModuleLoadP50Ms.toFixed(1)}ms exceeds budget ${BUDGETS.coldModuleLoadP50Ms}ms`,
+      `Runtime load ${runtime.p50.toFixed(1)}ms exceeds budget ${BUDGETS.coldModuleLoadP50Ms}ms`,
+    );
+  }
+  if (rootHelp.p50 > BUDGETS.rootHelpP50Ms) {
+    failures.push(
+      `Root help ${rootHelp.p50.toFixed(1)}ms exceeds budget ${BUDGETS.rootHelpP50Ms}ms`,
     );
   }
 
@@ -231,10 +244,11 @@ async function main(): Promise<void> {
   console.log(
     [
       "Server performance budget check:",
-      `  dist/index.mjs:     ${formatMb(entryBytes)} / ${formatMb(BUDGETS.entryBytes)}`,
+      `  CLI + runtime:      ${formatMb(entryBytes)} / ${formatMb(BUDGETS.entryBytes)}`,
       `  total dist/*.mjs:   ${formatMb(totalMjsBytes)} / ${formatMb(BUDGETS.totalMjsBytes)}`,
       `  boot static imports: ${nonBuiltinImports.length} non-builtin (${nonBuiltinImports.join(", ")})`,
-      `  cold --help p50:    ${coldModuleLoadP50Ms.toFixed(1)}ms / ${BUDGETS.coldModuleLoadP50Ms}ms`,
+      `  cold --help p50:    ${rootHelp.p50.toFixed(1)}ms / ${BUDGETS.rootHelpP50Ms}ms`,
+      `  runtime load p50:   ${runtime.p50.toFixed(1)}ms / ${BUDGETS.coldModuleLoadP50Ms}ms`,
       `  existing-DB ready:  ${existingDbStartupReadyMs.toFixed(1)}ms / ${BUDGETS.existingDbStartupReadyMs}ms`,
     ].join("\n"),
   );

@@ -101,6 +101,82 @@ describe("KeyedSingleFlightCache", () => {
     expect(result).toEqual({ replacement: "new", cached: "new" });
   });
 
+  it("shares forced refreshes while keeping pre-refresh work out of the cache", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cache = yield* makeKeyedSingleFlightCache<string, never>({
+            maxEntries: 4,
+            ttlMs: 60_000,
+          });
+          const oldStarted = yield* Deferred.make<void>();
+          const releaseOld = yield* Deferred.make<string>();
+          const old = yield* cache
+            .get(
+              "key",
+              Deferred.succeed(oldStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseOld)),
+              ),
+            )
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(oldStarted);
+          const refreshing = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<string>();
+          const forced = { forceReload: true };
+          const owner = yield* cache
+            .get(
+              "key",
+              Deferred.succeed(refreshing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+              forced,
+            )
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(refreshing);
+          const duplicate = yield* cache
+            .get("key", Effect.succeed("duplicate"), forced)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          const reader = yield* cache
+            .get("key", Effect.succeed("reader"))
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(release, "fresh");
+          expect(yield* Fiber.join(owner)).toBe("fresh");
+          expect(yield* Fiber.join(duplicate)).toBe("fresh");
+          expect(yield* Fiber.join(reader)).toBe("fresh");
+          yield* Deferred.succeed(releaseOld, "old");
+          expect(yield* Fiber.join(old)).toBe("old");
+          expect(yield* cache.get("key", Effect.succeed("miss"))).toBe("fresh");
+          expect(yield* cache.get("key", Effect.succeed("next"), forced)).toBe("next");
+        }),
+      ),
+    );
+  });
+
+  it("shares pending zero-TTL probes without retaining results or evicting a valid entry", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cache = yield* makeKeyedSingleFlightCache<number, never>({
+            maxEntries: 1,
+            ttlMs: (value) => (value === 1 ? 60_000 : 0),
+          });
+          const release = yield* Deferred.make<number>();
+          const first = yield* cache
+            .get("probe", Deferred.await(release))
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          const joined = yield* cache
+            .get("probe", Effect.succeed(99))
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(release, 2);
+          expect(yield* Fiber.join(first)).toBe(2);
+          expect(yield* Fiber.join(joined)).toBe(2);
+          expect(yield* cache.size).toEqual({ cached: 0, inFlight: 0 });
+          yield* cache.get("healthy", Effect.succeed(1));
+          expect(yield* cache.get("probe", Effect.succeed(3))).toBe(3);
+          expect(yield* cache.get("healthy", Effect.succeed(4))).toBe(1);
+        }),
+      ),
+    );
+  });
+
   it("bounds cached values and invalidates only matching keys", async () => {
     const result = await Effect.runPromise(
       Effect.scoped(

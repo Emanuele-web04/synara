@@ -77,4 +77,35 @@ describe("deriveTurnStartSession", () => {
       lastError: null,
     });
   });
+
+  it("carries negotiated native turn steering forward with the provider binding", () => {
+    // Regression: a turn-start upsert that drops the flag rewrites the session
+    // row without it, so the composer can never route a native steer for the
+    // rest of the thread's life (observed live: mid-turn messages interrupted
+    // the running turn instead of steering it).
+    const session: OrchestrationSession = {
+      ...makeSession("ready"),
+      supportsNativeTurnSteering: true,
+    };
+    expect(derive(session)).toMatchObject({
+      status: "starting",
+      supportsNativeTurnSteering: true,
+    });
+  });
+
+  it("does not carry steering across an unestablished provider binding", () => {
+    const session: OrchestrationSession = {
+      ...makeSession("ready"),
+      supportsNativeTurnSteering: true,
+    };
+    const derived = deriveTurnStartSession({
+      threadId: THREAD_ID,
+      currentSession: session,
+      providerName: "pi",
+      requestedRuntimeMode: "full-access",
+      requestedAt: REQUESTED_AT,
+      sessionProviderEstablished: false,
+    });
+    expect(derived?.supportsNativeTurnSteering).toBeUndefined();
+  });
 });

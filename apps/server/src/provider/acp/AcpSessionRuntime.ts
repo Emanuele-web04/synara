@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
 import type * as Acp from "@agentclientprotocol/sdk";
-import { resolveExecutionWorkingDirectory } from "@synara/shared/wslBridge";
+import {
+  resolveExecutionWorkingDirectory,
+  resolveExecutionWorkspacePath,
+} from "@synara/shared/wslBridge";
 import {
   Cause,
   Deferred,
@@ -14,6 +18,7 @@ import {
   Scope,
   ServiceMap,
   Stream,
+  SubscriptionRef,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { spawnProviderProcess } from "../../platform/effectProcessRuntime.ts";
@@ -52,7 +57,7 @@ export const ACP_MAX_INCOMING_FRAME_BYTES = 16 * 1024 * 1024;
 
 const ACP_MAX_PENDING_NOTIFICATIONS_TOTAL = 2_048;
 const ACP_MAX_PENDING_NOTIFICATIONS_PER_SESSION = 512;
-const ACP_MAX_PENDING_EVENTS = 2_048;
+const ACP_SESSION_EVENT_CAPACITY = 2_048;
 
 export type AcpSessionStartupStep =
   | "initialize"
@@ -167,17 +172,24 @@ export const runAcpChildStderrTap = <E>(
   stderr: Stream.Stream<Uint8Array, E>,
   onLine: ((line: string) => void) | undefined,
 ): Effect.Effect<void> =>
-  stderr.pipe(
-    Stream.decodeText,
-    Stream.splitLines,
-    Stream.runForEach((line) =>
-      Effect.sync(() => {
-        if (!onLine) return;
-        try {
-          onLine(line);
-        } catch {}
-      }),
-    ),
+  (onLine === undefined
+    ? Stream.runDrain(stderr)
+    : stderr.pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.runForEachArray((lines) =>
+          Effect.sync(() => {
+            for (const line of lines) {
+              try {
+                onLine(line);
+              } catch {
+                // A failed observer must not drop later lines or block the child.
+              }
+            }
+          }),
+        ),
+      )
+  ).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("acp.stderr_drain_failed", { cause: Cause.pretty(cause) }),
     ),
@@ -344,6 +356,7 @@ export interface AcpSessionRuntimeOptions {
   ) => string | undefined;
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
+  readonly additionalDirectories?: ReadonlyArray<string>;
   readonly resumeSessionId?: string;
   readonly clientCapabilities?: Acp.InitializeRequest["clientCapabilities"];
   readonly clientInfo: {
@@ -358,6 +371,8 @@ export interface AcpSessionRuntimeOptions {
     initializeResult: Acp.InitializeResponse,
   ) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly sessionMeta?: Record<string, unknown>;
+  /** Provider-specific metadata attached only to fresh `session/new` requests. */
+  readonly newSessionMeta?: Record<string, unknown>;
   readonly freshSessionRetry?: AcpFreshSessionRetryPolicy;
   readonly startupTimeouts?: Partial<AcpSessionStartupTimeouts>;
   readonly authPolicy?: "always" | "on-demand";
@@ -466,6 +481,10 @@ export interface AcpSessionRuntimeShape {
     ReadonlyArray<Acp.AvailableCommand>,
     AcpErrors.AcpError
   >;
+  readonly awaitAvailableCommands: Effect.Effect<
+    ReadonlyArray<Acp.AvailableCommand>,
+    AcpErrors.AcpError
+  >;
   readonly awaitLoadReplayReady: Effect.Effect<void, AcpErrors.AcpError>;
   readonly prompt: (
     payload: Omit<Acp.PromptRequest, "sessionId">,
@@ -505,15 +524,7 @@ interface AcpAssistantSegmentState {
   readonly nextSegmentIndex: number;
   readonly activeItemId?: string;
   readonly activeItemScope?: string;
-}
-
-interface EnsureActiveAssistantSegmentResult {
-  readonly itemId: string;
-  readonly completedEvent?: Extract<
-    AcpParsedSessionEvent,
-    { readonly _tag: "AssistantItemCompleted" }
-  >;
-  readonly startedEvent?: Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>;
+  readonly requestedItemId?: string;
 }
 
 interface AcpOwnedChildProcess {
@@ -536,10 +547,15 @@ export const teardownAcpChildProcess = (
     }).pipe(Effect.orDie);
   });
 
-function officialSdkError(acpSdk: AcpSdkModule, error: unknown): AcpErrors.AcpError {
+function officialSdkError(
+  acpSdk: AcpSdkModule,
+  error: unknown,
+  requestMethod?: string,
+): AcpErrors.AcpError {
   return error instanceof acpSdk.RequestError
     ? new AcpErrors.AcpRequestError({
         code: error.code,
+        requestMethod,
         errorMessage: error.message,
         ...(error.data !== undefined ? { data: error.data } : {}),
       })
@@ -742,10 +758,11 @@ const makeOfficialSdkClient = Effect.fnUntraced(function* (
   };
   const fromPromise = <A>(
     thunk: (signal: AbortSignal) => Promise<A>,
+    requestMethod?: string,
   ): Effect.Effect<A, AcpErrors.AcpError> =>
     Effect.tryPromise({
       try: thunk,
-      catch: (error) => officialSdkError(acpSdk, transportFailure ?? error),
+      catch: (error) => officialSdkError(acpSdk, transportFailure ?? error, requestMethod),
     });
   const request = <Method extends Acp.AgentRequestMethod>(
     method: Method,
@@ -753,8 +770,10 @@ const makeOfficialSdkClient = Effect.fnUntraced(function* (
   ): Effect.Effect<Acp.AgentRequestResponsesByMethod[Method], AcpErrors.AcpError> =>
     logProtocol("outgoing", "decoded", { method, payload }).pipe(
       Effect.andThen(
-        fromPromise((signal) =>
-          getConnection().agent.request(method, payload, { cancellationSignal: signal }),
+        fromPromise(
+          (signal) =>
+            getConnection().agent.request(method, payload, { cancellationSignal: signal }),
+          method,
         ),
       ),
       Effect.tap((result) => logProtocol("incoming", "decoded", { method, result })),
@@ -762,10 +781,12 @@ const makeOfficialSdkClient = Effect.fnUntraced(function* (
   const requestCustom = <A>(method: string, payload: unknown) =>
     logProtocol("outgoing", "decoded", { method, payload }).pipe(
       Effect.andThen(
-        fromPromise((signal) =>
-          getConnection().agent.request<A, unknown>(method, payload, {
-            cancellationSignal: signal,
-          }),
+        fromPromise(
+          (signal) =>
+            getConnection().agent.request<A, unknown>(method, payload, {
+              cancellationSignal: signal,
+            }),
+          method,
         ),
       ),
       Effect.tap((result) => logProtocol("incoming", "decoded", { method, result })),
@@ -1070,13 +1091,15 @@ const makeAcpSessionRuntime = (
     const runtimeScope = yield* Scope.Scope;
     const testTransitionReached = options.__testTransitionReached;
     const testTransitionPause = options.__testTransitionPause;
-    const eventQueue = yield* Queue.bounded<AcpParsedSessionEvent>(2_048);
+    const eventQueue = yield* Queue.bounded<AcpParsedSessionEvent>(ACP_SESSION_EVENT_CAPACITY);
     const sessionEpochRef = yield* Ref.make<{
       generation: number;
       activeSessionId: Option.Option<string>;
     }>({ generation: 0, activeSessionId: Option.none() });
     const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
-    const availableCommandsRef = yield* Ref.make<ReadonlyArray<Acp.AvailableCommand>>([]);
+    const availableCommandsRef = yield* SubscriptionRef.make<ReadonlyArray<Acp.AvailableCommand>>(
+      [],
+    );
     const toolCallsRef = yield* Ref.make(new Map<string, AcpToolCallState>());
     const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
     const runtimeInstanceId = randomUUID().slice(0, 8);
@@ -1085,14 +1108,14 @@ const makeAcpSessionRuntime = (
       [],
     );
     const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
+    const retainReplayToolState = options.loadReplayPolicy?.retainToolState === true;
 
     interface PendingSessionState {
       readonly notifications: ReadonlyArray<Acp.SessionNotification>;
     }
     const pendingSessionStateRef = yield* Ref.make<Map<string, PendingSessionState>>(new Map());
-    const pendingEventsRef = yield* Ref.make<ReadonlyArray<AcpParsedSessionEvent>>([]);
     const acceptingSessionUpdatesRef = yield* Ref.make(false);
-    const consumerAttachedRef = yield* Ref.make(false);
+    let consumerAttached = false;
 
     const requestPermissionStartup = yield* makeStartupInteractionRegistry<
       Acp.RequestPermissionRequest,
@@ -1126,7 +1149,16 @@ const makeAcpSessionRuntime = (
     const getModeState = awaitLoadReplayReady.pipe(Effect.andThen(Ref.get(modeStateRef)));
     const getConfigOptions = awaitLoadReplayReady.pipe(Effect.andThen(Ref.get(configOptionsRef)));
     const getAvailableCommands = awaitLoadReplayReady.pipe(
-      Effect.andThen(Ref.get(availableCommandsRef)),
+      Effect.andThen(SubscriptionRef.get(availableCommandsRef)),
+    );
+    const awaitAvailableCommands = awaitLoadReplayReady.pipe(
+      Effect.andThen(
+        SubscriptionRef.changes(availableCommandsRef).pipe(
+          Stream.filter((commands) => commands.length > 0),
+          Stream.runHead,
+          Effect.map(Option.getOrElse(() => [])),
+        ),
+      ),
     );
     let sessionUpdatesEnqueued = 0;
     let sessionEventOffersInFlight = 0;
@@ -1171,16 +1203,14 @@ const makeAcpSessionRuntime = (
 
     const getSessionEpoch = (): Effect.Effect<SessionEpoch> => Ref.get(sessionEpochRef);
 
-    const clearSessionEpoch = (): Effect.Effect<number> =>
+    const clearSessionEpoch = (): Effect.Effect<void> =>
       Effect.gen(function* () {
         yield* Ref.update(sessionEpochRef, (epoch) => ({
           generation: epoch.generation + 1,
           activeSessionId: Option.none(),
         }));
         yield* Ref.set(pendingSessionStateRef, new Map());
-        const pendingEvents = yield* Ref.getAndSet(pendingEventsRef, []);
         yield* Ref.set(acceptingSessionUpdatesRef, false);
-        return pendingEvents.length;
       });
 
     yield* Effect.addFinalizer(() =>
@@ -1222,7 +1252,7 @@ const makeAcpSessionRuntime = (
           configOptionsRef,
           sessionConfigOptionsFromSetup(sessionSetupResult, currentConfigOptions),
         );
-        yield* Ref.set(availableCommandsRef, []);
+        yield* SubscriptionRef.set(availableCommandsRef, []);
 
         if (resetState) {
           yield* Ref.set(toolCallsRef, new Map());
@@ -1250,7 +1280,7 @@ const makeAcpSessionRuntime = (
             assistantSegmentRef,
             runtimeInstanceId,
             assistantItemScope: options.assistantItemScope,
-            retainReplayToolState: options.loadReplayPolicy?.retainToolState === true,
+            retainReplayToolState,
             resolveConfigOptionUpdateWaiters,
             skipTranscriptEvents: replay === "bounded-only",
             params: notification,
@@ -1276,23 +1306,18 @@ const makeAcpSessionRuntime = (
           Effect.gen(function* () {
             sessionEventOffersInFlight += 1;
             if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-            const consumerAttached = yield* Ref.get(consumerAttachedRef);
             if (consumerAttached) {
               const offered = yield* restore(Queue.offer(eventQueue, event));
               if (offered) {
                 sessionUpdatesEnqueued += 1;
               }
             } else {
-              const retainedCountIncreased = yield* Ref.modify(pendingEventsRef, (events) => {
-                const next = events.concat(event);
-                return [
-                  events.length < ACP_MAX_PENDING_EVENTS,
-                  next.length > ACP_MAX_PENDING_EVENTS
-                    ? next.slice(next.length - ACP_MAX_PENDING_EVENTS)
-                    : next,
-                ] as const;
-              });
-              if (retainedCountIncreased) {
+              // Keep the newest events until a reader can drain the queue.
+              // Eviction and insertion are synchronous so attachment cannot
+              // let a live event overtake this buffered event.
+              const full = Queue.isFullUnsafe(eventQueue);
+              if (full) Queue.takeUnsafe(eventQueue);
+              if (Queue.offerUnsafe(eventQueue, event) && !full) {
                 sessionUpdatesEnqueued += 1;
               }
             }
@@ -1330,9 +1355,9 @@ const makeAcpSessionRuntime = (
               assistantSegmentRef,
               runtimeInstanceId,
               assistantItemScope: options.assistantItemScope,
-              retainReplayToolState: options.loadReplayPolicy?.retainToolState === true,
+              retainReplayToolState,
               resolveConfigOptionUpdateWaiters,
-              skipTranscriptEvents: false,
+              skipTranscriptEvents: Boolean(options.resumeSessionId),
               params: notification,
             });
           }
@@ -1421,13 +1446,14 @@ const makeAcpSessionRuntime = (
     const acp = yield* makeOfficialSdkClient(child, runtimeScope, options);
 
     const resolveConfigOptionUpdateWaiters = (
+      changes: ReadonlyArray<Acp.SessionConfigOption>,
       configOptions: ReadonlyArray<Acp.SessionConfigOption>,
     ): Effect.Effect<void> =>
       Ref.modify(configOptionUpdateWaitersRef, (waiters) => {
         const resolved: ConfigOptionUpdateWaiter[] = [];
         const pending: ConfigOptionUpdateWaiter[] = [];
         for (const waiter of waiters) {
-          const configOption = findSessionConfigOption(configOptions, waiter.configId);
+          const configOption = findSessionConfigOption(changes, waiter.configId);
           if (configOption && configOptionCurrentValueMatches(configOption, waiter.value)) {
             resolved.push(waiter);
           } else {
@@ -1448,7 +1474,16 @@ const makeAcpSessionRuntime = (
         const epoch = yield* getSessionEpoch();
         const sessionId = notification.sessionId;
 
+        // The resumed session ID is known. Drop historical transcript chunks here
+        // so they cannot evict commands, mode changes or retained tool updates.
         if (Option.isNone(epoch.activeSessionId)) {
+          if (
+            options.resumeSessionId &&
+            (sessionId !== options.resumeSessionId ||
+              !shouldRetainAcpReplayUpdate(notification.update, retainReplayToolState))
+          ) {
+            return;
+          }
           yield* Ref.update(pendingSessionStateRef, (map) =>
             appendPendingNotification(map, sessionId, notification),
           );
@@ -1483,7 +1518,7 @@ const makeAcpSessionRuntime = (
             assistantSegmentRef,
             runtimeInstanceId,
             assistantItemScope: options.assistantItemScope,
-            retainReplayToolState: options.loadReplayPolicy?.retainToolState === true,
+            retainReplayToolState,
             resolveConfigOptionUpdateWaiters,
             skipTranscriptEvents: suppress,
             params: notification,
@@ -1651,17 +1686,20 @@ const makeAcpSessionRuntime = (
               return runLoggedRequest(
                 "session/set_config_option",
                 requestPayload,
-                acp.raw
-                  .request("session/set_config_option", requestPayload)
-                  .pipe(
-                    Effect.flatMap((response) =>
-                      decodeSetSessionConfigOptionResponse(
-                        response,
-                        waitForConfigOptionUpdate(configId, value),
-                      ),
-                    ),
-                  ),
-              ).pipe(Effect.tap((response) => updateConfigOptions(response)));
+                acp.raw.request("session/set_config_option", requestPayload).pipe(
+                  Effect.flatMap((response) => {
+                    const decoded = decodeSetSessionConfigOptionResponse(
+                      response,
+                      waitForConfigOptionUpdate(configId, value),
+                    );
+                    // A notification has already updated the cache. Reapplying its
+                    // snapshot could overwrite a more recent notification.
+                    return isEmptyRecord(response)
+                      ? decoded
+                      : decoded.pipe(Effect.tap(updateConfigOptions));
+                  }),
+                ),
+              );
             }),
           ),
         ),
@@ -1716,6 +1754,37 @@ const makeAcpSessionRuntime = (
 
         const mcpServers = options.buildMcpServers?.(initializeResult) ?? [];
         const sessionCwd = resolveAcpSessionCwd(options.cwd);
+        let additionalDirectories: string[] | undefined;
+        const requestedDirectories = options.additionalDirectories;
+        if (requestedDirectories?.length) {
+          if (
+            initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
+          ) {
+            return yield* new AcpErrors.AcpRequestError({
+              code: -32602,
+              errorMessage: "ACP agent does not advertise additional workspace directory support.",
+            });
+          }
+          additionalDirectories = yield* Effect.try({
+            try: () =>
+              requestedDirectories.map((directory) => {
+                if (!isAbsolute(directory)) throw new Error(`Use an absolute path: ${directory}`);
+                return resolveExecutionWorkspacePath(directory, options.cwd);
+              }),
+            catch: (error) =>
+              new AcpErrors.AcpRequestError({
+                code: -32602,
+                errorMessage:
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid additional workspace directory.",
+              }),
+          });
+        }
+        const workspace = {
+          cwd: sessionCwd,
+          ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
+        };
 
         const runAuthenticate = Effect.gen(function* () {
           const authMethodId =
@@ -1752,7 +1821,7 @@ const makeAcpSessionRuntime = (
         const cleanupDiscardedAcpSession = (discardedSessionId: string) =>
           Effect.gen(function* () {
             yield* Ref.set(acceptingSessionUpdatesRef, false);
-            const pending = yield* clearSessionEpoch();
+            yield* clearSessionEpoch();
 
             let queued = 0;
             while (true) {
@@ -1764,9 +1833,9 @@ const makeAcpSessionRuntime = (
               if (sessionEventOffersInFlight === 0) break;
               yield* Effect.yieldNow;
             }
-            sessionUpdatesEnqueued -= pending + queued;
+            sessionUpdatesEnqueued -= queued;
 
-            yield* Ref.set(availableCommandsRef, []);
+            yield* SubscriptionRef.set(availableCommandsRef, []);
             yield* Ref.set(configOptionsRef, sessionConfigOptionsFromSetup(undefined));
             yield* Ref.set(modeStateRef, undefined);
             yield* Ref.set(toolCallsRef, new Map());
@@ -1791,7 +1860,7 @@ const makeAcpSessionRuntime = (
           if (options.resumeSessionId) {
             const resumePayload = {
               sessionId: options.resumeSessionId,
-              cwd: sessionCwd,
+              ...workspace,
               mcpServers,
               ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
             } satisfies Acp.ResumeSessionRequest;
@@ -1818,7 +1887,7 @@ const makeAcpSessionRuntime = (
               : (() => {
                   const loadPayload = {
                     sessionId: options.resumeSessionId,
-                    cwd: sessionCwd,
+                    ...workspace,
                     mcpServers,
                     ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
                   } satisfies Acp.LoadSessionRequest;
@@ -1840,9 +1909,11 @@ const makeAcpSessionRuntime = (
             // Do not accept updates until session/new returns an id, so a discarded probe session's notifications are not taken for the final one.
             yield* Ref.set(acceptingSessionUpdatesRef, false);
             const createPayload = {
-              cwd: sessionCwd,
+              ...workspace,
               mcpServers,
-              ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
+              ...(options.sessionMeta || options.newSessionMeta
+                ? { _meta: { ...options.sessionMeta, ...options.newSessionMeta } }
+                : {}),
             } satisfies Acp.NewSessionRequest;
             const created = yield* withStartupTimeout(
               "session/new",
@@ -1898,8 +1969,16 @@ const makeAcpSessionRuntime = (
             replay: resumedExistingSession ? "bounded-only" : "all",
             resetState: resumedExistingSession,
           });
-          if (loadReplayGate !== undefined) {
-            yield* loadReplayGate.settle.pipe(Effect.forkIn(runtimeScope));
+          const gate = loadReplayGate;
+          if (gate !== undefined) {
+            yield* Effect.gen(function* () {
+              yield* gate.settle;
+              // Ready is terminal. Live deltas can now use the fresh-session path.
+              // A released gate still rejects operations and suppresses late updates.
+              if ((yield* gate.awaitReady) === "ready" && loadReplayGate === gate) {
+                loadReplayGate = undefined;
+              }
+            }).pipe(Effect.forkIn(runtimeScope));
           }
 
           return {
@@ -1999,16 +2078,14 @@ const makeAcpSessionRuntime = (
       getEvents: () =>
         Stream.unwrap(
           Effect.gen(function* () {
+            // The queue already holds the retained pre-consumer events.
+            // After attachment, later offers wait for capacity as usual.
             const gate = loadReplayGate;
             if (gate !== undefined) {
               yield* gate.attachConsumer;
             }
             yield* Ref.set(acceptingSessionUpdatesRef, true);
-            yield* Ref.set(consumerAttachedRef, true);
-            const pending = yield* Ref.getAndSet(pendingEventsRef, []);
-            for (const event of pending) {
-              yield* Queue.offer(eventQueue, event);
-            }
+            consumerAttached = true;
             return Stream.fromQueue(eventQueue);
           }),
         ),
@@ -2027,6 +2104,7 @@ const makeAcpSessionRuntime = (
         ),
       getConfigOptions,
       getAvailableCommands,
+      awaitAvailableCommands,
       awaitLoadReplayReady,
       prompt: (payload, promptOptions) =>
         getStartedState.pipe(
@@ -2120,24 +2198,22 @@ const makeAcpSessionRuntime = (
       ),
       setModel: (model) =>
         getStartedState.pipe(
-          Effect.flatMap((started) => {
-            if (!started.modelConfigId) {
-              return Ref.get(configOptionsRef).pipe(
-                Effect.flatMap((configOptions) =>
-                  Effect.fail(
-                    new AcpErrors.AcpRequestError({
-                      code: -32602,
-                      errorMessage: "ACP session did not advertise a model config option.",
-                      data: {
-                        requestedModel: model,
-                        configOptionIds: configOptions.map((option) => option.id),
-                      },
-                    }),
-                  ),
-                ),
+          Effect.andThen(getConfigOptions),
+          Effect.flatMap((configOptions) => {
+            const modelConfigId = extractModelConfigId({ configOptions });
+            if (!modelConfigId) {
+              return Effect.fail(
+                new AcpErrors.AcpRequestError({
+                  code: -32602,
+                  errorMessage: "ACP session did not advertise a model config option.",
+                  data: {
+                    requestedModel: model,
+                    configOptionIds: configOptions.map((option) => option.id),
+                  },
+                }),
               );
             }
-            return setConfigOption(started.modelConfigId, model);
+            return setConfigOption(modelConfigId, model);
           }),
           Effect.asVoid,
         ),
@@ -2250,6 +2326,20 @@ function isEmptyRecord(value: unknown): value is Record<string, never> {
   );
 }
 
+function shouldRetainAcpReplayUpdate(update: Acp.SessionUpdate, retainToolState: boolean): boolean {
+  switch (update.sessionUpdate) {
+    case "available_commands_update":
+    case "config_option_update":
+    case "current_mode_update":
+      return true;
+    case "tool_call":
+    case "tool_call_update":
+      return retainToolState;
+    default:
+      return false;
+  }
+}
+
 const processSessionUpdate = ({
   getSessionEpoch,
   offer,
@@ -2271,7 +2361,9 @@ const processSessionUpdate = ({
   readonly offer: (event: AcpParsedSessionEvent) => Effect.Effect<void>;
   readonly sessionId: string;
   readonly epoch: SessionEpoch;
-  readonly availableCommandsRef: Ref.Ref<ReadonlyArray<Acp.AvailableCommand>>;
+  readonly availableCommandsRef: SubscriptionRef.SubscriptionRef<
+    ReadonlyArray<Acp.AvailableCommand>
+  >;
   readonly configOptionsRef: Ref.Ref<ReadonlyArray<Acp.SessionConfigOption>>;
   readonly modeStateRef: Ref.Ref<AcpSessionModeState | undefined>;
   readonly toolCallsRef: Ref.Ref<Map<string, AcpToolCallState>>;
@@ -2281,25 +2373,29 @@ const processSessionUpdate = ({
   readonly retainReplayToolState: boolean;
   readonly assistantItemScope?: AcpSessionRuntimeOptions["assistantItemScope"];
   readonly resolveConfigOptionUpdateWaiters: (
+    changes: ReadonlyArray<Acp.SessionConfigOption>,
     configOptions: ReadonlyArray<Acp.SessionConfigOption>,
   ) => Effect.Effect<void>;
   readonly params: Acp.SessionNotification;
 }): Effect.Effect<void> =>
   Effect.gen(function* () {
     const update = params.update;
+    if (skipTranscriptEvents && !shouldRetainAcpReplayUpdate(update, retainReplayToolState)) {
+      return;
+    }
 
     if (update.sessionUpdate === "available_commands_update") {
       if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-      yield* Ref.set(availableCommandsRef, update.availableCommands);
+      yield* SubscriptionRef.set(availableCommandsRef, update.availableCommands);
       return;
     }
 
     if (update.sessionUpdate === "config_option_update") {
       if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-      yield* Ref.update(configOptionsRef, (currentOptions) =>
+      const configOptions = yield* Ref.updateAndGet(configOptionsRef, (currentOptions) =>
         mergeSessionConfigOptions(currentOptions, update.configOptions),
       );
-      yield* resolveConfigOptionUpdateWaiters(update.configOptions);
+      yield* resolveConfigOptionUpdateWaiters(update.configOptions, configOptions);
       return;
     }
 
@@ -2353,17 +2449,22 @@ const processSessionUpdate = ({
         continue;
       }
       if (event._tag === "ContentDelta") {
+        const requestedItemScope = assistantItemScope?.(event.metadata);
         if (event.streamKind === "reasoning_text") {
           if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-          yield* offer(event);
+          yield* offer(
+            event.itemId && requestedItemScope !== undefined
+              ? {
+                  ...event,
+                  itemId: scopedAssistantMessageId(
+                    runtimeInstanceId,
+                    requestedItemScope,
+                    event.itemId,
+                  ),
+                }
+              : event,
+          );
           continue;
-        }
-        if (event.text.trim().length === 0) {
-          if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-          const assistantSegmentState = yield* Ref.get(assistantSegmentRef);
-          if (!assistantSegmentState.activeItemId) {
-            continue;
-          }
         }
         const itemId = yield* ensureActiveAssistantSegment({
           getSessionEpoch,
@@ -2373,8 +2474,10 @@ const processSessionUpdate = ({
           epoch,
           runtimeInstanceId,
           requestedItemId: event.itemId,
-          requestedItemScope: assistantItemScope?.(event.metadata),
+          requestedItemScope,
+          text: event.text,
         });
+        if (itemId === undefined) continue;
         yield* offer({
           ...event,
           itemId,
@@ -2420,7 +2523,11 @@ function shouldEmitToolCallUpdate(
 const assistantItemId = (sessionId: string, runtimeInstanceId: string, segmentIndex: number) =>
   `assistant:${sessionId}:${runtimeInstanceId}:segment:${segmentIndex}`;
 
+const scopedAssistantMessageId = (runtimeInstanceId: string, scope: string, messageId: string) =>
+  `assistant:${runtimeInstanceId}:owner:${JSON.stringify([scope, messageId])}`;
+
 const ensureActiveAssistantSegment = ({
+  text,
   getSessionEpoch,
   offer,
   assistantSegmentRef,
@@ -2438,71 +2545,50 @@ const ensureActiveAssistantSegment = ({
   readonly runtimeInstanceId: string;
   readonly requestedItemId?: string | undefined;
   readonly requestedItemScope?: string | undefined;
+  readonly text: string;
 }) =>
   Effect.gen(function* () {
     if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) {
-      return requestedItemId ?? assistantItemId(sessionId, runtimeInstanceId, 0);
+      return undefined;
     }
-    return yield* Ref.modify<AcpAssistantSegmentState, EnsureActiveAssistantSegmentResult>(
-      assistantSegmentRef,
-      (current) => {
-        if (
-          current.activeItemId &&
-          current.activeItemId === requestedItemId &&
-          current.activeItemScope === requestedItemScope
-        ) {
-          return [{ itemId: current.activeItemId }, current] as const;
-        }
-        if (
-          current.activeItemId &&
-          requestedItemId === undefined &&
-          current.activeItemScope === requestedItemScope
-        ) {
-          return [{ itemId: current.activeItemId }, current] as const;
-        }
-        // Cursor can provide stable message ids for chunks that resume after tool calls.
-        // Keep those ids so projection appends the pieces instead of displaying broken segments.
-        const itemId =
-          requestedItemId ??
-          assistantItemId(sessionId, runtimeInstanceId, current.nextSegmentIndex);
-        const completedEvent = current.activeItemId
-          ? ({
-              _tag: "AssistantItemCompleted",
-              itemId: current.activeItemId,
-            } satisfies Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemCompleted" }>)
-          : undefined;
-        return [
-          {
-            itemId,
-            ...(completedEvent ? { completedEvent } : {}),
-            startedEvent: {
-              _tag: "AssistantItemStarted",
-              itemId,
-            } satisfies Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>,
-          },
-          {
-            nextSegmentIndex:
-              requestedItemId === undefined
-                ? current.nextSegmentIndex + 1
-                : current.nextSegmentIndex,
-            activeItemId: itemId,
-            ...(requestedItemScope !== undefined ? { activeItemScope: requestedItemScope } : {}),
-          } satisfies AcpAssistantSegmentState,
-        ] as const;
-      },
-    ).pipe(
-      Effect.flatMap((result) =>
-        Effect.gen(function* () {
-          if (result.completedEvent) {
-            yield* offer(result.completedEvent);
-          }
-          if (result.startedEvent) {
-            yield* offer(result.startedEvent);
-          }
-          return result.itemId;
-        }),
-      ),
-    );
+    const segment = yield* Ref.modify<
+      AcpAssistantSegmentState,
+      string | undefined | { itemId: string; previous: string | undefined }
+    >(assistantSegmentRef, (current) => {
+      if (
+        current.activeItemId &&
+        current.activeItemScope === requestedItemScope &&
+        (requestedItemId === undefined || current.requestedItemId === requestedItemId)
+      ) {
+        return [current.activeItemId, current] as const;
+      }
+      // Whitespace can continue a matching stream but must never start a new
+      // segment or close another agent's active message.
+      if (text.trim().length === 0) return [undefined, current] as const;
+      // A native message ID can recur across tools and be shared by independent
+      // Devin subagents. Only qualify child IDs, once per segment.
+      const itemId =
+        requestedItemId === undefined
+          ? assistantItemId(sessionId, runtimeInstanceId, current.nextSegmentIndex)
+          : requestedItemScope === undefined
+            ? requestedItemId
+            : scopedAssistantMessageId(runtimeInstanceId, requestedItemScope, requestedItemId);
+      return [
+        { itemId, previous: current.activeItemId },
+        {
+          nextSegmentIndex: current.nextSegmentIndex + (requestedItemId === undefined ? 1 : 0),
+          activeItemId: itemId,
+          ...(requestedItemId !== undefined ? { requestedItemId } : {}),
+          ...(requestedItemScope !== undefined ? { activeItemScope: requestedItemScope } : {}),
+        },
+      ] as const;
+    });
+    if (segment === undefined || typeof segment === "string") return segment;
+    if (segment.previous) {
+      yield* offer({ _tag: "AssistantItemCompleted", itemId: segment.previous });
+    }
+    yield* offer({ _tag: "AssistantItemStarted", itemId: segment.itemId });
+    return segment.itemId;
   });
 
 const closeActiveAssistantSegment = ({

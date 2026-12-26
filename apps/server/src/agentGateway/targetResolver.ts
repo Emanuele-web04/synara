@@ -257,6 +257,7 @@ const PROVIDER_TARGET_OPTION_RULES = {
   devin: defineProviderOptionConfig<"devin">({
     primaryOptionKey: "modelVariant",
     options: {
+      agentType: providerOptionRule("string", ["default", "review", "codemap", "summarizer"]),
       fastMode: providerOptionRule("boolean", [], "model-discovery", {
         advertised: false,
         validation: { kind: "boolean-capability", capability: "supportsFastMode" },
@@ -270,6 +271,8 @@ const PROVIDER_TARGET_OPTION_RULES = {
         validation: { kind: "context-window" },
       }),
       reasoningEffort: providerOptionRule("string", [], "model-discovery"),
+      thought_level: providerOptionRule("string", [], "model-discovery"),
+      speed: providerOptionRule("string", [], "model-discovery"),
       modelVariant: providerOptionRule("string", [], "model-discovery", {
         validation: { kind: "non-empty-string" },
         allowsCustomValue: true,

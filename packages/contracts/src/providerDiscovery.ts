@@ -299,6 +299,7 @@ export type ProviderContextWindowDescriptor = typeof ProviderContextWindowDescri
 
 export const ProviderModelVariantDescriptor = Schema.Struct({
   model: TrimmedNonEmptyString,
+  label: Schema.optional(TrimmedNonEmptyString),
   reasoningEffort: Schema.optional(TrimmedNonEmptyString),
   contextWindow: Schema.optional(TrimmedNonEmptyString),
   fastMode: Schema.optional(Schema.Boolean),

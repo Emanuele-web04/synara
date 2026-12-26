@@ -237,6 +237,7 @@ import {
   type ThreadHandoffTarget,
 } from "../lib/threadHandoff";
 import { FORK_THREAD_TARGET_LABELS } from "../lib/threadFork";
+import { canQuickReviewThread } from "../lib/threadQuickReview";
 import { buildDraftThreadRenameCreateInput, dispatchThreadRename } from "../lib/threadRename";
 import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
 import { proposedPlanTitle } from "../proposedPlan";
@@ -2258,6 +2259,11 @@ export default function ChatView({
     isGroupContainer,
     isCoordinatorThread: isCoordinatorConversation,
   });
+  const canRunDevinQuickReview = Boolean(
+    activeThread &&
+    isServerThread &&
+    canQuickReviewThread({ thread: activeThread, handoffAvailability }),
+  );
   const handoffDisabled = !(
     activeThread &&
     activeProject &&
@@ -5302,6 +5308,7 @@ export default function ChatView({
     canExecuteSideCommand,
     sidechatTargetProviders: sidechatTargetProviders,
     canOfferExportCommand,
+    canRunDevinQuickReview,
     canOfferDesignCommand,
     canOfferSwarmCommand,
     designCanvasLocked: designCanvasAccess === "locked",
@@ -5329,6 +5336,8 @@ export default function ChatView({
           }),
     handleClearConversation,
     handleInteractionModeChange,
+    handleRuntimeModeChange,
+    openContextBreakdown: () => setIsContextWindowMeterOpen(true),
     openForkTargetPicker: () => {
       setComposerCommandPicker("fork-target");
       setComposerHighlightedItemId("fork-target:worktree");
@@ -5966,6 +5975,7 @@ export default function ChatView({
       <ContextWindowMeter
         usage={runtimeUsageContextWindow}
         showClaudeCache={activeThread?.session?.provider === "claudeAgent"}
+        open={isContextWindowMeterOpen}
         onOpenChange={setIsContextWindowMeterOpen}
         {...(selectedProvider === "claudeAgent" &&
         activeThread?.session?.provider === "claudeAgent" &&
@@ -6438,6 +6448,13 @@ export default function ChatView({
                   goalStartedAt={activeThread.goalStartedAt}
                   goalPausedAt={activeThread.goalPausedAt}
                   canPause={isServerThread}
+                  queued={activeThread.messages.some(
+                    (message) =>
+                      message.role === "user" &&
+                      message.dispatchMode === "queue" &&
+                      (message.turnId === undefined || message.turnId === null) &&
+                      message.text.trim() === `/goal ${activeThreadGoalText}`,
+                  )}
                   onEdit={editThreadGoalInComposer}
                   onSetPaused={async (paused) => {
                     await setThreadGoalPaused(paused);
@@ -6716,6 +6733,7 @@ export default function ChatView({
                       <ComposerExtrasPanel
                         panelId={COMPOSER_EXTRAS_PANEL_ID}
                         interactionMode={interactionMode}
+                        showAskMode={selectedProvider === "devin"}
                         supportsFastMode={composerTraitSelection.caps.supportsFastMode}
                         fastModeEnabled={composerTraitSelection.fastModeEnabled}
                         threadId={threadId}

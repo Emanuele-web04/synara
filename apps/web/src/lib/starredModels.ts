@@ -14,6 +14,10 @@ export const StarredModelSchema = Schema.Struct({
   fastMode: Schema.NullOr(Schema.Boolean),
   serviceTier: Schema.optional(Schema.Literal("ultrafast")),
   thinking: Schema.NullOr(Schema.Boolean),
+  modelVariant: Schema.optional(Schema.NullOr(Schema.String)),
+  variantLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  thoughtLevel: Schema.optional(Schema.NullOr(Schema.String)),
+  speed: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export const StarredModelsSchema = Schema.Array(StarredModelSchema);
 
@@ -25,6 +29,10 @@ export interface StarredModel {
   readonly fastMode: boolean | null;
   readonly serviceTier?: "ultrafast" | undefined;
   readonly thinking: boolean | null;
+  readonly modelVariant?: string | null | undefined;
+  readonly variantLabel?: string | null | undefined;
+  readonly thoughtLevel?: string | null | undefined;
+  readonly speed?: string | null | undefined;
 }
 
 export type StoredStarredModel = typeof StarredModelSchema.Type;
@@ -38,7 +46,16 @@ export function starredModelInstanceId(
 export function starredModelKey(
   entry: Pick<
     StoredStarredModel,
-    "provider" | "instanceId" | "model" | "effort" | "fastMode" | "serviceTier" | "thinking"
+    | "provider"
+    | "instanceId"
+    | "model"
+    | "effort"
+    | "fastMode"
+    | "serviceTier"
+    | "thinking"
+    | "modelVariant"
+    | "thoughtLevel"
+    | "speed"
   >,
 ): string {
   return JSON.stringify([
@@ -48,6 +65,9 @@ export function starredModelKey(
     entry.effort ?? "",
     entry.serviceTier ?? (entry.fastMode === null ? "" : String(entry.fastMode)),
     entry.thinking === null ? "" : String(entry.thinking),
+    entry.modelVariant ?? "",
+    entry.thoughtLevel ?? "",
+    entry.speed ?? "",
   ]);
 }
 

@@ -137,7 +137,10 @@ export const PROVIDER_DESCRIPTOR_BY_KIND = Object.fromEntries(
 ) as Record<ProviderKind, (typeof PROVIDER_DESCRIPTORS)[number]>;
 
 export const providerSupportsNativeTurnSteering = (kind: string, negotiated?: boolean): boolean =>
-  kind === "antigravity"
+  // Antigravity and Devin negotiate mid-turn prompt support per session
+  // (Devin through the cognition.ai/midTurnPrompts capability), so the static
+  // descriptor stays false and the negotiated session flag decides.
+  kind === "antigravity" || kind === "devin"
     ? negotiated === true
     : PROVIDER_DESCRIPTORS.some(
         (descriptor) => descriptor.kind === kind && descriptor.supportsNativeTurnSteering,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer, ServiceMap } from "effect";
 
@@ -23,6 +23,7 @@ import {
 import { ServerConfig } from "./config";
 import { ServerSettingsService } from "./serverSettings";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
+import * as catalog from "./provider/remoteModelCatalog";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine";
 import { ProviderRuntimeIngestionService } from "./orchestration/Services/ProviderRuntimeIngestion";
@@ -93,7 +94,16 @@ describe("thread deletion reactor device-service wiring", () => {
 });
 
 describe("production simulator lifecycle composition", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("delivers terminal events to the same device manager the server exposes", async () => {
+    // Keep eager catalog downloads from writing into the scoped directory during teardown.
+    const makeCatalog = catalog.makeRemoteModelCatalog;
+    vi.spyOn(catalog, "makeRemoteModelCatalog").mockImplementation((options) =>
+      makeCatalog({ ...options, fetchDocument: async () => null }),
+    );
     const before = liveDevices.created.length;
     const config = ServerConfig.layerTest(process.cwd(), {
       prefix: "synara-device-lifecycle-wiring-",
@@ -179,6 +189,7 @@ describe("production simulator lifecycle composition", () => {
             expect((await device.manager.getThreadState(threadId)).attachedDeviceUdid).toBeNull();
           }),
         );
+        expect(catalog.makeRemoteModelCatalog).toHaveBeenCalled();
         expect(liveDevices.created.slice(before)).toEqual([device.manager]);
       }).pipe(Effect.provide(production), Effect.scoped),
     );

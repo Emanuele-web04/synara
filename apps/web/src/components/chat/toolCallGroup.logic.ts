@@ -8,6 +8,7 @@ import {
   extractWebFetchUrl,
   humanizeMcpToolPair,
   isCodeModeToolName,
+  isFastContextToolCall,
   resolveCommandVisualKind,
 } from "../../lib/toolCallLabel";
 import { isReasoningUpdateWorkEntry } from "./agentActivity.logic";
@@ -29,6 +30,7 @@ export type ToolCallSummaryCategory =
   | "read"
   | "edit"
   | "search"
+  | "fast-context"
   | "web-search"
   | "command"
   | "fetch"
@@ -156,6 +158,15 @@ export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSu
   if (isFileChangeWorkLogEntry(entry)) {
     return "edit";
   }
+  if (
+    isFastContextToolCall({
+      toolName: entry.toolName,
+      title: entry.toolTitle,
+      fallbackLabel: entry.label,
+    })
+  ) {
+    return "fast-context";
+  }
   const nested = nestedToolCallCategory(entry);
   if (nested) {
     const calls = entry.nestedToolCalls ?? [];
@@ -255,6 +266,13 @@ function webSearchPhrase(count: number, translate: typeof t): string {
   return translate("chat:searchedTheWebTimes", { value0: count });
 }
 
+function fastContextSearchPhrase(count: number, translate: typeof t): string {
+  if (count === 1) return translate("chat:searchedFastContextOnce");
+  if (count === 2) return translate("chat:searchedFastContextTwice");
+  return translate("chat:searchedFastContextTimes", { value0: count });
+}
+
+// Lowercase verb phrase; the label capitalizes only its first part.
 function summaryPartPhrase(
   category: ToolCallSummaryCategory,
   count: number,
@@ -269,6 +287,8 @@ function summaryPartPhrase(
       return translate("chat:edited", { value0: countPhrase(count, "file") });
     case "search":
       return searchPhrase(count, translate);
+    case "fast-context":
+      return fastContextSearchPhrase(count, translate);
     case "web-search":
       return webSearchPhrase(count, translate);
     case "command":

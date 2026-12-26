@@ -370,6 +370,111 @@ describe("composer trait presentation", () => {
   });
 });
 
+describe("Devin Fusion pairing traits", () => {
+  const runtimeModel = {
+    slug: "fusion",
+    name: "Fusion",
+    optionDescriptors: [
+      {
+        id: "thought_level",
+        label: "Thinking",
+        type: "select" as const,
+        currentValue: "max",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High" },
+          { id: "xhigh", label: "Extra High" },
+          { id: "max", label: "Max", isDefault: true as const },
+        ],
+      },
+      {
+        id: "speed",
+        label: "Speed",
+        type: "select" as const,
+        currentValue: "standard",
+        options: [
+          { id: "standard", label: "Standard", isDefault: true as const },
+          { id: "ultrafast", label: "Ultrafast" },
+        ],
+      },
+    ],
+    modelVariants: [
+      {
+        model: "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+        label: "Fusion (Claude Opus 5.5 Medium + SWE-2 Medium)",
+      },
+      {
+        model: "fusion-claude-opus-5-5-high-fast-sidekick-swe-2-medium",
+        label: "Fusion (Claude Opus 5.5 High Fast + SWE-2 Medium)",
+      },
+    ],
+  };
+
+  it("exposes pairing identity plus independent thought-level and speed axes", () => {
+    const selection = getComposerTraitSelection(
+      "devin",
+      "fusion",
+      "",
+      {
+        modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+        thought_level: "high",
+        speed: "ultrafast",
+      },
+      runtimeModel,
+    );
+    expect(selection.pairingSelection?.model).toBe(
+      "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+    );
+    expect(selection.pairingThoughtLevel).toBe("high");
+    expect(selection.pairingSpeed).toBe("ultrafast");
+    expect(resolveComposerTraitStatusLabel(selection)).toBe("Claude Opus 5.5 + SWE-2 Medium");
+  });
+
+  it("uses the selected lead's canonical effort as the unedited thought-level default", () => {
+    const selection = getComposerTraitSelection(
+      "devin",
+      "fusion",
+      "",
+      {
+        modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+      },
+      runtimeModel,
+    );
+    expect(selection.pairingThoughtLevel).toBe("medium");
+  });
+
+  it("offers only thought levels represented by the selected lead's variants", () => {
+    const selection = getComposerTraitSelection(
+      "devin",
+      "fusion",
+      "",
+      {
+        modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+      },
+      runtimeModel,
+    );
+    expect(selection.effortLevels.map((level) => level.value)).toEqual(["medium", "high"]);
+  });
+
+  it("migrates legacy matrix traits onto independent config axes", () => {
+    const selection = getComposerTraitSelection(
+      "devin",
+      "fusion",
+      "",
+      {
+        modelVariant: "fusion-claude-opus-5-5-high-fast-sidekick-swe-2-medium",
+      },
+      runtimeModel,
+    );
+    expect(selection.pairingSelection?.model).toBe(
+      "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+    );
+    expect(selection.pairingThoughtLevel).toBe("high");
+    expect(selection.pairingSpeed).toBe("ultrafast");
+  });
+});
+
 describe("resolveComposerOrderedEffortLadder", () => {
   it("exposes Codex efforts low to high with the current position", () => {
     const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {

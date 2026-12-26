@@ -270,15 +270,15 @@ describe("superviseHostConnectivity", () => {
   }
 
   it("clears a pending refusal instead of skipping an unlinked host", async () => {
-    const { dir, start, step } = await loggedRefusalSupervisor("subscription_required");
+    const { dir, start, supervisor } = await loggedRefusalSupervisor("subscription_required");
     expect(start).toHaveBeenCalledTimes(1);
 
     await writeAccountCredentials(dir, BASE);
-    await step(50);
+    await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(1);
 
     await writeAccountCredentials(dir, LINKED);
-    await step(50);
+    await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(2);
   });
 
@@ -333,11 +333,12 @@ describe("superviseHostConnectivity", () => {
   }
 
   it("spaces refused starts out, ignores token renewals, and retries a changed link at once", async () => {
-    const { dir, start, step } = await refusedSupervisor("not_host_owner");
+    const { dir, start, supervisor, step } = await refusedSupervisor("not_host_owner");
+    // Drive credential changes explicitly so real fs.watch delivery cannot race the fake clock.
     await writeAccountCredentials(dir, { ...LINKED, accessToken: "renewed" });
-    await step(50);
+    await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(1);
-    await step(950);
+    await step(1_000);
     expect(start).toHaveBeenCalledTimes(2);
     await step(1_000);
     expect(start).toHaveBeenCalledTimes(2);
@@ -348,7 +349,7 @@ describe("superviseHostConnectivity", () => {
     await step(1_000);
     expect(start).toHaveBeenCalledTimes(4);
     await writeAccountCredentials(dir, { ...LINKED, hostKeyGeneration: 2 });
-    await step(50);
+    await supervisor.reconcile();
     expect(start).toHaveBeenCalledTimes(5);
   });
 

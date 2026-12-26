@@ -26,10 +26,11 @@ Import-Module -Name ([System.IO.Path]::Combine($PSHOME, 'Modules', 'CimCmdlets',
 while (($request = [Console]::In.ReadLine()) -ne $null) {
   try {
     [Console]::Out.WriteLine('${SNAPSHOT_START_MARKER}')
-    Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
-      $command = if ($_.CommandLine) { [string]$_.CommandLine } else { [string]$_.Name }
+    foreach ($row in (Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine,Name -ErrorAction Stop)) {
+      $command = if ($row.CommandLine) { [string]$row.CommandLine } else { [string]$row.Name }
       $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($command))
-      [Console]::Out.WriteLine(("{0}\t{1}\t{2}\t{3}" -f $_.ProcessId, $_.ParentProcessId, ([string]$_.CreationDate), $encoded))
+      $created = if ($null -ne $row.CreationDate) { $row.CreationDate.ToUniversalTime().ToString('o') } else { '' }
+      [Console]::Out.WriteLine(("{0}\t{1}\t{2}\t{3}" -f $row.ProcessId, $row.ParentProcessId, $created, $encoded))
     }
     [Console]::Out.WriteLine('${SNAPSHOT_END_MARKER}')
     [Console]::Out.Flush()

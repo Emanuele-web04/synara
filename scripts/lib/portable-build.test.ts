@@ -16,6 +16,7 @@ function fixture() {
     ),
     ...[
       "index",
+      "serverRuntime",
       "restoreMigrationBackup",
       "compactDatabase",
       "runtimeDependencySmoke",
@@ -41,7 +42,7 @@ describe("portable release outputs", () => {
       verifyPortableBuild(root, commit, JSON.parse(JSON.stringify(manifest)), {}),
     ).not.toThrow();
   });
-  it.each(["languageWorker", "editorDiscoveryWorker"])(
+  it.each(["serverRuntime", "languageWorker", "editorDiscoveryWorker"])(
     "rejects a portable server without %s",
     (worker) => {
       const root = fixture();
