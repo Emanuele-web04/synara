@@ -92,11 +92,16 @@ private func onScreenWindowInfo() -> [[String: Any]]? {
     ) as? [[String: Any]]
 }
 
-private func eligibleWindow(_ candidate: [String: Any]) -> (windowID: CGWindowID, bounds: CGRect)? {
+/// Without Screen Recording, macOS reports every other app's window as not shareable.
+private let knowsWhatIsShareable = CGPreflightScreenCaptureAccess()
+
+private func eligibleWindow(
+    _ candidate: [String: Any], mustBeShareable: Bool = true
+) -> (windowID: CGWindowID, bounds: CGRect)? {
     guard number(in: candidate, forKey: kCGWindowLayer)?.intValue == 0,
           number(in: candidate, forKey: kCGWindowAlpha)?.doubleValue ?? 1 > 0,
           number(in: candidate, forKey: kCGWindowIsOnscreen)?.boolValue ?? true,
-          number(in: candidate, forKey: kCGWindowSharingState)?.uint32Value !=
+          !mustBeShareable || number(in: candidate, forKey: kCGWindowSharingState)?.uint32Value !=
               CGWindowSharingType.none.rawValue,
           let windowID = number(in: candidate, forKey: kCGWindowNumber)?.uint32Value,
           let boundsDictionary = candidate[kCGWindowBounds as String] as? [String: Any],
@@ -171,7 +176,8 @@ func selectFrontmostWindow(excludedBundleIdentifier: String) -> Result<SelectedW
 func pointWindow(under point: CGPoint) -> PointWindow? {
     // The on-screen list runs front to back.
     for candidate in onScreenWindowInfo() ?? [] {
-        guard let window = eligibleWindow(candidate), window.bounds.contains(point),
+        guard let window = eligibleWindow(candidate, mustBeShareable: knowsWhatIsShareable),
+              window.bounds.contains(point),
               let owner = number(in: candidate, forKey: kCGWindowOwnerPID)?.int32Value
         else { continue }
         let application = NSRunningApplication(processIdentifier: owner)
