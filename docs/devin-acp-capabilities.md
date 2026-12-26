@@ -89,6 +89,19 @@ For load errors, Synara checks the structured kind before falling back to the
 legacy message `Failed to load session data`. A retry hint other than boolean
 `false`, when present, prevents a fresh start without the saved cursor.
 
+A second process opening a busy local session on Linux with Devin 3000.18.13
+received `-32015` (`session_locked`, retryable). In five separate crash probes,
+the second process loaded the same ID after the first was killed and reaped.
+The median raw load took 30.56 ms. These sessions had no turns.
+
+To exercise missing IDs, lock contention and graceful handoff through the
+Synara adapter with a locally installed Devin CLI, run the following from the
+repository root. It uses a temporary profile and sends no prompts.
+
+```sh
+SYNARA_DEVIN_ACP_PROBE=1 bun run --cwd apps/server test src/provider/Layers/DevinAdapter.cli.test.ts
+```
+
 With Devin 3000.17.16, a separate ACP client authenticated, completed a turn, and closed its
 session. The Synara adapter reopened the same session ID in a new process in 2.08 seconds.
 The next turn returned the exact identifier from the earlier response in 4.22 seconds. This
