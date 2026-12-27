@@ -7,6 +7,7 @@ import {
   jsonRpcErrorResult,
   jsonRpcRequestIds,
   probeMcpConnector,
+  verifyExaApiKey,
   SseJsonRpcCollector,
 } from "./proxy.ts";
 
@@ -169,6 +170,26 @@ describe("forwardMcpConnectorRequest", () => {
     });
   });
 
+  it("sends an API key in the header the connector names", async () => {
+    const spy = mockOutbound({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      chunks: ['{"jsonrpc":"2.0","id":1,"result":{}}'],
+    });
+    await forwardMcpConnectorRequest(
+      {
+        url: "https://mcp.example.com/mcp",
+        method: "POST",
+        body: call,
+        apiKey: { header: "x-api-key", value: "key-1" },
+      },
+      "Example",
+    );
+    const headers = new Headers(spy.mock.calls[0]?.[0].headers);
+    expect(headers.get("x-api-key")).toBe("key-1");
+    expect(headers.has("authorization")).toBe(false);
+  });
+
   it("turns a timeout into a JSON-RPC error naming the connector", async () => {
     vi.spyOn(outboundHttp, "request").mockRejectedValue(
       new OutboundHttpError("timeout", "deadline"),
@@ -185,6 +206,31 @@ describe("forwardMcpConnectorRequest", () => {
         error: { code: -32001, message: "Example did not answer in time." },
       },
     });
+  });
+});
+
+describe("verifyExaApiKey", () => {
+  it("checks the team endpoint without a search or redirect", async () => {
+    const spy = mockOutbound({
+      status: 200,
+      headers: {},
+      chunks: ['{"object":"team","id":"team-id"}'],
+    });
+    expect(await verifyExaApiKey("test-key")).toBe(true);
+    const request = spy.mock.calls[0]![0];
+    expect(request.url).toBe("https://api.exa.ai/websets/v0/teams/me");
+    expect(request.policy.maxRedirects).toBe(0);
+    expect(new Headers(request.headers).get("x-api-key")).toBe("test-key");
+  });
+
+  it.each([401, 403, 429, 500, 200])("rejects unverified responses (%i)", async (status) => {
+    mockOutbound({ status, headers: {}, chunks: ["{}"] });
+    expect(await verifyExaApiKey("test-key")).toBe(false);
+  });
+
+  it("fails closed on transport errors", async () => {
+    vi.spyOn(outboundHttp, "request").mockRejectedValue(new Error("offline"));
+    expect(await verifyExaApiKey("test-key")).toBe(false);
   });
 });
 

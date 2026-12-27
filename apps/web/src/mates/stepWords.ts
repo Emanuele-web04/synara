@@ -617,6 +617,7 @@ function toolParts(source: StepSource): { readonly server: string | null; readon
 }
 
 function synaraStep(tool: string, input: Fields, names: StepNames): string {
+  if (tool === "synara_web_search") return "Searching the web";
   const name = tool.replace(/^synara_/u, "");
   if (name === "mate_workspace") return "Checking the workspace";
   if (name === "mate_request_pr") return "Checking the pull request";

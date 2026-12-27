@@ -22,6 +22,7 @@ import {
   findMcpConnectorPreset,
   isMcpLoopbackHostname,
   MCP_CONNECTOR_PRESETS,
+  type McpConnectorOptionalAccount,
   type McpConnectorPreset,
   mcpConnectorServerName,
   mcpConnectorSlug,
@@ -30,6 +31,7 @@ import {
 
 import type { AgentGatewayConnectorRegistration } from "../agentGateway/Services/AgentGatewayCredentials.ts";
 import { normalizeConnectorInput } from "./config.ts";
+import { blockedSearchMessage, isExaUrl } from "./searchFilter.ts";
 import { StdioConnectorSessions, stdioConfigKey } from "./stdio.ts";
 import {
   type ConnectorAuthorizationState,
@@ -46,6 +48,7 @@ import {
   jsonRpcRequestIds,
   type McpConnectorProxyResult,
   probeMcpConnector,
+  verifyExaApiKey,
 } from "./proxy.ts";
 
 export const MCP_CONNECTORS_MAX_COUNT = 30;
@@ -94,6 +97,7 @@ interface StoredConnector {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly oauth: StoredConnectorOAuth | null;
+  readonly apiKey?: string;
 }
 
 type StoredStdioConnector = Extract<McpConnector, { transport: "stdio" }> & {
@@ -109,6 +113,8 @@ interface ConnectorsDocument {
   readonly connectors: ReadonlyArray<StoredConnector>;
   readonly stdio: ReadonlyArray<StoredStdioConnector>;
   readonly proposals: ReadonlyArray<StoredProposal>;
+  /** Presets the user turned off, so agents do not ask for them again. */
+  readonly turnedOffPresets: ReadonlyArray<string>;
   readonly unreadable: ReadonlyArray<unknown>;
 }
 
@@ -174,6 +180,7 @@ function decodeConnector(value: unknown): StoredConnector | undefined {
     createdAt: text("createdAt"),
     updatedAt: text("updatedAt"),
     oauth,
+    ...(authKind === "none" && text("apiKey") ? { apiKey: text("apiKey") } : {}),
   };
 }
 
@@ -182,6 +189,7 @@ const EMPTY_DOCUMENT: ConnectorsDocument = {
   connectors: [],
   stdio: [],
   proposals: [],
+  turnedOffPresets: [],
   unreadable: [],
 };
 
@@ -224,7 +232,10 @@ export function decodeConnectorsDocument(raw: string | null): ConnectorsDocument
       }),
     ),
   )(parsed.proposals ?? []);
-  return { version: 1, connectors, stdio, proposals, unreadable };
+  const turnedOffPresets = Array.isArray(parsed.turnedOffPresets)
+    ? parsed.turnedOffPresets.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  return { version: 1, connectors, stdio, proposals, turnedOffPresets, unreadable };
 }
 
 export function encodeConnectorsDocument(document: ConnectorsDocument): string {
@@ -232,6 +243,7 @@ export function encodeConnectorsDocument(document: ConnectorsDocument): string {
     version: document.version,
     connectors: [...document.connectors, ...document.stdio, ...document.unreadable],
     proposals: document.proposals,
+    turnedOffPresets: document.turnedOffPresets,
   });
 }
 
@@ -245,6 +257,7 @@ function toContract(connector: StoredConnector): McpConnector {
     serverName: connector.serverName,
     authKind: connector.authKind,
     usesOwnOAuthApp: connector.oauth?.userClient === true,
+    ...(connector.apiKey ? { usesApiKey: true } : {}),
     status: connector.status,
     createdAt: connector.createdAt,
     updatedAt: connector.updatedAt,
@@ -262,6 +275,7 @@ interface ConnectorTarget {
   readonly url: string;
   readonly slug: string;
   readonly requiresOwnApp: boolean;
+  readonly optionalAccount?: McpConnectorOptionalAccount | undefined;
 }
 
 interface PendingAuthorization {
@@ -315,6 +329,7 @@ function presetTarget(preset: McpConnectorPreset): ConnectorTarget {
     url: preset.url,
     slug: preset.id,
     requiresOwnApp: preset.requiresOwnApp === true,
+    optionalAccount: preset.optionalAccount,
   };
 }
 
@@ -343,6 +358,10 @@ export class McpConnectorRuntime {
   private document: ConnectorsDocument = EMPTY_DOCUMENT;
   private loadFailed = false;
   private readonly pending = new Map<string, PendingAuthorization>();
+  private readonly presetProposals = new Map<
+    string,
+    Promise<{ readonly proposal: McpConnectorProposal; readonly created: boolean }>
+  >();
   private readonly refreshes = new Map<string, Promise<string>>();
   private writes: Promise<void> = Promise.resolve();
   private readonly now: () => number;
@@ -403,7 +422,20 @@ export class McpConnectorRuntime {
       );
     }
 
-    const probe = await probeMcpConnector(target.url, target.name, this.deps.clientVersion);
+    const account = target.optionalAccount;
+    const signIn = "signIn" in input ? input.signIn : undefined;
+    const newApiKey = "apiKey" in input ? input.apiKey : undefined;
+    if ((signIn || newApiKey) && !account) {
+      throw new McpConnectorFailure(`${target.name} has no optional account access.`);
+    }
+    if (signIn && newApiKey) throw new McpConnectorFailure("Sign in or use an API key, not both.");
+    const apiKey = newApiKey ?? (signIn === undefined ? existing?.apiKey : undefined);
+    const anonymous = account !== undefined && !apiKey && signIn === false;
+    if (account && (apiKey || anonymous)) {
+      return this.connectWithoutOAuth(target, apiKey);
+    }
+    const probeUrl = account && (signIn || existing?.oauth) ? account.signInUrl : target.url;
+    const probe = await probeMcpConnector(probeUrl, target.name, this.deps.clientVersion);
     const local = new URL(target.url).protocol === "http:";
     if (probe.kind === "unavailable" && !local) throw new McpConnectorFailure(probe.message);
     if (probe.kind === "unavailable" && existing?.oauth) {
@@ -417,6 +449,9 @@ export class McpConnectorRuntime {
         authorizationUrl: null,
         connector: toContract({ ...existing, status: "unreachable" }),
       };
+    }
+    if (signIn && probe.kind !== "oauth") {
+      throw new McpConnectorFailure(`${target.name} did not offer a sign-in page.`);
     }
     if ((probe.kind === "open" || probe.kind === "unavailable") && !existing?.oauth) {
       let connector!: StoredConnector;
@@ -524,6 +559,37 @@ export class McpConnectorRuntime {
       ...(existing ? { existingConnectorId: existing.connectorId } : {}),
     });
     return { authorizationUrl: authorizationUrl.href, connector: null };
+  }
+
+  /** Replaces whatever access the connector had, so a switch away from OAuth also revokes its tokens. */
+  private async connectWithoutOAuth(
+    target: ConnectorTarget,
+    apiKey: string | undefined,
+  ): Promise<McpConnectorConnectResult> {
+    const existing = this.document.connectors.find((entry) => entry.url === target.url);
+    if (apiKey && target.presetId === "exa" && !(await verifyExaApiKey(apiKey))) {
+      throw new McpConnectorFailure("Could not verify the Exa API key.");
+    }
+    const probe = await probeMcpConnector(target.url, target.name, this.deps.clientVersion);
+    if (probe.kind !== "open") {
+      throw new McpConnectorFailure(
+        probe.kind === "unavailable" ? probe.message : `${target.name} requires a sign-in.`,
+      );
+    }
+    let connector!: StoredConnector;
+    let replaced: StoredConnectorOAuth | null | undefined;
+    await this.commit(() => {
+      if (this.document.connectors.find((entry) => entry.url === target.url) !== existing) {
+        throw new McpConnectorFailure("Connector access changed during verification.");
+      }
+      replaced = existing?.oauth;
+      const upsert = this.withUpserted(target, null, "connected", { apiKey });
+      connector = upsert.connector;
+      return upsert.document;
+    });
+    this.dropPending(target.url);
+    if (replaced) void revokeConnectorTokens(replaced);
+    return { authorizationUrl: null, connector: toContract(connector) };
   }
 
   async reconnect(
@@ -669,12 +735,13 @@ export class McpConnectorRuntime {
     }
     const connector = this.find(connectorId);
     if (!connector) return false;
-    for (const [state, pending] of this.pending) {
-      if (pending.target.url === connector.url) this.pending.delete(state);
-    }
+    this.dropPending(connector.url);
     await this.commit(() => ({
       ...this.document,
       connectors: this.document.connectors.filter((entry) => entry.connectorId !== connectorId),
+      turnedOffPresets: connector.presetId
+        ? [...new Set([...this.document.turnedOffPresets, connector.presetId])]
+        : this.document.turnedOffPresets,
     }));
     // Revoke only once the removal is saved, so a failed save leaves it usable.
     const oauth = connector.oauth;
@@ -702,6 +769,8 @@ export class McpConnectorRuntime {
         404,
       );
     }
+    const blocked = isExaUrl(connector.url) ? blockedSearchMessage(request.body) : null;
+    if (blocked) return jsonRpcErrorResult(request.body, blocked, 400);
     if (connector.status === "needs-auth") return reconnectResult(request.body, connector.name);
     let sentToken: string | undefined;
     const send = (accessToken: string | undefined) => {
@@ -717,7 +786,9 @@ export class McpConnectorRuntime {
       }
       if (current.status === "needs-auth")
         return Promise.resolve(reconnectResult(request.body, current.name));
-      sentToken = current.oauth?.tokens.access_token ?? accessToken;
+      sentToken = current.apiKey ? undefined : (current.oauth?.tokens.access_token ?? accessToken);
+      const apiKeyHeader =
+        current.presetId && findMcpConnectorPreset(current.presetId)?.optionalAccount?.apiKeyHeader;
       return forwardMcpConnectorRequest(
         {
           url: current.url,
@@ -726,6 +797,9 @@ export class McpConnectorRuntime {
           sessionId: request.sessionId,
           protocolVersion: request.protocolVersion,
           accessToken: sentToken,
+          ...(current.apiKey && apiKeyHeader
+            ? { apiKey: { header: apiKeyHeader, value: current.apiKey } }
+            : {}),
           signal: request.signal,
         },
         current.name,
@@ -733,6 +807,8 @@ export class McpConnectorRuntime {
     };
     if (connector.authKind === "none") {
       const result = await send(undefined);
+      if (result.status === 401 && connector.apiKey)
+        await this.markNeedsAuth(connectorId, connector.apiKey);
       return result.status === 401 ? reconnectResult(request.body, connector.name) : result;
     }
 
@@ -804,10 +880,12 @@ export class McpConnectorRuntime {
     target: ConnectorTarget,
     oauth: StoredConnectorOAuth | null,
     status: StoredConnector["status"] = "connected",
+    replaceWith?: { readonly apiKey: string | undefined },
   ): { readonly document: ConnectorsDocument; readonly connector: StoredConnector } {
     const timestamp = new Date(this.now()).toISOString();
     const existing = this.document.connectors.find((entry) => entry.url === target.url);
-    if (!oauth && existing?.oauth) return { document: this.document, connector: existing };
+    if (!oauth && (existing?.oauth || existing?.apiKey) && !replaceWith)
+      return { document: this.document, connector: existing };
     if (!existing && this.list().length >= MCP_CONNECTORS_MAX_COUNT) {
       throw new McpConnectorFailure(
         `You can connect up to ${MCP_CONNECTORS_MAX_COUNT} connectors.`,
@@ -824,6 +902,7 @@ export class McpConnectorRuntime {
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
       oauth,
+      ...(replaceWith?.apiKey ? { apiKey: replaceWith.apiKey } : {}),
     };
     return {
       connector,
@@ -862,10 +941,15 @@ export class McpConnectorRuntime {
     return write;
   }
 
-  private async markNeedsAuth(connectorId: string, failed: StoredConnectorOAuth): Promise<void> {
+  private async markNeedsAuth(
+    connectorId: string,
+    failed: StoredConnectorOAuth | string,
+  ): Promise<void> {
     await this.commit(() => {
       const connector = this.find(connectorId);
-      if (!connector || connector.status === "needs-auth" || connector.oauth !== failed) return;
+      if (!connector || connector.status === "needs-auth") return;
+      if (typeof failed === "string" ? connector.apiKey !== failed : connector.oauth !== failed)
+        return;
       return {
         ...this.document,
         connectors: this.document.connectors.map((entry) =>
@@ -963,6 +1047,12 @@ export class McpConnectorRuntime {
     const current = this.find(connectorId);
     if (current?.status !== "connected" || !current.oauth) throw new McpConnectorNeedsAuth();
     return current.oauth.tokens.access_token;
+  }
+
+  private dropPending(url: string): void {
+    for (const [state, pending] of this.pending) {
+      if (pending.target.url === url) this.pending.delete(state);
+    }
   }
 
   private prunePending(): void {
@@ -1123,6 +1213,9 @@ export class McpConnectorRuntime {
     source?: string,
   ): Promise<McpConnectorProposal> {
     const input = normalizeConnectorInput(raw, cwd);
+    if ("apiKey" in input && input.apiKey) {
+      throw new McpConnectorFailure("Enter API keys in Settings → Connectors, not in a chat.");
+    }
     const now = new Date(this.now()).toISOString();
     const common = {
       connectorId: `proposal_${randomUUID()}`,
@@ -1164,6 +1257,27 @@ export class McpConnectorRuntime {
       },
       input,
     });
+  }
+
+  /** Null means the user already answered a request or turned the preset off. */
+  async proposePresetOnce(
+    presetId: string,
+    threadId: string,
+  ): Promise<{ readonly proposal: McpConnectorProposal; readonly created: boolean } | null> {
+    if (this.document.turnedOffPresets.includes(presetId)) return null;
+    const inFlight = this.presetProposals.get(`${presetId}:${threadId}`);
+    if (inFlight) return inFlight.then((result) => ({ ...result, created: false }));
+    const earlier = this.document.proposals
+      .map((entry) => entry.proposal)
+      .filter((entry) => entry.action === "add" && entry.connector.presetId === presetId);
+    if (earlier.some((entry) => entry.state !== "pending")) return null;
+    const pending = earlier.find((entry) => entry.threadId === threadId);
+    if (pending) return { proposal: pending, created: false };
+    const request = this.proposeAdd({ presetId }, threadId)
+      .then((proposal) => ({ proposal, created: true }))
+      .finally(() => this.presetProposals.delete(`${presetId}:${threadId}`));
+    this.presetProposals.set(`${presetId}:${threadId}`, request);
+    return request;
   }
 
   async proposeRemove(connectorId: string, threadId: string): Promise<McpConnectorProposal> {

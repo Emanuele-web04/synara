@@ -88,6 +88,13 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
               ),
             })
           : unavailable,
+      proposePresetOnce: (presetId, threadId) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.proposePresetOnce(presetId, threadId),
+              catch: toConnectorError("Could not ask to turn on this connector."),
+            })
+          : unavailable,
       proposeRemove: (connectorId, threadId) =>
         enabled
           ? Effect.tryPromise({

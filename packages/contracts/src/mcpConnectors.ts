@@ -18,6 +18,7 @@ const McpConnectorFields = {
   serverName: TrimmedNonEmptyString,
   authKind: McpConnectorAuthKind,
   usesOwnOAuthApp: Schema.optional(Schema.Boolean),
+  usesApiKey: Schema.optional(Schema.Boolean),
   status: McpConnectorStatus,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -66,6 +67,11 @@ export const McpConnectorConnectInput = Schema.Union([
   Schema.Struct({
     ...HttpConnectFields,
     presetId: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    /** For presets with an optional account. Omitted keeps the saved access; false switches to anonymous. */
+    signIn: Schema.optional(Schema.Boolean),
+    apiKey: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(512), Schema.isPattern(/^[\x21-\x7e]+$/u)),
+    ),
   }).annotate({ parseOptions: { onExcessProperty: "error" } }),
   Schema.Struct({
     ...HttpConnectFields,

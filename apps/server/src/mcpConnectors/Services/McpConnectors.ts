@@ -45,6 +45,13 @@ export interface McpConnectorsShape {
     cwd?: string,
     source?: string,
   ) => Effect.Effect<McpConnectorProposal, McpConnectorError>;
+  readonly proposePresetOnce: (
+    presetId: string,
+    threadId: string,
+  ) => Effect.Effect<
+    { readonly proposal: McpConnectorProposal; readonly created: boolean } | null,
+    McpConnectorError
+  >;
   readonly proposeRemove: (
     connectorId: string,
     threadId: string,

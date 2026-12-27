@@ -3,10 +3,12 @@ import {
   defaultMcpConnectorName,
   MCP_CONNECTOR_CATEGORIES,
   MCP_CONNECTOR_PRESETS,
+  findMcpConnectorPreset,
   type McpConnectorCategory,
   type McpConnectorPreset,
   type McpConnectorUrlReasonCode,
   normalizeMcpConnectorUrl,
+  WEB_SEARCH_CONNECTOR_PRESET_ID,
 } from "@synara/shared/mcpConnectors";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -35,11 +37,13 @@ import { IconButton } from "~/components/ui/icon-button";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
 import { SearchInput } from "~/components/ui/search-input";
+import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { AddPlusIcon, EllipsisIcon } from "~/lib/icons";
 import { MCP_CONNECTORS_QUERY_KEY, mcpConnectorsQueryOptions } from "~/lib/mcpConnectorsReactQuery";
 import { ensureNativeApi } from "~/nativeApi";
 import { t, useTranslation } from "~/i18n";
+import { Translation } from "~/i18n/Translation";
 
 import { McpConnectorConnectDialog, type McpConnectorTarget } from "./McpConnectorConnectDialog";
 import { McpConnectorGlyph } from "./McpConnectorGlyph";
@@ -47,6 +51,7 @@ import {
   MCP_CONNECTOR_CARD_CLASS_NAME,
   McpConnectorCardHeader,
   McpConnectorDetails,
+  WebSearchPrivacyLink,
 } from "./McpConnectorCard";
 import { McpLocalConnectorDialog } from "./McpLocalConnectorDialog";
 import {
@@ -105,6 +110,7 @@ function presetTarget(preset: McpConnectorPreset): McpConnectorTarget {
     docsUrl: preset.docsUrl,
     ...(preset.requiresOwnApp ? { requiresOwnApp: true } : {}),
     appSetupUrl: preset.appSetupUrl ?? null,
+    ...(preset.optionalAccount ? { apiKeysUrl: preset.optionalAccount.apiKeysUrl } : {}),
   };
 }
 
@@ -112,13 +118,18 @@ function connectorPreset(connector: McpConnector): McpConnectorPreset | undefine
   return MCP_CONNECTOR_PRESETS.find((entry) => entry.id === connector.presetId);
 }
 
-function connectorTarget(
-  connector: Exclude<McpConnector, { transport: "stdio" }>,
-): McpConnectorTarget {
+type RemoteMcpConnector = Exclude<McpConnector, { transport: "stdio" }>;
+
+function connectorTarget(connector: RemoteMcpConnector): McpConnectorTarget {
   const preset = connectorPreset(connector);
   return preset
     ? {
         ...presetTarget(preset),
+        savedAccess: connector.usesApiKey
+          ? "api-key"
+          : connector.authKind === "oauth"
+            ? "sign-in"
+            : "free",
         requiresOwnApp: connector.usesOwnOAuthApp === true,
         reuseSavedClient: true,
       }
@@ -278,6 +289,65 @@ function ConnectedRow(props: {
   );
 }
 
+const WEB_SEARCH_PRESET = findMcpConnectorPreset(WEB_SEARCH_CONNECTOR_PRESET_ID)!;
+
+function isWebSearchConnector(connector: McpConnector): connector is RemoteMcpConnector {
+  return connector.transport !== "stdio" && connector.presetId === WEB_SEARCH_CONNECTOR_PRESET_ID;
+}
+
+function WebSearchCard(props: {
+  connector: RemoteMcpConnector | undefined;
+  loaded: boolean;
+  busy: boolean;
+  onToggle: (on: boolean) => void;
+  onChangeAccess: () => void;
+}) {
+  const { t } = useTranslation();
+  const { connector } = props;
+  const name = WEB_SEARCH_PRESET.name;
+  return (
+    <section className={MCP_CONNECTOR_CARD_CLASS_NAME} aria-label={t("settings:webSearch")}>
+      <div className="flex min-w-0 items-center gap-3">
+        <McpConnectorGlyph name={name} url={WEB_SEARCH_PRESET.url} />
+        <ConnectorRowText
+          title={t("settings:webSearchWithName", { name })}
+          description={
+            <Translation
+              message="settings:webSearchDescription"
+              values={{ name: name }}
+              components={{ privacyLink: <WebSearchPrivacyLink /> }}
+            />
+          }
+        />
+        <Switch
+          checked={connector !== undefined}
+          disabled={!props.loaded || props.busy}
+          aria-label={t("settings:webSearchWithName", { name })}
+          onCheckedChange={props.onToggle}
+        />
+      </div>
+      {connector ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--color-border-light)] pt-3">
+          <span className="text-ui-sm text-muted-foreground">
+            {connector.status === "needs-auth"
+              ? t("settings:needsSignIn")
+              : connector.usesApiKey
+                ? t("settings:webSearchUsesApiKey", { name })
+                : connector.authKind === "oauth"
+                  ? t("settings:webSearchSignedIn", { name })
+                  : t("settings:webSearchFree")}
+          </span>
+          <Button size="xs" variant="outline" disabled={props.busy} onClick={props.onChangeAccess}>
+            {connector.status === "needs-auth"
+              ? t("settings:connectorReconnect")
+              : t("settings:webSearchChangeAccess")}
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function AddCustomConnectorDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -380,6 +450,21 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
       }),
   });
 
+  const enableWebSearchMutation = useMutation({
+    mutationFn: () =>
+      ensureNativeApi().server.connectMcpConnector({
+        presetId: WEB_SEARCH_CONNECTOR_PRESET_ID,
+        signIn: false,
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: MCP_CONNECTORS_QUERY_KEY }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: t("settings:connectorConnectFailed", { name: WEB_SEARCH_PRESET.name }),
+        description: error instanceof Error ? error.message : t("chat:tryAgain"),
+      }),
+  });
+
   const onConnected = useCallback(
     (connector: McpConnector) => {
       setTarget(null);
@@ -413,19 +498,37 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
   const connectedUrls = new Set(
     connectors.flatMap((connector) => (connector.transport === "stdio" ? [] : [connector.url])),
   );
-  const visibleConnectors = connectors.filter((connector) =>
-    matchesSearch(
-      query,
-      connector.name,
-      connectorHost(connector),
-      presetDescription(connectorPreset(connector), t),
-    ),
+  const webSearch = connectors.find(isWebSearchConnector);
+  const showWebSearch = matchesSearch(
+    query,
+    WEB_SEARCH_PRESET.name,
+    t("settings:webSearch"),
+    t("settings:webSearchDescription", { name: WEB_SEARCH_PRESET.name }),
+  );
+  const toggleWebSearch = (on: boolean) => {
+    if (on) enableWebSearchMutation.mutate();
+    else if (webSearch) {
+      const hasAccount = webSearch.usesApiKey === true || webSearch.authKind === "oauth";
+      if (hasAccount) void disconnect(webSearch);
+      else disconnectMutation.mutate(webSearch.connectorId);
+    }
+  };
+  const visibleConnectors = connectors.filter(
+    (connector) =>
+      !isWebSearchConnector(connector) &&
+      matchesSearch(
+        query,
+        connector.name,
+        connectorHost(connector),
+        presetDescription(connectorPreset(connector), t),
+      ),
   );
   const shelves = MCP_CONNECTOR_CATEGORIES.map((category) => ({
     category,
     presets: MCP_CONNECTOR_PRESETS.filter(
       (preset) =>
         preset.category === category &&
+        preset.id !== WEB_SEARCH_CONNECTOR_PRESET_ID &&
         !connectedUrls.has(preset.url) &&
         matchesSearch(query, preset.name, presetDescription(preset, t)),
     ),
@@ -482,6 +585,18 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
         </SettingsEmptyState>
       ) : null}
 
+      {showWebSearch ? (
+        <WebSearchCard
+          connector={webSearch}
+          loaded={connectorsQuery.data !== undefined}
+          busy={enableWebSearchMutation.isPending || disconnectMutation.isPending}
+          onToggle={toggleWebSearch}
+          onChangeAccess={() => {
+            if (webSearch) setTarget(connectorTarget(webSearch));
+          }}
+        />
+      ) : null}
+
       {visibleConnectors.length > 0 ? (
         <ConnectorShelf title={t("settings:yourConnectors")} cards>
           {visibleConnectors.map((connector) => (
@@ -513,12 +628,19 @@ export function McpConnectorsSettingsPanel(props: { active: boolean }) {
       ))}
 
       {proposalsQuery.data
-        ?.filter((proposal) => proposal.state === "pending")
+        ?.filter(
+          (proposal) =>
+            proposal.state === "pending" &&
+            proposal.connector.presetId !== WEB_SEARCH_CONNECTOR_PRESET_ID,
+        )
         .map((proposal) => (
           <McpConnectorProposalCard key={proposal.proposalId} proposalId={proposal.proposalId} />
         ))}
 
-      {query.length > 0 && visibleConnectors.length === 0 && shelves.length === 0 ? (
+      {query.length > 0 &&
+      !showWebSearch &&
+      visibleConnectors.length === 0 &&
+      shelves.length === 0 ? (
         <SettingsEmptyState>
           {t("settings:connectorsNoMatches", { query: deferredSearch.trim() })}
         </SettingsEmptyState>

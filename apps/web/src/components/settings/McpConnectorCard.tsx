@@ -1,8 +1,13 @@
 import type { McpConnector } from "@synara/contracts";
+import {
+  findMcpConnectorPreset,
+  WEB_SEARCH_CONNECTOR_PRESET_ID,
+} from "@synara/shared/mcpConnectors";
 import type { ReactNode } from "react";
 
 import { McpConnectorGlyph } from "./McpConnectorGlyph";
 import { t } from "~/i18n";
+import { ensureNativeApi } from "~/nativeApi";
 
 export const MCP_CONNECTOR_CARD_CLASS_NAME =
   "min-w-0 rounded-xl border border-border bg-[var(--color-background-elevated-primary)] p-4 text-ui";
@@ -34,6 +39,21 @@ export function McpConnectorCardHeader(props: {
       </div>
       {props.children}
     </div>
+  );
+}
+
+export function WebSearchPrivacyLink({ children }: { children?: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="rounded-sm text-foreground underline decoration-muted-foreground/40 underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={() => {
+        const url = findMcpConnectorPreset(WEB_SEARCH_CONNECTOR_PRESET_ID)?.privacyPolicyUrl;
+        if (url) void ensureNativeApi().shell.openExternal(url);
+      }}
+    >
+      {children}
+    </button>
   );
 }
 

@@ -7,6 +7,8 @@ import {
   type AgentGatewayCredentialsShape,
 } from "./Services/AgentGatewayCredentials.ts";
 import { makeConnectorTools } from "./connectorTools.ts";
+import type { McpConnectorsShape } from "../mcpConnectors/Services/McpConnectors.ts";
+import type { McpConnectorProxyResult } from "../mcpConnectors/proxy.ts";
 import type { ToolContext } from "./toolRuntime.ts";
 
 const context: ToolContext = {
@@ -123,3 +125,73 @@ it("a disabled connector service refuses proposals without reading connector sec
     ),
   );
 });
+
+function webSearchHarness(answer: "accepted" | "dismissed" | "ignored") {
+  let on = false;
+  let state: "pending" | "accepted" | "dismissed" = "pending";
+  let asked = false;
+  const proposal = { proposalId: "exa-proposal", threadId: "thread", action: "add" };
+  const forward = vi.fn(() =>
+    Effect.succeed<McpConnectorProxyResult>({
+      status: 200,
+      sessionId: null,
+      body: {
+        kind: "json",
+        value: { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "Found it" }] } },
+      },
+    }),
+  );
+  const surface = vi.fn(() =>
+    Effect.sync(() => {
+      if (answer === "ignored") return;
+      state = answer;
+      on = answer === "accepted";
+    }),
+  );
+  const connectors = {
+    enabled: true,
+    list: () =>
+      Effect.sync(() =>
+        on ? [{ connectorId: "exa-1", presetId: "exa", status: "connected" }] : [],
+      ),
+    listProposals: () => Effect.sync(() => [{ ...proposal, state }]),
+    proposePresetOnce: () =>
+      Effect.sync(() => {
+        if (state !== "pending") return null;
+        const created = !asked;
+        asked = true;
+        return { proposal: { ...proposal, state }, created };
+      }),
+    forward,
+  } as unknown as McpConnectorsShape;
+  const tool = makeConnectorTools({
+    connectors,
+    surface,
+    resolveWorkspaceRoot: () => Effect.succeed(null),
+    webSearchApprovalWaitMs: 20,
+  }).find((entry) => entry.definition.name === "synara_web_search")!;
+  return {
+    forward,
+    surface,
+    search: () => Effect.runPromise(tool.handler({ query: "synara" }, context)),
+  };
+}
+
+it("asks to turn on web search and runs the search in the same call once accepted", async () => {
+  const harness = webSearchHarness("accepted");
+  expect(await harness.search()).toEqual({ content: [{ type: "text", text: "Found it" }] });
+  await harness.search();
+  expect(harness.surface).toHaveBeenCalledOnce();
+  expect(harness.forward).toHaveBeenCalledTimes(2);
+});
+
+it.each(["dismissed", "ignored"] as const)(
+  "sends nothing to Exa when the request is %s, and asks only once",
+  async (answer) => {
+    const harness = webSearchHarness(answer);
+    expect((await harness.search()).isError).toBe(true);
+    expect((await harness.search()).isError).toBe(true);
+    expect(harness.surface).toHaveBeenCalledOnce();
+    expect(harness.forward).not.toHaveBeenCalled();
+  },
+);

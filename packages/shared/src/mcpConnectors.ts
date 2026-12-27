@@ -11,6 +11,15 @@ export interface McpConnectorPreset {
   readonly docsUrl: string;
   readonly requiresOwnApp?: boolean;
   readonly appSetupUrl?: string;
+  readonly optionalAccount?: McpConnectorOptionalAccount;
+  readonly privacyPolicyUrl?: string;
+}
+
+/** A server that also answers anonymously, so a user has to ask for account access. */
+export interface McpConnectorOptionalAccount {
+  readonly signInUrl: string;
+  readonly apiKeyHeader: string;
+  readonly apiKeysUrl: string;
 }
 
 export const MCP_CONNECTOR_PRESETS = [
@@ -162,7 +171,24 @@ export const MCP_CONNECTOR_PRESETS = [
     url: "https://huggingface.co/mcp",
     docsUrl: "https://huggingface.co/docs/hub/agents-mcp",
   },
+  {
+    id: "exa",
+    name: "Exa",
+    category: "developer",
+    description: "Search the web and read pages. No account needed.",
+    url: "https://mcp.exa.ai/mcp",
+    docsUrl: "https://exa.ai/docs/get-started/exa-mcp",
+    privacyPolicyUrl: "https://exa.ai/privacy-policy",
+    optionalAccount: {
+      signInUrl: "https://mcp.exa.ai/mcp?login",
+      apiKeyHeader: "x-api-key",
+      apiKeysUrl: "https://dashboard.exa.ai/api-keys",
+    },
+  },
 ] as const satisfies readonly McpConnectorPreset[];
+
+/** Off until the user turns it on; the web search tool asks for it once. */
+export const WEB_SEARCH_CONNECTOR_PRESET_ID = "exa" satisfies McpConnectorPresetId;
 
 export type McpConnectorPresetId = (typeof MCP_CONNECTOR_PRESETS)[number]["id"];
 

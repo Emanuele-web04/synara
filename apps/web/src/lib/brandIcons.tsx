@@ -88,6 +88,25 @@ const SlackColorIcon: IconType = ({ className, style, title }) => (
   </svg>
 );
 
+// Official mark, from the logo on https://exa.ai/docs.
+const ExaIcon: IconType = ({ className, style, title }) => (
+  <svg
+    role="img"
+    viewBox="0 -5 214 214"
+    xmlns="http://www.w3.org/2000/svg"
+    fill="currentColor"
+    className={className}
+    style={style}
+    aria-hidden={title ? undefined : true}
+  >
+    {title ? <title>{title}</title> : null}
+    <path
+      fillRule="evenodd"
+      d="M124.124 4.57324L124.173 4.54004L207.284 136.354L207.247 136.403L214 147.114L214.008 147.118L205.52 171.335L192.63 175.842V175.866L113.78 203.442L113.772 203.418L112.128 203.992H101.88L100.282 203.435V203.442L21.4316 175.866V175.858L8.48828 171.33L0 147.114L6.77441 136.366L6.76562 136.354L84.1826 13.5752H84.1875L89.8809 4.54395L89.8926 4.55273L92.7627 0H121.241L124.124 4.57324ZM108.377 134.385C107.615 134.393 106.53 134.426 105.408 134.472L40.8887 157.045V162.105L105.192 184.597H108.812L173.165 162.089V157.045L108.377 134.385ZM116.732 37.5156V116.735L180.291 138.971L183.417 135.065L121.117 36.2568L116.732 37.5156ZM30.6035 135.033L33.7539 138.967L97.2715 116.752V37.5156L92.8867 36.2568L30.6035 135.033Z"
+    />
+  </svg>
+);
+
 // Official app artwork: https://paper.design/logos/app-icons/Paper%20App%20Icon%20512.png
 const PaperAppIcon: IconType = ({ className, style, title }) => (
   <img src={paperAppIcon} alt={title ?? ""} className={className} style={style} />
@@ -98,6 +117,7 @@ export const KNOWN_BRAND_ARTWORK: Record<string, BrandArtwork> = {
   canva: { icon: SiCanva, color: "#00C4CC" },
   cloudflare: { icon: SiCloudflare, color: "#F38020" },
   convex: { icon: SiConvex, color: "#EE342F" },
+  exa: { icon: ExaIcon, color: "#111111" },
   figma: { icon: SiFigma, color: "#F24E1E" },
   github: { icon: SiGithub, color: "#181717" },
   gmail: { icon: SiGmail, color: "#EA4335" },

@@ -28,6 +28,7 @@ export interface McpConnectorUpstreamRequest {
   readonly sessionId?: string | undefined;
   readonly protocolVersion?: string | undefined;
   readonly accessToken?: string | undefined;
+  readonly apiKey?: { readonly header: string; readonly value: string } | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -182,6 +183,7 @@ export async function forwardMcpConnectorRequest(
   if (request.sessionId) headers.set("mcp-session-id", request.sessionId);
   if (request.protocolVersion) headers.set("mcp-protocol-version", request.protocolVersion);
   if (request.accessToken) headers.set("authorization", `Bearer ${request.accessToken}`);
+  if (request.apiKey) headers.set(request.apiKey.header, request.apiKey.value);
 
   let collector: SseJsonRpcCollector | undefined;
   let response: OutboundHttpResponse;
@@ -263,6 +265,31 @@ export type McpConnectorProbeResult =
 function authenticateParameter(header: string, name: string): string | undefined {
   const match = new RegExp(`${name}="([^"]*)"`, "u").exec(header);
   return match?.[1] || undefined;
+}
+
+// Exa accepts anonymous MCP initialization even with an invalid API key.
+export async function verifyExaApiKey(apiKey: string): Promise<boolean> {
+  const url = "https://api.exa.ai/websets/v0/teams/me";
+  try {
+    const response = await outboundHttp.request({
+      policy: {
+        ...proxyPolicy(url),
+        service: "mcp-connector-probe",
+        timeoutMs: 10000,
+        maxResponseBytes: 64 * 1024,
+      },
+      url,
+      method: "GET",
+      headers: { "x-api-key": apiKey, accept: "application/json" },
+    });
+    if (response.status !== 200) return false;
+    const team: unknown = JSON.parse(new TextDecoder().decode(response.body));
+    return (
+      isRecord(team) && team.object === "team" && typeof team.id === "string" && team.id.length > 0
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function probeMcpConnector(
