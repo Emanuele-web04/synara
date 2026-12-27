@@ -68,6 +68,7 @@ import {
   swarmsRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
+import { UNARY_RPC_CAPACITY_QUEUE_WAIT_MS } from "./lib/expensiveReadRetry";
 import {
   advanceThreadDetailResumeCursor,
   buildThreadSubscribeInput,
@@ -2447,9 +2448,10 @@ describe("WsTransport", () => {
       const queued = transport.request(WS_METHODS.projectsReadFile, {}, { timeoutMs: null });
       const rejected = expect(queued).rejects.toMatchObject({
         code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED",
+        message: expect.not.stringContaining("WebSocket"),
         retryable: true,
       });
-      await vi.advanceTimersByTimeAsync(2_999);
+      await vi.advanceTimersByTimeAsync(UNARY_RPC_CAPACITY_QUEUE_WAIT_MS - 1);
       expect(runPromise).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
       await rejected;
