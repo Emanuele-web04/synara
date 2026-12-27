@@ -38,6 +38,8 @@ import {
   BROWSER_AUTOMATION_VIEWPORT_HEIGHT,
   BROWSER_AUTOMATION_VIEWPORT_WIDTH,
   classifyBrowserWindowOpen,
+  PINNED_SITE_SCOPE_PREFIX,
+  pinnedSiteForScope,
   isBlankBrowserTabUrl,
   normalizeBrowserPageZoomFactor,
   normalizeBrowserUrlInput as normalizeUrlInput,
@@ -219,6 +221,7 @@ export interface BrowserAutomationDownloadEvent {
 }
 
 export interface DesktopBrowserManagerOptions {
+  pinnedSitesEnabled?: boolean;
   onRuntimeReady?: (runtime: BrowserAutomationVisibleRuntime) => () => void;
   onHumanControl?: (threadId: ThreadId) => void;
   beforeInputEvent?: (event: Electron.Event, input: Electron.Input) => boolean;
@@ -305,6 +308,14 @@ function normalizeBounds(bounds: BrowserPanelBounds | null): BrowserPanelBounds 
     y: Math.max(0, Math.floor(bounds.y)),
     width,
     height,
+    ...(bounds.cornerRadius && Number.isFinite(bounds.cornerRadius)
+      ? {
+          cornerRadius: Math.max(
+            0,
+            Math.min(Math.floor(Math.min(width, height) / 2), Math.round(bounds.cornerRadius)),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -343,7 +354,7 @@ function browserBoundsSignature(bounds: BrowserPanelBounds | null): string {
     return "hidden";
   }
 
-  return `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
+  return `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}:${bounds.cornerRadius ?? 0}`;
 }
 
 function browserPresentationSignature(
@@ -1623,6 +1634,8 @@ export class DesktopBrowserManager {
   }
 
   setPanelBounds(input: BrowserSetPanelBoundsInput): void {
+    // Bounds arrive on a one-way channel, so ignore unavailable scopes without throwing.
+    if (this.isUnavailableScope(input.threadId)) return;
     this.perfCounters.setPanelBoundsCalls += 1;
     if (input.occluded) this.occludedThreadIds.add(input.threadId);
     else this.occludedThreadIds.delete(input.threadId);
@@ -1978,7 +1991,7 @@ export class DesktopBrowserManager {
     nextTabs = state.tabs;
 
     if (nextTabs.length === 0) {
-      const replacementTab = createBrowserTab();
+      const replacementTab = createBrowserTab(pinnedSiteForScope(input.threadId)?.url);
       state.tabs = [replacementTab];
       state.activeTabId = replacementTab.id;
       state.lastError = null;
@@ -2689,7 +2702,7 @@ export class DesktopBrowserManager {
       this.enforceBackgroundAutomationRuntimeBudget();
       return;
     }
-    runtime.view.setBorderRadius(0);
+    runtime.view.setBorderRadius(bounds.cornerRadius ?? 0);
     if (this.attachedRuntimeKey === runtime.key) {
       this.setRuntimeViewHidden(runtime, false);
       this.bringRuntimeViewToFront(runtime);
@@ -3330,7 +3343,15 @@ export class DesktopBrowserManager {
     };
   }
 
+  private isUnavailableScope(scope: ThreadId): boolean {
+    return (
+      scope.startsWith(PINNED_SITE_SCOPE_PREFIX) &&
+      (!this.options.pinnedSitesEnabled || !pinnedSiteForScope(scope))
+    );
+  }
+
   private getOrCreateState(threadId: ThreadId): ThreadBrowserState {
+    if (this.isUnavailableScope(threadId)) throw new Error("Pinned page unavailable.");
     const existing = this.states.get(threadId);
     if (existing) {
       return existing;
@@ -3521,7 +3542,11 @@ export class DesktopBrowserManager {
     this.sessionPolicy.ensureConfigured();
     const state = this.getOrCreateState(threadId);
     if (state.tabs.length === 0) {
-      const initialTab = createBrowserTab(normalizeUrlInput(initialUrl));
+      // Only seed a new workspace. Reopening a page from the rail or dock must
+      // preserve the active tab, its navigation history and any in-progress login.
+      const initialTab = createBrowserTab(
+        normalizeUrlInput(initialUrl ?? pinnedSiteForScope(threadId)?.url),
+      );
       state.tabs = [initialTab];
       state.activeTabId = initialTab.id;
     }

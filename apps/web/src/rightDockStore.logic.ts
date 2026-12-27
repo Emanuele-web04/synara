@@ -1,3 +1,4 @@
+import { isPinnedSiteId, PINNED_SITE_IDS, type PinnedSiteId } from "@synara/shared/browserSession";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { resolveTabAfterClose } from "./lib/tabStrip";
@@ -5,6 +6,7 @@ import { isPlainObject, sanitizeStringKeyedRecord } from "./persistedRecord";
 
 const RIGHT_DOCK_PANE_KINDS = [
   "browser",
+  ...PINNED_SITE_IDS,
   "device",
   "diff",
   "explorer",
@@ -325,6 +327,21 @@ export function closePaneInState(
 ): RightDockThreadState {
   const next = removePaneFromState(state, paneId);
   return next !== state && next.panes.length === 0 ? createDefaultRightDockState() : next;
+}
+
+/** Mask saved sites when unavailable. Preserve the open state so the user can
+ * still toggle an empty dock and launch a different tool. */
+export function withoutUnavailableSites(
+  state: RightDockThreadState,
+  enabled: readonly PinnedSiteId[],
+): RightDockThreadState {
+  return state.panes.reduce(
+    (current, pane) =>
+      isPinnedSiteId(pane.kind) && !enabled.includes(pane.kind)
+        ? removePaneFromState(current, pane.id)
+        : current,
+    state,
+  );
 }
 
 export function movePaneInState(

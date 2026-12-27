@@ -1,3 +1,4 @@
+import { isPinnedSiteId } from "@synara/shared/browserSession";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import { isWorkspaceRelativePathSafe } from "@synara/shared/path";
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId, TurnId } from "@synara/contracts";
@@ -242,7 +243,10 @@ export function SingleChatSurface(props: {
   const floatingBrowserVisible = shouldRenderFloatingBrowserPanel({
     hostThreadId: props.threadId,
     floatingThreadId: floatingBrowserRequested ? props.threadId : null,
-    dockBrowserVisible: dockState.open && activePane?.kind === "browser",
+    dockBrowserVisible:
+      dockState.open &&
+      activePane !== null &&
+      (activePane.kind === "browser" || isPinnedSiteId(activePane.kind)),
   });
 
   // Stable identities: these feed memoized result rows in the search palette,

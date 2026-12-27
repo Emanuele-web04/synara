@@ -393,6 +393,7 @@ import {
 } from "./audioLevelMonitor";
 import {
   AUDIO_TRAIL_BETA_FEATURE,
+  PINNED_SITES_BETA_FEATURE,
   isBetaFeatureEnabled,
   MATES_BETA_FEATURE,
   NOTCH_ISLAND_BETA_FEATURE,
@@ -672,6 +673,7 @@ const browserVault = new BrowserVault(Path.join(BASE_DIR, "browser-vault"), brow
 let browserSessionRestore: BrowserSessionRestore | undefined;
 const browserVaultCapture = new BrowserVaultCapture(browserVault);
 const browserManager = new DesktopBrowserManager({
+  pinnedSitesEnabled: isBetaFeatureEnabled(PINNED_SITES_BETA_FEATURE, desktopFlavor),
   onRuntimeReady: (runtime) => browserVaultCapture.register(runtime),
   onHumanControl: (threadId) => browserVaultCapture.noteHumanActivity(threadId),
   annotationPreloadPath: annotationGuestPreload,

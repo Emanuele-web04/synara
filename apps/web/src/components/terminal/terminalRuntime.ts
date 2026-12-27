@@ -19,6 +19,7 @@ import {
 import type { TerminalSessionSnapshot } from "@synara/contracts";
 import { Terminal } from "@xterm/xterm";
 
+import { openPinnedSiteLink } from "~/pinnedSites";
 import { readNativeApi } from "~/nativeApi";
 import { suppressQueryResponses } from "~/lib/suppressQueryResponses";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
@@ -1121,6 +1122,7 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
               if (!api) return;
 
               if (match.kind === "url") {
+                if (openPinnedSiteLink(match.text)) return;
                 void api.shell.openExternal(match.text).catch((error) => {
                   writeSystemMessage(terminal, describeErrorMessage(error, "Unable to open link"));
                 });

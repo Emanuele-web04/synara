@@ -1,4 +1,5 @@
 import { ProjectId, SpaceId } from "@synara/contracts";
+import { PINNED_SITE_IDS } from "@synara/shared/browserSession";
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_VOID_SPACE } from "./lib/spaceGrouping";
@@ -34,6 +35,7 @@ describe("rail item order", () => {
       "tasks",
       "pullRequests",
       "studio",
+      ...PINNED_SITE_IDS,
     ]);
   });
 
@@ -50,6 +52,7 @@ describe("rail item order", () => {
       "pullRequests",
       "automations",
       "studio",
+      ...PINNED_SITE_IDS,
     ]);
     expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 5)).toEqual([
       "home",
@@ -58,6 +61,25 @@ describe("rail item order", () => {
       "spaces",
       "inbox",
     ]);
+  });
+
+  it("orders and hides the pinned page and restores its active full-width rail item", () => {
+    const input = {
+      order: normalizeRailItemOrder(["linear", "home"]),
+      hidden: new Set(normalizeHiddenRailItems(["linear"])),
+      studioAvailable: false,
+      inboxAvailable: false,
+      matesAvailable: false,
+      infinityAvailable: false,
+      pinnedSiteIds: PINNED_SITE_IDS,
+    };
+    expect(buildRailItemOrder({ ...input, activeItem: "home" })).not.toContain("linear");
+    expect(buildRailItemOrder({ ...input, activeItem: "linear" })[0]).toBe("linear");
+    expect(railItemForPathname("/sites/linear")).toBe("linear");
+    expect(railItemShowsPanel("linear")).toBe(false);
+    expect(isRailItemAvailable("notion", { ...input, pinnedSiteIds: ["linear"] })).toBe(false);
+    expect(railItemForPathname("/sites/notion")).toBe("notion");
+    expect(buildRailItemOrder({ ...input, activeItem: "home" })).toContain("notion");
   });
 
   it("slots Infinity next to Home in saved orders, then keeps the place the user gave it", () => {
@@ -99,6 +121,7 @@ describe("rail item order", () => {
         activeItem: "home",
         studioAvailable: true,
         inboxAvailable: true,
+        pinnedSiteIds: PINNED_SITE_IDS,
         matesAvailable: false,
         infinityAvailable: true,
       }),

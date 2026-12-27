@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pinnedSiteLink } from "../pinnedSites";
 
 import {
   describeLinkChip,
@@ -6,6 +7,22 @@ import {
   parseBareComposerLink,
   trimTrailingLinkPunctuation,
 } from "./linkChips";
+
+it("preserves issue links but never claims unrelated origins or credentials", () => {
+  const href = "https://linear.app/acme/issue/ENG-12?view=all#comment";
+  expect(pinnedSiteLink(href)).toEqual({ id: "linear", href });
+  expect(pinnedSiteLink(href.replace("https:", "http:"))).toEqual({ id: "linear", href });
+  for (const origin of ["https://app.notion.com", "https://www.notion.so", "https://notion.so"]) {
+    const page = origin + "/example/plan?v=1#notes";
+    expect(pinnedSiteLink(page)).toEqual({ id: "notion", href: page });
+  }
+  expect(pinnedSiteLink("https://mcp.notion.com/")).toBeUndefined();
+  expect(pinnedSiteLink("https://www.notion.so.example.org/")).toBeUndefined();
+  expect(pinnedSiteLink("https://linear.app.example.org/")).toBeUndefined();
+  expect(pinnedSiteLink("https://other.example@linear.app/")).toBeUndefined();
+  expect(pinnedSiteLink("https://linear.app:8443/")).toBeUndefined();
+  expect(pinnedSiteLink("about:blank")).toBeUndefined();
+});
 
 describe("parseBareComposerLink", () => {
   it("ignores surrounding whitespace and trailing punctuation", () => {

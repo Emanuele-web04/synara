@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -25,6 +26,8 @@ import {
 import { localServerPrimaryLabel } from "@synara/shared/localServers";
 import {
   BROWSER_BLANK_URL,
+  pinnedSiteForUrl,
+  type PinnedSiteId,
   isBlankBrowserTabUrl,
   resolveCopyableBrowserTabUrl,
 } from "@synara/shared/browserSession";
@@ -33,6 +36,7 @@ import {
   isBrowserCopyLinkChord,
 } from "@synara/shared/browserShortcuts";
 
+import { pinnedSiteScope } from "~/pinnedSites";
 import { isElectron } from "~/env";
 import { CentralIcon } from "~/lib/central-icons";
 import { readNativeApi } from "~/nativeApi";
@@ -74,6 +78,7 @@ import {
   resolveBrowserRuntimePresentation,
   type BrowserAddressSuggestion,
 } from "./BrowserPanel.logic";
+import { SurfacePanelToggle } from "./chat/chatHeaderControls";
 import { BrowserTabStrip } from "./BrowserTabStrip";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import {
@@ -93,13 +98,16 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 import { settleAttempt } from "~/lib/settle";
 
-interface BrowserPanelProps {
+type BrowserPanelProps = (
+  | { threadId: ThreadId; siteId?: never }
+  | { siteId: PinnedSiteId; threadId?: never }
+) & {
   mode: DiffPanelMode;
-  threadId: ThreadId;
+  controlsSlot?: HTMLDivElement | null;
   onClosePanel: () => void;
   runtimeMode?: DockPaneRuntimeMode;
   onRequestLive?: () => void;
-}
+};
 
 const BROWSER_BOUNDS_SYNC_BURST_FRAMES = 30;
 const BROWSER_BOUNDS_SYNC_STABLE_FRAME_TARGET = 2;
@@ -621,11 +629,14 @@ function BrowserLocalServersHome({
 
 export function BrowserPanel({
   mode,
-  threadId,
+  threadId: chatId,
+  controlsSlot,
+  siteId,
   onClosePanel,
   runtimeMode: runtimeModeProp,
   onRequestLive,
 }: BrowserPanelProps) {
+  const threadId = siteId ? pinnedSiteScope(siteId) : chatId;
   const { t } = useTranslation();
 
   // Defaults belong in the body, never in the destructuring pattern: React Compiler cannot lower an
@@ -691,6 +702,7 @@ export function BrowserPanel({
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [browserRendererGeneration, setBrowserRendererGeneration] = useState(0);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [browserActionsMenuOpen, setBrowserActionsMenuOpen] = useState(false);
   const [isBrowserSurfaceOccluded, setIsBrowserSurfaceOccluded] = useState(false);
   const [previewFrame, setPreviewFrame] = useState<{ tabId: string; src: string } | null>(null);
@@ -700,9 +712,13 @@ export function BrowserPanel({
     threadBrowserState?.tabs[0] ??
     null;
   const activeTabId = activeTab?.id ?? null;
-  const usesNativeRuntime = activeTab?.runtimeSurface === "native";
+  const usesNativeRuntime = siteId !== undefined || activeTab?.runtimeSurface === "native";
   const popupOpenerTabIdsKey = resolvePopupOpenerTabIdsKey(threadBrowserState?.tabs);
   const activeTabInitialUrl = activeTab?.lastCommittedUrl ?? activeTab?.url ?? BROWSER_BLANK_URL;
+  const onPinnedSite =
+    siteId !== undefined &&
+    (!activeTab || pinnedSiteForUrl(URL.parse(activeTabInitialUrl)) === siteId);
+  const showControls = !isFloatingMode && (!onPinnedSite || controlsOpen);
   const readActiveTabInitialUrl = useEffectEvent(() => activeTabInitialUrl);
   const loading = activeTab?.isLoading ?? false;
   const activeTabIsBlank = isBlankBrowserTabUrl(activeTab);
@@ -729,14 +745,19 @@ export function BrowserPanel({
     !addressSuggestionsSuppressed &&
     browserAddressSuggestions.length > 0 &&
     runtimeReady;
-  const annotationMethods = api?.browser.annotations;
+  const annotationMethods = siteId ? undefined : api?.browser.annotations;
   const annotationController = useBrowserAnnotations({
     methods: annotationMethods,
     threadId,
     activeTabId,
     browserStateVersion: threadBrowserState?.version ?? 0,
     enabled:
-      isElectron && isLiveRuntime && workspaceReady && activeTab !== null && !showLocalServersHome,
+      !siteId &&
+      isElectron &&
+      isLiveRuntime &&
+      workspaceReady &&
+      activeTab !== null &&
+      !showLocalServersHome,
     annotations: browserAnnotations,
     addAnnotation: addBrowserAnnotation,
     onError: setLocalError,
@@ -1185,17 +1206,23 @@ export function BrowserPanel({
         });
       }
       const rect = element.getBoundingClientRect();
+      const desktopZoom = readDesktopZoomFactor();
       const presentation = resolveBrowserRuntimePresentation({
         native: usesNativeRuntime,
         floating: isFloatingMode,
         rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-        desktopZoom: readDesktopZoomFactor(),
+        desktopZoom,
       });
+      const cornerRadius = siteId
+        ? Math.round(Number.parseFloat(getComputedStyle(element).borderTopLeftRadius) * desktopZoom)
+        : 0;
       const bounds =
-        obscuredByOverlay || rect.width <= 0 || rect.height <= 0 ? null : presentation.bounds;
+        obscuredByOverlay || rect.width <= 0 || rect.height <= 0
+          ? null
+          : { ...presentation.bounds, ...(cornerRadius ? { cornerRadius } : {}) };
       const { surface, pageZoomFactor } = presentation;
       const nextKey = bounds
-        ? `${surface}:${Math.round(bounds.x)}:${Math.round(bounds.y)}:${Math.round(bounds.width)}:${Math.round(bounds.height)}:zoom-${pageZoomFactor}:preview-${isFloatingMode}`
+        ? `${surface}:${Math.round(bounds.x)}:${Math.round(bounds.y)}:${Math.round(bounds.width)}:${Math.round(bounds.height)}:radius-${cornerRadius}:zoom-${pageZoomFactor}:preview-${isFloatingMode}`
         : `${surface}:hidden:zoom-${pageZoomFactor}:preview-${isFloatingMode}`;
       lastMeasuredBoundsKeyRef.current = nextKey;
       if (lastSentBoundsRef.current === nextKey) {
@@ -1332,6 +1359,7 @@ export function BrowserPanel({
     isFloatingMode,
     showBrowserAddressSuggestions,
     showLocalServersHome,
+    siteId,
     threadId,
     usesNativeRuntime,
   ]);
@@ -1789,19 +1817,21 @@ export function BrowserPanel({
             )}
           </IconButton>
         </ButtonGroup>
-        <ButtonGroup label={t("computer:pageTools")}>
-          <BrowserAnnotationButton
-            controller={annotationController}
-            disabled={
-              !isLiveRuntime ||
-              !isElectron ||
-              !workspaceReady ||
-              !activeTab ||
-              showLocalServersHome ||
-              !annotationMethods
-            }
-          />
-        </ButtonGroup>
+        {!siteId && (
+          <ButtonGroup label={t("computer:pageTools")}>
+            <BrowserAnnotationButton
+              controller={annotationController}
+              disabled={
+                !isLiveRuntime ||
+                !isElectron ||
+                !workspaceReady ||
+                !activeTab ||
+                showLocalServersHome ||
+                !annotationMethods
+              }
+            />
+          </ButtonGroup>
+        )}
         <form
           className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
           onSubmit={(event) => {
@@ -1950,14 +1980,16 @@ export function BrowserPanel({
                 <BrowserActionMenuIcon icon={PlusIcon} />
                 <span>{t("computer:panel_newTab")}</span>
               </MenuItem>
-              <MenuItem
-                className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
-                disabled={!activeTab}
-                onClick={onCaptureScreenshot}
-              >
-                <BrowserActionMenuIcon icon={Camera01Icon} />
-                <span>{t("computer:panel_captureScreenshot")}</span>
-              </MenuItem>
+              {!siteId && (
+                <MenuItem
+                  className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
+                  disabled={!activeTab}
+                  onClick={onCaptureScreenshot}
+                >
+                  <BrowserActionMenuIcon icon={Camera01Icon} />
+                  <span>{t("computer:panel_captureScreenshot")}</span>
+                </MenuItem>
+              )}
               <MenuItem
                 className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
                 disabled={!activeTab}
@@ -1985,7 +2017,7 @@ export function BrowserPanel({
   if (!api && isLiveRuntime) {
     return (
       <div className="contents" data-browser-panel="true">
-        <DiffPanelShell mode={mode} header={isFloatingMode ? null : header}>
+        <DiffPanelShell mode={mode} header={showControls ? header : null}>
           <DiffPanelLoadingState label={t("computer:panel_browserUnavailable")} />
         </DiffPanelShell>
       </div>
@@ -1994,9 +2026,20 @@ export function BrowserPanel({
 
   return (
     <div className="contents" data-browser-panel="true">
-      <DiffPanelShell mode={mode} header={isFloatingMode ? null : header}>
+      {onPinnedSite && controlsSlot
+        ? createPortal(
+            <SurfacePanelToggle
+              icon={GlobeIcon}
+              state={{ open: controlsOpen, onOpenChange: setControlsOpen }}
+              ariaLabel={t("computer:browserControls")}
+              tooltip={t("computer:browserControls")}
+            />,
+            controlsSlot,
+          )
+        : null}
+      <DiffPanelShell mode={mode} header={showControls ? header : null}>
         <div className="flex min-h-0 flex-1 flex-col">
-          {!isFloatingMode ? (
+          {showControls ? (
             <BrowserTabStrip
               tabs={threadBrowserState?.tabs ?? []}
               activeTabId={activeTabId}
@@ -2007,7 +2050,12 @@ export function BrowserPanel({
               onCreateTab={onCreateTab}
             />
           ) : null}
-          <div className="relative min-h-0 flex-1 bg-transparent">
+          <div
+            className={cn(
+              "relative min-h-0 flex-1 bg-transparent",
+              siteId && "overflow-hidden rounded-[var(--app-rail-inset-radius,var(--radius-xl))]",
+            )}
+          >
             {!isLiveRuntime ? (
               <BrowserRuntimePreview
                 title={activeTab?.title || t("computer:panel_browserIsSleeping")}
@@ -2024,6 +2072,7 @@ export function BrowserPanel({
                 data-floating-browser-viewport={isFloatingMode ? "true" : undefined}
                 className={cn(
                   "absolute overflow-hidden",
+                  siteId && "rounded-[inherit]",
                   isFloatingMode ? "bg-transparent" : "bg-[#0d0d0d]",
                   isFloatingMode && "rounded-[10px] [clip-path:inset(0_round_10px)]",
                   "inset-0",
