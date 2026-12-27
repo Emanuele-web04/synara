@@ -346,7 +346,7 @@ export async function createE2eFixture(databaseUrl: string): Promise<E2eFixture>
         hostname: `E2E headless host ${randomUUID()}`,
         devicePollDelayMs: 10,
         stdout: (line) => {
-          const match = /enter code ([A-Z2-9]{8})/.exec(line);
+          const match = /\bEnter ([A-Z2-9]{8})\b/.exec(line);
           if (match?.[1]) resolveUserCode(match[1]);
         },
       });

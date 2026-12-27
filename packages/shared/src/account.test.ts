@@ -515,7 +515,14 @@ describe("createAccountClient", () => {
       const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
 
       await client.replaceHostEndpoints("proof", host.id, []);
-      await client.getHostAuthorization("proof", host.id);
+      await client.getHostAuthorization("proof", host.id, undefined, {
+        generation: "generation-1",
+        status: "online",
+      });
+      expect(fetchMock.mock.calls[1]![1].headers).toMatchObject({
+        "X-Synara-Tunnel-Status": "online",
+        "X-Synara-Tunnel-Generation": "generation-1",
+      });
       await client.unlinkHost("proof", host.id);
 
       for (const [, init] of fetchMock.mock.calls) {

@@ -7,6 +7,7 @@ import {
   DeleteAccountResponse,
   type DeleteAccountRequest,
   RemoteTunnelResponse,
+  type TunnelStatus,
   SaveInboxRecapRequest,
   SavedInboxRecap,
   ListSavedInboxRecapsResponse,
@@ -316,6 +317,7 @@ export interface AccountClient {
     hostProof: string,
     hostId: string,
     signal?: AbortSignal,
+    tunnel?: { readonly generation: string; readonly status: TunnelStatus },
   ): Promise<HostAuthorizationSnapshot>;
   acknowledgeDeviceRevocations(
     hostProof: string,
@@ -863,10 +865,22 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       });
     },
 
-    async getHostAuthorization(hostProof, hostId, signal) {
+    async getHostAuthorization(hostProof, hostId, signal, tunnel) {
       return requestJson(
         `/api/v1/hosts/${encodeURIComponent(hostId)}/authorization`,
-        { method: "GET", headers: hostProofHeaders(hostProof), ...(signal ? { signal } : {}) },
+        {
+          method: "GET",
+          headers: {
+            ...hostProofHeaders(hostProof),
+            ...(tunnel
+              ? {
+                  "X-Synara-Tunnel-Status": tunnel.status,
+                  "X-Synara-Tunnel-Generation": tunnel.generation,
+                }
+              : {}),
+          },
+          ...(signal ? { signal } : {}),
+        },
         HostAuthorizationSnapshotSchema,
       );
     },

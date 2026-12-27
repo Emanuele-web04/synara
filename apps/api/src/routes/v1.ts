@@ -1490,9 +1490,7 @@ export function createV1Routes(deps: {
         ...toAccountHost(row),
         endpoints: [
           ...row.endpoints.filter((endpoint) => endpoint.transport !== "cloudflare"),
-          ...(managedEndpoints?.has(row.id)
-            ? [{ transport: "cloudflare" as const, url: managedEndpoints.get(row.id)! }]
-            : []),
+          ...(managedEndpoints?.has(row.id) ? [managedEndpoints.get(row.id)!] : []),
         ],
         mine: row.ownerUserId === session.userId,
       })),
@@ -1902,6 +1900,7 @@ export function createV1Routes(deps: {
   });
 
   v1.get("/hosts/:id/authorization", async (c) => {
+    const receivedAt = performance.now();
     try {
       // No host row lock: a WorkOS round trip can take its 15s timeout and a lock would stall every grant, patch and unlink;
       // the snapshot is advisory.
@@ -2017,6 +2016,10 @@ export function createV1Routes(deps: {
       if (body.ownerInOrg) {
         const accessDenied = await requireRemoteAccess(c, host.ownerUserId);
         if (accessDenied) return accessDenied;
+        const status = c.req.header("X-Synara-Tunnel-Status");
+        const generation = c.req.header("X-Synara-Tunnel-Generation");
+        if ((status === "online" || status === "offline") && generation && generation.length <= 64)
+          deps.tunnels?.reportStatus(host, generation, status, receivedAt);
       } else {
         markAccessOutcome(c, "owner_not_member");
       }
@@ -2127,11 +2130,11 @@ export function createV1Routes(deps: {
         if (managedEndpoints) {
           for (const hostId of grantedHostIds) {
             const entry = results[hostId];
-            const tunnelUrl = managedEndpoints.get(hostId);
-            if (entry?.ok && tunnelUrl) {
+            const endpoint = managedEndpoints.get(hostId);
+            if (entry?.ok && endpoint) {
               results[hostId] = {
                 ...entry,
-                endpoints: [...entry.endpoints, { transport: "cloudflare", url: tunnelUrl }],
+                endpoints: [...entry.endpoints, endpoint],
               };
             }
           }
