@@ -77,6 +77,7 @@ const ReadFromSequenceRequestSchema = Schema.Struct({
   includeBoundaryEvent: Schema.Boolean,
   eventTypes: Schema.Array(Schema.String),
   activityKinds: Schema.Array(Schema.String),
+  excludeStreamingReplies: Schema.Boolean,
 });
 const threadEventRangeFields = {
   threadId: Schema.String,
@@ -373,10 +374,19 @@ export const buildReadEventRowsFromSequenceQuery = (
             OR json_extract(payload_json, '$.activity.kind') IN ${sql.in(request.activityKinds)}
           )
         `;
+  const streamingReplyFilter = request.excludeStreamingReplies
+    ? sql`
+          AND (
+            +event_type <> 'thread.message-sent'
+            OR json_extract(payload_json, '$.role') = 'user'
+            OR COALESCE(json_extract(payload_json, '$.streaming'), 0) = 0
+          )
+        `
+    : sql``;
   const filteredEventPredicate =
     request.eventTypes.length === 0
       ? sql`0`
-      : sql`(+event_type IN ${sql.in(request.eventTypes)} ${activityKindFilter})`;
+      : sql`(+event_type IN ${sql.in(request.eventTypes)} ${activityKindFilter} ${streamingReplyFilter})`;
   const replayFilter = !request.filterEnabled
     ? sql``
     : request.includeBoundaryEvent
@@ -752,6 +762,7 @@ const makeEventStore = Effect.gen(function* () {
           includeBoundaryEvent: filter?.includeBoundaryEvent === true,
           eventTypes: [...(filter?.eventTypes ?? [])],
           activityKinds: [...(filter?.activityKinds ?? [])],
+          excludeStreamingReplies: filter?.excludeStreamingReplies === true,
         }).pipe(
           Effect.mapError(
             toPersistenceSqlOrDecodeError(

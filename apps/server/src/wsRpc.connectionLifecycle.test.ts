@@ -27,7 +27,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Deferred, Duration, Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
 import { Headers, HttpRouter, HttpServerRequest } from "effect/unstable/http";
-import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/unstable/rpc";
+import { Rpc, RpcGroup, RpcSerialization } from "effect/unstable/rpc";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
 
@@ -69,6 +69,7 @@ import {
 import { makeCurrentWsFeatureCompatibilitySearchParams } from "./wsCompatibility";
 import { bufferLiveUiStream } from "./wsStreamBackpressure";
 import { makeCursorSafeSnapshotLiveStream } from "./wsSnapshotLiveStream";
+import { toWindowedHttpEffectWebsocket } from "./wsStreamWindow";
 import { ComputerEventInterests } from "./computer/computerEventInterests";
 import { hostConnectionRouteLayer } from "./hostConnections/httpRoute";
 import {
@@ -478,7 +479,7 @@ async function startTestServer(
       ),
       yield* Effect.scope,
     );
-    return yield* RpcServer.toHttpEffectWebsocket(PingRpcGroup).pipe(Effect.provide(handlers));
+    return yield* toWindowedHttpEffectWebsocket(PingRpcGroup).pipe(Effect.provide(handlers));
   }).pipe(
     Effect.map((httpEffect) =>
       Effect.gen(function* () {

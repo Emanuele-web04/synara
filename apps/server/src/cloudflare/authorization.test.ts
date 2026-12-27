@@ -96,6 +96,7 @@ describe("remote authorization lease", () => {
     });
     await vi.waitFor(() => expect(refresh.mock.calls.length).toBeGreaterThan(10));
     expect(poll.available()).toBe(false);
+    expect(poll.lastCheckAdmitted()).toBe(false);
     expect(unavailable).not.toHaveBeenCalledWith(true);
     abort.abort();
     await poll.done;
@@ -380,6 +381,7 @@ describe("remote authorization lease", () => {
         expect(poll.available()).toBe(false);
         expect(unavailable).toHaveBeenCalledWith(false);
         expect(log).not.toHaveBeenCalled();
+        expect(poll.lastCheckAdmitted()).toBe(true);
       } finally {
         abort.abort();
         await poll.done;

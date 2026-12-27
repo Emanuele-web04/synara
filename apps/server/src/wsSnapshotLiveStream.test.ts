@@ -15,6 +15,7 @@ import {
 } from "effect";
 import { describe, expect, it } from "vitest";
 
+import { keepLatestShellEventPerThread } from "./orchestration/threadShellEvents";
 import {
   makeCursorSafeSnapshotLiveStream,
   makeResnapshotEscalationTracker,
@@ -707,6 +708,41 @@ describe("makeCursorSafeSnapshotLiveStream", () => {
       { kind: "replay", events: [event(4), event(highWater)], highWaterSequence: highWater },
       { kind: "event", event: event(highWater + 1) },
     ]);
+  });
+
+  it("counts the resume limit after dropping superseded shell events, then continues live", async () => {
+    const rename = (sequence: number) =>
+      ({
+        ...activityEvent(sequence, ""),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: ThreadId.makeUnsafe("stream-thread"),
+          title: `Title ${sequence}`,
+          updatedAt: `at-${sequence}`,
+        },
+      }) as OrchestrationEvent;
+    const renames = Array.from({ length: 300 }, (_, index) => rename(index + 1));
+    const resume = (batchReplay: boolean) =>
+      Effect.runPromise(
+        makeCursorSafeSnapshotLiveStream({
+          subscribeLive: Effect.succeed(Stream.make(rename(300), rename(301))),
+          snapshot: Effect.succeed({ snapshotSequence: 300 }),
+          snapshotSequence: (snapshot) => snapshot.snapshotSequence,
+          getHighWaterSequence: Effect.succeed(300),
+          resumeFromSequence: 0,
+          resumeReplayFits: () => Effect.succeed(true),
+          batchReplay,
+          replay: (from) => (from === 0 ? Stream.fromIterable(renames) : Stream.empty),
+          coalescedReplay: () => Stream.fromIterable(keepLatestShellEventPerThread(renames)),
+        }).pipe(Stream.take(2), Stream.runCollect),
+      ).then((items) => Array.from(items));
+
+    expect(await resume(true)).toEqual([
+      { kind: "replay", events: [rename(300)], highWaterSequence: 300 },
+      { kind: "event", event: rename(301) },
+    ]);
+    // A client that did not ask for a batch keeps the plain journal events and their limit.
+    expect((await resume(false))[0]?.kind).toBe("snapshot");
   });
 
   it("loads a fresh snapshot if a purge made the captured global replay incomplete", async () => {

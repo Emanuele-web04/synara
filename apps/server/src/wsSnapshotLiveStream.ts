@@ -166,6 +166,11 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
     fromSequenceExclusive: number,
     throughSequenceInclusive: number,
   ) => Stream.Stream<OrchestrationEvent, E>;
+  /** Replaces `replay` for a batched resume; may drop events that a later one supersedes, never merge text. */
+  readonly coalescedReplay?: (
+    fromSequenceExclusive: number,
+    throughSequenceInclusive: number,
+  ) => Stream.Stream<OrchestrationEvent, E>;
   readonly resumeFromSequence?: number | undefined;
   readonly batchReplay?: boolean | undefined;
   readonly emitEmptyBatchReplay?: boolean | undefined;
@@ -249,8 +254,9 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
           };
           yield* Effect.addFinalizer(() => Effect.sync(releaseResumeRows));
           let resumeBytes = 0;
+          const replay = (input.batchReplay && input.coalescedReplay) || input.replay;
           const canResume = yield* duringLive(
-            input.replay(resumeFromSequence, highWaterSequence).pipe(
+            replay(resumeFromSequence, highWaterSequence).pipe(
               Stream.filter(
                 (event) =>
                   event.sequence > resumeFromSequence && event.sequence <= highWaterSequence,
@@ -301,8 +307,8 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
                       (event): SnapshotLiveStreamItem<Snapshot> => ({ kind: "event", event }),
                     ),
                   );
-            const replay = replayItems.pipe(Stream.ensuring(Effect.sync(releaseResumeRows)));
-            return Stream.concat(finite(replay), liveAfterFence);
+            const prelude = replayItems.pipe(Stream.ensuring(Effect.sync(releaseResumeRows)));
+            return Stream.concat(finite(prelude), liveAfterFence);
           }
           releaseResumeRows();
         }

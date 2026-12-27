@@ -41,6 +41,8 @@ function legacyCheckpointLookup(args: string) {
     : undefined;
 }
 
+const gitOutput = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+
 describe("CheckpointStoreLive", () => {
   let runtime: ManagedRuntime.ManagedRuntime<CheckpointStore, unknown> | null = null;
 
@@ -110,6 +112,56 @@ describe("CheckpointStoreLive", () => {
         yield* Fiber.join(second);
       }),
     );
+  });
+
+  it("reads HEAD after the scan, while it writes the tree, and records both in one commit", async () => {
+    let headRead: (() => void) | undefined;
+    const headGate = new Promise<void>((resolve) => {
+      headRead = resolve;
+    });
+    let head = "before-pull";
+    const execute = vi.fn<GitCoreShape["execute"]>((input) => {
+      const args = input.args.join(" ");
+      if (args === "rev-parse --verify --quiet HEAD^{commit}")
+        return Effect.succeed(gitOutput(`${head}\n`));
+      if (args.startsWith("reflog show ")) {
+        headRead?.();
+        return Effect.succeed(gitOutput(`${head}\tHEAD@{0}\tcommit: x\0`));
+      }
+      if (args === "add -A -- .")
+        return Effect.promise(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          head = "after-pull";
+          return gitOutput("");
+        });
+      // Never finishes if the HEAD reads wait for the tree.
+      if (args === "write-tree")
+        return Effect.promise(() => headGate).pipe(Effect.as(gitOutput("tree-oid\n")));
+      if (args.startsWith("commit-tree ")) return Effect.succeed(gitOutput("commit-oid\n"));
+      return Effect.succeed(gitOutput(""));
+    });
+    runtime = ManagedRuntime.make(
+      CheckpointStoreLive.pipe(
+        Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        yield* store.captureCheckpoint({
+          cwd: "/repo",
+          checkpointRef: CheckpointRef.makeUnsafe("refs/synara-checkpoints/thread/message"),
+        });
+      }),
+    );
+
+    const calls = execute.mock.calls.map(([call]) => call.args);
+    expect(calls.find(([command]) => command === "commit-tree")).toEqual(
+      expect.arrayContaining(["tree-oid", expect.stringContaining("after-pull")]),
+    );
+    expect(calls.at(-1)?.[0]).toBe("update-ref");
   });
 
   it("seeds a capture from the working index so Git can reuse its stat cache", async () => {

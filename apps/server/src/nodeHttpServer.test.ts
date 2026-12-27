@@ -6,8 +6,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Deferred, Effect, Exit, Scope } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import { describe, expect, it } from "vitest";
+import WebSocket from "ws";
 
-import { makeBoundedNodeHttpServer } from "./nodeHttpServer";
+import {
+  connectInProcess,
+  makeBoundedNodeHttpServer,
+  upgradeNativeWebSocket,
+} from "./nodeHttpServer";
 
 function waitForConnect(socket: Socket): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -63,7 +68,83 @@ function openPendingUpgrade(port: number, server: http.Server) {
   });
 }
 
+async function serveUpgrades(
+  route: Effect.Effect<unknown, unknown, HttpServerRequest.HttpServerRequest | Scope.Scope>,
+) {
+  const scope = await Effect.runPromise(Scope.make("sequential"));
+  const server = http.createServer();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const httpServer = yield* makeBoundedNodeHttpServer(() => server, {
+        host: "127.0.0.1",
+        port: 0,
+      });
+      yield* httpServer.serve(
+        route.pipe(
+          Effect.catch(() => Effect.void),
+          Effect.as(HttpServerResponse.empty()),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Scope.provide(scope)),
+  );
+  return {
+    server,
+    port: (server.address() as net.AddressInfo).port,
+    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+  };
+}
+
 describe("bounded Node HTTP server socket lifecycle", () => {
+  it("stops after a peer left while its upgrade was being authorized", async () => {
+    const authorized = Deferred.makeUnsafe<void>();
+    const settled = Deferred.makeUnsafe<void>();
+    const { server, port, close } = await serveUpgrades(
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        yield* Deferred.await(authorized);
+        const socket = yield* request.modify({ headers: request.headers }).upgrade;
+        yield* socket.run(() => undefined);
+      }).pipe(Effect.ensuring(Deferred.succeed(settled, undefined))),
+    );
+    const { client, socket } = await withTimeout(openPendingUpgrade(port, server), "upgrade");
+    const left = new Promise((resolve) => socket.once("end", resolve));
+    client.end();
+    socket.resume();
+    await withTimeout(left, "peer to leave");
+
+    await Effect.runPromise(Deferred.succeed(authorized, undefined));
+    await withTimeout(Effect.runPromise(Deferred.await(settled)), "upgrade to settle");
+    await withTimeout(close(), "server to stop");
+  });
+
+  it("stops after a handler answered a socket that had already closed", async () => {
+    const closed = Deferred.makeUnsafe<void>();
+    const answered = Deferred.makeUnsafe<void>();
+    const { port, close } = await serveUpgrades(
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const socket = yield* request.upgrade;
+        const write = yield* socket.writer;
+        yield* Effect.forkScoped(
+          Deferred.await(closed).pipe(
+            Effect.andThen(write("late answer")),
+            Effect.andThen(Deferred.succeed(answered, undefined)),
+            Effect.uninterruptible,
+          ),
+        );
+        yield* socket
+          .run(() => undefined)
+          .pipe(Effect.ensuring(Deferred.succeed(closed, undefined)));
+      }),
+    );
+    const client = new WebSocket(`ws://127.0.0.1:${port}/`);
+    await withTimeout(new Promise((resolve) => client.once("open", resolve)), "client to open");
+    client.terminate();
+
+    await withTimeout(Effect.runPromise(Deferred.await(answered)), "late answer to settle");
+    await withTimeout(close(), "server to stop");
+  });
+
   it("survives peer resets while a WebSocket upgrade route is still pending", async () => {
     const scope = await Effect.runPromise(Scope.make("sequential"));
     let nodeServer: http.Server | null = null;
@@ -137,5 +218,77 @@ describe("bounded Node HTTP server socket lifecycle", () => {
       await releasePendingUpgrades();
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
+  });
+});
+
+describe("in-process connections", () => {
+  it("carries whole frames in order and closes both ends when either one is terminated", async () => {
+    const scope = await Effect.runPromise(Scope.make("sequential"));
+    const accepted: WebSocket[] = [];
+    let port = 0;
+    const open = async () => {
+      const link = connectInProcess(port);
+      if (!link) throw new Error("Expected an in-process connection");
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/`, { createConnection: () => link });
+      await withTimeout(
+        new Promise((resolve, reject) => socket.once("open", resolve).once("error", reject)),
+        "in-process upgrade",
+      );
+      return { socket, peer: accepted.at(-1)! };
+    };
+    const closed = (socket: WebSocket) =>
+      withTimeout(new Promise<void>((resolve) => socket.once("close", () => resolve())), "close");
+
+    try {
+      port = await Effect.runPromise(
+        Scope.provide(
+          Effect.gen(function* () {
+            let nodeServer!: http.Server;
+            const httpServer = yield* makeBoundedNodeHttpServer(
+              () => (nodeServer = http.createServer()),
+              { host: "127.0.0.1", port: 0 },
+            );
+            yield* httpServer.serve(
+              Effect.gen(function* () {
+                const request = yield* HttpServerRequest.HttpServerRequest;
+                const socket = yield* Effect.orDie(upgradeNativeWebSocket(request.source));
+                accepted.push(socket);
+                socket.on("message", (data, binary) => socket.send(data, { binary }));
+                yield* Effect.promise(
+                  () => new Promise<void>((resolve) => socket.once("close", () => resolve())),
+                );
+                return HttpServerResponse.empty();
+              }).pipe(Effect.scoped),
+            );
+            return (nodeServer.address() as net.AddressInfo).port;
+          }).pipe(Effect.provide(NodeServices.layer)),
+          scope,
+        ),
+      );
+
+      const first = await open();
+      const sent = [2_000_000, 3, 70_000].map((size, index) => Buffer.alloc(size, index + 1));
+      const echoed: Buffer[] = [];
+      const received = new Promise<void>((resolve) =>
+        first.socket.on("message", (data: Buffer) => {
+          if (echoed.push(data) === sent.length) resolve();
+        }),
+      );
+      for (const frame of sent) first.socket.send(frame);
+      await withTimeout(received, "echoed frames");
+      expect(echoed.every((frame, index) => frame.equals(sent[index]!))).toBe(true);
+
+      const peerClosed = closed(first.peer);
+      first.socket.terminate();
+      await peerClosed;
+
+      const second = await open();
+      const clientClosed = closed(second.socket);
+      second.peer.terminate();
+      await clientClosed;
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+    expect(connectInProcess(port)).toBeUndefined();
   });
 });

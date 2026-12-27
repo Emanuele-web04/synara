@@ -104,7 +104,7 @@ const makeCheckpointStore = Effect.gen(function* () {
       })
       .pipe(Effect.map((result) => result.code === 0));
 
-  const seedCheckpointIndex = (cwd: string, tempIndexPath: string) =>
+  const resolveWorkingIndex = (cwd: string) =>
     Effect.gen(function* () {
       const indexPathResult = yield* git.execute({
         operation: "CheckpointStore.resolveWorkingIndex",
@@ -117,9 +117,12 @@ const makeCheckpointStore = Effect.gen(function* () {
         return null;
       }
 
-      const indexPath = path.isAbsolute(indexPathRaw)
-        ? indexPathRaw
-        : path.resolve(cwd, indexPathRaw);
+      return path.isAbsolute(indexPathRaw) ? indexPathRaw : path.resolve(cwd, indexPathRaw);
+    });
+
+  const seedCheckpointIndex = (indexPath: string | null, tempIndexPath: string) =>
+    Effect.gen(function* () {
+      if (indexPath === null) return null;
       const indexExists = yield* fs.exists(indexPath).pipe(Effect.orElseSucceed(() => false));
       if (!indexExists) {
         return null;
@@ -193,11 +196,17 @@ const makeCheckpointStore = Effect.gen(function* () {
     Effect.gen(function* () {
       const operation = "CheckpointStore.captureCheckpoint";
 
-      if (input.skipIfExists) {
-        const existingCommit = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
-        if (existingCommit !== null) {
-          return;
-        }
+      const [existingCommit, workingIndexPath] = yield* Effect.all(
+        [
+          input.skipIfExists
+            ? resolveCheckpointCommit(input.cwd, input.checkpointRef)
+            : Effect.succeed(null),
+          resolveWorkingIndex(input.cwd),
+        ],
+        { concurrency: 2 },
+      );
+      if (existingCommit !== null) {
+        return;
       }
 
       yield* Effect.acquireUseRelease(
@@ -214,7 +223,7 @@ const makeCheckpointStore = Effect.gen(function* () {
               GIT_COMMITTER_EMAIL: "synara@users.noreply.github.com",
             };
 
-            const workingIndexInfo = yield* seedCheckpointIndex(input.cwd, tempIndexPath);
+            const workingIndexInfo = yield* seedCheckpointIndex(workingIndexPath, tempIndexPath);
             if (workingIndexInfo === null && (yield* hasHeadCommit(input.cwd))) {
               yield* git.execute({
                 operation,
@@ -250,34 +259,44 @@ const makeCheckpointStore = Effect.gen(function* () {
               env: commitEnv,
             });
 
-            const writeTreeResult = yield* git.execute({
-              operation,
-              cwd: input.cwd,
-              args: ["write-tree"],
-              env: commitEnv,
-            });
-            const treeOid = writeTreeResult.stdout.trim();
-            if (treeOid.length === 0) {
-              return yield* new GitCommandError({
+            const writeTree = Effect.gen(function* () {
+              const writeTreeResult = yield* git.execute({
                 operation,
-                command: "git write-tree",
                 cwd: input.cwd,
-                detail: "git write-tree returned an empty tree oid.",
+                args: ["write-tree"],
+                env: commitEnv,
               });
-            }
+              const treeOid = writeTreeResult.stdout.trim();
+              if (treeOid.length === 0) {
+                return yield* new GitCommandError({
+                  operation,
+                  command: "git write-tree",
+                  cwd: input.cwd,
+                  detail: "git write-tree returned an empty tree oid.",
+                });
+              }
+              return treeOid;
+            });
+
+            const readHeadTrailer = Effect.gen(function* () {
+              const headCommit = yield* resolveHeadCommit(input.cwd);
+              if (headCommit === null) return null;
+              const newestReflogEntry = yield* readHeadReflog(input.cwd, 1).pipe(
+                Effect.map((result) =>
+                  result.code === 0 && result.stdout.startsWith(`${headCommit}\t`)
+                    ? result.stdout.split("\0", 1)[0]
+                    : undefined,
+                ),
+                Effect.orElseSucceed(() => undefined),
+              );
+              return formatCheckpointHeadTrailer(headCommit, newestReflogEntry);
+            });
+            // HEAD is read only after the scan: a pull that lands during it must not be credited to the turn.
+            const [treeOid, headTrailer] = yield* Effect.all([writeTree, readHeadTrailer], {
+              concurrency: 2,
+            });
 
             const message = `Synara checkpoint ref=${input.checkpointRef}`;
-            const headCommit = yield* resolveHeadCommit(input.cwd);
-            const newestReflogEntry = headCommit
-              ? yield* readHeadReflog(input.cwd, 1).pipe(
-                  Effect.map((result) =>
-                    result.code === 0 && result.stdout.startsWith(`${headCommit}\t`)
-                      ? result.stdout.split("\0", 1)[0]
-                      : undefined,
-                  ),
-                  Effect.orElseSucceed(() => undefined),
-                )
-              : undefined;
             const commitTreeResult = yield* git.execute({
               operation,
               cwd: input.cwd,
@@ -286,9 +305,7 @@ const makeCheckpointStore = Effect.gen(function* () {
                 treeOid,
                 "-m",
                 message,
-                ...(headCommit
-                  ? ["-m", formatCheckpointHeadTrailer(headCommit, newestReflogEntry)]
-                  : []),
+                ...(headTrailer === null ? [] : ["-m", headTrailer]),
               ],
               env: commitEnv,
             });
