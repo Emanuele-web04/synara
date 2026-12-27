@@ -38,6 +38,7 @@ import {
   setEditorServiceStatus,
   supportsProjectIntelligence,
   takeEditorLocation,
+  TYPESCRIPT_MARKER_OWNER,
   type EditorModelEntry,
 } from "./editorModels";
 import { editorAppearance, monaco } from "./editorRuntime";
@@ -847,7 +848,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
             const diagnostics = result.diagnostics ?? [];
             monaco.editor.setModelMarkers(
               entry.model,
-              "synara.typescript",
+              TYPESCRIPT_MARKER_OWNER,
               diagnostics.map((item) => ({
                 ...offsetRange(entry.model, item),
                 message: item.message,

@@ -198,6 +198,13 @@ function multiTerminalHistoryLogPath(
   return path.join(logsDir, multiTerminalHistoryLogName(threadId, terminalId));
 }
 
+const authLaunch = async () => ({
+  command: process.execPath,
+  args: ["login"],
+  cwd: process.cwd(),
+  env: {},
+});
+
 describe("TerminalManager", () => {
   const tempDirs: string[] = [];
 
@@ -390,6 +397,105 @@ describe("TerminalManager", () => {
     } finally {
       await manager.dispose();
     }
+  });
+
+  describe("abandoned authentication terminals", () => {
+    const authInput = (threadId: string) =>
+      openInput({ threadId, providerAuthInstanceId: "codex_work" });
+    const quietProcesses = {
+      providerAuthResolver: authLaunch,
+      subprocessChecker: async () => false,
+      processTreeKiller: { capture: () => ({ descendants: [] }), signal: () => {} },
+    };
+
+    it("evicts exited sign-ins beyond the inactive limit without writing their output", async () => {
+      const { manager, ptyAdapter, logsDir } = makeManager(5000, {
+        ...quietProcesses,
+        maxRetainedInactiveSessions: 1,
+      });
+      try {
+        await manager.open(authInput("auth-1"));
+        await manager.open(authInput("auth-2"));
+        for (const pty of ptyAdapter.processes) {
+          pty.emitData("https://login.test/device?code=secret\r\n");
+          pty.emitExit({ exitCode: 0, signal: 0 });
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        await expect(manager.write({ threadId: "auth-1", data: "x" })).rejects.toThrow(
+          /Unknown terminal/,
+        );
+        const retained = await manager.open(authInput("auth-2"));
+        expect(retained.status).toBe("exited");
+        expect(retained.history).toContain("https://login.test/device");
+        expect(ptyAdapter.spawnInputs).toHaveLength(2);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(fs.readdirSync(logsDir).filter((name) => name.includes(".log"))).toEqual([]);
+      } finally {
+        manager.dispose();
+      }
+    });
+
+    it("keeps a sign-in that is still preparing its account when other terminals exit", async () => {
+      const preparing = Promise.withResolvers<void>();
+      const resolver = vi.fn(async () => {
+        await preparing.promise;
+        return authLaunch();
+      });
+      const { manager, ptyAdapter } = makeManager(5000, {
+        ...quietProcesses,
+        providerAuthResolver: resolver,
+        maxRetainedInactiveSessions: 1,
+      });
+      try {
+        await manager.open(openInput({ threadId: "thread-2" }));
+        const opening = manager.open(authInput("auth-1"));
+        await waitFor(() => resolver.mock.calls.length === 1);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        ptyAdapter.processes[0]?.emitExit({ exitCode: 0, signal: 0 });
+        preparing.resolve();
+        await opening;
+
+        await manager.write({ threadId: "auth-1", data: "code\r" });
+        expect(ptyAdapter.processes[1]?.writes).toEqual(["code\r"]);
+      } finally {
+        manager.dispose();
+      }
+    });
+
+    it("stops a sign-in no client has used for 30 minutes and reports its exit", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { manager, ptyAdapter } = makeManager(5000, quietProcesses);
+      const events: TerminalEvent[] = [];
+      manager.on("event", (event) => events.push(event));
+      const minutes = (count: number) => vi.advanceTimersByTimeAsync(count * 60_000);
+      try {
+        await manager.open(openInput({ threadId: "thread-2" }));
+        await manager.open(authInput("auth-1"));
+        const [shell, login] = ptyAdapter.processes;
+
+        await minutes(29);
+        expect((await manager.open(authInput("auth-1"))).status).toBe("running");
+        await minutes(29);
+        await manager.write({ threadId: "auth-1", data: "code\r" });
+        await minutes(29);
+        await manager.ackOutput({ threadId: "auth-1", terminalId: "default", bytes: 1 });
+        await minutes(29);
+        expect(login?.killed).toBe(false);
+        expect(ptyAdapter.spawnInputs).toHaveLength(2);
+
+        await minutes(1);
+        expect(login?.killSignals[0]).toBe("SIGTERM");
+        expect(shell?.killed).toBe(false);
+        expect(events.filter((event) => event.type === "exited")).toEqual([
+          expect.objectContaining({ threadId: "auth-1", terminalId: "default" }),
+        ]);
+        expect((await manager.open(authInput("auth-1"))).status).toBe("exited");
+        expect(ptyAdapter.spawnInputs).toHaveLength(2);
+      } finally {
+        manager.dispose();
+      }
+    });
   });
 
   it("spawns lazily and reuses running terminal per thread", async () => {
@@ -612,6 +718,53 @@ describe("TerminalManager", () => {
 
     await manager.ackOutput({ threadId: "thread-1", terminalId: "default", bytes: 116_000 });
 
+    expect(process.paused).toBe(false);
+    manager.dispose();
+  });
+
+  it("does not strand output when resuming the pty emits buffered data synchronously", async () => {
+    const { manager, ptyAdapter } = makeManager();
+    let received = 0;
+    manager.on("event", (event) => {
+      if (event.type === "output") received += event.byteLength ?? 0;
+    });
+    await manager.open(openInput());
+    const process = ptyAdapter.processes[0]!;
+    const ack = (bytes: number) =>
+      manager.ackOutput({ threadId: "thread-1", terminalId: "default", bytes });
+    await ack(1);
+
+    process.emitData("a".repeat(140_000));
+    await waitFor(() => process.paused);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const buffered = ["b".repeat(1_000), "c".repeat(140_000)];
+    vi.spyOn(process, "resume").mockImplementation(() => {
+      if (!process.paused) return;
+      process.paused = false;
+      for (const chunk of buffered.splice(0)) process.emitData(chunk);
+    });
+
+    await ack(140_000);
+    await waitFor(() => received === 281_000);
+    expect(process.paused).toBe(true);
+
+    await ack(141_000);
+    expect(process.paused).toBe(false);
+    manager.dispose();
+  });
+
+  it("bounds output sent to a reattached renderer before its first ACK", async () => {
+    const { manager, ptyAdapter } = makeManager();
+    await manager.open(openInput());
+    const process = ptyAdapter.processes[0]!;
+    await manager.open(openInput());
+
+    process.emitData("x".repeat(500_000));
+    expect(process.paused).toBe(false);
+    process.emitData("x".repeat(600_000));
+    await waitFor(() => process.paused);
+
+    await manager.ackOutput({ threadId: "thread-1", terminalId: "default", bytes: 1_100_000 });
     expect(process.paused).toBe(false);
     manager.dispose();
   });

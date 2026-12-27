@@ -3773,7 +3773,7 @@ export function makeDevinAdapter(
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
                 if (!settleDevinActiveTurn(ctx, turnId)) return;
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
-                ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, error }] });
+                ctx.turns.push({ id: turnId, items: [{ prompt: turnId, error }] });
                 const detail = error.message;
                 ctx.session = {
                   ...ctx.session,
@@ -3809,7 +3809,7 @@ export function makeDevinAdapter(
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
                 if (!settleDevinActiveTurn(ctx, turnId)) return;
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
-                ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
+                ctx.turns.push({ id: turnId, items: [{ prompt: turnId, result }] });
                 const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
                 ctx.session = {
                   ...sessionWithoutLastError,
@@ -3857,7 +3857,7 @@ export function makeDevinAdapter(
               const completedCost = finalizeAcpActiveTurnCost(ctx);
               ctx.turns.push({
                 id: turnId,
-                items: [{ prompt: promptParts, interrupted: true }],
+                items: [{ prompt: turnId, interrupted: true }],
               });
               const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
               ctx.session = {

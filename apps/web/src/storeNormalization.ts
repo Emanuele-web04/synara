@@ -86,7 +86,7 @@ function basenameOfPath(value: string): string | null {
   return segments.at(-1) ?? null;
 }
 
-function sourceProposedPlansEqual(
+export function sourceProposedPlansEqual(
   left: Thread["pendingSourceProposedPlan"],
   right: Thread["pendingSourceProposedPlan"],
 ): boolean {

@@ -97,14 +97,19 @@ export function markThreadVisited(
 }
 
 export function markThreadUnread(state: AppState, threadId: ThreadId): AppState {
-  return applyThreadUpdate(state, threadId, (thread) => {
-    if (!thread.latestTurn?.completedAt) return thread;
-    const latestTurnCompletedAtMs = Date.parse(thread.latestTurn.completedAt);
-    if (Number.isNaN(latestTurnCompletedAtMs)) return thread;
-    const unreadVisitedAt = new Date(latestTurnCompletedAtMs - 1).toISOString();
-    if (thread.lastVisitedAt === unreadVisitedAt) return thread;
-    return { ...thread, lastVisitedAt: unreadVisitedAt };
-  });
+  return applyThreadUpdate(
+    state,
+    threadId,
+    (thread) => {
+      if (!thread.latestTurn?.completedAt) return thread;
+      const latestTurnCompletedAtMs = Date.parse(thread.latestTurn.completedAt);
+      if (Number.isNaN(latestTurnCompletedAtMs)) return thread;
+      const unreadVisitedAt = new Date(latestTurnCompletedAtMs - 1).toISOString();
+      if (thread.lastVisitedAt === unreadVisitedAt) return thread;
+      return { ...thread, lastVisitedAt: unreadVisitedAt };
+    },
+    { recomputeSummarySignals: false },
+  );
 }
 
 export function toggleProject(state: AppState, projectId: Project["id"]): AppState {
@@ -211,10 +216,15 @@ export function setProjectAppearanceLocally(
 }
 
 export function setError(state: AppState, threadId: ThreadId, error: string | null): AppState {
-  return applyThreadUpdate(state, threadId, (thread) => {
-    if (thread.error === error) return thread;
-    return { ...thread, error };
-  });
+  return applyThreadUpdate(
+    state,
+    threadId,
+    (thread) => {
+      if (thread.error === error) return thread;
+      return { ...thread, error };
+    },
+    { recomputeSummarySignals: false },
+  );
 }
 
 export function setThreadWorkspace(
@@ -222,68 +232,77 @@ export function setThreadWorkspace(
   threadId: ThreadId,
   patch: ThreadWorkspacePatch,
 ): AppState {
-  return applyThreadUpdate(state, threadId, (t) => {
-    const nextEnvMode = patch.envMode !== undefined ? patch.envMode : t.envMode;
-    const nextBranch = resolveThreadBranchRegressionGuard({
-      currentBranch: t.branch,
-      nextBranch: patch.branch !== undefined ? patch.branch : t.branch,
-    });
-    const nextWorktreePath = patch.worktreePath !== undefined ? patch.worktreePath : t.worktreePath;
-    const nextWorkingDirectory =
-      patch.workingDirectory !== undefined ? patch.workingDirectory : (t.workingDirectory ?? null);
-    const nextAssociatedWorktreePath =
-      patch.associatedWorktreePath !== undefined
-        ? patch.associatedWorktreePath
-        : (t.associatedWorktreePath ?? null);
-    const nextAssociatedWorktreeBranch =
-      patch.associatedWorktreeBranch !== undefined
-        ? patch.associatedWorktreeBranch
-        : (t.associatedWorktreeBranch ?? null);
-    const nextAssociatedWorktreeRef =
-      patch.associatedWorktreeRef !== undefined
-        ? patch.associatedWorktreeRef
-        : (t.associatedWorktreeRef ?? null);
-    const nextCreateBranchFlowCompleted = resolveCreateBranchFlowCompletedMerge({
-      currentBranch: t.branch,
-      nextBranch,
-      currentWorktreePath: t.worktreePath,
-      nextWorktreePath,
-      currentAssociatedWorktreePath: t.associatedWorktreePath,
-      nextAssociatedWorktreePath,
-      currentAssociatedWorktreeBranch: t.associatedWorktreeBranch,
-      nextAssociatedWorktreeBranch,
-      currentAssociatedWorktreeRef: t.associatedWorktreeRef,
-      nextAssociatedWorktreeRef,
-      currentCreateBranchFlowCompleted: t.createBranchFlowCompleted,
-      nextCreateBranchFlowCompleted: patch.createBranchFlowCompleted,
-    });
-    if (
-      t.envMode === nextEnvMode &&
-      t.branch === nextBranch &&
-      t.worktreePath === nextWorktreePath &&
-      (t.workingDirectory ?? null) === nextWorkingDirectory &&
-      (t.associatedWorktreePath ?? null) === nextAssociatedWorktreePath &&
-      (t.associatedWorktreeBranch ?? null) === nextAssociatedWorktreeBranch &&
-      (t.associatedWorktreeRef ?? null) === nextAssociatedWorktreeRef &&
-      (t.createBranchFlowCompleted ?? false) === nextCreateBranchFlowCompleted
-    ) {
-      return t;
-    }
-    const cwdChanged =
-      t.worktreePath !== nextWorktreePath || (t.workingDirectory ?? null) !== nextWorkingDirectory;
-    return {
-      ...t,
-      envMode: nextEnvMode,
-      branch: nextBranch,
-      worktreePath: nextWorktreePath,
-      workingDirectory: nextWorkingDirectory,
-      associatedWorktreePath: nextAssociatedWorktreePath,
-      associatedWorktreeBranch: nextAssociatedWorktreeBranch,
-      associatedWorktreeRef: nextAssociatedWorktreeRef,
-      createBranchFlowCompleted: nextCreateBranchFlowCompleted,
-      ...(cwdChanged ? { session: null } : {}),
-    };
-  });
+  return applyThreadUpdate(
+    state,
+    threadId,
+    (t) => {
+      const nextEnvMode = patch.envMode !== undefined ? patch.envMode : t.envMode;
+      const nextBranch = resolveThreadBranchRegressionGuard({
+        currentBranch: t.branch,
+        nextBranch: patch.branch !== undefined ? patch.branch : t.branch,
+      });
+      const nextWorktreePath =
+        patch.worktreePath !== undefined ? patch.worktreePath : t.worktreePath;
+      const nextWorkingDirectory =
+        patch.workingDirectory !== undefined
+          ? patch.workingDirectory
+          : (t.workingDirectory ?? null);
+      const nextAssociatedWorktreePath =
+        patch.associatedWorktreePath !== undefined
+          ? patch.associatedWorktreePath
+          : (t.associatedWorktreePath ?? null);
+      const nextAssociatedWorktreeBranch =
+        patch.associatedWorktreeBranch !== undefined
+          ? patch.associatedWorktreeBranch
+          : (t.associatedWorktreeBranch ?? null);
+      const nextAssociatedWorktreeRef =
+        patch.associatedWorktreeRef !== undefined
+          ? patch.associatedWorktreeRef
+          : (t.associatedWorktreeRef ?? null);
+      const nextCreateBranchFlowCompleted = resolveCreateBranchFlowCompletedMerge({
+        currentBranch: t.branch,
+        nextBranch,
+        currentWorktreePath: t.worktreePath,
+        nextWorktreePath,
+        currentAssociatedWorktreePath: t.associatedWorktreePath,
+        nextAssociatedWorktreePath,
+        currentAssociatedWorktreeBranch: t.associatedWorktreeBranch,
+        nextAssociatedWorktreeBranch,
+        currentAssociatedWorktreeRef: t.associatedWorktreeRef,
+        nextAssociatedWorktreeRef,
+        currentCreateBranchFlowCompleted: t.createBranchFlowCompleted,
+        nextCreateBranchFlowCompleted: patch.createBranchFlowCompleted,
+      });
+      if (
+        t.envMode === nextEnvMode &&
+        t.branch === nextBranch &&
+        t.worktreePath === nextWorktreePath &&
+        (t.workingDirectory ?? null) === nextWorkingDirectory &&
+        (t.associatedWorktreePath ?? null) === nextAssociatedWorktreePath &&
+        (t.associatedWorktreeBranch ?? null) === nextAssociatedWorktreeBranch &&
+        (t.associatedWorktreeRef ?? null) === nextAssociatedWorktreeRef &&
+        (t.createBranchFlowCompleted ?? false) === nextCreateBranchFlowCompleted
+      ) {
+        return t;
+      }
+      const cwdChanged =
+        t.worktreePath !== nextWorktreePath ||
+        (t.workingDirectory ?? null) !== nextWorkingDirectory;
+      return {
+        ...t,
+        envMode: nextEnvMode,
+        branch: nextBranch,
+        worktreePath: nextWorktreePath,
+        workingDirectory: nextWorkingDirectory,
+        associatedWorktreePath: nextAssociatedWorktreePath,
+        associatedWorktreeBranch: nextAssociatedWorktreeBranch,
+        associatedWorktreeRef: nextAssociatedWorktreeRef,
+        createBranchFlowCompleted: nextCreateBranchFlowCompleted,
+        ...(cwdChanged ? { session: null } : {}),
+      };
+    },
+    { recomputeSummarySignals: false },
+  );
 }
 
 interface AppStore extends AppState {

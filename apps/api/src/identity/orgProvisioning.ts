@@ -1,3 +1,4 @@
+import { createIncrementalPruner } from "./incrementalPruner";
 import { IdentityProviderError, type OrganizationRef } from "./interfaces";
 
 const CACHE_TTL_MS = 60_000;
@@ -15,6 +16,10 @@ type CacheEntry = {
 };
 
 const cache = new Map<string, CacheEntry>();
+const pruner = createIncrementalPruner(
+  cache,
+  (entry, now) => now - entry.fetchedAt >= CACHE_TTL_MS,
+);
 
 /** Closes the creation race within one instance only; across instances the conflict recovery keeps it merely untidy. */
 type ProvisioningFlight = { promise: Promise<OrganizationRef[]>; fresh: boolean };
@@ -22,6 +27,7 @@ const provisioningInFlight = new Map<string, ProvisioningFlight>();
 
 export function clearOrgCache(): void {
   cache.clear();
+  pruner.reset();
   provisioningInFlight.clear();
 }
 
@@ -49,6 +55,7 @@ async function readMemberships(
   userId: string,
   clock: () => number,
 ): Promise<OrganizationRef[]> {
+  pruner.prune(clock());
   const memberships = await deps.listUserOrganizationMemberships(userId);
   cache.set(userId, { memberships, fetchedAt: clock() });
   return memberships;

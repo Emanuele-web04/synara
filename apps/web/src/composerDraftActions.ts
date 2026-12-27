@@ -2006,9 +2006,7 @@ export const createComposerDraftStoreState =
       }
       const clearedDraft = get().draftsByThreadId[threadId];
       deleteDraftComposerImageBlobs(clearedDraft, () => get().draftsByThreadId);
-      if (options?.preservePreviewUrls !== true) {
-        revokeDraftComposerImagePreviewUrls(clearedDraft);
-      }
+      revokeDraftComposerImagePreviewUrls(clearedDraft, options?.preservePreviewUrls);
       set((state) => {
         const current = state.draftsByThreadId[threadId];
         if (!current) {
