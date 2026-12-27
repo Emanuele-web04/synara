@@ -43,6 +43,14 @@ it("does not restore a revoked preview when an unchanged reply arrives after hid
   expect(invoke).toHaveBeenLastCalledWith(IPC.browser.capturePreview, input);
 });
 
+it("revokes the preview of a forgotten thread", async () => {
+  invoke.mockResolvedValueOnce(frame).mockResolvedValueOnce(undefined);
+  await browser.capturePreview(input);
+  await browser.forgetThread!({ threadId: input.threadId });
+  expect(invoke).toHaveBeenLastCalledWith(IPC.browser.forgetThread, { threadId: input.threadId });
+  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
+});
+
 it("drops a first frame that arrives after the tab closes", async () => {
   invoke.mockResolvedValueOnce(frame);
   const pending = browser.capturePreview(input);

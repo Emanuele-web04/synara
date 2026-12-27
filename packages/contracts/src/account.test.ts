@@ -5,6 +5,8 @@ import {
   ACCOUNT_ENDPOINT_URL_MAX_LENGTH,
   ACCOUNT_NAME_MAX_LENGTH,
   AccountHostEndpoint,
+  PublishedHostEndpoint,
+  RemoteTunnelResponse,
   AccountErrorBody,
   AccountHost,
   AccountMe,
@@ -37,6 +39,22 @@ function hostPayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe("AccountHostEndpoint", () => {
+  it("keeps availability optional, response-only and bounded to known values", () => {
+    const endpoint = { transport: "cloudflare", url: "https://managed.example.test" };
+    const decode = Schema.decodeUnknownSync(PublishedHostEndpoint);
+    expect(decode(endpoint)).toEqual(endpoint);
+    for (const tunnelStatus of ["online", "offline"]) {
+      const current = { ...endpoint, tunnelStatus };
+      expect(decode(current)).toEqual(current);
+      expect(Schema.decodeUnknownSync(AccountHostEndpoint)(current)).toEqual(endpoint);
+    }
+    expect(() => decode({ ...endpoint, tunnelStatus: "other" })).toThrow();
+    const legacy = { tunnelId: "id", hostname: "managed.example.test", connectorToken: "fixture" };
+    const provision = Schema.decodeUnknownSync(RemoteTunnelResponse);
+    expect(provision(legacy)).toEqual(legacy);
+    expect(() => provision({ ...legacy, connectorGeneration: "x".repeat(65) })).toThrow();
+  });
+
   it("bounds each endpoint URL", () => {
     const prefix = "https://";
     const atLimit = `${prefix}${"a".repeat(ACCOUNT_ENDPOINT_URL_MAX_LENGTH - prefix.length)}`;

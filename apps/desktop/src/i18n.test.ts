@@ -33,6 +33,48 @@ describe("native interface text", () => {
     initializeDesktopI18n("system", () => ["en-US"]);
   });
 
+  it.each([
+    ["about", "About Synara"],
+    ["quit", "Quit Synara"],
+    ["close", "Close Window"],
+    ["services", "Services"],
+    ["hide", "Hide Synara"],
+    ["hideOthers", "Hide Others"],
+    ["unhide", "Show All"],
+    ["editMenu", "Edit"],
+    ["windowMenu", "Window"],
+    ["help", "Help"],
+    ["undo", "Undo"],
+    ["redo", "Redo"],
+    ["cut", "Cut"],
+    ["copy", "Copy"],
+    ["paste", "Paste"],
+    ["pasteAndMatchStyle", "Paste and Match Style"],
+    ["delete", "Delete"],
+    ["selectAll", "Select All"],
+    ["reload", "Reload"],
+    ["forceReload", "Force Reload"],
+    ["toggleDevTools", "Developer Tools"],
+    ["resetZoom", "Reset Zoom"],
+    ["zoomIn", "Zoom In"],
+    ["zoomOut", "Zoom Out"],
+    ["togglefullscreen", "Toggle Full Screen"],
+    ["minimize", "Minimize"],
+    ["zoom", "Zoom"],
+    ["front", "Bring All to Front"],
+    ["startSpeaking", "Start Speaking"],
+    ["stopSpeaking", "Stop Speaking"],
+    ["toggleSpellChecker", "Check Spelling"],
+    ["showSubstitutions", "Show Substitutions"],
+    ["toggleSmartQuotes", "Smart Quotes"],
+    ["toggleSmartDashes", "Smart Dashes"],
+    ["toggleTextReplacement", "Text Replacement"],
+  ])("labels the native %s role %j in English", (role, label) => {
+    const item = { label: "", role };
+    translateNativeMenuRoles({ items: [item] }, "Synara");
+    expect(item.label).toBe(label);
+  });
+
   it("translates native menu roles by role rather than English labels", () => {
     initializeDesktopI18n("it", () => ["en-US"]);
     const group = {
@@ -49,12 +91,12 @@ describe("native interface text", () => {
         {
           label: "Edit",
           role: "editMenu",
-          submenu: { items: [{ label: "Undo", role: "undo" }, group] },
+          submenu: { items: [{ label: "Reload", role: "reload" }, group] },
         },
       ],
     };
     translateNativeMenuRoles(menu, "Synara");
-    expect(menu.items[0]?.submenu?.items[0]?.label).not.toBe("Undo");
+    expect(menu.items[0]?.submenu?.items[0]?.label).not.toBe("Reload");
     expect(group.label).not.toBe("Substitutions");
     initializeDesktopI18n("system", () => ["en-US"]);
   });

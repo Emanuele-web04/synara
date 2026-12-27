@@ -1134,3 +1134,32 @@ revocation; that requires separate production qualification.
 The current app uses [managed Cloudflare tunnels](../../docs/cloudflare-remote.md). No relay secret is required for WorkOS startup or normal remote access. Configure the four Cloudflare variables together and explicit remote test users. Tunnel allocation and code rendezvous migrations are additive; admin tokens remain in the account service. The retired relay-ticket endpoint returns 410 and the internal revocation endpoint returns 401. Ticket issuance and the relay polling feed have been removed; hosts use authenticated authorization snapshots and acknowledge durable device revocations.
 
 The [remote MVP handoff](../../docs/implementation/cloudflare-remote/READINESS.md) lists the service configuration, client settings and live acceptance checks in dependency order.
+
+### Remote access metrics
+
+The API writes one JSON line with `event = remote_access` per nonempty minute
+and flushes the last window on graceful shutdown. Filter the API container's
+stdout for that event. Each row has a fixed stage, HTTP status, fixed outcome,
+request count and `over2s` count. `windowMs` is the elapsed reporting interval.
+No request or response body, raw URL, header, identifier or error text enters
+the report. The counters stay in memory and require no database or provider calls.
+
+Group by stage and outcome, summing `count` and `over2s` across windows. Compare
+failures and slow requests with all completed requests **at that stage**.
+Refresh and registration serve all account clients. Host polling and retries
+can contribute many requests. A batch can return HTTP 200 with `partial_grant`
+or `no_grants`, and authorization can return 200 with `owner_not_member`.
+Treat missing windows as unknown. Startup failures, abrupt stops, platform
+sampling and requests rejected before route handling can all leave gaps.
+
+On `provision_tunnel`, a 429 with `rate_limited` is the API's own limit.
+An upstream Cloudflare 429 appears as `502 cloudflare_rate_limited`.
+Other Cloudflare provisioning failures appear as `502 cloudflare_error`.
+During account and host authorization, `identity_rate_limited` distinguishes
+membership throttling from other identity lookup failures.
+
+For ongoing 5xx or latency increases, check the account service and its upstreams.
+For isolated 401 or 403 responses, follow the
+[pairing runbook](../../docs/cloudflare-remote.md#diagnosing-a-rejected-pairing-code).
+Compare with [client outcomes](../../docs/diagnostics.md) for actual connections.
+A grant can succeed even when a later tunnel upgrade fails.

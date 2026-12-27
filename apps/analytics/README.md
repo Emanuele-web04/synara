@@ -92,6 +92,14 @@ but rejects the new iPhone/iPad connection failure values and the host reliabili
 codes that only the retired Desktop Beta sent. Ship these client updates after the receiver. To undo
 the schema, drop the two columns.
 
+Apply `0016_tunnel_530_recovery.sql` after `0015` and before deploying the new receiver.
+Record a Time Travel bookmark as above and inspect `PRAGMA table_info(product_events)`.
+If `tunnel_530_recovery_ms` is absent, apply only this migration with
+`bunx wrangler d1 execute synara-beta-diagnostics --remote --file migrations/0016_tunnel_530_recovery.sql`.
+Verify the column and reconcile the `d1_migrations` entry before deployment. Never
+repeat a completed ALTER. The previous Worker can roll back with this nullable
+column in place. It ignores the new field and leaves historical rows unchanged.
+
 `POST /v1/product-events` accepts bounded, consented desktop/iOS/iPadOS reports;
 `GET /api/product` requires dashboard authentication. Raw product events expire
 after 30 days. Raw diagnostic provider and turn samples (`usage_providers` and

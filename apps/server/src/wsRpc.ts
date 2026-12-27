@@ -357,6 +357,8 @@ import {
   shouldRejectUntrustedRequestOrigin,
 } from "./trustedOrigins";
 import { bufferLiveUiStream, type LiveUiStreamDropReport } from "./wsStreamBackpressure";
+import { snapshotEventStream } from "./wsSnapshotEventStream";
+import { terminalEventStream } from "./wsTerminalEventStream";
 import {
   makeCursorSafeSnapshotLiveStream,
   makeResnapshotEscalationTracker,
@@ -2968,14 +2970,7 @@ const makeWsRpcHandlersLayer = () =>
           streamAdmission.guard(
             clientId,
             { key: "terminal.events" },
-            Stream.callback((queue) =>
-              Effect.gen(function* () {
-                const unsubscribe = yield* terminalManager.subscribe((event) => {
-                  Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
-                });
-                yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-              }),
-            ),
+            terminalEventStream(terminalManager.subscribe),
           ),
 
         [WS_METHODS.serverGetRuntimeStatus]: () =>
@@ -3878,9 +3873,14 @@ const makeWsRpcHandlersLayer = () =>
           streamAdmission.guard(
             clientId,
             { key: `projectAgent.events:${input.projectId}` },
-            projectAgentService
-              .streamEvents(input)
-              .pipe(Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed"))),
+            snapshotEventStream(
+              "projectAgent.events",
+              projectAgentService
+                .streamEvents(input)
+                .pipe(
+                  Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed")),
+                ),
+            ),
           ),
         [WS_METHODS.matesList]: () =>
           rpcEffect(
@@ -3989,11 +3989,14 @@ const makeWsRpcHandlersLayer = () =>
             ? streamAdmission.guard(
                 clientId,
                 { key: "mates.events" },
-                mateService
-                  .streamEvents()
-                  .pipe(
-                    Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
-                  ),
+                snapshotEventStream(
+                  "mates.events",
+                  mateService
+                    .streamEvents()
+                    .pipe(
+                      Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
+                    ),
+                ),
               )
             : Stream.fail(
                 toWsRpcError(
@@ -4032,20 +4035,23 @@ const makeWsRpcHandlersLayer = () =>
           streamAdmission.guard(
             clientId,
             { key: "automation.events" },
-            Stream.merge(
-              Stream.fromEffect(
-                automationService.list({}).pipe(
-                  Effect.map(({ definitions, runs, memories }) => ({
-                    type: "snapshot" as const,
-                    definitions,
-                    runs,
-                    memories,
-                  })),
+            snapshotEventStream(
+              "automation.events",
+              Stream.merge(
+                Stream.fromEffect(
+                  automationService.list({}).pipe(
+                    Effect.map(({ definitions, runs, memories }) => ({
+                      type: "snapshot" as const,
+                      definitions,
+                      runs,
+                      memories,
+                    })),
+                  ),
                 ),
+                automationService.streamEvents,
+              ).pipe(
+                Stream.mapError((cause) => toWsRpcError(cause, "Automation event stream failed")),
               ),
-              automationService.streamEvents,
-            ).pipe(
-              Stream.mapError((cause) => toWsRpcError(cause, "Automation event stream failed")),
             ),
           ),
         ...canvasRpcHandlers,
@@ -4073,8 +4079,11 @@ const makeWsRpcHandlersLayer = () =>
             ? streamAdmission.guard(
                 clientId,
                 { key: "todo.events" },
-                todoService.streamChanges.pipe(
-                  Stream.mapError((cause) => toWsRpcError(cause, "Task event stream failed")),
+                snapshotEventStream(
+                  "todo.events",
+                  todoService.streamChanges.pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Task event stream failed")),
+                  ),
                 ),
               )
             : Stream.fail(tasksUnavailableError()),

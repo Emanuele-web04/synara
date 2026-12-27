@@ -107,14 +107,14 @@ export function revokeDraftPreviewUrls(draft: ComposerThreadDraftState | undefin
 
 export function revokeDraftComposerImagePreviewUrls(
   draft: ComposerThreadDraftState | undefined,
+  preservedPreviewUrls?: ReadonlySet<string>,
 ): void {
   if (!draft) {
     return;
   }
-  for (const image of draft.images) {
-    revokeObjectPreviewUrl(image.previewUrl);
+  for (const image of [...draft.images, ...(draft.promptHistorySavedDraft?.images ?? [])]) {
+    if (!preservedPreviewUrls?.has(image.previewUrl)) revokeObjectPreviewUrl(image.previewUrl);
   }
-  revokePromptHistorySavedDraftPreviewUrls(draft.promptHistorySavedDraft);
 }
 
 export function isComposerImageBlobReferenced(

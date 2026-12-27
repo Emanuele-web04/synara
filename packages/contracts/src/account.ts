@@ -42,6 +42,15 @@ export const AccountHostEndpoint = Schema.Struct({
 });
 export type AccountHostEndpoint = typeof AccountHostEndpoint.Type;
 
+export const TunnelStatus = Schema.Literals(["online", "offline"]);
+export type TunnelStatus = typeof TunnelStatus.Type;
+
+export const PublishedHostEndpoint = Schema.Struct({
+  ...AccountHostEndpoint.fields,
+  tunnelStatus: Schema.optional(TunnelStatus),
+});
+export type PublishedHostEndpoint = typeof PublishedHostEndpoint.Type;
+
 export const AccountHostPlatform = Schema.Literals(["darwin", "linux", "windows"]);
 export type AccountHostPlatform = typeof AccountHostPlatform.Type;
 
@@ -60,7 +69,7 @@ export const AccountHost = Schema.Struct({
   name: TrimmedNonEmptyString,
   platform: AccountHostPlatform,
   kind: AccountHostKind,
-  endpoints: Schema.Array(AccountHostEndpoint),
+  endpoints: Schema.Array(PublishedHostEndpoint),
   appVersion: Schema.optional(TrimmedNonEmptyString),
   ownerUserId: TrimmedNonEmptyString,
   discoverable: Schema.Boolean,
@@ -393,5 +402,6 @@ export const RemoteTunnelResponse = Schema.Struct({
   tunnelId: boundedTrimmedNonEmptyString(64),
   hostname: boundedTrimmedNonEmptyString(253),
   connectorToken: boundedTrimmedNonEmptyString(8192),
+  connectorGeneration: Schema.optional(boundedTrimmedNonEmptyString(64)),
 });
 export type RemoteTunnelResponse = typeof RemoteTunnelResponse.Type;

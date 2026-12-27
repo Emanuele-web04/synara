@@ -3,7 +3,6 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
-import { cn } from "~/lib/utils";
 import {
   altoGrantRetry,
   mateById,
@@ -18,7 +17,7 @@ import {
   useMatesStore,
 } from "~/mates/matesStore";
 
-import { CHAT_CONTENT_CARD_CLASS_NAME } from "../../chat/composerPickerStyles";
+import { ContentCard } from "../../ContentCard";
 import { useSynaraPlan } from "../../settings/BillingSettingsPanel";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../../ui/empty";
 import { Spinner } from "../../ui/spinner";
@@ -176,14 +175,15 @@ export default function MatesPage() {
   }
 
   return (
-    <div
+    <ContentCard
       ref={root}
-      className={cn("hb mates-shell", CHAT_CONTENT_CARD_CLASS_NAME)}
+      frameClassName="h-full"
+      className="hb mates-shell"
       data-narrow={taskOver ? fit : undefined}
     >
       {content}
       <MateSheetHost />
       <MatesIntro />
-    </div>
+    </ContentCard>
   );
 }

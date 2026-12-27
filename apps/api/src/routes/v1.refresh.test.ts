@@ -1,22 +1,25 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 
-import { IdentityProviderError } from "../identity/interfaces";
+import { IdentityProviderError, RefreshRejectedError } from "../identity/interfaces";
+import { createAccessMetrics } from "../remote/accessMetrics";
 import { createV1Routes, REFRESH_RATE_LIMIT_PER_MINUTE } from "./v1";
 
 describe("refresh admission", () => {
   it("distinguishes a pre-dispatch limit from an uncertain provider refusal", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
+      const metrics = createAccessMetrics(() => 0);
       const refreshTokens = vi
         .fn()
         .mockRejectedValueOnce(new IdentityProviderError(429, "Upstream contention"))
+        .mockRejectedValueOnce(new RefreshRejectedError())
         .mockResolvedValue({
           accessToken: "access-2",
           refreshToken: "refresh-2",
           user: { id: "user_1", email: "ada@example.com" },
         });
-      const app = new Hono().route(
+      const app = new Hono().use("*", metrics.middleware).route(
         "/api/v1",
         createV1Routes({
           verifier: {
@@ -37,7 +40,10 @@ describe("refresh admission", () => {
       const upstream = await refresh();
       expect(upstream.status).toBe(429);
       expect(await upstream.json()).toMatchObject({ error: "rate_limited" });
-      for (let attempt = 1; attempt < REFRESH_RATE_LIMIT_PER_MINUTE; attempt += 1) {
+      const rejected = await refresh();
+      expect(rejected.status).toBe(401);
+      expect(await rejected.json()).toMatchObject({ error: "unauthorized" });
+      for (let attempt = 2; attempt < REFRESH_RATE_LIMIT_PER_MINUTE; attempt += 1) {
         expect((await refresh()).status).toBe(200);
       }
       const limited = await refresh();
@@ -45,6 +51,21 @@ describe("refresh admission", () => {
       expect(await limited.json()).toMatchObject({ error: "refresh_not_attempted" });
       expect(limited.headers.get("retry-after")).toBe("60");
       expect(refreshTokens).toHaveBeenCalledTimes(REFRESH_RATE_LIMIT_PER_MINUTE);
+
+      const write = vi.fn();
+      metrics.flush(write);
+      expect(JSON.parse(write.mock.calls[0]![0]).rows).toEqual([
+        { stage: "refresh", status: 429, outcome: "rate_limited", count: 1, over2s: 0 },
+        { stage: "refresh", status: 401, outcome: "unauthorized", count: 1, over2s: 0 },
+        {
+          stage: "refresh",
+          status: 200,
+          outcome: "ok",
+          count: REFRESH_RATE_LIMIT_PER_MINUTE - 2,
+          over2s: 0,
+        },
+        { stage: "refresh", status: 429, outcome: "refresh_not_attempted", count: 1, over2s: 0 },
+      ]);
 
       vi.setSystemTime(Date.now() + 60_001);
       expect((await refresh()).status).toBe(200);

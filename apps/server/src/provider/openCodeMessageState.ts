@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import type { Part } from "@opencode-ai/sdk/v2";
+
 export function openCodeSnapshotKey(value: unknown): string {
   let serialized: string;
   try {
@@ -8,6 +10,20 @@ export function openCodeSnapshotKey(value: unknown): string {
     serialized = String(value);
   }
   return createHash("sha256").update(serialized).digest("hex");
+}
+
+type OpenCodeTextualPart = Extract<Part, { type: "text" | "reasoning" }>;
+
+export type RetainedOpenCodePart =
+  | OpenCodeTextualPart
+  | (Pick<Part, "id" | "sessionID" | "messageID"> & {
+      readonly type: Exclude<Part["type"], OpenCodeTextualPart["type"]>;
+    });
+
+export function retainedOpenCodePart(part: RetainedOpenCodePart): RetainedOpenCodePart {
+  if (part.type === "text" || part.type === "reasoning") return part;
+  const { id, sessionID, messageID, type } = part;
+  return { id, sessionID, messageID, type };
 }
 
 export class OpenCodePartIndex<Part extends { readonly messageID: string }> extends Map<
