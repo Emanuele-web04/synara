@@ -8,6 +8,7 @@ import { createAccountActivity, pruneAccountActivity } from "./accountActivity";
 import { createAccountDeletionService } from "./accountDeletion";
 import { createLiveActivityService } from "./liveActivities/service";
 import { createCloudflareClient } from "./remote/cloudflare";
+import { createAccessMetrics } from "./remote/accessMetrics";
 import { createPairingRendezvous } from "./remote/pairing";
 import { createTunnelCoordinator } from "./remote/tunnels";
 import type { AccountErrorBody } from "@synara/contracts";
@@ -39,6 +40,7 @@ export async function createApp(
   pool: pg.Pool;
   tunnels?: ReturnType<typeof createTunnelCoordinator>;
   cleanup: () => Promise<void>;
+  flushAccessMetrics: () => void;
   flushLiveActivities: () => Promise<void>;
   flushArtifacts?: () => Promise<void>;
   flushBilling?: () => Promise<void>;
@@ -107,6 +109,8 @@ export async function createApp(
         })
       : undefined;
   const app = new Hono();
+  const accessMetrics = createAccessMetrics();
+  app.use("/api/v1/*", accessMetrics.middleware);
   if (dependencies.perf) app.use("*", dependencies.perf.middleware);
 
   // validation_failed because the client already renders that code.
@@ -196,6 +200,7 @@ export async function createApp(
 
   return {
     app,
+    flushAccessMetrics: accessMetrics.flush,
     identity,
     pool,
     ...(tunnels ? { tunnels } : {}),

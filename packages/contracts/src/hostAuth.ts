@@ -7,6 +7,7 @@ import {
   AccountHost,
   AccountHostKind,
   AccountHostPlatform,
+  TunnelStatus,
 } from "./account";
 import {
   boundedTrimmedNonEmptyString,
@@ -267,6 +268,7 @@ export const BatchGrantHostResult = Schema.Union([
       Schema.Struct({
         transport: TrimmedNonEmptyString,
         url: TrimmedNonEmptyString,
+        tunnelStatus: Schema.optional(TunnelStatus),
       }),
     ),
   }),

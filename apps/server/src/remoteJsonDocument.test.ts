@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -22,14 +22,15 @@ const parseCount = (document: unknown): number | null =>
     : null;
 
 function makeSource(input: {
-  fetchDocument: () => Promise<unknown>;
+  fetchDocument: (signal: AbortSignal) => Promise<unknown>;
+  parse?: typeof parseCount;
   now: () => number;
   forceRefreshMinIntervalMs?: number;
 }) {
   return makeRemoteJsonDocumentSource({
     filePath: path.join(root, "doc.json"),
     fetchDocument: input.fetchDocument,
-    parse: parseCount,
+    parse: input.parse ?? parseCount,
     refreshAfterMs: 1_000,
     retryAfterMs: 100,
     ...(input.forceRefreshMinIntervalMs !== undefined
@@ -71,6 +72,43 @@ it("peeks without waiting and revalidates in the background", async () => {
   expect(await source.peek()).toEqual({ value: null, status: "unavailable", fetchedAt: null });
   pending.resolve({ count: 7 });
   await expect.poll(async () => (await source.peek()).value).toBe(7);
+  await source.close();
+});
+
+it("does not revalidate after shutdown races the initial cache read", async () => {
+  let fetches = 0;
+  const source = makeSource({ fetchDocument: async () => ({ count: ++fetches }), now: Date.now });
+  await Promise.all([source.peek(), source.close()]);
+  await source.refresh();
+  expect(fetches).toBe(0);
+});
+
+it("discards a late response even if the download ignores cancellation", async () => {
+  const pending = Promise.withResolvers<unknown>();
+  const source = makeSource({ fetchDocument: () => pending.promise, now: Date.now });
+  await source.peek();
+  const closing = source.close();
+  pending.resolve({ count: 7 });
+  await closing;
+  expect(existsSync(path.join(root, "doc.json"))).toBe(false);
+});
+
+it("finishes a cache write already underway before closing", async () => {
+  const validated = Promise.withResolvers<void>();
+  const source = makeSource({
+    fetchDocument: async () => ({ count: 7 }),
+    now: Date.now,
+    parse: (document) => {
+      validated.resolve();
+      return parseCount(document);
+    },
+  });
+  await source.peek();
+  await validated.promise;
+  await source.close();
+  expect(JSON.parse(readFileSync(path.join(root, "doc.json"), "utf8"))).toMatchObject({
+    document: { count: 7 },
+  });
 });
 
 it("forces a download on refresh, at most once per minimum interval", async () => {
