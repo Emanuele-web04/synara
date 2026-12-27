@@ -192,3 +192,29 @@ test("the Getting Started provider page points readers to the dedicated provider
     "Getting Started providers page must link to the dedicated provider guides",
   );
 });
+
+test("the published site copy names every supported provider", () => {
+  const productSource = readFileSync(path.join(ROOT, "src", "data", "product.ts"), "utf8");
+  const seoSource = readFileSync(path.join(ROOT, "src", "lib", "seo.ts"), "utf8");
+  const listedProviders = new Set(
+    [
+      ...(productSource.match(/SUPPORTED_PROVIDERS = \[([\s\S]*?)\]/)?.[1] ?? "").matchAll(
+        /"([^"]+)"/g,
+      ),
+    ].map((match) => match[1]),
+  );
+  const productDescription =
+    productSource.match(/PRODUCT_DESCRIPTION =\s*\n?\s*"([\s\S]*?)"/)?.[1] ?? "";
+
+  for (const provider of PROVIDERS) {
+    assert.ok(
+      listedProviders.has(provider.title),
+      `SUPPORTED_PROVIDERS does not list ${provider.title}`,
+    );
+    assert.ok(
+      productDescription.includes(provider.title),
+      `PRODUCT_DESCRIPTION does not name ${provider.title}`,
+    );
+    assert.ok(seoSource.includes(provider.title), `seo.ts does not name ${provider.title}`);
+  }
+});
