@@ -1,5 +1,7 @@
+import { it as effectIt } from "@effect/vitest";
+import { TestClock } from "effect/testing";
 import { ThreadId, TurnId, type ProviderSession } from "@synara/contracts";
-import { Deferred, Effect, Exit, Scope } from "effect";
+import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -17,6 +19,7 @@ import {
   resolveAcpTurnInteractionMode,
   scopeAcpRuntimeItemIdForTurn,
   scopeAcpToolCallStateForTurn,
+  makeAcpSessionUpdateDrain,
   waitForAcpQueuedTurnEventsDrained,
   withAcpPlanModePrompt,
 } from "./AcpAdapterSessionSupport.ts";
@@ -349,4 +352,52 @@ describe("ACP adapter session support", () => {
       }),
     );
   });
+});
+
+describe("ACP session update drain", () => {
+  effectIt.effect(
+    "wakes each waiter on its last processed update without advancing the clock",
+    () =>
+      Effect.gen(function* () {
+        let enqueued = 1;
+        const drain = makeAcpSessionUpdateDrain(
+          Effect.sync(() => enqueued),
+          1000,
+        );
+        const first = yield* drain.wait.pipe(Effect.forkChild);
+        yield* TestClock.adjust(0);
+        enqueued = 2;
+        const second = yield* drain.wait.pipe(Effect.forkChild);
+        yield* TestClock.adjust(0);
+        expect(first.pollUnsafe()).toBeUndefined();
+        drain.markProcessed();
+        yield* TestClock.adjust(0);
+        expect(first.pollUnsafe()).toBeDefined();
+        expect(second.pollUnsafe()).toBeUndefined();
+        drain.markProcessed();
+        yield* TestClock.adjust(0);
+        expect(second.pollUnsafe()).toBeDefined();
+        yield* Fiber.join(first);
+        yield* Fiber.join(second);
+        yield* drain.wait;
+      }),
+  );
+
+  effectIt.effect("preserves timeout and interruption without advancing the processed count", () =>
+    Effect.gen(function* () {
+      const drain = makeAcpSessionUpdateDrain(Effect.succeed(1), 1000);
+      const abandoned = yield* drain.wait.pipe(Effect.forkChild);
+      const stalled = yield* drain.wait.pipe(Effect.forkChild);
+      yield* TestClock.adjust(999);
+      yield* Fiber.interrupt(abandoned);
+      expect(stalled.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(1);
+      yield* Fiber.join(stalled);
+      const next = yield* drain.wait.pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      expect(next.pollUnsafe()).toBeUndefined();
+      drain.markProcessed();
+      yield* Fiber.join(next);
+    }),
+  );
 });

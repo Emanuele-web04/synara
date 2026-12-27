@@ -158,12 +158,19 @@ export const DroidModelOptions = Schema.Struct({
 export type DroidModelOptions = typeof DroidModelOptions.Type;
 
 export const DevinModelOptions = Schema.Struct({
+  // Per-thread specialized worker. Unlike instance start options, this is safe for
+  // callers such as Quick Review to select without exposing process or environment policy.
+  agentType: Schema.optional(Schema.Literals(["default", "review", "codemap", "summarizer"])),
   reasoningEffort: Schema.optional(TrimmedNonEmptyString),
   fastMode: Schema.optional(Schema.Boolean),
   thinking: Schema.optional(Schema.Boolean),
   contextWindow: Schema.optional(TrimmedNonEmptyString),
   // Devin's ACP command takes a concrete model UID at process start, filled from runtime discovery.
   modelVariant: Schema.optional(TrimmedNonEmptyString),
+  // Devin ACP exposes these as independent session config options. The option
+  // ids intentionally match the wire ids so provider-option patches round-trip.
+  thought_level: Schema.optional(TrimmedNonEmptyString),
+  speed: Schema.optional(TrimmedNonEmptyString),
 });
 export type DevinModelOptions = typeof DevinModelOptions.Type;
 

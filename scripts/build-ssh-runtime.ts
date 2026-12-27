@@ -118,6 +118,7 @@ export async function buildSshRuntime(options: {
         env,
       );
       run(join(bin, "node"), ["dist/index.mjs", "--version"], cli, env);
+      run(join(bin, "node"), ["dist/index.mjs", "server", "--help"], cli, env);
     } else {
       const image = `node:${options.nodeVersion.split(".")[0]}-${BUILD_IMAGE_DISTRO}`;
       const uid = process.getuid?.() ?? 0;
@@ -138,6 +139,7 @@ export async function buildSshRuntime(options: {
           "npm install --omit=dev --no-audit --no-fund --no-package-lock",
           "/runtime/node/bin/node -e \"require('node-pty')\"",
           "/runtime/node/bin/node dist/index.mjs --version",
+          "/runtime/node/bin/node dist/index.mjs server --help",
           `chown -R ${uid}:${gid} /runtime`,
         ].join("\n"),
       ]);

@@ -2,6 +2,7 @@ import type { ProviderListModelsInput, ProviderListModelsResult } from "@synara/
 import { Cause, Deferred, Effect, Exit, Option, type Scope } from "effect";
 
 import { ProviderAdapterRequestError } from "./Errors.ts";
+import { fingerprintProviderProcessEnvironment } from "./providerProcessEnv.ts";
 
 export const PROVIDER_MODEL_DISCOVERY_FRESH_TTL_MS = 30 * 60_000;
 const MANUAL_REFRESH_MIN_INTERVAL_MS = 60_000;
@@ -39,10 +40,16 @@ function hashCacheComponent(value: string): string {
 }
 
 function environmentFingerprint(
+  provider: ProviderListModelsInput["provider"],
   environment: Readonly<Record<string, string>> | undefined,
 ): string | null {
   if (!environment || Object.keys(environment).length === 0) {
     return null;
+  }
+  if (provider === "devin") {
+    // Legacy Devin keys can alias different profile environments. Let them miss
+    // and refresh instead of reusing a catalog under the old fingerprint.
+    return fingerprintProviderProcessEnvironment(environment);
   }
   return JSON.stringify(
     Object.entries(environment)
@@ -88,7 +95,7 @@ export function providerModelDiscoveryCacheKey(
     serverUrl: input.serverUrl ?? null,
     serverPasswordKey: input.serverPassword ? hashCacheComponent(input.serverPassword) : null,
     experimentalWebSockets: input.experimentalWebSockets === true,
-    environmentKey: environmentFingerprint(input.environment),
+    environmentKey: environmentFingerprint(input.provider, input.environment),
     cwd: input.cwd ?? null,
   };
 }

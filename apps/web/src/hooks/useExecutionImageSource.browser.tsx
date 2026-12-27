@@ -208,8 +208,11 @@ it("releases visited offscreen bytes while keeping row geometry and onscreen ima
   try {
     const gallery = document.querySelector<HTMLDivElement>("[data-gallery]")!;
     const firstRow = document.querySelector<HTMLDivElement>('[data-row="0"]')!;
-    await vi.waitFor(() => expect(firstRow.querySelector("img")?.naturalWidth).toBe(8));
-    expect(firstImageLoads).toHaveBeenLastCalledWith(true);
+    // Chromium can expose intrinsic dimensions before dispatching the load event.
+    await vi.waitFor(() => {
+      expect(firstRow.querySelector("img")?.naturalWidth).toBe(8);
+      expect(firstImageLoads).toHaveBeenLastCalledWith(true);
+    });
     const firstHeight = firstRow.getBoundingClientRect().height;
     const requestCount = vi.mocked(fetchExecutionImageResourceUrl).mock.calls.length;
     await screen.rerender(<Gallery tick={1} />);

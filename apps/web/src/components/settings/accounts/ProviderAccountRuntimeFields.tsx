@@ -17,18 +17,12 @@ import {
   type ProviderInstallField,
   type ProviderInstallSettings,
 } from "../providers/providerInstallSettings";
+import {
+  DevinProviderInstanceAdvancedFields,
+  DevinProviderInstanceMainFields,
+} from "./DevinProviderInstanceConfigFields";
 import type { providerInstanceUpdater } from "./providerAccountShared";
-
-function readConfigString(config: unknown, key: string): string {
-  if (!config || typeof config !== "object" || Array.isArray(config)) return "";
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : "";
-}
-
-function readConfigBoolean(config: unknown, key: string): boolean {
-  if (!config || typeof config !== "object" || Array.isArray(config)) return false;
-  return (config as Record<string, unknown>)[key] === true;
-}
+import { readConfigBoolean, readConfigString } from "./providerInstanceConfigValues";
 
 function isAdvancedField(field: ProviderInstallField): boolean {
   return (
@@ -190,6 +184,14 @@ export function ProviderAccountRuntimeFields(props: {
             />
           </label>
         ) : null}
+        {provider === "devin" ? (
+          <DevinProviderInstanceMainFields
+            instanceId={instanceId}
+            accountLabel={instance.displayName || instanceId}
+            config={instance.config}
+            updateConfig={(config) => updateInstance(instanceId, { config })}
+          />
+        ) : null}
         {isAccountProvider ? (
           <span className="block text-ui-sm text-muted-foreground sm:col-span-2">
             {provider === "codex"
@@ -251,6 +253,14 @@ export function ProviderAccountRuntimeFields(props: {
           </span>
         </label>
         {props.config.fields.filter(isAdvancedField).map((field) => renderField(field, entry))}
+        {provider === "devin" ? (
+          <DevinProviderInstanceAdvancedFields
+            instanceId={instanceId}
+            accountLabel={instance.displayName || instanceId}
+            config={instance.config}
+            updateConfig={(config) => updateInstance(instanceId, { config })}
+          />
+        ) : null}
         {provider === "claudeAgent" ? (
           <label className="block">
             <span className="block text-ui-sm font-medium text-foreground">

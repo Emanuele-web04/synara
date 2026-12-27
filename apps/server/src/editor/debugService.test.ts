@@ -139,11 +139,15 @@ describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
     sessionId: string,
     after: number,
     event: string,
+    outputText?: string,
   ): Promise<EditorDebugEvent> {
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       const snapshot = service.poll("owner", sessionId, after);
-      const found = snapshot.events.find((item) => item.event === event);
+      const found = snapshot.events.find(
+        (item) =>
+          item.event === event && (outputText === undefined || item.text?.includes(outputText)),
+      );
       if (found) return found;
       const error = snapshot.events.find((item) => item.event === "error");
       if (error) throw new Error(error.text);
@@ -154,7 +158,7 @@ describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
   it("launches, hits a breakpoint, steps, evaluates variables and watches, pauses and stops its process", async () => {
     const { service, cwd, input } = await actual();
     const source =
-      "function increment(value) {\n  return value + 1;\n}\nconst answer = increment(41);\nconsole.log(answer);\nsetInterval(() => {}, 100);\n";
+      'function increment(value) {\n  return value + 1;\n}\nconst answer = increment(41);\nconsole.log(answer);\nlet ticks = 0;\nsetInterval(() => {\n  if (++ticks === 1) console.log("timer running");\n}, 100);\n';
     await writeFile(path.join(cwd, "index.js"), source);
     const { sessionId } = await service.start("owner", {
       ...input,
@@ -212,8 +216,11 @@ describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
     sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "next", threadId });
     await wait(service, sessionId, sequence, "stopped");
+    // The preceding step can already print the answer. Only the timer proves
+    // the debuggee resumed and entered its event loop before we request pause.
+    sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "continue", threadId });
-    await wait(service, sessionId, sequence, "output");
+    await wait(service, sessionId, sequence, "output", "timer running");
     sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "pause", threadId });
     await wait(service, sessionId, sequence, "stopped");

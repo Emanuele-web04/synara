@@ -31,6 +31,7 @@ it("imports a verified portable archive from a path containing a drive colon", (
     ),
     ...[
       "index",
+      "serverRuntime",
       "restoreMigrationBackup",
       "compactDatabase",
       "runtimeDependencySmoke",

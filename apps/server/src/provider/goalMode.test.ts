@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  activeSynaraManagedThreadGoal,
   activeThreadGoal,
+  providerInjectedThreadGoal,
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
 } from "./goalMode.ts";
@@ -54,5 +56,23 @@ describe("provider thread goal prompt", () => {
     expect(activeThreadGoal({ goal, goalPausedAt: null })).toBe(goal);
     expect(activeThreadGoal({ goal, goalPausedAt: "2026-08-13T10:00:00.000Z" })).toBeUndefined();
     expect(activeThreadGoal({ goalPausedAt: null })).toBeUndefined();
+  });
+
+  it("withholds Synara-managed injection for Devin native goals", () => {
+    const thread = {
+      goal: "Ship the feature",
+      goalPausedAt: null,
+      modelSelection: { provider: "devin" },
+    };
+
+    expect(activeThreadGoal(thread)).toBe("Ship the feature");
+    expect(activeSynaraManagedThreadGoal(thread)).toBe("Ship the feature");
+    expect(providerInjectedThreadGoal(thread)).toBeUndefined();
+    expect(
+      providerInjectedThreadGoal({
+        ...thread,
+        modelSelection: { provider: "codex" },
+      }),
+    ).toBe("Ship the feature");
   });
 });

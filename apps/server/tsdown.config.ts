@@ -21,7 +21,8 @@ const migrationRuntimeSourceDigest = createHash("sha256")
 
 export default defineConfig({
   entry: {
-    index: "src/index.ts",
+    index: "src/cliEntry.ts",
+    serverRuntime: "src/index.ts",
     restoreMigrationBackup: "src/restoreMigrationBackup.ts",
     compactDatabase: "src/compactDatabase.ts",
     runtimeDependencySmoke: "src/runtimeDependencySmoke.ts",
@@ -39,6 +40,10 @@ export default defineConfig({
     moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],
   },
   define: {
+    // Direct tsdown builds skip the renderer and dispatch all flags to the real command tree.
+    __SYNARA_CLI_OUTPUT__: JSON.stringify(
+      JSON.parse(process.env.SYNARA_BUILD_CLI_OUTPUT ?? "null"),
+    ),
     __SYNARA_ARTIFACT_REACT__: JSON.stringify(buildArtifactReact()),
     __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
   },

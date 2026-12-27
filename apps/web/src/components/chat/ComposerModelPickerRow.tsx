@@ -64,7 +64,10 @@ export function ComposerModelPickerRow(props: {
   const starred = row.preset !== null || props.starredModelSlots.has(starredModelSlotKey(row));
   const onSelectEffort = props.onSelectEffort;
   const effortLevels =
-    onSelectEffort !== null && row.preset === null && !selection.ultrathinkPromptControlled
+    onSelectEffort !== null &&
+    row.preset === null &&
+    !selection.pairing &&
+    !selection.ultrathinkPromptControlled
       ? selection.effortLevels
       : [];
   const RowProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[row.provider];

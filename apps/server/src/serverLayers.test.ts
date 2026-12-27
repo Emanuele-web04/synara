@@ -1,15 +1,25 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ServerConfig } from "./config";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
+import * as catalog from "./provider/remoteModelCatalog";
 import { makeServerProviderLayer, makeServerRuntimeServicesLayer } from "./serverLayers";
 import { ServerSettingsService } from "./serverSettings";
 
 describe("makeServerRuntimeServicesLayer", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("boots the production runtime composition with server settings available to snapshots", async () => {
+    // The eager catalog refresh can otherwise write into the scoped directory during teardown.
+    const makeCatalog = catalog.makeRemoteModelCatalog;
+    vi.spyOn(catalog, "makeRemoteModelCatalog").mockImplementation((options) =>
+      makeCatalog({ ...options, fetchDocument: async () => null }),
+    );
     const serverConfigLayer = ServerConfig.layerTest(process.cwd(), {
       prefix: "synara-server-layers-test-",
     }).pipe(Layer.provide(NodeServices.layer));
@@ -32,6 +42,7 @@ describe("makeServerRuntimeServicesLayer", () => {
       }).pipe(Effect.provide(productionLayer)),
     );
 
+    expect(catalog.makeRemoteModelCatalog).toHaveBeenCalled();
     expect(counts).toEqual({ projectCount: 0, threadCount: 0 });
   });
 });

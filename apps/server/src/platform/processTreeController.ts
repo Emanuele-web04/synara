@@ -103,12 +103,35 @@ export function parseProcessChildrenMap(
   return childrenByParentPid;
 }
 
+const windowsUtcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/u;
+
 export function collectDescendantProcesses(
   parentPid: number,
   childrenByParentPid: ProcessChildrenMap,
+  windowsIdentities?: ProcessIdentityMap,
 ): CapturedProcess[] {
   const descendants: CapturedProcess[] = [];
-  const stack = [...(childrenByParentPid.get(parentPid) ?? [])].reverse();
+  const stack: CapturedProcess[] = [];
+  const pushChildren = (pid: number) => {
+    const children = childrenByParentPid.get(pid);
+    if (!children) return;
+    const parentStart = windowsIdentities?.get(pid)?.startedAt;
+    for (let index = children.length - 1; index >= 0; index--) {
+      const child = children[index]!;
+      // Windows retains the original parent PID after exit. Compare only the
+      // worker's fixed-width UTC timestamps, keeping unknown or tied identities.
+      if (
+        parentStart &&
+        child.startedAt &&
+        child.startedAt < parentStart &&
+        windowsUtcTimestamp.test(parentStart) &&
+        windowsUtcTimestamp.test(child.startedAt)
+      )
+        continue;
+      stack.push(child);
+    }
+  };
+  pushChildren(parentPid);
   const visited = new Set<number>([parentPid]);
 
   while (stack.length > 0) {
@@ -117,10 +140,7 @@ export function collectDescendantProcesses(
     visited.add(child.pid);
     descendants.push(child);
 
-    const nestedChildren = childrenByParentPid.get(child.pid) ?? [];
-    for (const nestedChild of [...nestedChildren].reverse()) {
-      stack.push(nestedChild);
-    }
+    pushChildren(child.pid);
   }
 
   return descendants;
@@ -431,7 +451,11 @@ export async function captureProcessTree(
   )();
   if (!childrenByParentPid) return { descendants: [], captureComplete: false };
   return {
-    descendants: collectDescendantProcesses(rootPid, childrenByParentPid),
+    descendants: collectDescendantProcesses(
+      rootPid,
+      childrenByParentPid,
+      processesByPid(childrenByParentPid),
+    ),
     captureComplete: true,
   };
 }

@@ -9,7 +9,12 @@ import { AcpSessionRuntime } from "./AcpSessionRuntime.ts";
 const FINAL_SESSION_ID = "session-epoch-final";
 const PENDING_EVENT_CAPACITY = 2_048;
 
-function makeInMemoryAgentSpawner() {
+function makeInMemoryAgentSpawner(
+  setConfigOption?: (
+    request: OfficialAcp.SetSessionConfigOptionRequest,
+  ) => OfficialAcp.SetSessionConfigOptionResponse,
+  configOptions?: OfficialAcp.SessionConfigOption[],
+) {
   const clientToAgent = Effect.runSync(Queue.unbounded<Uint8Array>());
   const agentToClient = Effect.runSync(Queue.unbounded<Uint8Array>());
 
@@ -36,7 +41,13 @@ function makeInMemoryAgentSpawner() {
     }))
     .onRequest(OfficialAcp.methods.agent.session.new, () => ({
       sessionId: FINAL_SESSION_ID,
+      ...(configOptions ? { configOptions } : {}),
     }));
+  if (setConfigOption) {
+    agentApp.onRequest(OfficialAcp.methods.agent.session.setConfigOption, ({ params }) =>
+      setConfigOption(params),
+    );
+  }
 
   const connectAgent = () => {
     agentConnection = agentApp.connect(OfficialAcp.ndJsonStream(agentOutput, agentInput));
@@ -81,6 +92,128 @@ async function flushTransport(rounds = 20): Promise<void> {
 }
 
 describe("AcpSessionRuntime session epoch transition", () => {
+  it.each([
+    { configId: "provider-model", category: "model" },
+    { configId: "model", category: undefined },
+  ])(
+    "sets a model option advertised after session startup ($configId)",
+    async ({ configId, category }) => {
+      const modelOption = {
+        id: configId,
+        name: "Model",
+        ...(category ? { category } : {}),
+        type: "select",
+        currentValue: "balanced",
+        options: [
+          { value: "balanced", name: "Balanced" },
+          { value: "fast", name: "Fast" },
+        ],
+      } satisfies OfficialAcp.SessionConfigOption;
+      const requests: OfficialAcp.SetSessionConfigOptionRequest[] = [];
+      const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner((request) => {
+        requests.push(request);
+        return { configOptions: [{ ...modelOption, currentValue: "fast" }] };
+      });
+      const layer = AcpSessionRuntime.layer({
+        spawn: { command: "in-memory-acp-agent", args: [] },
+        cwd: process.cwd(),
+        clientInfo: { name: "synara-test", version: "0.0.0" },
+        authPolicy: "on-demand",
+        teardownProcessTree: async () => ({ escalated: false, signalErrors: [] }),
+      }).pipe(Layer.provide(spawnerLayer));
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const runtime = yield* AcpSessionRuntime;
+          const started = yield* runtime.start();
+          expect(started.sessionSetupResult.configOptions).toBeUndefined();
+
+          yield* Effect.promise(() =>
+            getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
+              sessionId: FINAL_SESSION_ID,
+              update: { sessionUpdate: "config_option_update", configOptions: [modelOption] },
+            }),
+          );
+          yield* Effect.promise(() => flushTransport());
+          expect(yield* runtime.getConfigOptions).toEqual([modelOption]);
+
+          yield* runtime.setModel("fast");
+
+          expect(requests).toEqual([
+            expect.objectContaining({
+              sessionId: FINAL_SESSION_ID,
+              configId,
+              value: "fast",
+            }),
+          ]);
+          expect(yield* runtime.getConfigOptions).toEqual([
+            { ...modelOption, currentValue: "fast" },
+          ]);
+        }).pipe(Effect.provide(layer), Effect.scoped),
+      );
+    },
+  );
+
+  it("retains other options when an empty reply is confirmed by a later sparse update", async () => {
+    const effort = {
+      id: "thought_level",
+      name: "Effort",
+      type: "select",
+      currentValue: "high",
+      options: [{ value: "high", name: "High" }],
+    } satisfies OfficialAcp.SessionConfigOption;
+    const speed = {
+      id: "speed",
+      name: "Speed",
+      type: "select",
+      currentValue: "standard",
+      options: [
+        { value: "standard", name: "Standard" },
+        { value: "ultrafast", name: "Ultrafast" },
+      ],
+    } satisfies OfficialAcp.SessionConfigOption;
+    const confirmedSpeed = { ...speed, currentValue: "ultrafast" };
+    const requestReceived = Deferred.makeUnsafe<void>();
+    const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner(() => {
+      Effect.runSync(Deferred.succeed(requestReceived, undefined));
+      // Older agents can acknowledge a write with an empty JSON-RPC result.
+      return {} as OfficialAcp.SetSessionConfigOptionResponse;
+    }, [effort, speed]);
+    const layer = AcpSessionRuntime.layer({
+      spawn: { command: "in-memory-acp-agent", args: [] },
+      cwd: process.cwd(),
+      clientInfo: { name: "synara-test", version: "0.0.0" },
+      authPolicy: "on-demand",
+      teardownProcessTree: async () => ({ escalated: false, signalErrors: [] }),
+    }).pipe(Layer.provide(spawnerLayer));
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime;
+        yield* runtime.start();
+        expect(yield* runtime.getConfigOptions).toEqual([effort, speed]);
+
+        const write = yield* runtime.setConfigOption("speed", "ultrafast").pipe(Effect.forkChild);
+        yield* Deferred.await(requestReceived);
+        yield* Effect.promise(() => flushTransport());
+        yield* Effect.promise(() =>
+          getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
+            sessionId: FINAL_SESSION_ID,
+            update: { sessionUpdate: "config_option_update", configOptions: [confirmedSpeed] },
+          }),
+        );
+
+        const response = yield* Fiber.join(write);
+        const cached = yield* runtime.getConfigOptions;
+        expect(response.configOptions?.map((option) => option.id)).toEqual(
+          expect.arrayContaining(["thought_level", "speed"]),
+        );
+        expect(response.configOptions).toEqual(cached);
+        expect(cached).toEqual(expect.arrayContaining([effort, confirmedSpeed]));
+      }).pipe(Effect.provide(layer), Effect.scoped),
+    );
+  });
+
   it("applies a session/update that arrives during the setSessionEpoch transition window exactly once", async () => {
     const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner();
 
@@ -139,7 +272,7 @@ describe("AcpSessionRuntime session epoch transition", () => {
     await Effect.runPromise(program);
   }, 15_000);
 
-  it("counts only retained pending events when the pre-consumer buffer overflows", async () => {
+  it("retains the newest pending events and delivers them before live events", async () => {
     const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner();
     const runtimeLayer = AcpSessionRuntime.layer({
       spawn: { command: "in-memory-acp-agent", args: [] },
@@ -185,21 +318,40 @@ describe("AcpSessionRuntime session epoch transition", () => {
       expect(yield* runtime.sessionUpdatesEnqueuedCount).toBe(PENDING_EVENT_CAPACITY);
 
       const events = Array.from(
-        yield* runtime.getEvents().pipe(Stream.take(PENDING_EVENT_CAPACITY), Stream.runCollect),
+        yield* runtime.getEvents().pipe(
+          Stream.tap((event) =>
+            event._tag === "ContentDelta" && event.text === "pending-2"
+              ? Effect.promise(() =>
+                  getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
+                    sessionId: FINAL_SESSION_ID,
+                    update: {
+                      sessionUpdate: "agent_thought_chunk",
+                      messageId: "live",
+                      content: { type: "text", text: "live" },
+                    },
+                  }),
+                )
+              : Effect.void,
+          ),
+          Stream.take(PENDING_EVENT_CAPACITY + 1),
+          Stream.runCollect,
+        ),
       );
-      expect(events).toHaveLength(PENDING_EVENT_CAPACITY);
+      expect(events).toHaveLength(PENDING_EVENT_CAPACITY + 1);
       expect(events[0]).toMatchObject({ _tag: "ContentDelta", text: "pending-2" });
       expect(events[PENDING_EVENT_CAPACITY - 1]).toMatchObject({
         _tag: "ContentDelta",
         text: `pending-${String(PENDING_EVENT_CAPACITY + 1)}`,
       });
+      expect(events[PENDING_EVENT_CAPACITY]).toMatchObject({ _tag: "ContentDelta", text: "live" });
+      expect(yield* runtime.sessionUpdatesEnqueuedCount).toBe(PENDING_EVENT_CAPACITY + 1);
     }).pipe(Effect.provide(runtimeLayer), Effect.scoped);
 
     await Effect.runPromise(program);
   }, 30_000);
 });
 
-it("separates concurrent owner streams without message IDs and completes each segment", async () => {
+it("separates owner streams with implicit and reused message IDs and completes each segment", async () => {
   const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner();
   const layer = AcpSessionRuntime.layer({
     spawn: { command: "in-memory-acp-agent", args: [] },
@@ -218,18 +370,30 @@ it("separates concurrent owner streams without message IDs and completes each se
         Stream.runForEach((event) => Effect.sync(() => events.push(event))),
         Effect.forkChild,
       );
-      for (const [owner, text] of [
+      for (const [owner, text, messageId, thought] of [
         ["first", "One"],
         ["second", "Two"],
         ["first", "Three"],
-      ]) {
+        ["first", "Four", "shared"],
+        ["second", " ", "shared"],
+        ["first", "\n", "different"],
+        ["first", "Thought A", "shared", true],
+        ["second", "Thought B", "shared", true],
+        [undefined, "Root thought", "shared", true],
+        ["first", " "],
+        ["first", "continued", "shared"],
+        ["second", "Five", "shared"],
+        [undefined, "Six", "shared"],
+        ["first", "Seven", "shared"],
+      ] as const) {
         yield* Effect.promise(() =>
           getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
             sessionId: FINAL_SESSION_ID,
             update: {
-              sessionUpdate: "agent_message_chunk",
+              sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
               content: { type: "text", text },
-              _meta: { owner },
+              ...(messageId ? { messageId } : {}),
+              ...(owner ? { _meta: { owner } } : {}),
             },
           }),
         );
@@ -250,15 +414,35 @@ it("separates concurrent owner streams without message IDs and completes each se
       );
       yield* Effect.promise(() => flushTransport());
       const deltas = events.filter((event) => event._tag === "ContentDelta");
-      const ids = deltas.map((event) => event.itemId);
-      expect(ids).toHaveLength(3);
+      const messages = deltas.filter((event) => event.streamKind === "assistant_text");
+      expect(messages.map((event) => event.text)).toEqual([
+        "One",
+        "Two",
+        "Three",
+        "Four",
+        " ",
+        "continued",
+        "Five",
+        "Six",
+        "Seven",
+      ]);
+      const ids = messages.map((event) => event.itemId);
+      const [one, two, three, first, space, continuation, second, root, resumed] = ids;
       expect(ids.every((id) => typeof id === "string")).toBe(true);
-      expect(new Set(ids).size).toBe(3);
+      expect(new Set(ids).size).toBe(6);
+      expect([space, continuation, resumed]).toEqual([first, first, first]);
+      expect(root).toBe("shared");
       expect(
-        events
-          .filter((event) => event._tag === "AssistantItemCompleted")
+        deltas
+          .filter((event) => event.streamKind === "reasoning_text")
           .map((event) => event.itemId),
-      ).toEqual(ids);
+      ).toEqual([first, second, root]);
+      const segments = [one, two, three, first, second, root, resumed];
+      for (const tag of ["AssistantItemStarted", "AssistantItemCompleted"] as const) {
+        expect(events.flatMap((event) => (event._tag === tag ? [event.itemId] : []))).toEqual(
+          segments,
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 }, 15_000);

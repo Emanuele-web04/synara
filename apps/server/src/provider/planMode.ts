@@ -10,8 +10,6 @@ export const PROVIDER_PLAN_MODE_PROMPT_PREFIX = [
   "Use at most one proposed_plan block. Keep the tags in English exactly as shown.",
 ].join("\n");
 
-const PROPOSED_PLAN_BLOCK_REGEX = /<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/i;
-
 export function withProviderPlanModePrompt(input: {
   readonly text: string;
   readonly interactionMode?: ProviderInteractionMode | undefined;
@@ -26,7 +24,12 @@ export function withProviderPlanModePrompt(input: {
 }
 
 export function extractProposedPlanMarkdown(text: string | undefined): string | undefined {
-  const match = text ? PROPOSED_PLAN_BLOCK_REGEX.exec(text) : null;
-  const planMarkdown = match?.[1]?.trim();
-  return planMarkdown && planMarkdown.length > 0 ? planMarkdown : undefined;
+  if (!text) return undefined;
+  // Search each delimiter once. An interrupted response can end in a long
+  // whitespace run, which makes overlapping whitespace captures backtrack.
+  const opening = /<proposed_plan>/i.exec(text);
+  if (!opening) return undefined;
+  const body = text.slice(opening.index + opening[0].length);
+  const end = body.search(/<\/proposed_plan>/i);
+  return end === -1 ? undefined : body.slice(0, end).trim() || undefined;
 }

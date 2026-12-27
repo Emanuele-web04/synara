@@ -16,7 +16,17 @@ import {
 } from "./composerTraits";
 
 type ComposerTraitSelection = ReturnType<typeof getComposerTraitSelection>;
-type StarredTraits = Pick<StarredModel, "effort" | "fastMode" | "serviceTier" | "thinking">;
+type StarredTraits = Pick<
+  StarredModel,
+  | "effort"
+  | "fastMode"
+  | "serviceTier"
+  | "thinking"
+  | "modelVariant"
+  | "variantLabel"
+  | "thoughtLevel"
+  | "speed"
+>;
 
 // The colon keeps it outside the account id alphabet, so no account can claim it.
 export const STARRED_TAB = ":starred";
@@ -56,16 +66,33 @@ export function resolveStarredTraits(
     | "supportsUltrafastMode"
     | "ultrafastModeEnabled"
     | "thinkingEnabled"
+    | "pairing"
+    | "pairingSelection"
+    | "pairingThoughtLevel"
+    | "pairingSpeed"
+    | "pairingLabel"
   >,
 ): StarredTraits {
   return {
-    effort: selection.effortLevels.length > 0 ? selection.effort : null,
+    effort: !selection.pairing && selection.effortLevels.length > 0 ? selection.effort : null,
     fastMode:
-      supportsComposerFastModeControl(selection) || selection.supportsUltrafastMode
+      !selection.pairing &&
+      (supportsComposerFastModeControl(selection) || selection.supportsUltrafastMode)
         ? selection.fastModeEnabled
         : null,
     ...(selection.ultrafastModeEnabled ? { serviceTier: "ultrafast" } : {}),
     thinking: selection.thinkingEnabled,
+    // Pairing axes only exist on the entry when pairing is active — emitting
+    // explicit nulls for plain models would fork preset identity away from
+    // stars saved before the pairing feature shipped.
+    ...(selection.pairingSelection?.explicit && selection.pairingSelection.model !== undefined
+      ? { modelVariant: selection.pairingSelection.model }
+      : {}),
+    ...(selection.pairingLabel !== undefined && selection.pairingLabel !== null
+      ? { variantLabel: selection.pairingLabel }
+      : {}),
+    ...(selection.pairing ? { thoughtLevel: selection.pairingThoughtLevel } : {}),
+    ...(selection.pairing ? { speed: selection.pairingSpeed } : {}),
   };
 }
 
@@ -86,6 +113,16 @@ export function buildStarredModelOptionsPatch(input: {
     if (plan?.kind === "options") {
       Object.assign(patch, plan.patch);
     }
+  }
+  if (provider === "devin" && selection.pairing && starred.modelVariant) {
+    patch.modelVariant = starred.modelVariant;
+    if (starred.thoughtLevel) patch.thought_level = starred.thoughtLevel;
+    if (starred.speed) patch.speed = starred.speed;
+    patch.reasoningEffort = undefined;
+    patch.fastMode = undefined;
+    patch.thinking = undefined;
+    patch.contextWindow = undefined;
+    return patch;
   }
   if (provider === "codex" && starred.serviceTier === "ultrafast") {
     if (selection.supportsUltrafastMode) patch.serviceTier = starred.serviceTier;
@@ -111,8 +148,15 @@ export function formatStarredTraitsLabel(
     starred.effort !== null
       ? (effortLevels.find((level) => level.value === starred.effort)?.label ?? starred.effort)
       : null;
+  const thoughtLabel = starred.thoughtLevel
+    ? starred.thoughtLevel === "xhigh"
+      ? "Extra High"
+      : `${starred.thoughtLevel.charAt(0).toUpperCase()}${starred.thoughtLevel.slice(1)}`
+    : null;
   return [
-    effortLabel,
+    starred.variantLabel ?? null,
+    effortLabel ?? thoughtLabel,
+    starred.speed === "ultrafast" ? t("chat:traitsPicker_ultrafast") : null,
     effortLabel === null && starred.thinking !== null
       ? `Thinking ${starred.thinking ? "On" : "Off"}`
       : null,
@@ -132,7 +176,10 @@ export function starredTraitsMatch(starred: StarredTraits, current: StarredTrait
     (starred.serviceTier || starred.fastMode !== null
       ? starred.serviceTier === current.serviceTier && starred.fastMode === current.fastMode
       : true) &&
-    (starred.thinking === null || starred.thinking === current.thinking)
+    (starred.thinking === null || starred.thinking === current.thinking) &&
+    (starred.modelVariant == null || starred.modelVariant === current.modelVariant) &&
+    (starred.thoughtLevel == null || starred.thoughtLevel === current.thoughtLevel) &&
+    (starred.speed == null || starred.speed === current.speed)
   );
 }
 

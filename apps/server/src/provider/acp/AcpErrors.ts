@@ -28,6 +28,8 @@ export class AcpTransportError extends Schema.TaggedErrorClass<AcpTransportError
 
 export class AcpRequestError extends Schema.TaggedErrorClass<AcpRequestError>()("AcpRequestError", {
   code: AcpErrorCode,
+  /** Locally issued SDK request, independent of agent-supplied error data. */
+  requestMethod: Schema.optional(Schema.String),
   errorMessage: Schema.String,
   data: Schema.optional(Schema.Unknown),
 }) {

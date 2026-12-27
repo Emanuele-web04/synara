@@ -42,6 +42,28 @@ describe("Windows process-tree controller", () => {
     });
   });
 
+  it("excludes branches that predate a reused Windows parent PID at any depth", async () => {
+    const older = "2026-12-25T10:00:00.0000010Z";
+    const now = "2026-12-25T10:00:00.0000020Z";
+    const child = { pid: 102, command: "worker", startedAt: now };
+    const unknown = { pid: 105, command: "worker" };
+    const snapshot: ProcessChildrenMap = new Map([
+      [90, [{ pid: 100, command: "agent", startedAt: now }]],
+      [100, [{ pid: 101, command: "old", startedAt: older }, child]],
+      [101, [{ pid: 103, command: "unrelated", startedAt: now }]],
+      [102, [{ pid: 104, command: "old", startedAt: older }, unknown]],
+    ]);
+    const options = { platform: "win32" as const, captureWindowsChildren: async () => snapshot };
+    const captured = await captureProcessTree(100, options);
+    expect(captured).toEqual({ descendants: [child, unknown], captureComplete: true });
+    // A stale parent relationship must not hide a previously captured survivor.
+    const stale = snapshot.get(100)![0]!;
+    expect(await inspectProcessTree({ descendants: [stale] }, options)).toEqual({
+      verified: true,
+      survivors: [stale],
+    });
+  });
+
   it("captures process trees larger than the former traversal cap", async () => {
     const childrenByParentPid: ProcessChildrenMap = new Map();
     for (let pid = 100; pid < 400; pid += 1) {
