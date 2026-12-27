@@ -7,6 +7,8 @@ import {
   openCodeSnapshotKey,
   type OpenCodeMessageState,
   OpenCodePartIndex,
+  retainedOpenCodePart,
+  type RetainedOpenCodePart,
 } from "../openCodeMessageState.ts";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -242,7 +244,7 @@ interface OpenCodeNativeAbortState {
 
 const OPENCODE_NATIVE_ABORT_TIMEOUT_MS = 10_000;
 
-interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
+interface OpenCodeSessionContext extends OpenCodeMessageState<RetainedOpenCodePart> {
   harnessPolicyDelivered?: boolean;
   pendingHarnessPolicyTurnId: TurnId | undefined;
   readonly gatewayControlAvailable: boolean;
@@ -575,7 +577,7 @@ function rememberOpenCodeMessageSnapshot(
   context.messageSnapshotKeyById.set(snapshot.info.id, openCodeSnapshotKey(snapshot.info));
 
   for (const part of snapshot.parts) {
-    context.partById.set(part.id, part);
+    context.partById.set(part.id, retainedOpenCodePart(part));
     context.partSnapshotKeyById.set(part.id, openCodeSnapshotKey(part));
 
     const text = textFromPart(part);
@@ -692,15 +694,17 @@ function normalizeOpenCodeTodoTasks(todos: ReadonlyArray<Todo>): {
   return nonEmptyRuntimeTaskListPayload(tasks);
 }
 
-function resolveTextStreamKind(part: Part | undefined): "assistant_text" | "reasoning_text" {
+function resolveTextStreamKind(
+  part: RetainedOpenCodePart | undefined,
+): "assistant_text" | "reasoning_text" {
   return part?.type === "reasoning" ? "reasoning_text" : "assistant_text";
 }
 
-function shouldProjectOpenCodeTextPart(part: Part): boolean {
+function shouldProjectOpenCodeTextPart(part: RetainedOpenCodePart): boolean {
   return part.type !== "text" || (!part.synthetic && !part.ignored);
 }
 
-function textFromPart(part: Part): string | undefined {
+function textFromPart(part: RetainedOpenCodePart): string | undefined {
   switch (part.type) {
     case "text":
       return shouldProjectOpenCodeTextPart(part) ? part.text : undefined;
@@ -769,7 +773,15 @@ function bufferPendingTextDelta(
   });
 }
 
-function applyPendingTextDeltaToPart(context: OpenCodeSessionContext, part: Part): Part {
+function applyPendingTextDeltaToPart(context: OpenCodeSessionContext, part: Part): Part;
+function applyPendingTextDeltaToPart(
+  context: OpenCodeSessionContext,
+  part: RetainedOpenCodePart,
+): RetainedOpenCodePart;
+function applyPendingTextDeltaToPart(
+  context: OpenCodeSessionContext,
+  part: RetainedOpenCodePart,
+): RetainedOpenCodePart {
   if (part.type !== "text" && part.type !== "reasoning") {
     context.pendingTextDeltasByPartId.delete(part.id);
     return part;
@@ -1047,7 +1059,7 @@ function trackActiveTurnAssistantFinish(
   }
 }
 
-function areOpenCodeAssistantTextPartsSettled(parts: ReadonlyArray<Part>): boolean {
+function areOpenCodeAssistantTextPartsSettled(parts: ReadonlyArray<RetainedOpenCodePart>): boolean {
   let sawTextPart = false;
   for (const part of parts) {
     if (part.type !== "text") {
@@ -1074,7 +1086,7 @@ function isOpenCodeAssistantMessageTextSettled(
   );
 }
 
-function isCompletedOpenCodeAssistantTextPart(part: Part): boolean {
+function isCompletedOpenCodeAssistantTextPart(part: RetainedOpenCodePart): boolean {
   return part.type === "text" && part.time?.end !== undefined;
 }
 
@@ -2410,7 +2422,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
       const emitAssistantTextDelta = Effect.fn("emitAssistantTextDelta")(function* (
         context: OpenCodeSessionContext,
-        part: Part,
+        part: RetainedOpenCodePart,
         turnId: TurnId | undefined,
         raw: unknown,
       ) {
@@ -2433,9 +2445,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         if (latestText !== text) {
           context.partById.set(
             part.id,
-            (part.type === "text" || part.type === "reasoning"
+            part.type === "text" || part.type === "reasoning"
               ? { ...part, text: latestText }
-              : part) satisfies Part,
+              : part,
           );
         }
         if (deltaToEmit.length > 0) {
@@ -2802,7 +2814,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (context.activeTurnId !== input.turnId) {
             return false;
           }
-          context.partById.set(part.id, part);
+          context.partById.set(part.id, retainedOpenCodePart(part));
           yield* emitRecoveredAssistantTextDelta(context, part, input.turnId, input.raw);
         }
 
@@ -3473,7 +3485,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
           case "message.part.updated": {
             const part = applyPendingTextDeltaToPart(context, event.properties.part);
-            context.partById.set(part.id, part);
+            context.partById.set(part.id, retainedOpenCodePart(part));
             context.partSnapshotKeyById.set(part.id, openCodeSnapshotKey(part));
             const messageRole = messageRoleForPart(context, part);
 

@@ -6,13 +6,11 @@ import { useTranslation } from "~/i18n";
 import { downloadBlob } from "~/lib/browserDownload";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import { BackIcon, CollapseToPaneIcon, MoreHorizontalIcon } from "~/lib/icons";
-import { cn, randomUUID } from "~/lib/utils";
+import { randomUUID } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { ChatHeaderButton, ChatHeaderIconButton } from "../chat/chatHeaderControls";
-import {
-  CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
-  CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
-} from "../chat/composerPickerStyles";
+import { ContentCard } from "../ContentCard";
+import { CHAT_BACKGROUND_CLASS_NAME } from "../chat/composerPickerStyles";
 import {
   ComposerPickerMenuPopup,
   ComposerPickerMenuSubPopup,
@@ -298,7 +296,7 @@ export default function CanvasWorkView({
   );
 
   return (
-    <div className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}>
+    <ContentCard className={CHAT_BACKGROUND_CLASS_NAME}>
       <RouteInsetSurface>
         <RouteSurface>
           {!work || !page ? (
@@ -386,6 +384,6 @@ export default function CanvasWorkView({
           )}
         </RouteSurface>
       </RouteInsetSurface>
-    </div>
+    </ContentCard>
   );
 }

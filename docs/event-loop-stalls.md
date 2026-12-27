@@ -46,9 +46,17 @@ load context. They are separate from active stalls and excluded from percentiles
 Wall/monotonic clocks and load alone do not reliably prove suspend across the
 supported platforms, so the monitor does not infer a cause from those signals.
 
-Two 20 ms native timers (at most 100 native callbacks/s) and one JavaScript
-read/s make stalls close to 2 seconds measurable and notify operators promptly
-after recovery.
+While the server works, two 20 ms native timers (at most 100 native callbacks/s)
+and one JavaScript read/s make stalls close to 2 seconds measurable and notify
+operators promptly after recovery. After three quiet samples both native timers
+stop, and the monitor instead times each loop turn from an unreferenced immediate,
+which never wakes the loop. Idle percentiles and `sampleCount` therefore describe
+loop turns, with no 20 ms baseline. The native timers restart with the first sample
+above 5% ELU or with a delay of 100 ms. Summaries are written only for windows with
+such a sample or with a new stall or gap. While the native timers are stopped, a
+gap is measured from how late the one-second read runs, so its duration can be up to
+1 second short and a gap of 2 to 3 seconds can be missed. Runtimes without ELU keep
+the native timers.
 No worker watchdog or continuous profiler runs in normal operation.
 
 ## Client behavior and RPC deadlines

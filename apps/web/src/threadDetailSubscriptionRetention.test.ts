@@ -233,6 +233,66 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
 
+  it("evicts idle threads that still show an unimplemented plan, keeping the sidebar flag", () => {
+    const threadIds = Array.from(
+      { length: MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS + 5 },
+      (_, index) => ThreadId.makeUnsafe(`thread-plan-${index}`),
+    );
+    for (const threadId of threadIds) {
+      registerIdleSidebarThread(threadId);
+      const summaries = useStore.getState().sidebarThreadSummaryById;
+      useStore.setState({
+        sidebarThreadSummaryById: {
+          ...summaries,
+          [threadId]: { ...summaries[threadId]!, hasActionableProposedPlan: true },
+        },
+      });
+      retainThreadDetailSubscription(threadId)();
+    }
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toHaveLength(
+      MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+    );
+    expect(getRetainedThreadDetailIdsSnapshot()).not.toContain(threadIds[0]);
+    expect(
+      useStore.getState().sidebarThreadSummaryById[threadIds[0]!]?.hasActionableProposedPlan,
+    ).toBe(true);
+  });
+
+  it("pins a plan implementation only until its turn starts", () => {
+    vi.useFakeTimers();
+    const threadId = ThreadId.makeUnsafe("thread-plan-turn");
+    const plan = { threadId, planId: "plan-1" as never };
+    registerIdleSidebarThread(threadId);
+    useStore.setState({
+      threadTurnStateById: {
+        [threadId]: { latestTurn: null, pendingSourceProposedPlan: plan },
+      },
+    });
+    retainThreadDetailSubscription(threadId)();
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
+
+    useStore.setState({
+      threadTurnStateById: {
+        [threadId]: {
+          latestTurn: {
+            turnId: "turn-1" as never,
+            state: "completed",
+            requestedAt: "2026-01-01T00:00:00.000Z",
+            startedAt: "2026-01-01T00:00:00.000Z",
+            completedAt: "2026-01-01T00:01:00.000Z",
+            assistantMessageId: null,
+            sourceProposedPlan: { ...plan },
+          },
+          pendingSourceProposedPlan: plan,
+        },
+      },
+    });
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
+  });
+
   it("evicts idle ready sessions once released instead of pinning them in memory", () => {
     vi.useFakeTimers();
     const threadId = ThreadId.makeUnsafe("thread-idle-ready");

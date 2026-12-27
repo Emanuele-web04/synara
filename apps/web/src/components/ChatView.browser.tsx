@@ -154,6 +154,7 @@ import { useThreadDispatchStore } from "../lib/chatDispatchStore";
 import { hasUnseenSnoozeReturn } from "./Sidebar.logic";
 // The router's auto-split route otherwise requests this module on first mount, inside the first case's timeout.
 import "./ChatView";
+import { githubInboxQueryKeys } from "~/lib/githubInboxQueryOptions";
 
 const THREAD_ID = "thread-browser-test" as ThreadId;
 const OTHER_THREAD_ID = "thread-browser-test-other" as ThreadId;
@@ -3556,6 +3557,112 @@ describe("ChatView transcript geometry (full app)", () => {
       }
     },
   );
+
+  it.each([
+    {
+      name: "opens a pull request from another project's repository in Synara",
+      url: "https://github.com/acme/website/pull/42",
+      opensInSynara: true,
+    },
+    {
+      name: "opens a pull request from a repository in no project in a browser",
+      url: "https://github.com/someone/elsewhere/pull/7",
+      opensInSynara: false,
+    },
+  ])("$name, from a chat whose folder has no repository", async ({ url, opensInSynara }) => {
+    useRightDockStore.setState({ dockStateByThreadId: {} });
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("project-pr-link"),
+      targetText: url,
+    });
+    const message = createAssistantMessage({
+      id: MessageId.makeUnsafe("project-pr-link"),
+      text: `[Inspect PR](${url})`,
+      offsetSeconds: 0,
+    });
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: { ...snapshot, threads: [{ ...snapshot.threads[0]!, messages: [message] }] },
+    });
+    // The Pull requests page's map: acme/website lives in another project.
+    mounted.router.options.context.queryClient.setQueryData(
+      githubInboxQueryKeys.list("open", "created"),
+      {
+        viewer: null,
+        items: [],
+        errors: [],
+        repositoryBatches: [
+          {
+            repository: "acme/website",
+            projectIds: [OTHER_PROJECT_ID],
+            truncatedPullRequests: false,
+            truncatedIssues: false,
+            fetchedAt: new Date().toISOString(),
+          },
+        ],
+        rateLimit: null,
+        reviewRequestedCount: 0,
+        reviewRequestedCountIncomplete: false,
+      },
+    );
+    const previousNativeApi = window.nativeApi;
+    const api = readNativeApi()!;
+    const openedInBrowser: Array<string | undefined> = [];
+    Object.defineProperty(window, "nativeApi", {
+      configurable: true,
+      value: {
+        ...api,
+        git: {
+          ...api.git,
+          githubRepository: async () => ({ repository: null, repositories: [] }),
+        },
+        browser: {
+          ...api.browser,
+          open: (input: Parameters<typeof api.browser.open>[0]) => {
+            openedInBrowser.push(input.initialUrl);
+            return api.browser.open(input);
+          },
+        },
+      },
+    });
+    try {
+      await page.getByRole("link", { name: "Inspect PR", exact: true }).click();
+      await vi.waitFor(() => {
+        if (opensInSynara) {
+          expect(useRightDockStore.getState().dockStateByThreadId[THREAD_ID]?.panes).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind: "pullRequest",
+                pullRequestProjectId: OTHER_PROJECT_ID,
+                pullRequestRepository: "acme/website",
+                pullRequestNumber: 42,
+              }),
+            ]),
+          );
+        } else {
+          expect(openedInBrowser).toEqual([url]);
+        }
+      });
+      if (!opensInSynara) {
+        expect(
+          useRightDockStore
+            .getState()
+            .dockStateByThreadId[THREAD_ID]?.panes.some((pane) => pane.kind === "pullRequest") ??
+            false,
+        ).toBe(false);
+      }
+    } finally {
+      if (previousNativeApi) {
+        Object.defineProperty(window, "nativeApi", {
+          configurable: true,
+          value: previousNativeApi,
+        });
+      } else {
+        Reflect.deleteProperty(window, "nativeApi");
+      }
+      await mounted.cleanup();
+    }
+  });
 
   it("stops a background task from the embedded side chat after its turn settles", async () => {
     const sidechatId = ThreadId.makeUnsafe("sidechat-background-task");

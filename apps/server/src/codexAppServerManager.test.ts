@@ -7121,6 +7121,71 @@ describe("CodexAppServerManager process teardown", () => {
     expect(manager.listSessions()).toHaveLength(0);
   });
 
+  it.each([
+    {
+      scenario: "without its ending",
+      interrupts: true,
+      nativeEnding: false,
+      endings: ["interrupted"],
+    },
+    {
+      scenario: "after its ending",
+      interrupts: true,
+      nativeEnding: true,
+      endings: ["interrupted"],
+    },
+    { scenario: "that nobody interrupted", interrupts: false, nativeEnding: false, endings: [] },
+  ])("records one ending for a stopped turn $scenario", async (input) => {
+    const fake = createSyntheticCodexAppServer();
+    const { manager } = createSyntheticCodexManager(fake);
+    const threadId = asThreadId("thread-interrupted-ending");
+    const cwd = mkdtempSync(path.join(os.tmpdir(), "synara-codex-ending-"));
+    const events: Array<{ method: string; turnId?: string; status?: unknown }> = [];
+    try {
+      await manager.startSession({
+        threadId,
+        provider: "codex",
+        cwd,
+        runtimeMode: "full-access",
+        agentGatewayCapabilityInput: AGENT_GATEWAY_NO_CAPABILITIES,
+      });
+      const { turnId } = await manager.sendTurn({ threadId, input: "work" });
+      manager.on("event", (event) => {
+        if (event.method !== "turn/completed" && event.method !== "session/closed") return;
+        const turn = (event.payload as { turn?: { status?: unknown } } | undefined)?.turn;
+        events.push({
+          method: event.method,
+          ...(event.turnId ? { turnId: event.turnId } : {}),
+          ...(turn ? { status: turn.status } : {}),
+        });
+      });
+      if (input.interrupts) await manager.interruptTurn(threadId, turnId);
+      if (input.nativeEnding) {
+        fake.children[0]!.stdout.emit(
+          "data",
+          Buffer.from(
+            `${JSON.stringify({
+              method: "turn/completed",
+              params: {
+                threadId: "fresh-provider-thread",
+                turn: { id: turnId, status: "interrupted" },
+              },
+            })}\n`,
+          ),
+        );
+      }
+      await manager.stopSession(threadId);
+
+      expect(events).toEqual([
+        ...input.endings.map((status) => ({ method: "turn/completed", turnId, status })),
+        { method: "session/closed" },
+      ]);
+    } finally {
+      await manager.stopAll();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("retains the replacement barrier and retries after teardown proof fails", async () => {
     const teardownProcessTree = vi
       .fn()

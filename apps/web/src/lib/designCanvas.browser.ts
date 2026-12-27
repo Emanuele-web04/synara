@@ -1,12 +1,14 @@
 import type { DesignLayerTree } from "@synara/contracts";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
+  acquireDesignFont,
   attachDesignFrameRenderer,
   buildDesignFrameRoot,
   createDesignFrameRenderer,
   designFontMap,
   exportRenderContext,
   fitDesignCanvas,
+  releaseDesignFont,
   sanitizeDesignStyle,
   zoomDesignCanvas,
   type DesignRenderContext,
@@ -16,6 +18,8 @@ const context: DesignRenderContext = {
   assetUrl: (id) => (id === "logo" ? "blob:logo" : null),
   fonts: new Map([["inter", "SynaraCanvas Inter"]]),
 };
+afterEach(() => vi.useRealTimers());
+
 const styles = (source: string) =>
   Object.fromEntries(
     sanitizeDesignStyle(source, context).map(([property, value]) => [property, value]),
@@ -59,6 +63,46 @@ it("isolates identical authored family names backed by different works' font byt
   const exported = exportRenderContext([{ ...second, data: "d09GMg==" }]);
   expect(exported.context.fonts).toEqual(right);
   expect(exported.fontCss).toContain(`font-family:"${right.get("canvas-hero")}"`);
+});
+
+it("keeps a font registered while anything uses it, then removes it after a grace period", () => {
+  vi.useFakeTimers();
+  const asset = {
+    id: "leased",
+    name: "Leased",
+    mimeType: "font/woff2" as const,
+    sha256: "c".repeat(64),
+    sizeBytes: 4,
+    data: "d09GMg==",
+  };
+  const family = designFontMap([asset]).get("canvas-leased")!;
+  const registered = () =>
+    [...document.fonts].filter((face) => face.family.replaceAll('"', "") === family).length;
+  expect(acquireDesignFont(asset, family)).toBe(true);
+  expect(acquireDesignFont(asset, family)).toBe(true);
+  releaseDesignFont(asset, family);
+  vi.advanceTimersByTime(60_000);
+  expect(registered()).toBe(1);
+
+  releaseDesignFont(asset, family);
+  vi.advanceTimersByTime(59_999);
+  expect(registered()).toBe(1);
+  acquireDesignFont(asset, family);
+  vi.advanceTimersByTime(60_000);
+  expect(registered()).toBe(1);
+
+  releaseDesignFont(asset, family);
+  vi.advanceTimersByTime(60_000);
+  expect(registered()).toBe(0);
+  const next = designFontMap([{ ...asset, sha256: "d".repeat(64) }]).get("canvas-leased");
+  expect(next).not.toBe(family);
+  expect(designFontMap([asset]).get("canvas-leased")).toBe(family);
+
+  acquireDesignFont(asset, family);
+  expect(registered()).toBe(1);
+  releaseDesignFont(asset, family);
+  vi.advanceTimersByTime(60_000);
+  expect(registered()).toBe(0);
 });
 
 it("keeps every declaration the inspector's sections write, and drops app-region", () => {

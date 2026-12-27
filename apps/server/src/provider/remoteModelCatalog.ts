@@ -64,15 +64,16 @@ export function withRemoteCatalogModels(
 
 export function makeRemoteModelCatalog(options: {
   readonly stateDir: string;
-  readonly fetchDocument?: () => Promise<unknown>;
+  readonly fetchDocument?: (signal: AbortSignal) => Promise<unknown>;
   readonly now?: () => number;
-}): RemoteModelCatalogShape {
+}): RemoteModelCatalogShape & { readonly close: () => Promise<void> } {
   const source = makeRemoteJsonDocumentSource({
     filePath: nodePath.join(options.stateDir, "remote-model-catalog", "models.json"),
     fetchDocument:
       options.fetchDocument ??
-      (() =>
+      ((signal) =>
         downloadJsonDocument({
+          signal,
           url: REMOTE_MODEL_CATALOG_URL,
           timeoutMs: FETCH_TIMEOUT_MS,
           maxBytes: MAX_DOCUMENT_BYTES,
@@ -85,6 +86,7 @@ export function makeRemoteModelCatalog(options: {
   });
   void source.peek();
   return {
+    close: source.close,
     modelsFor: (provider, { refresh }) =>
       (refresh
         ? Effect.promise(() => source.refresh()).pipe(

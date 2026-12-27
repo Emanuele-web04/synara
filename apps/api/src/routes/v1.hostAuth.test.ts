@@ -27,6 +27,8 @@ import { startFakeWorkos, type FakeWorkos } from "../testing/fakeWorkos";
 import { createBillingService } from "../billing/service";
 import type { BillingProvider, BillingSnapshot } from "../billing/polar";
 import { createPerfRecorder } from "../perf";
+import { createAccessMetrics } from "../remote/accessMetrics";
+import { CloudflareError } from "../remote/cloudflare";
 import { createV1Routes, LINK_APPROVE_RATE_LIMIT_PER_MINUTE } from "./v1";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -88,6 +90,8 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
     const { db } = database;
     const { verifier, grants } = createWorkosIdentityProvider(config);
     const app = new Hono();
+    const metrics = createAccessMetrics();
+    app.use("*", metrics.middleware);
     app.route(
       "/api/v1",
       createV1Routes({
@@ -122,7 +126,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         trustedProxyHops: 1,
       }),
     );
-    return { app, db };
+    return { app, db, metrics };
   }
 
   async function hostKeyPair(): Promise<HostKeyPair> {
@@ -1942,14 +1946,17 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
 
       it("keeps unpaid account setup and billing available while blocking remote pairing and tunnels", async () => {
         const { billing } = billingFixture();
+        const reportStatus = vi.fn();
         const provision = vi.fn(async () => ({
           hostname: "paid.example.test",
           tunnelId: randomUUID(),
           connectorToken: "fixture-connector",
+          connectorGeneration: "generation",
         }));
-        const { app } = buildApp(
+        const { app, metrics } = buildApp(
           {
             provision,
+            reportStatus,
             disable: async () => {},
             cleanup: async () => {},
             endpoints: async () => new Map(),
@@ -2005,6 +2012,15 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         expect(tunnel.status).toBe(403);
         expect(await tunnel.json()).toMatchObject({ error: "subscription_required" });
         expect(provision).not.toHaveBeenCalled();
+        const poll = await app.request(`/api/v1/hosts/${host.id}/authorization`, {
+          headers: {
+            authorization: `HostProof ${await hostProof(host.key, host)}`,
+            "X-Synara-Tunnel-Status": "online",
+            "X-Synara-Tunnel-Generation": "generation",
+          },
+        });
+        expect(poll.status).toBe(403);
+        expect(reportStatus).not.toHaveBeenCalled();
         const { app: betaApp } = buildApp(undefined, true);
         const invitation = await betaApp.request(`/api/v1/hosts/${host.id}/pairing-codes`, {
           method: "POST",
@@ -2032,6 +2048,14 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         });
         expect(redeem.status).toBe(403);
         expect(await redeem.json()).toMatchObject({ error: "subscription_required" });
+        const write = vi.fn();
+        metrics.flush(write);
+        expect(JSON.parse(write.mock.calls[0]![0]).rows).toEqual([
+          expect.objectContaining({ stage: "register_device", status: 201, outcome: "ok" }),
+          ...["publish_code", "provision_tunnel", "authorize_host", "redeem_code"].map((stage) =>
+            expect.objectContaining({ stage, status: 403, outcome: "subscription_required" }),
+          ),
+        ]);
         expect(
           (
             await app.request("/api/v1/billing/checkout", {
@@ -2051,10 +2075,12 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           hostname: "beta.example.test",
           tunnelId: randomUUID(),
           connectorToken: "fixture-beta-connector-token",
+          connectorGeneration: "generation",
         }));
         const { app } = buildApp(
           {
             provision,
+            reportStatus: vi.fn(),
             disable: async () => {},
             cleanup: async () => {},
             endpoints: async () => new Map(),
@@ -2135,17 +2161,61 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       },
     );
 
-    it("delivers connector credentials only to the current host proof and publishes only the URL", async () => {
+    it("distinguishes upstream tunnel throttling without changing the public error contract", async () => {
+      const { app, metrics } = buildApp({
+        provision: vi
+          .fn()
+          .mockRejectedValueOnce(new CloudflareError(429))
+          .mockRejectedValueOnce(new CloudflareError(504)),
+        disable: async () => {},
+        cleanup: async () => {},
+        endpoints: async () => new Map(),
+        reportStatus: vi.fn(),
+      });
+      const host = await linkHost(app, await signIn());
+      for (const status of [429, 504]) {
+        const response = await app.request(`/api/v1/hosts/${host.id}/tunnel`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `HostProof ${await hostProof(host.key, host)}`,
+          },
+          body: JSON.stringify({ originPort: 34567 }),
+        });
+        expect(response.status).toBe(502);
+        expect(await response.json()).toEqual({
+          error: "internal_error",
+          message: `Cloudflare tunnel operation failed (${status})`,
+        });
+      }
+      const write = vi.fn();
+      metrics.flush(write);
+      expect(JSON.parse(write.mock.calls[0]![0]).rows).toEqual(
+        ["cloudflare_rate_limited", "cloudflare_error"].map((outcome) =>
+          expect.objectContaining({ stage: "provision_tunnel", status: 502, outcome, count: 1 }),
+        ),
+      );
+    });
+
+    it("accepts authenticated heartbeats and publishes only the route and status to account clients", async () => {
+      const reportStatus = vi.fn();
       const provision = vi.fn(async () => ({
         hostname: "managed.example.test",
         tunnelId: randomUUID(),
         connectorToken: "fixture-private-connector-token",
+        connectorGeneration: "fixture-generation",
       }));
+      const endpoint = {
+        transport: "cloudflare",
+        url: "https://managed.example.test",
+        tunnelStatus: "online",
+      } as const;
       const { app } = buildApp({
         provision,
+        reportStatus,
         disable: async () => {},
         cleanup: async () => {},
-        endpoints: async (ids) => new Map(ids.map((id) => [id, "https://managed.example.test"])),
+        endpoints: async (ids) => new Map(ids.map((id) => [id, endpoint])),
       });
       const owner = await signIn();
       const host = await linkHost(app, owner);
@@ -2171,10 +2241,45 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         "connectorToken",
         "fixture-private-connector-token",
       );
+      const poll = async (
+        authorization: string,
+        status = "online",
+        generation = "fixture-generation",
+      ) =>
+        app.request(`/api/v1/hosts/${host.id}/authorization`, {
+          headers: {
+            authorization,
+            "X-Synara-Tunnel-Status": status,
+            "X-Synara-Tunnel-Generation": generation,
+          },
+        });
+      const proof = async () => `HostProof ${await hostProof(host.key, host)}`;
+      expect((await poll("HostProof invalid")).status).toBe(401);
+      expect((await poll(await proof(), "unrecognized")).status).toBe(200);
+      expect((await poll(await proof(), "online", "x".repeat(65))).status).toBe(200);
+      expect(reportStatus).not.toHaveBeenCalled();
+      expect((await poll(await proof())).status).toBe(200);
+      expect(reportStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ id: host.id }),
+        "fixture-generation",
+        "online",
+        expect.any(Number),
+      );
       const directory = await app.request("/api/v1/hosts", { headers: authHeaders(owner.token) });
       const text = await directory.text();
       expect(text).toContain("managed.example.test");
+      expect(text).toContain('"tunnelStatus":"online"');
+      expect(text).not.toContain("fixture-generation");
       expect(text).not.toContain("connector-token");
+      const device = await registerDevice(app, owner);
+      const batch = await app.request("/api/v1/hosts/grants", {
+        method: "POST",
+        headers: authHeaders(owner.token),
+        body: JSON.stringify({ deviceJkt: device.jkt, hostIds: [host.id] }),
+      });
+      expect(await batch.json()).toMatchObject({
+        results: { [host.id]: { ok: true, endpoints: [endpoint] } },
+      });
       const injection = await app.request(`/api/v1/hosts/${host.id}`, {
         method: "PATCH",
         headers: {
@@ -2383,7 +2488,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
 
   describe("11. multi-host batch grants", () => {
     it("issues per-host grants and endpoints in one call while isolating missing hosts", async () => {
-      const { app } = buildApp();
+      const { app, metrics } = buildApp();
       const owner = await signIn();
       const device = await registerDevice(app, owner);
       const first = await linkHost(app, owner, { environmentId: randomUUID() });
@@ -2424,6 +2529,11 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         status: 404,
         error: "host_not_found",
       });
+      const write = vi.fn();
+      metrics.flush(write);
+      expect(JSON.parse(write.mock.calls[0]![0]).rows).toContainEqual(
+        expect.objectContaining({ stage: "batch_grant", status: 200, outcome: "partial_grant" }),
+      );
     });
   });
 });

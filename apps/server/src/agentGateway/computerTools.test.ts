@@ -5245,6 +5245,33 @@ describe("element refs", () => {
     }
   });
 
+  it("forgets the least recently used threads' refs without reusing their numbers", async () => {
+    const { call, manager } = await setup();
+    const listIn = (threadId: string) => call("computer_get_state", {}, undefined, threadId);
+    try {
+      const [oldest] = elementsOf(await listIn("oldest"));
+      await listIn("active");
+      for (let index = 0; index < 255; index += 1) {
+        await listIn(`thread-${index}`);
+        if (index === 100) await listIn("active");
+      }
+
+      const forgotten = await call("computer_click", { ref: oldest!.ref }, undefined, "oldest");
+      expect(forgotten.isError).toBe(true);
+      expect(JSON.stringify(forgotten.content)).toContain("No elements listing exists yet");
+
+      const relisted = elementsOf(await listIn("oldest")).map((element) => element.ref);
+      expect(relisted).not.toContain(oldest!.ref);
+
+      const calculate = elementsOf(await listIn("active")).find(
+        (element) => element.label === "Calculate",
+      )!;
+      expect(calculate.ref).toBeLessThan(relisted[0]!);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
   it("refuses a ref no listing ever minted, and a ref mixed with coordinates", async () => {
     const { call, manager } = await setup();
     try {

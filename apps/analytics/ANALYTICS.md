@@ -167,6 +167,15 @@ appear with an unknown cause. No address, hostname, network name or error text i
 stored. The columns arrive with migration `0015_product_connection_detail.sql`. The
 host-side counterparts are the `remote.*` codes in [RELIABILITY.md](RELIABILITY.md).
 
+After migration `0016_tunnel_530_recovery.sql`, `GET /api/product` returns
+`tunnel530Recoveries` by UTC day, surface, app version and `bucketStartMs`.
+The optional `tunnel530RecoveryMs` on successful native remote connects and
+reconnects is the lower bound in milliseconds (0, 5000, 15000, 30000, 60000, 300000) since the first tunnel upgrade HTTP 530 in the same connection cycle.
+The final bucket is open-ended. A successful socket may use another route.
+Same-attempt fallback can recover without a separate failure event. App restarts,
+blocked connections and opt-outs can end observation. Dividing these counts by
+failure events would give a misleading recovery rate.
+
 These are client observations, not unique global executions: multiple installations
 can observe the same turn. Event UUID retries deduplicate, but cross-device turn
 identity is not collected. No provider/model cost or global billing claim is made.

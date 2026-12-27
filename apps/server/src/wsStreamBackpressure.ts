@@ -75,10 +75,13 @@ export function bufferLiveUiStream<A, E, R, E2 = never, R2 = never>(
     return bufferFailingLiveUiStream(stream, capacity, label, options);
   }
   return Stream.unwrap(
-    Effect.sync(() => {
+    Effect.gen(function* () {
       // Lag counters must be per-run; suspending keeps reruns of a shared stream value from mixing their counts.
       const lagState = makeLiveUiStreamLagState();
-      return stream.pipe(
+      const output = yield* Queue.sliding<A, E | E2 | Cause.Done>(capacity);
+      yield* Effect.addFinalizer(() => Queue.shutdown(output));
+      // Unlike Stream.buffer, this closes the source on overflow even if the client never reads again.
+      yield* stream.pipe(
         Stream.tap(() => {
           const droppedAtLeast = recordLiveUiStreamIngress(lagState, capacity);
           if (droppedAtLeast === null) {
@@ -93,7 +96,10 @@ export function bufferLiveUiStream<A, E, R, E2 = never, R2 = never>(
           const recover = options?.onDroppedEvents ?? (() => Effect.void);
           return Effect.logWarning(report.message).pipe(Effect.andThen(recover(report)));
         }),
-        Stream.buffer({ capacity, strategy: "sliding" }),
+        Stream.runIntoQueue(output),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      return Stream.fromQueue(output).pipe(
         Stream.tap(() =>
           Effect.sync(() => {
             lagState.egressCount += 1;

@@ -255,6 +255,7 @@ const PersistedQueuedComposerPlanFollowUp = Schema.Struct({
   enableComputerControl: Schema.optionalKey(Schema.Boolean),
   computerControlMode: Schema.optionalKey(Schema.Literals(["off", "request", "chat"])),
   computerControlGeneration: Schema.optionalKey(Schema.Number),
+  sourceProposedPlan: Schema.optionalKey(PersistedSourceProposedPlanReference),
   runtimeMode: RuntimeMode,
 });
 
@@ -829,6 +830,7 @@ function normalizePersistedQueuedTurns(
         enableComputerControl,
         computerControlMode,
         ...(computerControlGeneration !== undefined ? { computerControlGeneration } : {}),
+        ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
         runtimeMode,
       });
       seenIds.add(id);
@@ -1324,6 +1326,9 @@ export function partializeComposerDraftStoreState(
           queuedTurn.computerControlMode,
           queuedTurn.enableComputerControl,
         ),
+        ...(queuedTurn.sourceProposedPlan
+          ? { sourceProposedPlan: queuedTurn.sourceProposedPlan }
+          : {}),
         runtimeMode: queuedTurn.runtimeMode,
       });
     }

@@ -175,6 +175,7 @@ export interface QueuedComposerPlanFollowUp {
   enableComputerControl?: boolean | undefined;
   computerControlMode?: ComposerComputerControlMode | undefined;
   computerControlGeneration?: number | undefined;
+  sourceProposedPlan?: NonNullable<OrchestrationLatestTurn["sourceProposedPlan"]> | undefined;
   runtimeMode: RuntimeMode;
 }
 
@@ -413,7 +414,7 @@ export interface ComposerDraftStoreState {
   ) => void;
   clearComposerContent: (
     threadId: ThreadId,
-    options?: { readonly preservePreviewUrls?: boolean },
+    options?: { readonly preservePreviewUrls?: ReadonlySet<string> },
   ) => void;
 }
 

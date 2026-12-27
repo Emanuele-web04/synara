@@ -1007,7 +1007,7 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     });
   });
 
-  it("returns 502 in the error contract and logs when the identity provider fails", async () => {
+  it("returns 502 and logs only a fixed category when the identity provider fails", async () => {
     const { db } = buildApp();
     const brokenConfig: WorkosApiConfig = {
       ...config,
@@ -1030,10 +1030,9 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
       expect(res.status).toBe(502);
       expect(res.headers.get("content-type")).toContain("application/json");
       expect(await res.json()).toMatchObject({ error: "internal_error" });
-      expect(logged).toHaveBeenCalledWith(
-        "[api] organization resolution failed:",
-        expect.anything(),
-      );
+      expect(logged.mock.calls).toEqual([
+        ["[api] membership lookup failed", "identity_unavailable"],
+      ]);
     } finally {
       logged.mockRestore();
     }

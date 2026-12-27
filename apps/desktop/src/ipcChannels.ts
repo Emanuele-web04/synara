@@ -139,6 +139,7 @@ export const DESKTOP_IPC_CHANNELS = {
     state: "desktop:browser-state",
     open: "desktop:browser-open",
     close: "desktop:browser-close",
+    forgetThread: "desktop:browser-forget-thread",
     hide: "desktop:browser-hide",
     getState: "desktop:browser-get-state",
     setBounds: "desktop:browser-set-bounds",

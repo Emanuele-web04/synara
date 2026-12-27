@@ -89,6 +89,7 @@ import {
   type ProviderSessionDirectoryShape,
 } from "../Services/ProviderSessionDirectory.ts";
 import { makeKeyedLock } from "../keyedLock.ts";
+import { probeMapEntries } from "../../testing/mapEntryProbe.ts";
 import {
   credentialsFingerprintForProvider,
   makeProviderServiceLive as makeProviderServiceLiveBase,
@@ -1014,6 +1015,52 @@ mateRouting.layer("Codex Mate history", (it) => {
     }),
   );
 });
+
+for (const stop of ["stopRuntimeSession", "stopSession"] as const) {
+  it.effect(`${stop} forgets the thread's last runtime cursor write`, () => {
+    const threadId = asThreadId(`cursor-write-${stop}`);
+    const resumeCursor = { resume: "cursor-after-turn" };
+    const fixture = makeProviderServiceLayer();
+    const cursorWrites = probeMapEntries(
+      (key, value) =>
+        key === threadId &&
+        (value as { resumeCursor?: unknown }).resumeCursor === resumeCursor &&
+        "version" in (value as object),
+    );
+    return Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* fixture.codex.waitForRuntimeSubscribers();
+      fixture.codex.updateSession(threadId, (session) => ({ ...session, resumeCursor }));
+      fixture.codex.emit({
+        type: "turn.completed",
+        eventId: asEventId(`cursor-write-${stop}`),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId,
+        payload: { state: "completed" },
+      });
+      yield* waitUntilEffect(
+        () => Effect.sync(() => cursorWrites.retained() === 1),
+        500,
+        10,
+        "runtime cursor write recorded",
+      );
+      yield* provider[stop]!({ threadId });
+      assert.equal(cursorWrites.retained(), 0);
+      const binding = Option.getOrUndefined(yield* directory.getBinding(threadId));
+      assert.deepEqual(
+        binding?.resumeCursor,
+        stop === "stopRuntimeSession" ? resumeCursor : undefined,
+      );
+    }).pipe(Effect.ensuring(Effect.sync(cursorWrites.restore)), Effect.provide(fixture.rawLayer));
+  });
+}
 
 it.effect("moves an existing Mate off shared Codex history with one transcript bootstrap", () => {
   let isMate = false;

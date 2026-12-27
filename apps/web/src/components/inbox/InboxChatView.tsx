@@ -17,11 +17,11 @@ import { formatDayAwareTimestamp, formatShortTimestamp } from "~/timestampFormat
 import { MESSAGE_ACTION_ICON_CLASS_NAME, MessageActionButton } from "../chat/MessageActionButton";
 import { ProviderIcon } from "../ProviderIcon";
 import {
-  CHAT_CONTENT_CARD_CLASS_NAME,
   COMPOSER_ACTION_CIRCLE_CLASS_NAME,
   COMPOSER_SURFACE_SHADOW_CLASS_NAME,
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
+import { ContentCard } from "../ContentCard";
 import { MateFace } from "../mates/MateFace";
 import { CapsuleButton, IconButton, StatusChip, type Tone } from "../mates/kit/controls";
 import { ThreadStrip, useBarHeights } from "../mates/thread/ThreadPane";
@@ -396,7 +396,7 @@ export function InboxChatView({
 
   const empty = rows.length === 0 && running.length === 0;
   return (
-    <div className={cn("hb mates-shell inbox-chat", CHAT_CONTENT_CARD_CLASS_NAME)}>
+    <ContentCard frameClassName="h-full" className="hb mates-shell inbox-chat">
       <section
         ref={pane}
         className="hb-pane hb-pane--fill thread-pane"
@@ -495,6 +495,6 @@ export function InboxChatView({
           />
         )}
       </section>
-    </div>
+    </ContentCard>
   );
 }

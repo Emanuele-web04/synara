@@ -734,6 +734,29 @@ describe("composerDraftStore queued follow-ups", () => {
     });
   });
 
+  it("persists the plan a queued plan follow-up implements", () => {
+    const sourceProposedPlan = { threadId, planId: "plan-1" };
+    useComposerDraftStore.getState().enqueueQueuedTurn(threadId, {
+      ...makeQueuedTurn("queued-plan"),
+      sourceProposedPlan,
+    } as ReturnType<typeof makeQueuedTurn>);
+    const persistApi = useComposerDraftStore.persist as unknown as {
+      getOptions: () => {
+        merge: (
+          persistedState: unknown,
+          currentState: ReturnType<typeof useComposerDraftStore.getState>,
+        ) => ReturnType<typeof useComposerDraftStore.getState>;
+      };
+    };
+    const merged = persistApi
+      .getOptions()
+      .merge(
+        partializeComposerDraftStoreState(useComposerDraftStore.getState()),
+        useComposerDraftStore.getInitialState(),
+      );
+    expect(merged.draftsByThreadId[threadId]?.queuedTurns).toMatchObject([{ sourceProposedPlan }]);
+  });
+
   it("persists queued chat turns for refresh and restart rehydration", () => {
     const queuedImage = makeImage({
       id: "queued-image-persisted",

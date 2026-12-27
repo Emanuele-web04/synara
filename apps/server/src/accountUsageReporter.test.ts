@@ -705,15 +705,24 @@ describe("usage bucket query plans", () => {
     );
   const fromMinute = "2026-08-11T09:06:00Z";
 
-  it("derives token deltas only for the window's threads", async () => {
+  it("finds the window's threads by index", async () => {
     await runReporterTest(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const plan = yield* planOf(sql, usageBucketQueries(sql, fromMinute).tokens);
-
+        const plan = yield* planOf(sql, usageBucketQueries(sql, fromMinute).tokenThreads);
         expect(plan).toContain(
           "SEARCH a EXISTS USING INDEX idx_projection_thread_activities_thread_created (thread_id=? AND created_at>?)",
         );
+      }),
+    );
+  });
+
+  it("reads one thread's history per token statement", async () => {
+    await runReporterTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const plan = yield* planOf(sql, usageBucketQueries(sql, fromMinute).threadTokens("t"));
+
         expect(plan.filter((detail) => /^SCAN (a|e)\b/.test(detail))).toEqual([]);
         const activityReads = plan.filter((detail) =>
           detail.includes("idx_projection_thread_activities"),
@@ -1001,7 +1010,7 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
-  it("waits ten times the last flush's local work before the next debounced flush", async () => {
+  it("waits a hundred times the last flush's local work before the next debounced flush", async () => {
     await runReporterTest(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -1015,7 +1024,7 @@ describe("createAccountUsageReporter", () => {
           now: () => clock,
           accountIdentity: async () => {
             localWorkRuns += 1;
-            clock += 50;
+            clock += 5;
             harness.notify?.();
             return "https://accounts.example.com#org_1";
           },
