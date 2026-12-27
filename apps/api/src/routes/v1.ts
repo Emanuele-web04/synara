@@ -20,6 +20,7 @@ import {
   type SocialLinks,
 } from "@synara/shared/socialLinks";
 import { createPairingRendezvous } from "../remote/pairing";
+import { markAccessOutcome, type AccessOutcome } from "../remote/accessMetrics";
 import { RemotePairingBundle, RedeemRemotePairingCode } from "@synara/contracts";
 import type { TunnelCoordinator } from "../remote/tunnels";
 import { CloudflareError } from "../remote/cloudflare";
@@ -187,9 +188,20 @@ function errorResponse(
   status: ContentfulStatusCode,
   error: AccountErrorCode,
   message: string,
+  outcome: AccessOutcome = error,
 ) {
   const body: AccountErrorBody = { error, message };
+  markAccessOutcome(c, outcome);
   return c.json(body, status);
+}
+
+function membershipFailure(c: Context, error: unknown) {
+  const outcome =
+    error instanceof IdentityProviderError && error.status === 429
+      ? "identity_rate_limited"
+      : "identity_unavailable";
+  console.error("[api] membership lookup failed", outcome);
+  return errorResponse(c, 502, "internal_error", "Identity provider is unavailable", outcome);
 }
 
 // Sign-in routes supply a fixed message because schema errors can quote codes and tokens.
@@ -546,6 +558,7 @@ export function createV1Routes(deps: {
       message,
       organizations: organizations.map(toOrganizationSummary),
     };
+    markAccessOutcome(c, body.error);
     return c.json(body, 403);
   }
 
@@ -579,8 +592,7 @@ export function createV1Routes(deps: {
       if (error instanceof IdentityProviderError && error.status === 404) {
         return errorResponse(c, 401, "unauthorized", "This account no longer exists");
       }
-      console.error("[api] organization resolution failed:", error);
-      return errorResponse(c, 502, "internal_error", "Identity provider is unavailable");
+      return membershipFailure(c, error);
     }
 
     if (scope.kind === "selection_required") {
@@ -1794,7 +1806,13 @@ export function createV1Routes(deps: {
       return c.json(await deps.tunnels.provision(host, input.originPort));
     } catch (error) {
       if (error instanceof CloudflareError)
-        return errorResponse(c, 502, "internal_error", error.message);
+        return errorResponse(
+          c,
+          502,
+          "internal_error",
+          error.message,
+          error.status === 429 ? "cloudflare_rate_limited" : "cloudflare_error",
+        );
       return hostDomainError(c, error);
     }
   });
@@ -1959,8 +1977,7 @@ export function createV1Routes(deps: {
       try {
         organizations = await membershipRead;
       } catch (error) {
-        console.error("[api] host authorization membership lookup failed:", error);
-        return errorResponse(c, 502, "internal_error", "Identity provider is unavailable");
+        return membershipFailure(c, error);
       }
       const revocations = await revocationsRead;
       const revokedDeviceJkts: string[] = [];
@@ -2000,6 +2017,8 @@ export function createV1Routes(deps: {
       if (body.ownerInOrg) {
         const accessDenied = await requireRemoteAccess(c, host.ownerUserId);
         if (accessDenied) return accessDenied;
+      } else {
+        markAccessOutcome(c, "owner_not_member");
       }
       return c.json(body);
     } catch (error) {
@@ -2119,6 +2138,8 @@ export function createV1Routes(deps: {
         }
       }
       const body: BatchGrantResponse = { results };
+      if (grantedHostIds.length < uniqueHostIds.length)
+        markAccessOutcome(c, grantedHostIds.length === 0 ? "no_grants" : "partial_grant");
       return c.json(body);
     } catch (error) {
       return hostDomainError(c, error);

@@ -65,6 +65,20 @@ Codes expire after nine minutes (leaving one minute of clock-skew headroom below
 
 ### Diagnosing a rejected pairing code
 
+Check [account API metrics](../apps/api/README.md#remote-access-metrics) for
+the affected time window. The stages identify where requests stopped without
+linking them to individual devices.
+
+| Signal                                                                   | What to check                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refresh` returns 401                                                    | The session was rejected. Check session expiry or revocation and sign back in using the host's account. A 429 with `refresh_not_attempted` means the request was limited before provider dispatch.                                                                                                                   |
+| `publish_code` or `redeem_code` returns 403 with `subscription_required` | Publication checks the host owner's Alto access. Redemption checks the phone's signed-in account before reading the code. Compare the account and workspace shown on both devices, especially after switching between Apple private relay and email sign-in. Check active temporary access as well as subscriptions. |
+| `billing_unavailable` with 503                                           | The API could not verify access. Check billing service health and retry. Leave existing pairings intact.                                                                                                                                                                                                             |
+| `route_upgrade` with 530 on the client                                   | Check whether the host is awake and its tunnel connector is ready. API provisioning alone cannot establish that the connector is online.                                                                                                                                                                             |
+
+Ask for the time, time zone and app versions. Keep emails, QR codes, pairing
+codes, credentials and raw log excerpts out of incident reports.
+
 The host allows up to one minute of forward clock difference when checking the
 phone's signed approval request. The proof must still be unexpired and tied
 to the host's fresh challenge. Keep automatic date and time enabled on both
