@@ -1,6 +1,7 @@
+import { constants } from "node:crypto";
 import http from "node:http";
 import tls from "node:tls";
-import { Duplex, Writable } from "node:stream";
+import { Duplex, Transform, Writable } from "node:stream";
 import WebSocket, { createWebSocketStream, WebSocketServer } from "ws";
 import { MAX_RELAY_RESPONSE_BYTES } from "../relaySocket";
 import { reportReliabilityIssue } from "../reliability";
@@ -21,8 +22,48 @@ export const REMOTE_HEARTBEAT_INTERVAL_MS = 30_000;
 const REMOTE_HEARTBEAT_MISSES = 2;
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
 const STREAM_HIGH_WATER_BYTES = 64 * 1024;
+const CLIENT_HELLO_HEADER = "x-synara-client-hello";
+const MAX_CLIENT_HELLO_CHARS = 4096;
+const TLS_HANDSHAKE_RECORD = 22;
 
-function ciphertextStream(outer: WebSocket): Duplex {
+/** The inner ClientHello a phone copied into its outer upgrade request, so the reply leaves with the 101. */
+function clientHelloFrom(headers: http.IncomingHttpHeaders): Buffer | undefined {
+  const value = headers[CLIENT_HELLO_HEADER];
+  return typeof value === "string" &&
+    value.length <= MAX_CLIENT_HELLO_CHARS &&
+    /^[\w-]+$/.test(value)
+    ? Buffer.from(value, "base64url")
+    : undefined;
+}
+
+/** Tells the phone in the 101 that its ClientHello header is in use, so it does not send the same bytes as a frame. */
+export function confirmClientHello(outer: WebSocketServer): void {
+  outer.on("headers", (headers, request) => {
+    if (request.url === REMOTE_OUTER_PATH && clientHelloFrom(request.headers))
+      headers.push(`${CLIENT_HELLO_HEADER}: accepted`);
+  });
+}
+
+/** Yields `clientHello` at once, then drops its copy, which phones send when the confirmation does not reach them. */
+function startingWith(clientHello: Buffer): Transform {
+  let repeated = clientHello;
+  const stream = new Transform({
+    highWaterMark: STREAM_HIGH_WATER_BYTES,
+    transform(chunk: Buffer, _encoding, callback) {
+      if (repeated.length === clientHello.length && chunk[0] !== TLS_HANDSHAKE_RECORD)
+        repeated = Buffer.alloc(0);
+      const expected = repeated.subarray(0, chunk.length);
+      repeated = repeated.subarray(expected.length);
+      if (chunk.subarray(0, expected.length).equals(expected))
+        callback(null, chunk.subarray(expected.length));
+      else callback(new Error("The first record does not repeat the ClientHello header"));
+    },
+  });
+  stream.push(clientHello);
+  return stream;
+}
+
+function ciphertextStream(outer: WebSocket, clientHello?: Buffer): Duplex {
   // Ciphertext frames are binary, never UTF-8, even before TLS starts; ws pauses its socket when the Duplex readable queue fills.
   const onMessage = (_data: unknown, binary: boolean) => {
     if (!binary) outer.terminate();
@@ -56,7 +97,8 @@ function ciphertextStream(outer: WebSocket): Duplex {
       callback(error);
     },
   });
-  return Duplex.from({ readable: stream, writable: writer });
+  const readable = clientHello ? stream.pipe(startingWith(clientHello)) : stream;
+  return Duplex.from({ readable, writable: writer });
 }
 
 export interface RemoteIngressContext {
@@ -102,6 +144,17 @@ function keepAlive(inner: WebSocket, intervalMs: number): void {
   inner.once("close", () => clearInterval(timer));
 }
 
+function serverContext(identity: RemoteTlsIdentity): tls.SecureContext {
+  return tls.createSecureContext({
+    key: identity.leafPrivateKey,
+    cert: identity.leafCertificate,
+    minVersion: "TLSv1.3",
+    maxVersion: "TLSv1.3",
+    // Nobody resumes these sessions. OpenSSL still sends two TLS 1.3 tickets, but 350 bytes smaller in all.
+    secureOptions: constants.SSL_OP_NO_TICKET,
+  });
+}
+
 export class RemoteTlsServer {
   readonly #http = http.createServer();
   readonly #ws = new WebSocketServer({
@@ -118,12 +171,7 @@ export class RemoteTlsServer {
 
   constructor(options: RemoteTlsServerOptions) {
     this.#options = options;
-    this.#secureContext = tls.createSecureContext({
-      key: options.identity.leafPrivateKey,
-      cert: options.identity.leafCertificate,
-      minVersion: "TLSv1.3",
-      maxVersion: "TLSv1.3",
-    });
+    this.#secureContext = serverContext(options.identity);
     if (options.upgradeHeaders) {
       this.#ws.on("headers", (headers, request) => {
         const extra = options.upgradeHeaders?.(request.url ?? "");
@@ -181,7 +229,11 @@ export class RemoteTlsServer {
     return this.#connections.size;
   }
 
-  accept(outer: WebSocket, context: RemoteIngressContext = DIRECT_INGRESS): void {
+  accept(
+    outer: WebSocket,
+    context: RemoteIngressContext = DIRECT_INGRESS,
+    headers: http.IncomingHttpHeaders = {},
+  ): void {
     if (this.#closed || this.#connections.size >= (this.#options.maxConnections ?? 32)) {
       outer.on("error", () => {
         reportReliabilityIssue("remote.tunnel_socket_error");
@@ -192,7 +244,7 @@ export class RemoteTlsServer {
     }
     this.#options.onOuterAccept?.(context);
     // Reuse one cached SecureContext to avoid re-parsing PEM and allocating an SSL_CTX on every remote handshake.
-    const stream = ciphertextStream(outer);
+    const stream = ciphertextStream(outer, clientHelloFrom(headers));
     const socket = new tls.TLSSocket(stream, {
       isServer: true,
       secureContext: this.#secureContext,
@@ -232,12 +284,7 @@ export class RemoteTlsServer {
     ) {
       throw new Error("Root replacement requires local re-pair");
     }
-    this.#secureContext = tls.createSecureContext({
-      key: identity.leafPrivateKey,
-      cert: identity.leafCertificate,
-      minVersion: "TLSv1.3",
-      maxVersion: "TLSv1.3",
-    });
+    this.#secureContext = serverContext(identity);
   }
 
   close(): void {

@@ -31,6 +31,9 @@ export const WS_FEATURE_UNCOMPRESSED_QUERY = {
   value: "1",
 } as const;
 
+/** A stream Request header: how many unacknowledged chunks its client can take in order. Without it, one. */
+export const WS_STREAM_WINDOW_HEADER = "x-synara-stream-window";
+
 export const WS_NEGOTIATE_QUERY = {
   clientBuild: "x-synara-client-build",
   protocolEpoch: "x-synara-protocol-epoch",

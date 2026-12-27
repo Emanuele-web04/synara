@@ -15,6 +15,7 @@ import {
   SYNARA_RELAY_AUDIENCE,
   SYNARA_SESSION_AUDIENCE,
   type ApiJwks,
+  type WsBootstrapNegotiateResult,
 } from "@synara/contracts";
 import {
   calculateJwkThumbprint,
@@ -445,5 +446,130 @@ describe("RemoteConnectionGateway", () => {
     expect(bridgeToLocal).toHaveBeenCalledTimes(1);
     expect(sessions.size).toBe(1);
     expect(socket.closes).toEqual([]);
+  });
+
+  it("leaves out the compatibility answer only for a phone that got it from this process", async () => {
+    const identity = await hostIdentity("known-instance");
+    const environmentId = "gateway-known-instance-environment";
+    const peer = await devicePeer(identity, environmentId, "user-1");
+    const gateway = new RemoteConnectionGateway({
+      authorizeDevice: async () => {},
+      mintService: {} as HostMintService,
+      identity,
+      environmentId,
+      keyGeneration: 1,
+      sessions: new RemoteSessionRegistry(),
+      bridgeToLocal: async () => {},
+    });
+    const authorize = async (knownServerInstanceId?: string) => {
+      const socket = new TestSocket();
+      await gateway.accept(socket);
+      socket.receive({
+        v: 1,
+        type: "session_authorize",
+        client: controllerProtocol,
+        credential: peer.credential,
+        dpop: await peer.dpop(),
+        ...(knownServerInstanceId ? { knownServerInstanceId } : {}),
+      });
+      await vi.waitFor(() => expect(socket.frames("session_ready")).toHaveLength(1));
+      return socket.frames("session_ready")[0]!;
+    };
+    const first = await authorize();
+    const { serverInstanceId } = first.compatibility as WsBootstrapNegotiateResult;
+
+    expect(await authorize("another-process")).toEqual(first);
+    expect(await authorize(serverInstanceId)).toEqual({
+      v: 2,
+      type: "session_ready",
+      environmentId,
+    });
+  });
+
+  it.each([
+    ["while it verifies the device", true],
+    ["only if the phone asked for it", false],
+  ])("holds RPC frames sent behind session_authorize %s", async (_name, earlyRpc) => {
+    const identity = await hostIdentity("early-rpc");
+    const environmentId = "gateway-early-rpc-environment";
+    const peer = await devicePeer(identity, environmentId, "user-1");
+    const sessions = new RemoteSessionRegistry();
+    const forwarded: string[] = [];
+    let trustReads = 0;
+    const gateway = new RemoteConnectionGateway({
+      authorizeDevice: async () => {
+        expect(forwarded).toEqual([]);
+        trustReads += 1;
+        if (trustReads === 2) queueMicrotask(() => socket.receive({ id: "1" }));
+      },
+      mintService: {} as HostMintService,
+      identity,
+      environmentId,
+      keyGeneration: 1,
+      sessions,
+      bridgeToLocal: async (relay, _peer, early) => {
+        expect(trustReads).toBe(2);
+        for (const raw of early) forwarded.push(raw.toString());
+        relay.on("message", (raw) => forwarded.push(raw.toString()));
+      },
+    });
+    const socket = new TestSocket();
+    await gateway.accept(socket);
+
+    socket.receive({
+      v: 1,
+      type: "session_authorize",
+      client: controllerProtocol,
+      credential: peer.credential,
+      dpop: await peer.dpop(),
+      ...(earlyRpc ? { earlyRpc } : {}),
+    });
+    socket.receive({ id: "0" });
+    await vi.waitFor(() => expect(socket.frames("session_ready")).toHaveLength(1));
+    socket.receive({ id: "2" });
+
+    const live = ['{"id":"2"}'];
+    expect(forwarded).toEqual(earlyRpc ? ['{"id":"0"}', '{"id":"1"}', ...live] : live);
+  });
+
+  it("never forwards early RPC frames when authorization fails or the queue overflows", async () => {
+    const identity = await hostIdentity("early-rpc-refused");
+    const environmentId = "gateway-early-rpc-refused-environment";
+    const peer = await devicePeer(identity, environmentId, "user-1");
+    const attempt = async (frames: number, authorizeDevice: () => Promise<void>) => {
+      const bridgeToLocal = vi.fn(async () => {});
+      const gateway = new RemoteConnectionGateway({
+        authorizeDevice,
+        mintService: {} as HostMintService,
+        identity,
+        environmentId,
+        keyGeneration: 1,
+        sessions: new RemoteSessionRegistry(),
+        bridgeToLocal,
+      });
+      const socket = new TestSocket();
+      await gateway.accept(socket);
+      socket.receive({
+        v: 1,
+        type: "session_authorize",
+        client: controllerProtocol,
+        credential: peer.credential,
+        dpop: await peer.dpop(),
+        earlyRpc: true,
+      });
+      for (let id = 0; id < frames; id += 1) socket.receive({ id });
+      await vi.waitFor(() => expect(socket.closes).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(bridgeToLocal).not.toHaveBeenCalled();
+      expect(socket.sent).toEqual([]);
+      return socket.closes[0]!.code;
+    };
+
+    expect(
+      await attempt(1, async () => {
+        throw new Error("Device approval is missing or revoked on this host");
+      }),
+    ).toBe(4501);
+    expect(await attempt(8, async () => {})).toBe(1009);
   });
 });

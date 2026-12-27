@@ -151,6 +151,20 @@ describe("remote TLS at the real Effect/Node HTTP boundary", () => {
     },
   );
 
+  it("confirms a ClientHello header on the direct route only", async () => {
+    await fixture(async (url) => {
+      const confirmation = async (target: string) => {
+        const socket = new WebSocket(target, { headers: { "x-synara-client-hello": "FgMB" } });
+        socket.on("error", () => socket.terminate());
+        const [response] = (await once(socket, "upgrade")) as [http.IncomingMessage];
+        socket.terminate();
+        return response.headers["x-synara-client-hello"];
+      };
+      expect(await confirmation(url)).toBe("accepted");
+      expect(await confirmation(`${url}?other`)).toBeUndefined();
+    });
+  });
+
   it("preserves the first text frame and binary boundaries without exposing plaintext to the outer socket", async () => {
     await fixture(async (url, tunnel, captured) => {
       const transport = await outer(url);

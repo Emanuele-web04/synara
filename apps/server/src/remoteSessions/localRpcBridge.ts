@@ -12,6 +12,7 @@ import { Duration, Effect } from "effect";
 import WebSocket, { type RawData } from "ws";
 
 import type { SessionCredentialServiceShape } from "../auth/Services/SessionCredentialService";
+import { connectInProcess } from "../nodeHttpServer";
 import {
   forwardBoundedRelayResponses,
   MAX_RELAY_RESPONSE_BYTES,
@@ -45,6 +46,7 @@ export async function bridgeRemoteSocketToLocalRpc(
     readonly compatibility?: WsBootstrapNegotiateResult;
   },
   options: LocalRpcBridgeOptions,
+  earlyRpc: ReadonlyArray<RawData> = [],
 ): Promise<void> {
   const ttlMs = Math.max(1_000, peer.expiresAtSeconds * 1_000 - Date.now());
   let issuedSessionId: AuthSessionId | undefined;
@@ -96,6 +98,7 @@ export async function bridgeRemoteSocketToLocalRpc(
     }
   };
 
+  for (const data of earlyRpc) forwardExternal(data, false);
   external.on("message", forwardExternal);
   const cleanupForwarder = () => {
     stopResponses?.();
@@ -138,10 +141,16 @@ export async function bridgeRemoteSocketToLocalRpc(
       search.set(WS_COMPATIBILITY_QUERY.serverInstanceId, peer.compatibility.serverInstanceId);
     }
     search.set("wsToken", websocketToken.token);
+    const inProcess = connectInProcess(options.listeningPort);
     // Loopback stays uncompressed: the remote WebSocket already negotiates permessage-deflate, so compressing doubles the work.
     internal = new WebSocket(
       `ws://127.0.0.1:${options.listeningPort}${WS_FEATURE_PATH}?${search.toString()}`,
-      { perMessageDeflate: false, handshakeTimeout: 15_000, maxPayload: MAX_RELAY_RESPONSE_BYTES },
+      {
+        perMessageDeflate: false,
+        handshakeTimeout: 15_000,
+        maxPayload: MAX_RELAY_RESPONSE_BYTES,
+        ...(inProcess ? { createConnection: () => inProcess } : {}),
+      },
     );
     internal.on("close", (code, reason) => {
       cleanupForwarder();
@@ -152,14 +161,7 @@ export async function bridgeRemoteSocketToLocalRpc(
 
     await new Promise<void>((resolve, reject) => {
       rejectSetup = reject;
-      internal?.once("open", () => {
-        opened = true;
-        for (const frame of pending.splice(0)) {
-          if (internal)
-            sendBoundedRelayFrame(internal, normalizeRelayFrame(frame.data, frame.binary));
-        }
-        resolve();
-      });
+      internal?.once("open", () => resolve());
       // Terminating a CONNECTING socket emits `error`; without a listener, routine cancellation becomes an uncaught exception.
       internal?.on("error", (error: Error & { code?: string }) => {
         // A receiver size limit can finish locally as 1006 if its close handshake races teardown; preserve the size refusal remotely.
@@ -173,8 +175,13 @@ export async function bridgeRemoteSocketToLocalRpc(
       if (externalClosed) reject(externalClosed);
     });
     rejectSetup = undefined;
-    if (externalClosed) throw externalClosed;
     stopResponses = forwardBoundedRelayResponses(internal, external);
+    // The in-process link has no transit time: a frame sent in this turn could reach the route before it listens.
+    await new Promise((resolve) => setImmediate(resolve));
+    if (externalClosed) throw externalClosed;
+    opened = true;
+    for (const frame of pending.splice(0))
+      sendBoundedRelayFrame(internal, normalizeRelayFrame(frame.data, frame.binary));
   } catch (error) {
     cleanupForwarder();
     rejectSetup = undefined;

@@ -143,6 +143,34 @@ describe("bridgeRemoteSocketToLocalRpc", () => {
     ]);
   });
 
+  it("forwards early frames before the ones that arrive while the local socket opens", async () => {
+    internalSockets.created.length = 0;
+    const external = new TestRelaySocket();
+    const bridge = bridgeRemoteSocketToLocalRpc(
+      external as unknown as RelaySocket,
+      { userId: "user-1", expiresAtSeconds: Math.floor(Date.now() / 1_000) + 60 },
+      { listeningPort: 1, sessions: stubSessions() },
+      [Buffer.from("early")],
+    );
+    external.emit("message", Buffer.from("setup"), false);
+    const internal = await vi.waitFor(() => {
+      const socket = internalSockets.created[0];
+      if (!socket) throw new Error("internal socket was not created");
+      return socket;
+    });
+    const sent: string[] = [];
+    Object.assign(internal, {
+      extensions: "",
+      bufferedAmount: 0,
+      send: (data: string) => void sent.push(data),
+    });
+    internal.accept();
+    await bridge;
+    external.emit("message", Buffer.from("live"), false);
+
+    expect(sent).toEqual(["early", "setup", "live"]);
+  });
+
   it("revokes a session issued after the remote peer drops during setup", async () => {
     let finishTokenIssue: (() => void) | undefined;
     let tokenIssueStarted: (() => void) | undefined;

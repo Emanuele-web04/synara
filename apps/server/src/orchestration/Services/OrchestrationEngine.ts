@@ -13,6 +13,7 @@ import type {
   OrchestrationEventStoreError,
   ProjectionRepositoryError,
 } from "../../persistence/Errors.ts";
+import type { OrchestrationEventReplayFilter } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type { ManagedAttachmentPrincipal } from "../../managedAttachmentPrincipal.ts";
 
 export interface OrchestrationDispatchResult {
@@ -57,6 +58,7 @@ export interface OrchestrationEngineShape {
     fromSequenceExclusive: number,
     throughSequenceInclusive: number,
     limit?: number,
+    filter?: OrchestrationEventReplayFilter,
   ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError, never>;
 
   readonly readThreadEvents: (

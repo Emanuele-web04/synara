@@ -1974,7 +1974,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     fromSequenceExclusive,
     throughSequenceInclusive,
     limit = Number.MAX_SAFE_INTEGER,
-  ) => eventStore.readFromSequence(fromSequenceExclusive, limit, throughSequenceInclusive);
+    filter,
+  ) => eventStore.readFromSequence(fromSequenceExclusive, limit, throughSequenceInclusive, filter);
   const readThreadEvents: OrchestrationEngineShape["readThreadEvents"] = (
     threadId,
     fromSequenceExclusive,

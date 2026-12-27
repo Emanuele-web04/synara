@@ -30,6 +30,7 @@ import {
   remoteTlsAnchor,
 } from "./remoteTransport/certificates";
 import {
+  confirmClientHello,
   RemoteTlsServer,
   REMOTE_INNER_RPC_PATH,
   REMOTE_INNER_PAIRING_PATH,
@@ -208,9 +209,11 @@ export async function startHostConnectivity(
   };
   let admissionAvailable = () => false;
   let ensureAdmission: () => Promise<void> = async () => {};
+  let lastAdmitted = false;
   const admitNow = async () => {
     await ensureAdmission();
-    return admissionAvailable();
+    lastAdmitted = admissionAvailable();
+    return lastAdmitted;
   };
   const authorizeDevice = async (userId: string, deviceJkt: string, generation?: number) => {
     if (!(await admitNow())) throw new HostAuthorizationUnavailableError();
@@ -271,16 +274,21 @@ export async function startHostConnectivity(
     authorizeDevice: async (userId, deviceJkt, generation) => {
       await authorizeDevice(userId, deviceJkt, generation);
     },
-    bridgeToLocal: async (socket, peer) => {
-      await bridgeRemoteSocketToLocalRpc(socket, peer, {
-        listeningPort: options.listeningPort,
-        sessions: options.localSessions,
-        attachmentScope: {
-          ...trustScope,
-          deviceJkt: peer.deviceJkt,
-          trustGeneration: peer.trustGeneration,
+    bridgeToLocal: async (socket, peer, earlyRpc) => {
+      await bridgeRemoteSocketToLocalRpc(
+        socket,
+        peer,
+        {
+          listeningPort: options.listeningPort,
+          sessions: options.localSessions,
+          attachmentScope: {
+            ...trustScope,
+            deviceJkt: peer.deviceJkt,
+            trustGeneration: peer.trustGeneration,
+          },
         },
-      });
+        earlyRpc,
+      );
       void Effect.runPromise(
         options.remoteTrust.markConnected(trustScope, peer.deviceJkt, new Date().toISOString()),
       ).catch(() => {});
@@ -316,7 +324,7 @@ export async function startHostConnectivity(
         void ensureAdmission().catch(() => {});
       },
       upgradeHeaders: (path) =>
-        path === REMOTE_INNER_RPC_PATH ? ["X-Synara-Remote-Auth: v2-single-rtt"] : [],
+        path === REMOTE_INNER_RPC_PATH ? ["X-Synara-Remote-Auth: v2-single-rtt, early-rpc"] : [],
       request: createRemoteResourceGateway({
         identity,
         environmentId,
@@ -389,7 +397,11 @@ export async function startHostConnectivity(
     }, 60 * 60_000);
     renewal.unref();
     stops.push(() => clearInterval(renewal));
-    stops.push(registerHostRemoteSocketAcceptor((socket) => tunnel.accept(socket)));
+    stops.push(
+      registerHostRemoteSocketAcceptor((socket, headers) =>
+        tunnel.accept(socket, { via: "direct" }, headers),
+      ),
+    );
     const expirySweep = setInterval(() => remoteSessions.dropExpired(), 30_000);
     expirySweep.unref();
     stops.push(() => clearInterval(expirySweep));
@@ -440,6 +452,7 @@ export async function startHostConnectivity(
       tunnel,
       () => admissionAvailable() && connectorReady,
       () => ensureAdmission(),
+      () => connectorReady && lastAdmitted && authorizationPoll.lastCheckAdmitted(),
     );
     stops.push(ingress.close);
     const connectorHome = join(options.config.baseDir, "tools", "cloudflared", "home");
@@ -500,7 +513,10 @@ export async function startHostConnectivity(
         maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES,
         perMessageDeflate: false,
       });
-      websocket.on("connection", (socket) => tunnel.accept(socket, { via: "ssh-forward" }));
+      confirmClientHello(websocket);
+      websocket.on("connection", (socket, request) =>
+        tunnel.accept(socket, { via: "ssh-forward" }, request.headers),
+      );
       stops.push(() => {
         for (const socket of websocket.clients) socket.terminate();
         websocket.close();

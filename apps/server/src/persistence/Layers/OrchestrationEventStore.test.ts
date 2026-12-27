@@ -12,6 +12,10 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Schema, Stream } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import {
+  isShellRelevantEvent,
+  SHELL_REPLAY_FILTER,
+} from "../../orchestration/threadShellEvents.ts";
 import { PersistenceDecodeError } from "../Errors.ts";
 import { OrchestrationEventStore } from "../Services/OrchestrationEventStore.ts";
 import {
@@ -346,6 +350,7 @@ layer("OrchestrationEventStore", (it) => {
           includeBoundaryEvent: false,
           eventTypes: [],
           activityKinds: [],
+          excludeStreamingReplies: false,
         },
         {
           ...baseRequest,
@@ -353,6 +358,7 @@ layer("OrchestrationEventStore", (it) => {
           includeBoundaryEvent: true,
           eventTypes: ["thread.activity-appended", "thread.created"],
           activityKinds: [],
+          excludeStreamingReplies: false,
         },
         {
           ...baseRequest,
@@ -360,6 +366,7 @@ layer("OrchestrationEventStore", (it) => {
           includeBoundaryEvent: true,
           eventTypes: ["thread.activity-appended"],
           activityKinds: ["approval.requested"],
+          excludeStreamingReplies: true,
         },
         {
           ...baseRequest,
@@ -367,6 +374,7 @@ layer("OrchestrationEventStore", (it) => {
           includeBoundaryEvent: true,
           eventTypes: [],
           activityKinds: [],
+          excludeStreamingReplies: false,
         },
         {
           ...baseRequest,
@@ -374,6 +382,7 @@ layer("OrchestrationEventStore", (it) => {
           includeBoundaryEvent: false,
           eventTypes: ["thread.activity-appended"],
           activityKinds: ["approval.requested"],
+          excludeStreamingReplies: true,
         },
       ];
 
@@ -648,6 +657,72 @@ layer("OrchestrationEventStore", (it) => {
       assert.deepEqual(
         replayed.map((event) => event.eventId),
         [relevant.eventId],
+      );
+    }),
+  );
+
+  it.effect("reads every shell-relevant event without decoding streamed reply text", () =>
+    Effect.gen(function* () {
+      const eventStore = yield* OrchestrationEventStore;
+      const at = "2026-12-24T00:00:00.000Z";
+      const threadId = ThreadId.makeUnsafe("thread-shell-replay");
+      const append = (type: string, payload: Record<string, unknown>) =>
+        eventStore.append({
+          type,
+          eventId: EventId.makeUnsafe(crypto.randomUUID()),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt: at,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: { threadId, ...payload },
+        } as Parameters<typeof eventStore.append>[0]);
+      const message = (role: string, streaming: boolean) =>
+        append("thread.message-sent", {
+          messageId: `message-${role}`,
+          role,
+          text: "text",
+          turnId: null,
+          streaming,
+          createdAt: at,
+          updatedAt: at,
+        });
+      const activity = (kind: string, payload: unknown = {}) =>
+        append("thread.activity-appended", {
+          activity: {
+            id: crypto.randomUUID(),
+            tone: "info",
+            kind,
+            summary: kind,
+            payload,
+            turnId: null,
+            createdAt: at,
+          },
+        });
+      const cursor = (yield* append("thread.unarchived", { updatedAt: at })).sequence;
+      yield* message("user", false);
+      yield* message("user", true);
+      const delta = yield* message("assistant", true);
+      yield* message("assistant", false);
+      yield* activity("tool.updated");
+      yield* activity("approval.requested");
+      yield* activity("runtime.warning", { nativeEventType: "background_tasks_changed" });
+      yield* activity("task.completed", { taskId: "task" });
+      const through = (yield* append("thread.unarchived", { updatedAt: at })).sequence;
+      const read = (filter?: typeof SHELL_REPLAY_FILTER) =>
+        Stream.runCollect(
+          eventStore.readFromSequence(cursor, Number.MAX_SAFE_INTEGER, through, filter),
+        ).pipe(Effect.map((events) => Array.from(events)));
+
+      const filtered = yield* read(SHELL_REPLAY_FILTER);
+      const relevant = (yield* read()).filter(isShellRelevantEvent);
+      assert.lengthOf(relevant, 7);
+      assert.deepEqual(filtered.filter(isShellRelevantEvent), relevant);
+      assert.notInclude(
+        filtered.map((event) => event.sequence),
+        delta.sequence,
       );
     }),
   );
