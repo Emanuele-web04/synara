@@ -307,6 +307,21 @@ describe("localization source inspection", () => {
     );
   });
 
+  it("tracks additional dictionaries through forward references until all keys reach the translator", () => {
+    const source = `
+      const first = { x: "common:open" };
+      const second = { x: "common:missingLate" };
+      function render() {
+        const label = first.x || select();
+        t(label);
+      }
+      const select = () => first.x || readSecond();
+      const readSecond = () => second.x;
+    `;
+    const inspection = inspectUiSource("apps/desktop/src/menu.ts", source, catalogFixture().en!);
+    expect(inspection.references).toEqual(["common:missingLate", "common:open"]);
+  });
+
   it("validates dictionary message keys that reach translators through lookups, without scanning dictionaries translators never read", () => {
     const source = `
       const MENU_LABEL_SOURCES = {

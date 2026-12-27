@@ -589,11 +589,12 @@ export function inspectUiSource(
     changed = false;
     for (const [name, names] of initializerReferences) {
       const carried = carriedDictionaries.get(name) ?? new Set<string>();
+      const previousSize = carried.size;
       for (const reference of names) {
         if (dictionaries.has(reference)) carried.add(reference);
         for (const dictionary of carriedDictionaries.get(reference) ?? []) carried.add(dictionary);
       }
-      if (carried.size > (carriedDictionaries.get(name)?.size ?? 0)) {
+      if (carried.size > previousSize) {
         carriedDictionaries.set(name, carried);
         changed = true;
       }
