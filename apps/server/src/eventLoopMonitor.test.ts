@@ -1,4 +1,4 @@
-import { createHistogram } from "node:perf_hooks";
+import { createHistogram, performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeEventLoopMonitor, startEventLoopMonitor } from "./eventLoopMonitor";
 
@@ -244,48 +244,109 @@ it("handles delayed native sampling without counting the same stall twice", () =
   expect(monitor.getSnapshot().stallWindowCount).toBe(2);
 });
 
-it("detects a stall entirely between idle reporting ticks", () => {
-  vi.useFakeTimers();
-  let now = 0;
-  let utilization = 0;
-  let activeMs = 0;
-  const histogram = Object.assign(createHistogram(), {
-    enable: vi.fn(() => true),
-    disable: vi.fn(() => true),
-  });
-  const summaryHistogram = Object.assign(createHistogram(), {
-    enable: vi.fn(() => true),
-    disable: vi.fn(() => true),
-  });
+function idleFixture(utilization = 0) {
+  let loop = { activeMs: 0, utilization };
+  let clock = 0;
+  const info = vi.fn();
+  const enabled = { histogram: false, summary: false };
+  const native = (key: keyof typeof enabled) =>
+    Object.assign(createHistogram(), {
+      enable: () => (enabled[key] = true),
+      disable: () => {
+        enabled[key] = false;
+        return true;
+      },
+    });
   const monitor = makeMonitor({
-    histogram,
-    summaryHistogram,
+    histogram: native("histogram"),
+    summaryHistogram: native("summary"),
     backOffWhenIdle: true,
-    now: () => now,
-    readLoop: () => ({ activeMs, utilization }),
-    logger: { warn: vi.fn(), info: vi.fn() },
+    now: () => clock,
+    readLoop: () => loop,
+    logger: { warn: vi.fn(), info },
   });
-  const stop = startEventLoopMonitor(monitor);
-  try {
-    for (let i = 0; i < 4; i++) {
-      now += 1000;
-      vi.advanceTimersByTime(1000);
-    }
-    expect(monitor.isIdle()).toBe(true);
-    expect(histogram.disable).not.toHaveBeenCalled();
+  const sample = () => {
+    clock += 1000;
+    monitor.sample();
+  };
+  return {
+    monitor,
+    info,
+    sample,
+    enabled,
+    setLoop: (next: typeof loop) => (loop = next),
+    async settle() {
+      for (let index = 0; index < 4; index += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        sample();
+      }
+    },
+  };
+}
 
-    now += 1000;
-    vi.advanceTimersByTime(1000);
-    expect(monitor.isIdle()).toBe(true);
+it("measures a stall between idle ticks without any native sampling timer", async () => {
+  const f = idleFixture();
+  await f.settle();
+  expect(f.monitor.isIdle()).toBe(true);
+  expect(f.enabled).toEqual({ histogram: false, summary: false });
 
-    utilization = 0.44;
-    activeMs = 2200;
-    histogram.record(2_220_000_000);
-    now += 4000;
-    vi.advanceTimersByTime(4000);
-    expect(monitor.isIdle()).toBe(false);
-    expect(monitor.getSnapshot().stallWindowCount).toBe(1);
-  } finally {
-    stop();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2050);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  f.setLoop({ activeMs: 2060, utilization: 0.41 });
+  f.sample();
+
+  const status = f.monitor.getSnapshot();
+  expect(status.stallWindowCount).toBe(1);
+  expect(status.lastStall?.durationMs).toBeGreaterThanOrEqual(2000);
+  expect(status.sampleCount).toBeGreaterThan(0);
+  expect(f.monitor.isIdle()).toBe(false);
+  expect(f.enabled).toEqual({ histogram: true, summary: true });
+
+  f.sample();
+  expect(f.monitor.getSnapshot().stallWindowCount).toBe(1);
+}, 10_000);
+
+it("leaves idle and reports short blocking that uses no CPU", async () => {
+  const f = idleFixture();
+  await f.settle();
+  for (let index = 0; index < 30; index += 1) f.sample();
+  expect(f.info).not.toHaveBeenCalled();
+
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  f.setLoop({ activeMs: 160, utilization: 0.03 });
+  f.sample();
+  expect(f.monitor.isIdle()).toBe(false);
+  expect(f.enabled).toEqual({ histogram: true, summary: true });
+
+  f.setLoop({ activeMs: 0, utilization: 0 });
+  for (let index = 0; index < 60; index += 1) f.sample();
+  expect(f.info).toHaveBeenCalledTimes(1);
+  expect(f.info.mock.calls[0]?.[1].delayMaxMs).toBeGreaterThanOrEqual(100);
+});
+
+it("keeps the native timers stopped through brief background work", async () => {
+  const f = idleFixture();
+  await f.settle();
+  f.setLoop({ activeMs: 30, utilization: 0.03 });
+  f.sample();
+  expect(f.monitor.isIdle()).toBe(true);
+  expect(f.enabled).toEqual({ histogram: false, summary: false });
+});
+
+it("backs off when timer wakeups inflate utilization of a process that uses no CPU", async () => {
+  const f = idleFixture(0.05);
+  await f.settle();
+  expect(f.monitor.isIdle()).toBe(true);
+});
+
+it("keeps the native timers armed while the loop is busy", async () => {
+  const f = idleFixture(0.05);
+  for (let index = 0; index < 5; index += 1) {
+    const until = performance.now() + 20;
+    while (performance.now() < until);
+    f.sample();
   }
+  expect(f.monitor.isIdle()).toBe(false);
+  expect(f.enabled).toEqual({ histogram: true, summary: true });
 });
