@@ -59,6 +59,7 @@ function TranscriptPerfHarness(props: { onTranscriptRender: (actualDuration: num
     composerFilesRef,
     composerAssistantSelectionsRef,
     addComposerAssistantSelectionToDraft: () => true,
+    insertQuoteIntoComposer: () => true,
     scheduleComposerFocus: NOOP,
     onMessagesClickCaptureBase: NOOP,
     onMessagesPointerCancelBase: NOOP,

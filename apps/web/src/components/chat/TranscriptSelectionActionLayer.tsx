@@ -17,6 +17,7 @@ interface TranscriptSelectionActionLayerProps {
   canAddToSide: boolean;
   onDismiss: () => void;
   onAddToChat: () => void;
+  onReply?: (() => void) | undefined;
   onAddToSide: (selection: TranscriptAssistantSelection) => Promise<void>;
   onNewChat: (
     selection: TranscriptAssistantSelection,
@@ -61,6 +62,7 @@ export function TranscriptSelectionActionLayer(props: TranscriptSelectionActionL
       top={action.top}
       placement={action.placement}
       onAddToChat={props.onAddToChat}
+      onReply={props.onReply}
       disabled={sideBusy}
       sideDisabled={!props.canAddToSide}
       onAddToSide={() => {
