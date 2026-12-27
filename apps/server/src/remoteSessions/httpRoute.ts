@@ -1,5 +1,6 @@
 import { upgradeNativeWebSocket } from "../nodeHttpServer";
 import { REMOTE_OUTER_PATH } from "../remoteTransport/tunnel";
+import type { IncomingHttpHeaders } from "node:http";
 import type { WebSocket } from "ws";
 
 import { Effect } from "effect";
@@ -7,7 +8,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstab
 
 export const HOST_REMOTE_WS_PATH = REMOTE_OUTER_PATH;
 
-type SocketAcceptor = (socket: WebSocket) => void | Promise<void>;
+type SocketAcceptor = (socket: WebSocket, headers: IncomingHttpHeaders) => void | Promise<void>;
 let currentAcceptor: SocketAcceptor | undefined;
 
 export function registerHostRemoteSocketAcceptor(acceptor: SocketAcceptor): () => void {
@@ -29,7 +30,7 @@ export const hostRemoteWebSocketRouteLayer = HttpRouter.add(
       socket.once("close", () => resume(Effect.void));
       socket.on("error", () => socket.terminate());
       try {
-        Promise.resolve(acceptor(socket)).catch((error) => {
+        Promise.resolve(acceptor(socket, request.headers)).catch((error) => {
           socket.terminate();
           resume(Effect.fail(error));
         });

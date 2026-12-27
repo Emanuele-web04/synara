@@ -256,6 +256,9 @@ export function startRemoteAuthorization(options: {
   return {
     available,
     paidAvailable: () => lastLeaseWasPaid && available(),
+    /** The last check admitted this host; its lease can only have lapsed because nobody was connected. */
+    lastCheckAdmitted: () =>
+      admitted && !interrupted && !permanentlyDenied && !options.signal.aborted,
     done,
     ensureFresh: async (): Promise<void> => {
       if (options.signal.aborted || permanentlyDenied) return;

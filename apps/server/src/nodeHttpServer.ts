@@ -1,5 +1,6 @@
 import http from "node:http";
-import type { ListenOptions, Socket } from "node:net";
+import type { ListenOptions, Socket as TcpSocket } from "node:net";
+import { duplexPair, type Duplex } from "node:stream";
 
 import {
   MAX_WEBSOCKET_MESSAGE_BYTES,
@@ -10,13 +11,34 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { Effect, Scope } from "effect";
 import * as HttpServer from "effect/unstable/http/HttpServer";
 import { ServeError } from "effect/unstable/http/HttpServerError";
+import { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
+import * as Socket from "effect/unstable/socket/Socket";
 import { WebSocketServer, type WebSocket } from "ws";
+import { confirmClientHello } from "./remoteTransport/tunnel";
 
 export { MAX_WEBSOCKET_MESSAGE_BYTES };
 
+const listeningServers = new Map<number, http.Server>();
+
+/** A connection to this process's own server on `port` that skips the TCP stack, or undefined when it is not served here. */
+export function connectInProcess(port: number): Duplex | undefined {
+  const server = listeningServers.get(port);
+  if (!server?.listening) return undefined;
+  const [client, accepted] = duplexPair();
+  // Destroying one side of a duplexPair does not close the other, unlike a socket.
+  client.once("close", () => accepted.destroy());
+  accepted.once("close", () => client.destroy());
+  server.emit("connection", accepted);
+  // Node's HTTP client calls setTimeout unguarded when a refused upgrade leaves the connection reusable.
+  return Object.assign(client, { setTimeout: () => client });
+}
+
 const nativeUpgrades = new WeakMap<object, (accept: (socket: WebSocket) => void) => void>();
 
-export function upgradeNativeWebSocket(source: object) {
+export function upgradeNativeWebSocket(
+  source: object,
+  release: (socket: WebSocket) => void = (socket) => socket.terminate(),
+) {
   return Effect.acquireRelease(
     Effect.callback<WebSocket, Error>((resume) => {
       const upgrade = nativeUpgrades.get(source);
@@ -31,20 +53,61 @@ export function upgradeNativeWebSocket(source: object) {
       }
       try {
         upgrade((socket) => resume(Effect.succeed(socket)));
+        // ws accepts synchronously and never calls back for a peer that already left; this wait is uninterruptible.
+        resume(Effect.fail(new Error("Native WebSocket upgrade was refused")));
       } catch (cause) {
         resume(Effect.fail(new Error("Native WebSocket upgrade failed", { cause })));
       }
     }),
-    (socket) => Effect.sync(() => socket.terminate()),
+    (socket) => Effect.sync(() => release(socket)),
   );
 }
 
+/** Effect's own socket parks an upgrade, or a write, forever once the peer has left, which leaks the fiber and blocks shutdown. */
+const upgradeEffectSocket = (source: object) =>
+  Effect.suspend(() => {
+    let connection: WebSocket | undefined;
+    const acquire = upgradeNativeWebSocket(source, (socket) => socket.close()).pipe(
+      Effect.map((socket) => {
+        connection = socket;
+        return socket as unknown as globalThis.WebSocket;
+      }),
+      Effect.mapError(
+        () => new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      ),
+    );
+    return Effect.map(Socket.fromWebSocket(acquire), (socket) =>
+      Socket.Socket.of({
+        ...socket,
+        writer: Effect.map(
+          socket.writer,
+          (writeOnceOpen) => (chunk) =>
+            Effect.suspend(() => {
+              if (!connection) return writeOnceOpen(chunk);
+              if (Socket.isCloseEvent(chunk)) connection.close(chunk.code, chunk.reason);
+              else connection.send(chunk);
+              return Effect.void;
+            }),
+        ),
+      }),
+    );
+  });
+
+function withEffectSocketUpgrade(request: HttpServerRequest): HttpServerRequest {
+  const modify: HttpServerRequest["modify"] = (options) =>
+    withEffectSocketUpgrade(request.modify(options));
+  return Object.create(request, {
+    upgrade: { value: upgradeEffectSocket(request.source) },
+    modify: { value: modify },
+  });
+}
+
 /** Node's parser owns the socket error listener until an upgrade; a peer reset before ws installs its own kills the backend. */
-function handleClientSocketError(this: Socket): void {
+function handleClientSocketError(this: TcpSocket): void {
   this.destroy();
 }
 
-function protectClientSocket(socket: Socket): void {
+function protectClientSocket(socket: TcpSocket): void {
   socket.on("error", handleClientSocketError);
 }
 
@@ -128,6 +191,10 @@ export const makeBoundedNodeHttpServer = Effect.fnUntraced(function* (
   });
 
   const address = server.address()!;
+  if (typeof address !== "string") {
+    listeningServers.set(address.port, server);
+    server.once("close", () => listeningServers.delete(address.port));
+  }
   const makeBoundedWebSocketServer = (perMessageDeflate: boolean) =>
     Effect.acquireRelease(
       Effect.sync(
@@ -147,6 +214,7 @@ export const makeBoundedNodeHttpServer = Effect.fnUntraced(function* (
   const featureWebSocketServer = yield* makeBoundedWebSocketServer(true);
   const uncompressedFeatureWebSocketServer = yield* makeBoundedWebSocketServer(false);
   const bootstrapWebSocketServer = yield* makeBoundedWebSocketServer(false);
+  confirmClientHello(bootstrapWebSocketServer);
 
   return HttpServer.make({
     address:
@@ -165,25 +233,9 @@ export const makeBoundedNodeHttpServer = Effect.fnUntraced(function* (
       }) as Effect.Effect<
         (nodeRequest: http.IncomingMessage, nodeResponse: http.ServerResponse) => void
       >;
-      const featureUpgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
-        Effect.succeed(featureWebSocketServer),
-        httpApp,
-        {
-          middleware: middleware as any,
-          scope: serveScope,
-        },
-      );
-      const uncompressedFeatureUpgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
-        Effect.succeed(uncompressedFeatureWebSocketServer),
-        httpApp,
-        {
-          middleware: middleware as any,
-          scope: serveScope,
-        },
-      );
-      const bootstrapUpgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
+      const handleUpgrade = yield* NodeHttpServer.makeUpgradeHandler(
         Effect.succeed(bootstrapWebSocketServer),
-        httpApp,
+        Effect.updateService(httpApp, HttpServerRequest, withEffectSocketUpgrade),
         {
           middleware: middleware as any,
           scope: serveScope,
@@ -191,20 +243,19 @@ export const makeBoundedNodeHttpServer = Effect.fnUntraced(function* (
       );
       const upgradeHandler = (
         nodeRequest: http.IncomingMessage,
-        socket: Parameters<typeof featureUpgradeHandler>[1],
-        head: Parameters<typeof featureUpgradeHandler>[2],
+        socket: Parameters<typeof handleUpgrade>[1],
+        head: Parameters<typeof handleUpgrade>[2],
       ) => {
+        const webSocketServer = !upgradePathAllowsCompression(nodeRequest.url)
+          ? bootstrapWebSocketServer
+          : upgradeOptsOutOfCompression(nodeRequest.url)
+            ? uncompressedFeatureWebSocketServer
+            : featureWebSocketServer;
         nativeUpgrades.set(nodeRequest, (accept) => {
-          // Native TLS streams never negotiate per-message compression.
-          bootstrapWebSocketServer.handleUpgrade(nodeRequest, socket, head, accept);
+          webSocketServer.handleUpgrade(nodeRequest, socket, head, accept);
         });
         socket.once("close", () => nativeUpgrades.delete(nodeRequest));
-        const dispatch = !upgradePathAllowsCompression(nodeRequest.url)
-          ? bootstrapUpgradeHandler
-          : upgradeOptsOutOfCompression(nodeRequest.url)
-            ? uncompressedFeatureUpgradeHandler
-            : featureUpgradeHandler;
-        dispatch(nodeRequest, socket, head);
+        handleUpgrade(nodeRequest, socket, head);
       };
 
       yield* Effect.addFinalizer(() =>

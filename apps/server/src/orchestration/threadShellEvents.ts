@@ -1,5 +1,6 @@
 import type { OrchestrationEvent } from "@synara/contracts";
 import { isBackgroundTaskActivity } from "@synara/shared/backgroundTasks";
+import type { OrchestrationEventReplayFilter } from "../persistence/Services/OrchestrationEventStore.ts";
 
 const THREAD_SHELL_SUMMARY_ACTIVITY_KINDS = new Set([
   "approval.requested",
@@ -77,4 +78,55 @@ export function shouldPublishThreadShellForEvent(event: OrchestrationEvent): boo
     );
   }
   return false;
+}
+
+const WORKSPACE_SHELL_EVENT_TYPES = new Set<OrchestrationEvent["type"]>([
+  "space.created",
+  "space.meta-updated",
+  "space.order-updated",
+  "space.deleted",
+  "project.created",
+  "project.meta-updated",
+  "project.deleted",
+]);
+
+export function isShellRelevantEvent(event: OrchestrationEvent): boolean {
+  return (
+    WORKSPACE_SHELL_EVENT_TYPES.has(event.type) ||
+    (event.aggregateKind === "thread" && shouldPublishThreadShellForEvent(event))
+  );
+}
+
+/** Must let through every event `isShellRelevantEvent` keeps; it only spares a resume from decoding streamed text. */
+export const SHELL_REPLAY_FILTER: OrchestrationEventReplayFilter = {
+  eventTypes: [
+    ...WORKSPACE_SHELL_EVENT_TYPES,
+    ...THREAD_PROJECTION_EVENT_TYPES,
+    ...OTHER_THREAD_SHELL_EVENT_TYPES,
+    "thread.message-sent",
+    "thread.activity-appended",
+  ],
+  activityKinds: [
+    ...THREAD_SHELL_SUMMARY_ACTIVITY_KINDS,
+    "task.updated",
+    "task.completed",
+    "runtime.warning",
+  ],
+  excludeStreamingReplies: true,
+};
+
+/** Every upsert carries the thread's current row, so only its last one matters; removals always stay. */
+export function keepLatestShellEventPerThread(
+  events: ReadonlyArray<OrchestrationEvent>,
+): OrchestrationEvent[] {
+  const seenThreadIds = new Set<string>();
+  return events
+    .toReversed()
+    .filter((event) => {
+      if (event.aggregateKind !== "thread" || event.type === "thread.deleted") return true;
+      if (seenThreadIds.has(event.aggregateId)) return false;
+      seenThreadIds.add(event.aggregateId);
+      return true;
+    })
+    .toReversed();
 }

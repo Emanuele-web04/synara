@@ -43,6 +43,8 @@ export interface RemoteConnectionGatewayOptions {
       readonly client: WsBootstrapNegotiateInput;
       readonly compatibility: WsBootstrapNegotiateResult;
     },
+    /** Must be forwarded before anything the socket delivers after this call. */
+    earlyRpc: ReadonlyArray<RawData>,
   ) => Promise<void>;
   readonly presentationHtu?: string;
 }
@@ -79,6 +81,9 @@ export class RemoteConnectionGateway {
     let socketClosed = socket.readyState !== WebSocket.OPEN;
     let queuedBytes = 0;
     let queuedFrames = 0;
+    const waiting: RawData[] = [];
+    let holdsEarlyRpc = false;
+    let handedOver = false;
     const handshakeTimer = setTimeout(
       () => socket.close(1012, "Remote authorization timed out"),
       15_000,
@@ -94,7 +99,7 @@ export class RemoteConnectionGateway {
     // ws delivers frames synchronously, so handle handshake frames serially or two authorize frames both bridge the socket.
     let handshake: Promise<void> = Promise.resolve();
     socket.on("message", (raw, binary) => {
-      if (state === "bridged" || socketClosed) return;
+      if (handedOver || socketClosed || (state === "bridged" && !holdsEarlyRpc)) return;
       const bytes = Array.isArray(raw)
         ? raw.reduce((size, chunk) => size + chunk.length, 0)
         : raw.byteLength;
@@ -104,10 +109,12 @@ export class RemoteConnectionGateway {
         socket.close(1009, "Remote authorization frame limit exceeded");
         return;
       }
+      waiting.push(raw);
       handshake = handshake.then(async () => {
+        if (state === "bridged" || socketClosed) return;
+        waiting.shift();
         queuedBytes -= bytes;
         queuedFrames -= 1;
-        if (state === "bridged" || socketClosed) return;
         try {
           const frame = parseFrame(raw);
           let peer: {
@@ -191,6 +198,7 @@ export class RemoteConnectionGateway {
           // Registration precedes the second trust read, so a revoke racing the first read closes this entry or is seen before bridging.
           await this.options.authorizeDevice(peer.userId, peer.deviceJkt, peer.trustGeneration);
           if (socketClosed || socket.readyState !== WebSocket.OPEN) return;
+          holdsEarlyRpc = frame.earlyRpc === true;
           state = "bridged";
           const client = Schema.decodeUnknownSync(WsBootstrapNegotiateInput)(frame.client);
           const negotiated = await Effect.runPromise(
@@ -208,11 +216,12 @@ export class RemoteConnectionGateway {
             socket.close(1008, "Incompatible renderer protocol");
             return;
           }
-          await this.options.bridgeToLocal(socket, {
-            ...peer,
-            client,
-            compatibility: negotiated.compatibility,
-          });
+          handedOver = true;
+          await this.options.bridgeToLocal(
+            socket,
+            { ...peer, client, compatibility: negotiated.compatibility },
+            holdsEarlyRpc ? waiting.splice(0) : [],
+          );
           if (socketClosed || socket.readyState !== WebSocket.OPEN) {
             removeSession?.();
             removeSession = undefined;
@@ -224,7 +233,10 @@ export class RemoteConnectionGateway {
             JSON.stringify({
               v: 2,
               type: "session_ready",
-              compatibility: negotiated.compatibility,
+              // The phone still holds the answer this process gave it before.
+              ...(frame.knownServerInstanceId === negotiated.compatibility.serverInstanceId
+                ? {}
+                : { compatibility: negotiated.compatibility }),
               environmentId: this.options.environmentId,
               ...(issuedCredential
                 ? {

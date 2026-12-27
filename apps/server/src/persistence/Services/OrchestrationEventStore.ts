@@ -7,6 +7,7 @@ import type { OrchestrationEventStoreError } from "../Errors.ts";
 export interface OrchestrationEventReplayFilter {
   readonly eventTypes: ReadonlyArray<OrchestrationEvent["type"]>;
   readonly activityKinds?: ReadonlyArray<string>;
+  readonly excludeStreamingReplies?: boolean;
   readonly includeBoundaryEvent?: boolean;
 }
 

@@ -1,12 +1,22 @@
 import fs from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Duplex } from "node:stream";
+import tls from "node:tls";
 import { once } from "node:events";
 import WebSocket, { WebSocketServer } from "ws";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { reportReliabilityIssue } from "../reliability";
-import { initializeRemoteTlsIdentity, remoteTlsAnchor } from "./certificates";
-import { connectRemoteTls, connectRemoteWebSocket, RemoteTlsServer } from "./tunnel";
+import { initializeRemoteTlsIdentity, remoteTlsAnchor, remoteTlsServerName } from "./certificates";
+import {
+  confirmClientHello,
+  connectRemoteTls,
+  connectRemoteWebSocket,
+  REMOTE_OUTER_PATH,
+  RemoteTlsServer,
+  type RemoteTlsServerOptions,
+} from "./tunnel";
 
 vi.mock("../reliability", () => ({ reportReliabilityIssue: vi.fn() }));
 
@@ -16,18 +26,20 @@ afterEach(async () => {
   vi.mocked(reportReliabilityIssue).mockClear();
 });
 
-async function dial(admit: () => Promise<boolean>) {
+async function serve(options: Omit<RemoteTlsServerOptions, "identity">) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "synara-tunnel-admission-"));
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
   const identity = await initializeRemoteTlsIdentity(
     path.join(directory, "identity.json"),
     "admission-fixture",
   );
-  const accept = vi.fn((socket: WebSocket) => socket.close());
-  const tunnel = new RemoteTlsServer({ identity, accept, admit });
+  const tunnel = new RemoteTlsServer({ identity, ...options });
   cleanups.push(() => tunnel.close());
   const listener = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  listener.on("connection", (socket) => tunnel.accept(socket));
+  confirmClientHello(listener);
+  listener.on("connection", (socket, request) =>
+    tunnel.accept(socket, { via: "direct" }, request.headers),
+  );
   cleanups.push(async () => {
     for (const socket of listener.clients) socket.terminate();
     await new Promise<void>((resolve) => listener.close(() => resolve()));
@@ -35,13 +47,20 @@ async function dial(admit: () => Promise<boolean>) {
   await once(listener, "listening");
   const address = listener.address();
   if (!address || typeof address === "string") throw new Error("Expected TCP");
-  const outer = new WebSocket(`ws://127.0.0.1:${address.port}`);
-  cleanups.push(() => outer.terminate());
-  await once(outer, "open");
-  return {
-    accept,
-    inner: connectRemoteWebSocket(outer, remoteTlsAnchor(identity)),
+  const open = (headers: Record<string, string> = {}) => {
+    const outer = new WebSocket(`ws://127.0.0.1:${address.port}${REMOTE_OUTER_PATH}`, { headers });
+    cleanups.push(() => outer.terminate());
+    return outer;
   };
+  return { anchor: remoteTlsAnchor(identity), open };
+}
+
+async function dial(admit: () => Promise<boolean>) {
+  const accept = vi.fn((socket: WebSocket) => socket.close());
+  const { anchor, open } = await serve({ accept, admit });
+  const outer = open();
+  await once(outer, "open");
+  return { accept, inner: connectRemoteWebSocket(outer, anchor) };
 }
 
 it.each([
@@ -59,6 +78,110 @@ it("does not count an admitted inner upgrade", async () => {
   (await inner).terminate();
   expect(accept).toHaveBeenCalledOnce();
   expect(reportReliabilityIssue).not.toHaveBeenCalled();
+});
+
+const maskedFrame = (text: string) =>
+  Buffer.concat([Buffer.from([0x81, 0x80 | text.length, 0, 0, 0, 0]), Buffer.from(text)]);
+
+it("delivers frames sent right behind the inner upgrade request, once the peer is admitted", async () => {
+  let admit!: (admitted: boolean) => void;
+  const admitted = new Promise<boolean>((resolve) => (admit = resolve));
+  const received: string[] = [];
+  const { anchor, open } = await serve({
+    admit: () => admitted,
+    accept: (socket) => void socket.on("message", (data) => received.push(data.toString())),
+  });
+  const outer = open();
+  await once(outer, "open");
+  const secure = await connectRemoteTls(outer, anchor);
+  const upgrade = [
+    "GET /v2/rpc HTTP/1.1",
+    "Host: host-pipelined.synara.invalid",
+    "Connection: Upgrade",
+    "Upgrade: websocket",
+    "Sec-WebSocket-Version: 13",
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+  ].join("\r\n");
+  secure.write(Buffer.concat([Buffer.from(`${upgrade}\r\n\r\n`), maskedFrame("authorize")]));
+  secure.write(maskedFrame("subscribe"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(received).toEqual([]);
+
+  admit(true);
+  await vi.waitFor(() => expect(received).toEqual(["authorize", "subscribe"]));
+});
+
+describe("a ClientHello carried in the outer upgrade request", () => {
+  async function hello() {
+    const { anchor, open } = await serve({ accept: (socket) => socket.close() });
+    const toHost: Buffer[] = [];
+    const wire = new Duplex({
+      read() {},
+      write(chunk: Buffer, _encoding, callback) {
+        toHost.push(chunk);
+        callback();
+      },
+    });
+    const secure = tls.connect({
+      socket: wire,
+      ca: anchor.rootCertificate,
+      servername: remoteTlsServerName(anchor.environmentId),
+      minVersion: "TLSv1.3",
+    });
+    secure.on("error", () => {});
+    cleanups.push(() => void secure.destroy());
+    await vi.waitFor(() => expect(toHost).not.toHaveLength(0));
+    return { open, toHost, wire, secure, clientHello: Buffer.concat(toHost.splice(0)) };
+  }
+
+  it.each([
+    ["with the confirmed header as the only copy", false],
+    ["and its repeat in the first frames is ignored", true],
+  ])("is answered before any frame, %s", async (_case, repeated) => {
+    const { open, toHost, wire, secure, clientHello } = await hello();
+    const outer = open({ "x-synara-client-hello": clientHello.toString("base64url") });
+    outer.on("message", (data: Buffer) => wire.push(data));
+    const answered = once(outer, "message");
+    const [response101] = (await once(outer, "upgrade")) as [IncomingMessage];
+    expect(response101.headers["x-synara-client-hello"]).toBe("accepted");
+    await answered;
+    if (repeated) {
+      outer.send(clientHello.subarray(0, 100));
+      outer.send(clientHello.subarray(100));
+    }
+    if (!secure.authorized) await once(secure, "secureConnect");
+    expect(secure.authorized).toBe(true);
+    for (const chunk of toHost) outer.send(chunk);
+    secure.write("GET /v2/unknown HTTP/1.1\r\nHost: host.invalid\r\n\r\n");
+    await vi.waitFor(() => expect(toHost.length).toBeGreaterThan(1));
+    outer.send(toHost.at(-1)!);
+    const [response] = (await once(secure, "data")) as [Buffer];
+    expect(response.toString()).toContain("404");
+  });
+
+  it.each([
+    ["another ClientHello", 1],
+    ["not TLS", 0],
+  ])("ends the connection when the first frame is %s", async (_case, start) => {
+    const { open, clientHello } = await hello();
+    const outer = open({ "x-synara-client-hello": clientHello.toString("base64url") });
+    await once(outer, "message");
+    outer.send(Buffer.concat([clientHello.subarray(0, start), Buffer.alloc(100)]));
+    await once(outer, "close");
+  });
+
+  it.each([["not base64url!"], ["a".repeat(4097)]])(
+    "is ignored when it cannot be one",
+    async (header) => {
+      const { anchor, open } = await serve({ accept: (socket) => socket.close() });
+      const outer = open({ "x-synara-client-hello": header });
+      const opened = once(outer, "open");
+      const [response] = (await once(outer, "upgrade")) as [IncomingMessage];
+      expect(response.headers).not.toHaveProperty("x-synara-client-hello");
+      await opened;
+      (await connectRemoteWebSocket(outer, anchor)).terminate();
+    },
+  );
 });
 
 it("negotiates permessage-deflate with no-context-takeover and stays compatible with uncompressed clients", async () => {
