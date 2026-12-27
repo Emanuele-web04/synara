@@ -2081,6 +2081,17 @@ async function waitForComposerEditor(): Promise<HTMLElement> {
   );
 }
 
+// Opening a chat remounts its composer once the conversation loads, so an editor captured earlier goes stale.
+async function waitForLoadedChatPanes(count: number): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(count);
+      expect(document.querySelector('[aria-label="Loading conversation"]')).toBeNull();
+    },
+    { timeout: 20_000, interval: 16 },
+  );
+}
+
 async function waitForSendButton(): Promise<HTMLButtonElement> {
   return waitForElement(
     () => document.querySelector<HTMLButtonElement>('button[aria-label="Send message"]'),
@@ -3892,9 +3903,7 @@ describe("ChatView transcript geometry (full app)", () => {
           params: { threadId: THREAD_ID },
           search: () => ({ splitViewId }),
         });
-        await vi.waitFor(() =>
-          expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(2),
-        );
+        await waitForLoadedChatPanes(2);
         await waitForLayout();
         const split = useSplitViewStore.getState().splitViewsById[splitViewId]!;
         const editorForThread = (threadId: ThreadId) => {
@@ -3966,9 +3975,7 @@ describe("ChatView transcript geometry (full app)", () => {
         params: { threadId: THREAD_ID },
         search: () => ({ splitViewId }),
       });
-      await vi.waitFor(() =>
-        expect(document.querySelectorAll('[contenteditable="true"]').length).toBe(2),
-      );
+      await waitForLoadedChatPanes(2);
       await waitForLayout();
       const split = useSplitViewStore.getState().splitViewsById[splitViewId]!;
       if (
@@ -4049,9 +4056,7 @@ describe("ChatView transcript geometry (full app)", () => {
           params: { threadId: THREAD_ID },
           search: () => ({ splitViewId }),
         });
-        await vi.waitFor(() =>
-          expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(3),
-        );
+        await waitForLoadedChatPanes(3);
         await waitForLayout();
         const readySplit = useSplitViewStore.getState().splitViewsById[splitViewId]!;
         const editorForThread = (threadId: ThreadId) => {
@@ -4146,9 +4151,7 @@ describe("ChatView transcript geometry (full app)", () => {
           params: { threadId: THREAD_ID },
           search: () => ({ splitViewId }),
         });
-        await vi.waitFor(() =>
-          expect(document.querySelectorAll('[contenteditable="true"]')).toHaveLength(panes),
-        );
+        await waitForLoadedChatPanes(panes);
         await waitForLayout();
         const readySplit = useSplitViewStore.getState().splitViewsById[splitViewId]!;
         const targetThreadId = closing === "source" ? thirdId : THREAD_ID;
