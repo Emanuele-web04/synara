@@ -115,6 +115,8 @@ A useful coordination loop is:
 
 ## Steer, interrupt, and maintain tasks
 
+After reconnecting, check the active turn before steering. If the targeted turn has ended, Synara refuses the steer. Read the result and send a new follow-up only if the task still needs it. If a queued send is still pending, check its state before repeating an instruction that could change files or publish work.
+
 Where authorized, the gateway can expose actions including:
 
 - `synara_send_message`
@@ -234,4 +236,4 @@ Eligible delegated runs created through the gateway can return their completed r
 
 ## Maintain the Tasks list
 
-From 1.0.2-beta.1, `synara_create_todo`, `synara_list_todos` and `synara_update_todo` maintain [Tasks to-dos](/docs/features/tasks-and-inbox#maintain-to-dos-from-a-chat). They do not dispatch work or delete records. Writes require an active caller turn and write capability; repeated creates with the same caller and request ID reuse the stored item.
+`synara_create_todo`, `synara_list_todos` and `synara_update_todo` maintain [Tasks to-dos](/docs/features/tasks-and-inbox#maintain-to-dos-from-a-chat). They do not dispatch work or delete records. Writes require an active caller turn and write capability; repeated creates with the same caller and request ID reuse the stored item.

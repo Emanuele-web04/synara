@@ -3,31 +3,29 @@ title: Thread goals
 description: Give a task a durable objective, control autonomous continuation, and understand when Synara pauses or completes the goal.
 ---
 
-A thread goal is an explicit, persistent objective attached to one task. It stays visible above the composer, carries across turns and restarts, and gives supported agents a durable definition of what they are trying to finish.
+A goal gives one chat an objective that survives turns and restarts. Use it when the same agent should keep working toward a result you can verify. Synara can start follow-up turns automatically, so give the goal a clear stopping point.
 
-Use a goal when the work genuinely spans several turns and you want Synara to keep pursuing the same outcome. Do not use one for every ordinary prompt: a goal can start follow-up turns automatically, so it should reflect deliberate user intent.
+For independent jobs across several accounts, use [Swarms (Beta)](/docs/features/swarms). For a single follow-up after the current reply, [queue a message](/docs/features/composer#pause-and-resume-queued-messages).
 
 ## Set a goal
 
-Enter the objective after `/goal`:
+In the composer, select **Goal** or enter an objective after `/goal`.
 
 ```text
-/goal Finish the v0.7.2 documentation, verify the site build, and report the deployed pages.
+/goal Fix the failing import tests, rerun the import suite and report any remaining failures. Stop before committing.
 ```
 
-You can also choose **Goal** from the composer command menu. On a draft task, the goal is staged with the task and its elapsed timer starts when work actually begins.
+- **New draft** — Synara stages the objective until the first send. The timer starts when work begins.
+- **Idle saved chat outside Plan mode** — the first goal appears as your message and starts the first turn.
+- **Existing goal** — editing the objective does not send another message or resume a paused goal. If Synara rejects the command, it keeps your draft.
 
-Setting the first goal on an idle saved task outside Plan mode records `/goal …` as your message and starts work. Saving an edit to an existing goal updates its objective without sending another message or restarting pursuit. A rejected goal command keeps the composer draft so you can retry.
-
-Long objectives are saved in a task-owned file. The goal and its first message show a reference to that file, while the agent can read the complete objective.
-
-Write the goal as an observable outcome. Include the important scope and completion boundary, but keep turn-specific instructions in normal messages.
+Long objectives can appear as a file reference. Synara stores the full objective in a file owned by the task so the agent can read it.
 
 ## Use the goal controls
 
 The goal panel above the composer shows the objective, elapsed pursuit time, and current state. Its controls let you edit, pause or resume, expand, and delete the goal.
 
-The same actions are available from the composer:
+You can also use these commands in the composer.
 
 | Command             | Result                                                  |
 | ------------------- | ------------------------------------------------------- |
@@ -38,16 +36,13 @@ The same actions are available from the composer:
 | `/goal resume`      | Resume pursuit and timing                               |
 | `/goal clear`       | Remove the active goal without recording it as achieved |
 
+To use a control word as the literal objective, add `--` before it. For example, `/goal -- resume` sets the objective to “resume” while `/goal resume` restarts a paused goal.
+
 ## How continuation works
 
-After a clean turn completes, Synara can start another turn to continue an eligible active goal. The continuation uses the same provider-independent orchestration path rather than provider-specific hidden prompts.
+After a successful turn, Synara can start another turn for an active goal. Queued instructions go first. If the chat is waiting for an approval, a question or a Plan decision, resolve it before expecting another turn. Synara waits while work is already running.
 
-Automatic continuation yields to higher-priority work and gates. It does not start while the task has queued user work, a pending approval or question, an incompatible Plan-mode decision, or another active turn. Interruptions, provider failures, timeouts, and explicit pauses stop continuation instead of immediately resurrecting the task.
-
-<Callout type="info" title="Your message wins">
-  A queued user instruction takes priority over an automatic goal continuation. Goals preserve the
-  objective; they do not take control away from the task owner.
-</Callout>
+After an interruption, provider failure or timeout, inspect the latest result before resuming. Pausing a goal freezes its timer and prevents automatic continuation. Use **Stop** to interrupt work already in progress.
 
 ## Achievement and blocked goals
 
@@ -63,15 +58,6 @@ A goal belongs to its task. A [provider handoff](/docs/workflows/handoffs) conti
 
 ## Goal checklist
 
-- [ ] The objective was explicitly requested
-- [ ] Completion is observable
-- [ ] The goal belongs to one task and environment
-- [ ] Turn-specific instructions remain in normal messages
-- [ ] Pending approvals and user questions are answered
-- [ ] Failed or interrupted work is inspected before resuming
-- [ ] A blocked goal is resumed only after its blocker changes
-- [ ] Achievement is verified from the actual result, not only the badge
+Before resuming, inspect the last turn, check any partial edits and resolve pending approvals or questions. Before accepting a completed goal, verify the result against the original objective. In the example above, check the import test output and confirm that no commit was created.
 
-Native clients discover visible-start support from the host; older hosts retain their existing goal path without re-pairing.
-
-Source evidence for 1.0.9: Synara release `ebd0d22b39ce3a0f7c6051dddc6090e9b85dc7c3`; `docs/releases/1.0.9-source-audit.md`, `docs/providers.md`, `docs/core-concepts.md`, `docs/editor/intelligence.md`, `docs/mcp-connectors.md`, `apps/server/src/persistence/MigrationBackup.ts` and `docs/release.md`.
+Source evidence includes `apps/web/src/composerSlashCommands.ts`, `apps/web/src/components/chat/ComposerGoalHeader.test.ts` and `apps/server/src/orchestration/Layers/OrchestrationEngine.test.ts`.

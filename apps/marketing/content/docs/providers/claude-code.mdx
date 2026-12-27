@@ -80,13 +80,11 @@ Automatic discovery should resolve `claude`. Configure a custom binary path only
 
 ### Refresh models
 
-In 2.6.0, choose **Settings → Claude → Refresh models** to check every enabled Claude account. New Claude chats default to the floating Opus alias. Opus 5.6 and Sonnet 5.6 default to medium effort. Explicit 5.5 selections remain available.
+Open **Settings → Accounts** and choose **Refresh models** beside Claude. Synara checks every enabled Claude account and downloads the latest catalog. If an account fails, check its sign-in and executable, then refresh again.
 
-The catalog checks for additions at startup and every six hours. Offline, Synara uses its last valid copy. A listing does not grant model access. If Auto permission mode refuses a model, check what Claude Code reports for the selected account and choose an available model.
+New Claude chats use the floating Opus alias by default. Choose a specific version to stay on it. The picker follows the model your CLI reports for an alias. In the 2.7.0 fallback catalog, `opus` points to Opus 5.6, `sonnet` to Sonnet 5.6 and `fable` to Fable 5.2. Opus 5.6 and Sonnet 5.6 default to medium effort. Explicit 5.5 choices remain available.
 
-Confirm that the model picker shows the models and effort options exposed by your account and installed runtime.
-
-In Synara 0.8.1 and later, Claude Fable 5.1 appears as `Claude Fable 5.1` when your account can use it. The plain `fable` selection resolves to Fable 5.1; an explicit Fable 5 selection remains available for backward compatibility.
+Synara checks for additions at startup and every six hours, retaining the last valid catalog offline. A catalog entry can appear before the CLI lists it. Access still depends on the account, and **Auto** requires a model that Claude Code itself reports.
 
 </Step>
 <Step>
@@ -137,16 +135,32 @@ The compaction picker defaults to **Auto (Claude Code)**. In this mode Synara le
 
 Context usage comes from the SDK summary when available, and a live model change refreshes the effective context metadata. An explicit window selection does not grant an account additional model access.
 
+## Background compaction
+
+Enable [Background compaction](/docs/providers#prepare-long-chats-for-compaction) and leave Claude’s own auto-compact enabled. Between turns Synara runs `/compact` on a copy with the same account and model. Tools, hooks and MCP servers are disabled for the copy.
+
+Synara normally starts near 95% of Claude’s auto-compact threshold. It can start as early as 65% if another turn like the last one would reach that threshold. The threshold may be smaller than the model’s full context window. If you send a message before the summary is ready or either transcript changes, the original session continues.
+
 ## Troubleshooting
 
 ### Claude is not detected
+
+On Windows, Synara also looks for `claude.exe` under `.local\bin` in your Windows user profile when the desktop has an older search path. An explicit account path or an executable already on the search path still takes precedence.
 
 1. Run `claude --version` from a fresh terminal.
 2. Compare the resolved executable with the custom binary path in Synara.
 3. Restart Synara after changing `PATH` or installing Claude.
 4. Remove an obsolete custom path rather than pointing Synara at a wrapper that no longer exists.
 
+### Claude refuses Full access
+
+If Claude Code has disabled permission bypass, choose **Ask for approval** and resend in the same conversation. Synara keeps the thread available and respects Claude’s policy. **Auto** requires Claude Code 2.1.111 or newer and an account and model that support it.
+
 ### Claude is detected but not authenticated
+
+If Synara reports that the login expired, open **Settings → Accounts**, choose **Sign in** on the affected Claude account and retry in the original chat. A local sign-in indicator alone cannot confirm that a saved token can be renewed.
+
+Synara reads account status from session startup. Routine health and usage checks no longer run `claude auth status` in a separate process, which could compete with a running session for a single-use refresh token.
 
 Run `claude` directly and complete the provider’s own login flow. For enterprise backends, verify the required cloud credentials and environment variables in the same shell environment.
 
@@ -177,7 +191,7 @@ Continue with [Your first task](/docs/getting-started/first-task) or [Provider h
 
 The task UI preserves Claude's observed cache reads, cache creation and uncached input. Local transcript diagnostics also report cache usage. These are observations and lifetime estimates, not guaranteed future cache hits or an independent billing statement. Missing telemetry remains unknown.
 
-Like Claude Code, Synara resumes a large conversation after a long pause without asking; the first message then reloads the full history once. To be asked first, turn on **Ask before resuming a long idle session** in Settings → Providers → Claude. Synara then asks exactly like Claude Code's resume prompt, at 100,000 tokens or more after 70 minutes or more since Claude's last response: choose **Resume from summary (recommended)**, **Resume full session as-is**, **Don't ask me again**, or **Cancel this send**. Messages from agents and automations are never held. Compaction itself processes history once; it is not free. Synara uses Claude's native compaction and waits for completion before releasing the held message. The review survives reconnection, and compaction progress or failure stays visible. Context-budget changes are applied safely and the UI reports the runtime budget in use.
+On new installations, **Ask before resuming a long idle session** is on by default in Settings → Providers → Claude; existing installations keep their saved preference. When enabled, Synara asks before the first person-sent message reloads a large idle conversation, at 100,000 tokens or more after 70 minutes or more since Claude's last response: choose **Resume from summary (recommended)**, **Resume full session as-is**, **Don't ask me again**, or **Cancel this send**. Messages from agents and automations are never held. Compaction itself processes history once; it is not free. Synara uses Claude's native compaction and waits for completion before releasing the held message. The review survives reconnection, and compaction progress or failure stays visible. Context-budget changes are applied safely and the UI reports the runtime budget in use.
 
 To publish Claude Artifacts with `/design` or `/slides`, enable **Artifacts, /design and /slides** in Settings → Providers → Claude, then start a new session. This integration is off by default and requires a compatible Claude Code version and eligible claude.ai account. Synara explains when the session cannot use it; enabling the toggle does not grant account eligibility.
 
@@ -192,3 +206,5 @@ Changing behavior-only options such as Artifacts, the thinking limit or permissi
 The first result after resuming can contain restored cumulative totals. Synara uses it as a baseline and counts observed main-loop work instead of adding the restored totals again. Child usage remains separate unless a real parent result covers it. Inbox splits observed cache reads from **other** tokens; other can include unclassified cache usage. Historical records missing process identity or request evidence remain incomplete, and totals are not an independent billing statement.
 
 Source evidence: feature head `4b2441d`; `apps/server/src/provider/Layers/ClaudeAdapter.ts`, `ProviderService.ts`, `apps/server/src/claudeTokenStats.ts`, `apps/server/src/recapStats.ts` and `docs/claude-token-accounting.md`.
+
+Source evidence: Synara v2.7.0, `packages/contracts/src/model.ts`, `apps/server/src/provider/Layers/ClaudeAdapter.ts`, `apps/server/src/provider/Layers/ProviderHealth.ts` and `apps/web/src/components/settings/accounts/RefreshProviderModelsButton.tsx`.

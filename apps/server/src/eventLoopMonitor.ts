@@ -1,11 +1,16 @@
 import { loadavg } from "node:os";
-import { monitorEventLoopDelay, performance, type Histogram } from "node:perf_hooks";
+import {
+  createHistogram,
+  monitorEventLoopDelay,
+  performance,
+  type Histogram,
+  type RecordableHistogram,
+} from "node:perf_hooks";
 import { Effect, Layer, ServiceMap } from "effect";
 import type { ServerRuntimeStatus } from "@synara/contracts";
 import { reportReliabilityIssue } from "./reliability";
 
 const SAMPLE_MS = 1000;
-const IDLE_SAMPLE_MS = 5000;
 const SUMMARY_MS = 30_000;
 const STALL_MS = 2000;
 const DEFAULT_INJECTED_RESOLUTION_MS = 20;
@@ -14,6 +19,7 @@ const DEFAULT_INJECTED_RESOLUTION_MS = 20;
 // native timer stays at the documented 20 ms to keep real 2 s stalls measurable.
 const NATIVE_RESOLUTION_MS = 20;
 const IDLE_UTILIZATION_THRESHOLD = 0.01;
+const IDLE_EXIT_UTILIZATION_THRESHOLD = 0.05;
 const IDLE_BACKOFF_AFTER_SAMPLES = 3;
 
 type DelayHistogram = Histogram & { enable(): boolean; disable(): boolean };
@@ -36,6 +42,52 @@ export const unavailableEventLoopStatus: ServerRuntimeStatus = {
   discardedIdleGapMs: 0,
   lastStall: null,
 };
+
+// An unreferenced immediate runs once per loop turn without waking the loop, so an idle server can
+// time every turn exactly while no sampling timer is armed.
+function makeLoopTurnProbe() {
+  let turns: RecordableHistogram | null = null;
+  let pending: NodeJS.Immediate | null = null;
+  let lastAt = 0;
+  let lastIdleMs = 0;
+  let maxMs = 0;
+  const measureTurn = () => {
+    const at = performance.now();
+    const idleMs = performance.eventLoopUtilization().idle;
+    const activeMs = Math.max(0, at - lastAt - (idleMs - lastIdleMs));
+    lastAt = at;
+    lastIdleMs = idleMs;
+    maxMs = Math.max(maxMs, activeMs);
+    return activeMs;
+  };
+  const arm = () => {
+    pending = setImmediate(() => {
+      turns?.record(Math.max(1, Math.round(measureTurn() * 1e6)));
+      arm();
+    });
+    pending.unref();
+  };
+  return {
+    turns: () => turns,
+    start() {
+      turns ??= createHistogram({ figures: 2 });
+      turns.reset();
+      measureTurn();
+      maxMs = 0;
+      arm();
+    },
+    takeMaxMs() {
+      measureTurn();
+      const result = maxMs;
+      maxMs = 0;
+      return result;
+    },
+    stop() {
+      if (pending !== null) clearImmediate(pending);
+      pending = null;
+    },
+  };
+}
 
 export function makeEventLoopMonitor(
   input: {
@@ -80,7 +132,8 @@ export function makeEventLoopMonitor(
   let discardedIdleGapMs = 0;
   let lastIdleLog = -Infinity;
   let stopped = false;
-  let aggregatePaused = false;
+  let idleProbing = false;
+  let windowBusy = false;
   let consecutiveIdleSamples = 0;
   let lastLoggedStallWindowCount = 0;
   let lastLoggedDiscardedIdleGapCount = 0;
@@ -99,13 +152,43 @@ export function makeEventLoopMonitor(
     histogram.disable();
     throw error;
   }
-  const windowStats = (elapsed: number) => ({
-    sampleWindowMs: Math.round(elapsed),
-    sampleCount: aggregate.count,
-    delayP50Ms: aggregate.count ? Math.max(0, aggregate.percentile(50) / 1e6 - resolutionMs) : 0,
-    delayP99Ms: aggregate.count ? Math.max(0, aggregate.percentile(99) / 1e6 - resolutionMs) : 0,
-    delayMaxMs: windowMaxMs,
-  });
+  const turnProbe = makeLoopTurnProbe();
+  const windowStats = (elapsed: number) => {
+    const turns = idleProbing ? turnProbe.turns() : null;
+    const source = turns ?? aggregate;
+    const baselineMs = turns ? 0 : resolutionMs;
+    const percentile = (rank: number) =>
+      source.count ? Math.max(0, source.percentile(rank) / 1e6 - baselineMs) : 0;
+    return {
+      sampleWindowMs: Math.round(elapsed),
+      sampleCount: source.count,
+      delayP50Ms: percentile(50),
+      delayP99Ms: percentile(99),
+      delayMaxMs: windowMaxMs,
+    };
+  };
+  const resetSummary = () => {
+    aggregate.reset();
+    turnProbe.turns()?.reset();
+    windowBusy = false;
+  };
+  const isIdle = () => backOffWhenIdle && consecutiveIdleSamples >= IDLE_BACKOFF_AFTER_SAMPLES;
+  const selectDelaySource = () => {
+    const idle = isIdle() && eluObservable;
+    if (idle === idleProbing) return;
+    idleProbing = idle;
+    if (idle) {
+      histogram.disable();
+      aggregate.disable();
+      turnProbe.start();
+      return;
+    }
+    turnProbe.stop();
+    for (const native of [histogram, aggregate]) {
+      native.reset();
+      native.enable();
+    }
+  };
   const getSnapshot = (): ServerRuntimeStatus => ({
     available: !stopped,
     ...completed,
@@ -121,16 +204,20 @@ export function makeEventLoopMonitor(
   });
   return {
     getSnapshot,
-    isIdle() {
-      return backOffWhenIdle && consecutiveIdleSamples >= IDLE_BACKOFF_AFTER_SAMPLES;
-    },
+    isIdle,
     sample(expectedIntervalMs = SAMPLE_MS) {
       if (stopped) return;
       const sampledAt = now();
       const elapsed = Math.max(0, sampledAt - lastSample);
-      const histogramMs = histogram.count ? Math.max(0, histogram.max / 1e6 - resolutionMs) : 0;
+      const histogramMs = idleProbing
+        ? turnProbe.takeMaxMs()
+        : histogram.count
+          ? Math.max(0, histogram.max / 1e6 - resolutionMs)
+          : 0;
       const driftMs = Math.max(0, elapsed - expectedIntervalMs);
-      const maxMs = Math.max(histogramMs, driftMs);
+      // The probe times every blocked turn, so a shorter drift while it runs is only timer slack.
+      const maxMs =
+        idleProbing && driftMs < STALL_MS ? histogramMs : Math.max(histogramMs, driftMs);
       const elu = performance.eventLoopUtilization();
       const delta = performance.eventLoopUtilization(elu, previousElu);
       const loop = input.readLoop?.() ?? { activeMs: delta.active, utilization: delta.utilization };
@@ -161,21 +248,13 @@ export function makeEventLoopMonitor(
         windowStart = sampledAt;
         return;
       }
-      const quiet = loop.utilization < IDLE_UTILIZATION_THRESHOLD && maxMs < 100;
+      // The native timers alone read as several percent of utilization on macOS, so CPU time decides too while they run.
+      const lightLoad = idleProbing
+        ? loop.utilization < IDLE_EXIT_UTILIZATION_THRESHOLD
+        : Math.min(loop.utilization, cpuPercent / 100) < IDLE_UTILIZATION_THRESHOLD;
+      const quiet = lightLoad && maxMs < 100;
       consecutiveIdleSamples = quiet ? consecutiveIdleSamples + 1 : 0;
-      if (backOffWhenIdle) {
-        // Keep the stall histogram armed during idle so 2s stalls inside a 5s tick are still caught,
-        // but pause the redundant summary histogram to halve native libuv timer wakeups.
-        const shouldPauseAggregate = consecutiveIdleSamples >= IDLE_BACKOFF_AFTER_SAMPLES;
-        if (shouldPauseAggregate && !aggregatePaused) {
-          aggregate.disable();
-          aggregatePaused = true;
-        } else if (!shouldPauseAggregate && aggregatePaused) {
-          aggregate.reset();
-          aggregate.enable();
-          aggregatePaused = false;
-        }
-      }
+      windowBusy ||= !quiet;
       const toleranceMs = Math.max(resolutionMs, maxMs * 0.002);
       const borrowed = loop.activeMs + toleranceMs < maxMs;
       const activeDelay =
@@ -203,9 +282,10 @@ export function makeEventLoopMonitor(
             lastIdleLog = sampledAt;
           }
         }
-        aggregate.reset();
+        resetSummary();
         windowMaxMs = 0;
         windowStart = sampledAt;
+        selectDelaySource();
         return;
       }
       windowMaxMs = Math.max(windowMaxMs, activeDelay);
@@ -249,7 +329,7 @@ export function makeEventLoopMonitor(
           stallWindowCount !== lastLoggedStallWindowCount ||
           discardedIdleGapCount !== lastLoggedDiscardedIdleGapCount ||
           suppressedStallWindows > 0;
-        if (!aggregatePaused || hasNewEvents) {
+        if (windowBusy || !isIdle() || hasNewEvents) {
           logger.info("[server-event-loop] summary", {
             ...completed,
             utilization,
@@ -263,19 +343,18 @@ export function makeEventLoopMonitor(
           lastLoggedStallWindowCount = stallWindowCount;
           lastLoggedDiscardedIdleGapCount = discardedIdleGapCount;
         }
-        aggregate.reset();
+        resetSummary();
         windowMaxMs = 0;
         windowStart = sampledAt;
       }
+      selectDelaySource();
     },
     stop() {
       if (stopped) return;
       stopped = true;
+      turnProbe.stop();
       histogram.disable();
-      if (!aggregatePaused) {
-        aggregate.disable();
-      }
-      aggregatePaused = true;
+      aggregate.disable();
     },
   };
 }
@@ -291,7 +370,7 @@ export function startEventLoopMonitor(
       timer = null;
       if (stopped) return;
       monitor.sample(delayMs);
-      schedule(monitor.isIdle() ? IDLE_SAMPLE_MS : SAMPLE_MS);
+      schedule(SAMPLE_MS);
     }, delayMs);
     timer.unref();
   };

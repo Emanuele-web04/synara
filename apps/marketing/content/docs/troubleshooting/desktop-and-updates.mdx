@@ -82,6 +82,12 @@ Fully quit every Synara process, then relaunch. Do not expose or forward Synaraâ
 
 ## The packaged update failed
 
+### Check for Updates does nothing in 1.7.5 or 1.8.0
+
+These Stable versions can fail to initialize the updater. Quit Synara and install a current [Stable download](/install) over the existing app once. Keep the data directory and repositories. Open the replaced app and verify its version.
+
+### Recover from other update failures
+
 1. Preserve important Git work.
 2. Close active provider turns and terminal processes when practical.
 3. Fully quit Synara.
@@ -93,6 +99,8 @@ Fully quit every Synara process, then relaunch. Do not expose or forward Synaraâ
 An update failure does not prove that local task data was deleted. Avoid combining an update recovery with manual data-directory cleanup.
 
 ## A downloaded update is waiting
+
+In 2.7.0, a late check error leaves **Install** available for a download that already finished. Finish active work, install the update and verify the version after restart. If you see the previous version, keep your data and follow the recovery steps above.
 
 Synara continues checking on its normal four-hour schedule while a downloaded update waits for installation. **Check for Updates** also checks immediately. If a newer compatible release is available, Synara downloads it and replaces the pending version; a failed check keeps the already verified download. Installation waits until checking and downloading finish.
 
@@ -148,6 +156,12 @@ Continue with [Diagnostics](/docs/troubleshooting/diagnostics), then prepare a f
 ## macOS requirement in 1.0.9
 
 The app bundle and updater enforce macOS 13 or later, matching the bundled native tools. On an older system, update macOS before attempting this release. See [installation requirements](/docs/getting-started/installation#macos-minimum-in-109).
+
+## Free up disk space before updating
+
+Open **Settings â†’ Storage**. Select a project to limit **Free up** to that view. Open a worktree to inspect linked chats and large folders. Copy any ignored files you need, such as a local `.env`, before confirming removal. Synara checks Git state and chat ownership again. Removing an eligible checkout keeps its branch and conversations.
+
+Choose **Other files** to inspect estimated sizes for databases, backups, agent accounts, attachments and logs. Keep recovery backups available when troubleshooting a failed migration. Offline database compaction is a separate maintenance operation.
 
 ## Offline database compaction in 1.1.0
 

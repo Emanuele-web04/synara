@@ -3,17 +3,26 @@ title: Inline visuals
 description: Read and interact with charts, tables, comparisons and small tools inside a conversation.
 ---
 
-Inline visuals are available in **Stable 1.0.5** and later. Ask your agent for a chart, comparison, checklist or calculator when it makes an answer easier to understand. Supported sessions publish the visual through `synara_show_visual` and place it in their reply.
+Ask your agent for a diagram to trace a decision, a chart to compare values or a calculator to try different inputs. Synara renders Mermaid directly from Markdown. Supported sessions can also publish interactive visuals through `synara_show_visual`.
 
 ## Mermaid diagrams
 
-Ask for a flowchart in a fenced `mermaid` block, or open a Markdown file in preview. Synara shows the source while the reply streams, then draws the diagram. **Copy** copies the source. Open Find in the thread to search its labels as text.
+Try this prompt in a chat.
 
-Open a diagram full screen to trace a long path. Zoom from 50% to 300%, drag to pan and click the percentage to fit the diagram again. Press Escape to return to the conversation. Copy still gives you the Mermaid source.
+```text
+Trace the sign-in flow from the login form to the dashboard.
+Show a successful sign-in and an expired session in a fenced mermaid flowchart.
+```
 
-Invalid blocks, diagrams over 50,000 characters and flowcharts with image nodes stay visible as code. A rendered diagram is a read-only image. To change it, edit the Markdown or ask for a revised block.
+While the reply streams, Synara shows the source. When the reply settles, it renders the diagram. You can also [preview a Markdown file](/docs/features/workspace-editor#preview-markdown-files) containing a Mermaid block.
 
-Source evidence: Synara v2.4.1 `apps/web/src/components/MermaidDiagram.tsx` and `apps/web/src/components/ChatMarkdown.tsx`.
+- Open the diagram full screen and zoom from 50% to 300%. Drag to follow a path, click the percentage to fit the diagram again and press **Escape** to return.
+- Choose **Copy** to reuse the Mermaid source. Use Find in the conversation to search labels as text.
+- To change the diagram, edit its Markdown or ask the agent for a revised block. The image itself is read-only.
+
+If you still see code after the reply finishes, check the syntax and size. Invalid blocks, diagrams over 50,000 characters and flowcharts with image nodes stay visible as code. Ask the agent to split a large diagram or remove image nodes.
+
+Source evidence comes from `apps/web/src/components/MermaidDiagram.tsx`, `MermaidDiagramViewer.tsx` and `ChatMarkdown.tsx`.
 
 ## Native components
 
@@ -23,8 +32,10 @@ Charts, tables, statistics, comparisons, checklists, tabs and calculators use Sy
 
 The desktop apps can also display self-contained HTML for custom diagrams and interactive views. These views run in an isolated frame: network resources, access to the host app and external navigation are blocked. HTML views cannot use the host to open external links. Browser-hosted Synara clients display native components but do not execute HTML visuals.
 
-Visual documents are retained with the chat under the current app's attachments directory. Each app keeps separate data; this feature does not import conversations from another app. The tool accepts up to six visuals per turn and rejects oversized documents.
+HTML visuals also work in connected-computer chats opened inside the desktop app. The document is served by the computer that owns the chat, and the same isolated viewer applies. Source: Synara `edf8ec39e`, `apps/web/src/components/chat/InlineVisualFrame.tsx`.
 
-See [Composer & attachments](/docs/features/composer) for providing the data an agent should use.
+Visual documents are retained with the chat under the current app's attachments directory. The tool accepts up to six visuals per turn and rejects oversized documents.
+
+See [Composer & attachments](/docs/features/composer) to supply data to the agent. To reopen a saved artifact, see [Chat files in Synara Design](/docs/features/organize#chat-files-in-synara-design).
 
 Source evidence: feature head `4b2441d1040080324f458602e30fbb7f946cb1f5`; `packages/shared/src/betaFeatures.ts`, `apps/server/src/agentGateway/inlineVisualTools.ts`, `apps/server/src/inlineVisualStore.ts`, `apps/web/src/components/chat/InlineVisualFrame.tsx` and `apps/desktop/src/subframeNavigationGuard.ts`.

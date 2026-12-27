@@ -82,7 +82,9 @@ export async function createCloudflareFixture(baseDir: string) {
         ...coordinator,
         async endpoints(ids) {
           const endpoints = await coordinator.endpoints(ids);
-          return new Map([...endpoints].map(([hostId]) => [hostId, origin]));
+          return new Map(
+            [...endpoints].map(([hostId, endpoint]) => [hostId, { ...endpoint, url: origin }]),
+          );
         },
       };
     }) satisfies typeof createTunnelCoordinator,

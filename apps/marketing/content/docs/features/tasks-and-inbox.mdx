@@ -3,12 +3,7 @@ title: Tasks, Kanban, and Inbox
 description: Track to-dos, delegate work to agents, and find conversations that need your attention.
 ---
 
-<Callout type="info" title="Stable availability">
-  Tasks is available in **Synara 1.0.1 Stable**. Hubs and the other 1.0.2 features are available in
-  **Synara 1.0.2 Stable** and later.
-</Callout>
-
-**Inbox, Kanban, Tasks to-dos and delegation are available in Stable 1.0.1.** A to-do is something you want done; a chat is the conversation where an agent works on it.
+Tasks, Inbox and Kanban have been available since Stable 1.0.1. A to-do is something you want done; a chat is the conversation where an agent works on it.
 
 ## Add and delegate a to-do
 
@@ -36,12 +31,24 @@ Select an Inbox task to use the same editing and delegation card as Tasks. Use i
 
 See [Hubs](/docs/features/hubs) when several workers need shared instructions, memory, and one coordinator.
 
+## Chat recaps in Inbox
+
+**Inbox chat recaps (Beta)** show a conversational update for finished turns, with links to the original chat and a Reply action that sends back to that chat. Waiting and running work also appears in Inbox. This feature requires Synara Alto on Stable and is separate from the saved daily activity recaps below. See [Mates](/docs/features/mates).
+
+## Read saved recaps when a computer is offline
+
+A computer signed in to your Synara account automatically saves daily activity recaps, including earlier local activity. In Inbox, open **Saved recaps** to read them on the same account and workspace, even when the source computer is offline. Select **Save privately** on the source computer to update the current recap immediately.
+
+The recap includes project names and activity totals. It does not include prompt or chat text and does not appear on your public profile. Deleting a saved recap prevents automatic re-creation. Use **Save privately** to restore it explicitly.
+
 ## Maintain to-dos from a chat
 
-In 1.0.2 Stable and later, supported sessions can use `synara_create_todo`, `synara_list_todos` and `synara_update_todo` to maintain the same list. Ask the agent to record a task for later, set its notes, priority, calendar due date or project, mark it complete or reopen it. Creating a to-do does not create a chat or start an agent; use **Start** to delegate it.
+Supported sessions can use `synara_create_todo`, `synara_list_todos` and `synara_update_todo` to maintain the same list. Ask the agent to record a task for later, set its notes, priority, calendar due date or project, mark it complete or reopen it. Creating a to-do does not create a chat or start an agent; use **Start** to delegate it.
 
 Writes require an active caller turn and the thread's write capability. A create request uses a stable `requestId` so retrying does not add a duplicate. Listing returns at most 200 items and reports truncation; list notes are previews of up to 500 characters. Selecting a to-do by ID returns its full notes. No delete tool is exposed.
 
+Source evidence: Synara v1.0.2 `packages/shared/src/betaFeatures.ts`, `apps/server/src/agentGateway/todoTools.ts`, `apps/web/src/tasksSurface.ts`.
+
 ## Cache reads in the activity recap
 
-In Stable 1.0.5 and later, the token tile splits recorded cache reads from **other** tokens when that breakdown is available. Other is not a claim that every remaining token is new: older records and other providers can lack cache telemetry. The total still includes both parts. See [Claude usage accounting](/docs/providers/claude-code#permissions-resume-and-usage-in-105) for resumed-session corrections and historical limits.
+The token tile splits recorded cache reads from **other** tokens when that breakdown is available. Other is not a claim that every remaining token is new: older records and other providers can lack cache telemetry. The total still includes both parts. See [Claude usage accounting](/docs/providers/claude-code#permissions-resume-and-usage-in-105) for resumed-session corrections and historical limits.

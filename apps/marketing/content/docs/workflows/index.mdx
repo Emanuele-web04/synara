@@ -3,24 +3,25 @@ title: Workflow guides
 description: Run, isolate, coordinate, verify, and deliver agent work safely in Synara.
 ---
 
-Synara workflows are built around one rule: **every body of work needs a clear owner and a verifiable result**. The tools—tasks, worktrees, handoffs, browser automation, scheduled runs, and agent-to-agent coordination—are useful only when they preserve that boundary.
+Follow one rule when splitting work. Pick an integration owner who will review the combined result. Use a single chat for a focused change, a worktree for an independent branch, or a swarm for a batch of jobs that can run separately.
 
 ## Start with the smallest workflow
 
-| Need                                                       | Start here                     |
-| ---------------------------------------------------------- | ------------------------------ |
-| One focused change                                         | One task in a known checkout   |
-| Independent work in the same repository                    | Separate worktree-backed tasks |
-| Another path from the same conversation                    | Thread fork                    |
-| A second provider continuing the same objective            | Provider handoff               |
-| A defect whose cause is still unknown                      | Debug mode                     |
-| Visual or web behavior verification                        | Browser verification           |
-| Synara without the desktop shell                           | Headless server                |
-| Review and delivery through GitHub                         | Pull requests                  |
-| Recurring work                                             | Automations                    |
-| Long-running, output-oriented work                         | Studio                         |
-| One Synara agent coordinating other Synara tasks           | Agent Gateway                  |
-| Another local application creating restricted Synara tasks | External MCP                   |
+| Need                                                       | Start here                             |
+| ---------------------------------------------------------- | -------------------------------------- |
+| One focused change                                         | One task in a known checkout           |
+| Several independent tasks from one project chat            | [Swarms (Beta)](/docs/features/swarms) |
+| Independent work in the same repository                    | Separate worktree-backed tasks         |
+| Another path from the same conversation                    | Thread fork                            |
+| A second provider continuing the same objective            | Provider handoff                       |
+| A defect whose cause is still unknown                      | Debug mode                             |
+| Visual or web behavior verification                        | Browser verification                   |
+| Synara without the desktop shell                           | Headless server                        |
+| Review and delivery through GitHub                         | Pull requests                          |
+| Recurring work                                             | Automations                            |
+| Long-running work with shared deliverables                 | [Hubs](/docs/features/hubs)            |
+| One Synara agent coordinating other Synara tasks           | Agent Gateway                          |
+| Another local application creating restricted Synara tasks | External MCP                           |
 
 Do not begin with maximum parallelism. First learn the complete loop: objective, execution, supervision, verification, review, and delivery.
 
@@ -119,7 +120,7 @@ Commit only reviewed changes. Push, open a pull request, or archive the work onl
   />
   <Card
     title="Studio"
-    description="Organize long-running, output-oriented work separately from daily task conversations."
+    description="Find the historical workflow and learn where to continue in Hubs."
     href="/docs/workflows/studio"
   />
   <Card

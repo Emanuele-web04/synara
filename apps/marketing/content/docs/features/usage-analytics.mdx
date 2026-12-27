@@ -1,0 +1,25 @@
+---
+title: Usage analytics
+description: Compare usage across providers and projects, include local CLI sessions, and interpret cost estimates and public profile totals.
+---
+
+Open **Settings → Usage and billing → Analytics**. If billing is unavailable, choose **Usage → Analytics**. Pick a period and compare turns and tokens by provider, model or project. Where Settings offers a computer picker, check which computer you are inspecting before comparing results.
+
+## Choose a source
+
+- **In Synara** uses activity recorded by Synara.
+- **This Mac** on macOS and **This Device** on Windows and Linux also read supported local Claude Code and Codex session files. Sessions started outside Synara can increase the total. The device view avoids counting the same Synara sessions twice.
+
+If older activity looks incomplete, check whether the provider still has its local session files. Claude Code can remove old sessions. Some providers record turns without supplying token counts.
+
+## Read the cost estimate
+
+Open **About these numbers** to see which sources are available. Costs come from providers when available or use API list prices. They are **not your subscription bill**. Some models or older records may be unpriced.
+
+## Compare with your public profile
+
+A [public profile](/docs/features/customization#public-profiles) shows aggregate activity. Its Models table lists up to ten models. The total model count includes the rest. A date range or a device-only session in Analytics can explain why the totals differ.
+
+Where the website offers **API value**, switch the Models table from tokens to USD to see what the recorded tokens would represent at each model's standard API input rate. This comparison uses the site's rate snapshot for historical tokens. It ignores separate output, cache, tier and subscription pricing. Models without a known rate are excluded from the subtotal. A dash means the row has incomplete pricing.
+
+See [Provider accounts](/docs/features/provider-accounts) and [Remote Connections](/docs/features/remote-connections) to review the accounts and computers contributing to your data.

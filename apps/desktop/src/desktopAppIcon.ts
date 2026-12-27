@@ -32,6 +32,9 @@ const APP_ICON_RESOURCE_NAMES = {
   },
 } as const satisfies Record<DesktopPlatform, Record<SelectableDesktopAppIcon, string>>;
 
+// AppKit keeps the Dock image redrawn at display scale in 16-bit color: 32 MB for 1024 points, 8 MB for the same pixels as 512 points.
+export const MAC_DOCK_ICON_SCALE_FACTOR = 2;
+
 export const isDesktopAppIcon = Schema.is(DesktopAppIcon);
 
 export function isSelectableDesktopAppIcon(value: unknown): value is SelectableDesktopAppIcon {

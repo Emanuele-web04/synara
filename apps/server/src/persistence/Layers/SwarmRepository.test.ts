@@ -1,13 +1,14 @@
 import { ThreadId, type SwarmRecord } from "@synara/contracts";
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-import { swarmFixture, swarmTaskFixtures } from "../../swarm/swarmTestFixtures";
+import { CODEX, swarmFixture, swarmTaskFixtures } from "../../swarm/swarmTestFixtures";
 import { SwarmRepository } from "../Services/SwarmRepository";
 import { SqlitePersistenceMemory } from "./Sqlite";
 import { SwarmRepositoryLive } from "./SwarmRepository";
 
-const withRepository = <A, E>(use: Effect.Effect<A, E, SwarmRepository>) =>
+const withRepository = <A, E>(use: Effect.Effect<A, E, SwarmRepository | SqlClient.SqlClient>) =>
   use.pipe(Effect.provide(SwarmRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory))));
 
 const approved = (id: string, count: number, overrides: Partial<SwarmRecord> = {}) =>
@@ -57,6 +58,69 @@ it.effect("replaces an unapproved plan in the same chat but not a running swarm"
       yield* repository.resolve({ swarmId: "second", resolution: "approved" });
       assert.equal((yield* propose("third").pipe(Effect.flip)).code, "conflict");
       assert.isNull(yield* repository.get("third"));
+    }),
+  ),
+);
+
+it.effect("refuses a plan it could not read back and stores none of it", () =>
+  withRepository(
+    Effect.gen(function* () {
+      const repository = yield* SwarmRepository;
+      const target = { ...CODEX, options: "high" } as never;
+      for (const plan of [
+        { swarm: swarmFixture("a", { verifierTargets: [target] }), tasks: [] },
+        { swarm: swarmFixture("a"), tasks: swarmTaskFixtures("a", 1, { target }) },
+      ]) {
+        const refused = yield* repository.propose(plan).pipe(Effect.flip);
+        assert.equal(refused.code, "invalid");
+        assert.include(refused.message, "options");
+        assert.isNull(yield* repository.get("a"));
+      }
+    }),
+  ),
+);
+
+it.effect("opens a saved plan whose targets carry null options", () =>
+  withRepository(
+    Effect.gen(function* () {
+      const repository = yield* SwarmRepository;
+      const sql = yield* SqlClient.SqlClient;
+      yield* repository.propose({
+        swarm: swarmFixture("a", { verifierTargets: [CODEX] }),
+        tasks: swarmTaskFixtures("a", 1),
+      });
+      yield* sql`UPDATE swarms SET record_json = json_set(record_json, '$.verifierTargets[0].options', NULL)`;
+      yield* sql`UPDATE swarm_tasks SET record_json = json_set(record_json, '$.target.options', NULL)`;
+      const swarm = yield* repository.resolve({ swarmId: "a", resolution: "approved" });
+      assert.equal(swarm.status, "running");
+      assert.lengthOf(yield* repository.tasks("a"), 1);
+    }),
+  ),
+);
+
+it.effect("replaces an unapproved plan it cannot read", () =>
+  withRepository(
+    Effect.gen(function* () {
+      const repository = yield* SwarmRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.makeUnsafe("chat");
+      yield* repository.propose({ swarm: swarmFixture("broken", { threadId }), tasks: [] });
+      yield* sql`UPDATE swarms SET record_json = json_remove(record_json, '$.title')`;
+      const unreadable = yield* repository.latestForThread(threadId).pipe(Effect.flip);
+      assert.equal(unreadable.message, "Could not read the saved swarm.");
+      yield* repository.propose({
+        swarm: swarmFixture("next", { threadId }),
+        tasks: swarmTaskFixtures("next", 1),
+      });
+      assert.equal((yield* repository.latestForThread(threadId))?.id, "next");
+      assert.deepEqual(
+        yield* sql`
+          SELECT status, json_extract(record_json, '$.status') AS "recordStatus",
+            json_extract(record_json, '$.revision') AS revision
+          FROM swarms WHERE swarm_id = 'broken'
+        `,
+        [{ status: "dismissed", recordStatus: "dismissed", revision: 1 }],
+      );
     }),
   ),
 );

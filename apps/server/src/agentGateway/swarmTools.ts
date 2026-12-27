@@ -29,6 +29,7 @@ import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
 import {
   errorText,
   MODEL_SELECTION_INPUT_SCHEMA,
+  readModelSelectionArg,
   readStringArg,
   ToolInputError,
 } from "./toolInput.ts";
@@ -137,13 +138,13 @@ export function makeSwarmTools(deps: {
       }
 
       const resolved = new Map<string, ModelSelection>();
-      const resolveTarget = (target: unknown) =>
+      const resolveTarget = (target: ModelSelection) =>
         Effect.gen(function* () {
           const key = JSON.stringify(target);
           const known = resolved.get(key);
           if (known) return known;
           const selection = yield* deps.resolveTarget({
-            target: target as ModelSelection,
+            target,
             projectId: caller.projectId,
           });
           const runtimeMode =
@@ -164,9 +165,14 @@ export function makeSwarmTools(deps: {
           return selection;
         });
       const targets = yield* Effect.forEach(input.tasks, (task) =>
-        resolveTarget(task.target ?? caller.modelSelection),
+        resolveTarget(readModelSelectionArg(task, "target") ?? caller.modelSelection),
       );
-      const verifierTargets = yield* Effect.forEach(input.verifierTargets ?? [], resolveTarget);
+      const verifierTargets = yield* Effect.forEach(input.verifierTargets ?? [], (entry) => {
+        const target = readModelSelectionArg({ verifierTargets: entry }, "verifierTargets");
+        return target
+          ? resolveTarget(target)
+          : Effect.fail(new ToolInputError('Each entry in "verifierTargets" must be an object.'));
+      });
       const unverifiable = targets.find(
         (target) =>
           verifierTargets.length > 0 &&

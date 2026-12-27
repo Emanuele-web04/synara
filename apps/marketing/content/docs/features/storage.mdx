@@ -1,0 +1,48 @@
+---
+title: Storage and worktrees
+description: Find large checkouts, review linked chats and free disk space without losing work you still need.
+---
+
+Open **Settings → Storage** on the computer that holds the project. Since 2.4.2, this replaces the Worktrees settings page. Old Worktrees links open Storage.
+
+## Find what uses the space
+
+1. In **Graph**, select a project to see its worktrees. Select a worktree to inspect its largest folders and linked chats. Select a status in the legend to highlight matching checkouts.
+2. Use **Escape** to move back one level. Select **Other files** to see the database, backups, agent accounts, attachments, recovery snapshots and logs.
+3. Switch to **List** to compare paths, sizes and statuses row by row. Narrow windows show the list automatically. Use **Check again** after a large change on disk.
+
+Sizes are estimates. Synara excludes dependencies it identifies as shared with another checkout. The amount of disk space you recover may differ from the estimate.
+
+## Clean up one project
+
+Suppose you finished several reviews in one project and want to leave the rest of your workspaces alone. Open that project in **Graph** before selecting **Free up**. Check the number of eligible worktrees and the estimated space in the confirmation. The list also offers a bulk action for safe worktrees.
+
+**Check ignored files first.** A clean Git status can still hide a local `.env`, generated assets or other ignored files. They disappear with the checkout. Use **Copy path** or, where available, **Show folder** to inspect it. Save any files you need outside that worktree before confirming.
+
+Bulk cleanup keeps branches, commits and chats. Synara rechecks each candidate before removal. If a chat starts using a checkout or its Git state changes, the checkout can be skipped.
+
+| Status                           | What to do                                                                                            |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Safe to delete                   | Inspect ignored files, then use bulk cleanup.                                                         |
+| In use                           | Review the linked chats and finish the work first.                                                    |
+| Created in the last 24 hours     | Give the new checkout time to be associated with its chat. Check again later.                         |
+| Uncommitted changes              | Save or commit the changes you want to keep, including untracked files.                               |
+| Commits on no branch             | Create a branch pointing at the commits before removing the checkout.                                 |
+| Checking or Could not be checked | Wait for the scan or inspect the checkout manually. Bulk cleanup skips it until Synara can verify it. |
+
+### Deleting an individual worktree
+
+The **Delete** action on a single worktree can force removal. Read the confirmation carefully. Work outside a branch can be lost, linked archived chats can be deleted, and active chats may no longer reopen in the same workspace. Use bulk cleanup when you only want to remove verified safe worktrees.
+
+### Logs and recovery files
+
+**Delete old logs** removes rotated logs and leaves current log files in place. Save any older logs you need for troubleshooting first. Database backups protect chat history during upgrades. Worktree recovery snapshots serve a separate purpose and expire after 30 days. Neither replaces a copy of your own ignored files.
+
+## Worktree defaults
+
+Where **Worktree defaults** is available in Storage, you can choose how Synara creates and retires checkouts.
+
+- **Fetch before creating worktrees** starts new worktrees from the latest remote commit of the selected base branch without moving your local branch. Turn it off to start from the local branch as it stands.
+- **Delete worktree on archive** waits until the archive undo period ends. Synara removes a clean checkout only after the task has stopped and no other task uses it. Its branch remains available for recovery.
+
+See also [organizing chats](/docs/features/organize) and [customizing Synara](/docs/features/customization).

@@ -1,6 +1,6 @@
 ---
 title: Slash commands
-description: Every composer command — thread control, modes, delegation, export, and automation.
+description: Use slash commands to control a chat, start a swarm, set goals or schedule work.
 ---
 
 Type `/` in the composer to open the command menu. Provider-native commands (like Claude's own `/review`) are merged into the same menu; the commands below are Synara's.
@@ -33,12 +33,15 @@ See [Organize and navigate](/docs/features/organize) for sidebar and conversatio
 
 ## Branch and delegate
 
-| Command                     | What it does                                                               |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `/fork` (`/branch`)         | Fork the thread into the local checkout or a new worktree                  |
-| `/side [provider] [prompt]` | Open a guarded side-thread, optionally on another available provider       |
-| `/subagents`                | Ask the assistant to delegate independent work to parallel subagents       |
-| `/automation`               | Turn this prompt into a scheduled [automation](/docs/features/automations) |
+| Command                     | What it does                                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `/fork` (`/branch`)         | Fork the thread into the local checkout or a new worktree                                                |
+| `/side [provider] [prompt]` | Open a guarded side-thread, optionally on another available provider                                     |
+| `/swarm <objective>`        | Propose a [swarm (Beta)](/docs/features/swarms) in a project chat. Review the plan before workers start. |
+| `/subagents`                | Ask the assistant to delegate independent work to parallel subagents                                     |
+| `/automation`               | Turn this prompt into a scheduled [automation](/docs/features/automations)                               |
+
+For example, type `/swarm add tests for each independent parser`. Review the providers, usage limits and initial test batch on the plan card. Choose **Approve** to start or **Dismiss** to cancel. With a Git remote, each worker can create a remote branch. Without Git, workers share the project folder.
 
 Read [Thread forks](/docs/workflows/forks) for message-level forks, native provider coverage, and environment ownership.
 
@@ -60,9 +63,10 @@ Goals are deliberate durable task state, not an automatic label for every prompt
 
 ## App
 
-| Command              | What it does                     |
-| -------------------- | -------------------------------- |
-| `/feedback` (`/bug`) | Send feedback to the Synara team |
+| Command              | What it does                                                                                               |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `/feedback` (`/bug`) | Send feedback to the Synara team                                                                           |
+| `/design [brief]`    | Open the linked [Synara Design](/docs/features/synara-design), or ask the agent to create one from a brief |
 
 <Callout type="info" title="The ones worth memorizing">
   `/plan` before big changes, `/debug` for an unknown defect, `/goal` for a durable multi-turn
@@ -73,4 +77,4 @@ Goals are deliberate durable task state, not an automatic label for every prompt
 
 `/computer-use <task>` enables native Computer for one request on macOS. Linux is coming soon. An empty command waits for task text; permission setup does not automatically send the message. The default **Computer control** setting is a separate opt-in for ordinary turns. See [Computer Use](/docs/features/computer-use).
 
-Claude `/design` and `/slides` require the optional Artifacts setting and a compatible new session. See [Claude Code](/docs/providers/claude-code).
+Where Synara Design is offered, its `/design` takes precedence over Claude’s native command. On surfaces without Synara Design, Claude’s `/design` remains available when Artifacts is enabled; `/slides` is unaffected. See [Claude Code](/docs/providers/claude-code).

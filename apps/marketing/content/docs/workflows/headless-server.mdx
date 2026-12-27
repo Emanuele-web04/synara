@@ -9,7 +9,7 @@ The tarball is not a single static binary. It contains the built application, pa
 
 ## Requirements
 
-- Node.js `22.19` or newer in the supported engine range
+- Node.js 22.19+ on 22.x, 23.11+ on 23.x, or 24.10 or later. For managed remote connections use Node.js 24.10+ on 24.x
 - `npm` for installing the production dependencies
 - At least one supported provider CLI installed and authenticated for the service account
 - A private directory for Synara state
@@ -32,7 +32,7 @@ Open the official [GitHub release](https://github.com/Emanuele-web04/synara/rele
 
 ```bash
 mkdir synara-server
-tar -xzf synara-server-0.7.3.tar.gz -C synara-server
+tar -xzf synara-server-2.7.0.tar.gz -C synara-server
 cd synara-server
 ```
 
@@ -68,7 +68,7 @@ Synara binds to `127.0.0.1` unless you explicitly choose a different host. The d
 From the extracted directory, probe the runtime associated with the same data directory:
 
 ```bash
-node dist/index.mjs server status --home-dir /absolute/path/to/synara-data
+node dist/index.mjs --home-dir /absolute/path/to/synara-data server status
 ```
 
 The status command discovers the persisted runtime origin, verifies that it is the Synara process recorded for that data directory, calls `/health`, and reports whether startup and projection are ready. It exits non-zero when discovery, identity verification, reachability, or readiness fails.
@@ -76,7 +76,7 @@ The status command discovers the persisted runtime origin, verifies that it is t
 For machine-readable output:
 
 ```bash
-node dist/index.mjs server status --home-dir /absolute/path/to/synara-data --json
+node dist/index.mjs --home-dir /absolute/path/to/synara-data server status --json
 ```
 
 To probe a specific HTTP(S) origin instead of discovering one:
@@ -93,9 +93,20 @@ Pass `--home-dir` consistently to the server, status checks, and any External MC
 
 Do not point two live Synara servers at the same data directory. Do not store the data directory inside a repository an agent can rewrite.
 
+## Link a headless host to your account
+
+For managed phone access to a Linux x64 or ARM64 host, use Node.js 24.10 or newer **within the 24 series**. This path is in early access. Keep the server on loopback. Run all commands as the same user and use the same data directory throughout.
+
+1. From the extracted release, run `node dist/index.mjs --home-dir /absolute/path/to/synara-data auth --device-code`. Leave it running.
+2. On another computer, open the signed-in Synara desktop app. Go to **Settings → Connections → Devices → SSH → Enter a code**. Enter the eight characters from your own terminal and approve the host. Older clients may print a URL ending in `/link`. Use the desktop app for approval.
+3. Wait for **Linked this host**. Start the server with `SYNARA_REMOTE_CONNECTIONS=1 node dist/index.mjs --no-browser --home-dir /absolute/path/to/synara-data`. If it is already running with that setting, leave it running.
+4. In a second terminal, run `node dist/index.mjs --home-dir /absolute/path/to/synara-data remote code`. In the phone app, choose **Connect a Computer**. Scan the QR code or choose **Pair with Code** and check the fingerprint against the terminal.
+
+The pairing code works once and expires in nine minutes. Follow the terminal instructions for any pending approval before requesting another code. The earlier account link and this device pairing are separate steps.
+
 ## Remote access is opt-in
 
-The safe default is loopback-only. Binding a wildcard or non-loopback address requires an authentication token and one of these explicit transport decisions:
+For a direct HTTP deployment, the safe default is loopback-only. Binding a wildcard or non-loopback address requires an authentication token and one of these explicit transport decisions:
 
 - Set `--public-url "$SYNARA_PUBLIC_URL"` to an HTTPS origin when a trusted reverse proxy terminates TLS.
 - Set `--allow-insecure-remote` only for an authenticated connection on a trusted private network where plaintext transport is a deliberate risk acceptance.
@@ -109,11 +120,15 @@ Prefer service-manager environment variables for secrets instead of placing a to
 
 Remote access disables Synara’s loopback-only External MCP HTTP endpoint. External MCP clients should normally remain local and use their paired stdio launcher; see [External MCP](/docs/workflows/external-mcp).
 
+## Find an SSH host from desktop
+
+On Synara Stable desktop, open **Settings → Connections → Devices → SSH → Add host**. Choose an alias from your SSH configuration or type a host. Synara 2.7.0 reads quoted paths with spaces in SSH `Include` directives. For an unknown host key, verify the fingerprint with the administrator before trusting it in your SSH client and retrying setup. The separate Synara Remote early-access app does not show **Add host**.
+
 ## Updating a headless installation
 
 1. Preserve important repository work and stop active provider turns.
 2. Stop the existing server process.
-3. Back up the configured data directory before an early-release migration.
+3. Back up the configured data directory before updating.
 4. Extract the new release into a fresh application directory.
 5. Run `npm install --omit=dev` in that directory.
 6. Start it with the same `--home-dir` and access policy.

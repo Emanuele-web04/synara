@@ -14,9 +14,15 @@ A Git worktree gives a task a separate working directory and checked-out branch 
 
 A separate conversation is not filesystem isolation. Two tasks using the same local checkout can overwrite files, invalidate tests, and confuse Git state.
 
+For a [multi-folder project](/docs/features/multi-folder-projects), only the primary folder gets a worktree. Extra folders remain live. Give each folder one writer and check its Git status separately.
+
 ## Setup from a paired device
 
-A compatible paired client can ask the host to run the project’s saved setup action in a new worktree. Setup continues for up to ten minutes even if the phone disconnects. Reconnecting can retrieve the result without installing dependencies twice. The host keeps the result for 15 minutes. Removing the worktree stops setup.
+If the project has a saved setup action, Synara runs it before the first message in the new worktree. On desktop, follow the command in the chat’s terminal. For a paired iPhone or iPad, automation or agent-created task, the host runs it in the background for up to ten minutes.
+
+Use `SYNARA_PROJECT_ROOT` to refer to the original project and `SYNARA_WORKTREE_PATH` for the new checkout. Run dependency installation in the new checkout. Review the saved command before creating several worktrees because every run can consume disk space or start services.
+
+If the phone disconnects, reconnect to check the existing result before starting setup again. The host keeps the result for 15 minutes. Removing the worktree stops setup.
 
 ## Before creating the worktree
 
@@ -147,6 +153,12 @@ Open **Settings → Storage** and select a project. Pick a worktree to inspect i
 **Free up** only considers worktrees in the current view. A checkout must have no active chat or project using it, no uncommitted changes and no commits outside branches or tags. It must also be over 24 hours old or have been used by an archived chat. Synara checks again before removal.
 
 Copy any ignored files you need, including local `.env` files, outside the checkout before confirming. Cleanup removes those files with the checkout and keeps branches and chats.
+
+## Restore an archived task
+
+**Settings → Storage → Delete worktree on archive** removes an eligible clean checkout after the Undo period. A running session, another task using the checkout or uncommitted changes keep it in place. The branch survives automatic archive cleanup.
+
+Restoring the conversation does not recreate a removed checkout. Find the preserved branch and recreate its worktree before resuming edits. For automatic retention, Synara keeps the 15 most recently archived worktrees and snapshots older ones before removal. Those snapshots expire after 30 days.
 
 ## Safe cleanup
 

@@ -153,6 +153,12 @@ The external tool surface lists only projects explicitly allowed by the integrat
 
 Grant only the projects the client needs. Avoid “all current and future projects” when a narrow list is sufficient.
 
+## An External MCP follow-up is missing
+
+Check that the integration has **Send follow-up messages** under **Advanced permissions**. Earlier integrations keep their original permissions. A task created by another integration or a person also requires **Read other project tasks**.
+
+`synara_send_message` queues a follow-up when a turn is active. Match its `messageId` in `synara_read_task`. If you need to retry the same message on the same thread through the same integration, reuse its original `requestId` to avoid posting twice.
+
 ## External MCP cannot create a task
 
 Creation requires:

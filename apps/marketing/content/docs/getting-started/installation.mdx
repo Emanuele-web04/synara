@@ -5,6 +5,12 @@ description: Install Synara on macOS, Windows, or Linux and connect your first c
 
 Synara is a desktop workspace for coding agents. Installing Synara gives you the workspace; provider runtimes and model access still come from the coding-agent tools and accounts you already use.
 
+## Choose a desktop app
+
+For everyday use, install **Synara (Stable)**. In 2.7.0 you can use features marked **Beta**, including Infinity and Swarms, in the regular app. A Beta label describes an individual feature.
+
+**Synara Remote** is a separate early-access app with its own updater and data folder (`~/.synara-remote`). Stable uses `~/.synara` by default. The retired Synara Beta app keeps its data in `~/.synara-beta`. Installing Stable leaves those chats, settings and projects in Beta. See [update and recovery options](/docs/troubleshooting/desktop-and-updates#synara-beta-no-longer-updates).
+
 ## Choose the right installer
 
 Download the latest stable build from the [Synara download page](/install). If the automatic download is unavailable, open [GitHub Releases](https://github.com/Emanuele-web04/synara/releases) and select the asset for your system.
@@ -18,6 +24,8 @@ Download the latest stable build from the [Synara download page](/install). If t
 | Linux on ARM64         | `arm64` `.AppImage`  |
 
 The download page offers both Linux builds; pick `ARM64` if `uname -m` prints `aarch64`.
+
+Both macOS builds require **macOS 13 or later**. The 2.7.0 disk images are signed and notarized. The **Windows x64 installer for 2.7.0 is unsigned**. If your organization requires a signed installer, check with its administrator before proceeding.
 
 <Callout type="info" title="Synara does not include a model subscription">
   Synara uses provider runtimes installed on your machine. Install and authenticate at least one
@@ -55,6 +63,8 @@ Debian and Ubuntu releases) or extract it once:
 ./Synara*.AppImage --appimage-extract
 ./squashfs-root/synara
 ```
+
+Use the AppImage itself for automatic updates. An extracted copy requires manual replacement.
 
 </Step>
 <Step>

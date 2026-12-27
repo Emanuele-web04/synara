@@ -13,14 +13,24 @@ async function main(): Promise<void> {
   const stopPerfReporting = perf?.startReporting();
   const timed = <A>(name: string, run: () => Promise<A>) => (perf ? perf.job(name, run) : run());
 
-  const { app, identity, pool, cleanup, flushLiveActivities, flushBilling, flushArtifacts } =
-    await createApp(config, perf ? { perf } : {});
+  const {
+    app,
+    identity,
+    pool,
+    cleanup,
+    flushAccessMetrics,
+    flushLiveActivities,
+    flushBilling,
+    flushArtifacts,
+  } = await createApp(config, perf ? { perf } : {});
 
   const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
     console.log(`[api] listening on http://localhost:${info.port}`);
   });
 
   let shuttingDown = false;
+  const accessTimer = setInterval(flushAccessMetrics, 60_000);
+  accessTimer.unref();
   let maintenance: Promise<void> | undefined;
   const sweep = () => {
     if (maintenance) return;
@@ -77,6 +87,8 @@ async function main(): Promise<void> {
       server.close((err) => (err ? reject(err) : resolve()));
     });
     clearInterval(cleanupTimer);
+    clearInterval(accessTimer);
+    flushAccessMetrics();
     clearInterval(pushTimer);
     if (artifactTimer) clearInterval(artifactTimer);
     await artifactMaintenance;

@@ -74,6 +74,14 @@ For Cursor, Droid, OpenCode and Oh My Pi, choose **Other agents** on the same pa
 
 When Codex or Claude Code is connected, a step after **Agents** shows your accounts and the recommended projects. Choose **Import N recent projects**, **Choose which** to open the full dialog, or **Not now**. The step is skipped when no projects are found. Failed imports can be retried and don't stop you from continuing.
 
+## Import a Codex fork with older pages
+
+Paste the conversation ID or `codex resume` command into **Import thread**. Synara matches the ID regardless of letter case, including when it follows parent conversations. For paginated Codex history, Synara keeps private snapshots of the source and its ancestors so the imported fork can continue independently.
+
+If the source history grows, importing again refreshes the snapshot and returns the existing chat.
+
+If a copy was interrupted, retry with the original account available. Synara completes the transfer with the account selected on the first attempt, even if you choose a different account on retry.
+
 ## Limits
 
 - Cloud-only conversations can't be imported.

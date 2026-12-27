@@ -108,6 +108,18 @@ Native steering lets Synara deliver a follow-up to a supported active Codex turn
 
 Synara discovers Codex behavior from the installed CLI. A newer CLI may expose capabilities that an older build does not.
 
+## Approvals and workspace access
+
+**Ask for approval** starts with a read-only sandbox. **Auto** uses workspace write access and lets the Codex reviewer handle approval requests. It requires Codex CLI 0.124.0 or newer. **Full access** lets Codex run outside the workspace sandbox without interactive approvals. Check the selected mode before giving the agent a task that changes files.
+
+## Background compaction
+
+With Codex CLI 0.169.0 or newer, enable **Settings → Chats → Conversation → Background compaction** to let Codex prepare summaries while you work. Codex decides when to compact. The setting is off by default because summaries consume tokens.
+
+If the account or active profile already sets `features.async_compaction`, that value takes precedence. Otherwise Synara passes the option to the session and leaves `config.toml` unchanged. Allow pending work and approvals to finish before expecting the change in an existing chat.
+
+Source evidence: Synara v2.7.0, `docs/providers.md`, `.docs/runtime-modes.md` and `apps/server/src/provider/codexCliVersion.ts`.
+
 ## Configuration
 
 Codex keeps its own configuration, normally under `~/.codex/config.toml` or `$CODEX_HOME/config.toml`.
@@ -157,7 +169,7 @@ Update the CLI and start a new session. Existing sessions may retain capabilitie
 
 ## Default model and startup recovery
 
-Synara 0.8.4 uses **GPT-6 Astra** as the default Codex model for a fresh selection. Existing saved model choices remain available. Its supported effort ladder runs from Low through Ultra, with Medium as the default; actual availability still comes from your Codex runtime and account.
+A fresh Codex selection defaults to **GPT-6 Astra** with Medium effort. Existing chats retain their saved selection. Use the model picker to check the choices available to the selected account and CLI.
 
 After a confirmed startup failure, correct the reported provider problem and retry from the composer. Preserve any existing working-tree changes when restarting a provider session.
 

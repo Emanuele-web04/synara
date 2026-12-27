@@ -1,46 +1,62 @@
 ---
 title: Organize & navigate
-description: Pins, notes, recaps, split views, exports, and the fastest paths between tasks.
+description: Arrange chats on Infinity desktops, follow Priority, find files and return to delegated work.
 ---
 
-<Callout type="info" title="Stable availability">
-  Tasks is available in **Synara 1.0.1 Stable**. Hubs and the other 1.0.2 features are available in
-  **Synara 1.0.2 Stable** and later.
-</Callout>
-
-Long-running agent work produces a lot of conversation. These features keep it navigable.
+Use **Activity → Priority** to find the next chat that needs you. Open **Infinity** to keep several conversations in view, or use the **Environment** panel to inspect the work delegated by one chat.
 
 ## Synara Infinity
 
-Infinity is available in **2.6.0 Stable** with a **Beta** label. Select **Infinity** in the rail, or open a chat menu and choose **Open in Infinity**. If the introduction appears after an update, **Show me how** starts a three-step tour. You can open the canvas without taking the tour.
+Infinity (Beta) has been available in Stable since 2.6.0. Select **Infinity** in the rail or choose **Open in Infinity** from a chat menu. The pane opens the original conversation. A reply you send here also appears in the sidebar chat. If an introduction appears, **Show me how** starts a three-step tour.
 
 ### Set up a desktop
 
-From **2.7.0**, chats in the sidebar's **Priority** section, such as those running or waiting for you, appear on the current desktop by themselves when Infinity is open. Close a pane to keep its chat off the canvas until it runs again or returns to **Priority**.
+1. Add a desktop in the top bar and name it for a task. For example, place an implementation chat beside a review chat.
+2. Drag the pane headers to arrange the chats. Double-click a title to rename the chat. Drag the right handle to resize all panes together, or double-click it to reset the width.
+3. In **Tidy up**, arrange panes by status or recent activity. Choose **Stacked** to keep one column with new chats below the last one.
+4. To move a group, Shift-click the panes or hold Shift and drag a box around them. Drag one selected header. With focus on the canvas, press `mod+z` to undo the whole move.
 
-Add a desktop in the top bar. Place your implementation chat beside a review chat by dragging their headers. Drag the right handle to change the width of all panes. Double-click it to reset. Use **Tidy up** in the desktop menu to arrange panes by status or recent activity, or choose **Stacked** to keep them in one column, with new chats joining below.
-
-To have two chats work together, open **…** in a pane's header, choose **Connect to…** and pick the other chat. Synara drafts a message that mentions it. Edit it, then send it: the agents can then message each other. A chat in a worktree can't message one in the local checkout, so connect from the local chat.
-
-Layouts are local to this client. Removing a pane or desktop leaves the conversations in your sidebar. Choose **Undo** immediately after a removal or use the canvas undo shortcut during the same session. Undo history ends when you restart.
+Layouts stay on this device. Removing a pane or desktop leaves the chats in the sidebar. Use **Undo** after a removal or undo on the canvas before restarting Synara.
 
 ### Find and answer a waiting chat
 
-Follow a dot in the desktop bar or click an edge marker to find a chat outside the current view. With focus on the canvas, press **/** to search all desktops. Check the chat name in the dock before sending a reply. On an empty desktop, sending creates a chat. Press **Enter** on a selected pane to use its composer, then **Escape** to return to the canvas.
+While Infinity is open in 2.7.0, Priority chats on this computer appear on the active desktop without taking focus. A chat already on another desktop stays there. Close a pane to set it aside until the chat runs again or returns to Priority.
 
-Open the inspector to review files, a diff, a browser or a terminal. Select another chat to switch the inspector to that chat. Threads an agent creates appear below the parent pane.
+| Pane border | What to check                     |
+| ----------- | --------------------------------- |
+| Blue        | The agent is working.             |
+| Indigo      | The agent has a question for you. |
+| Amber       | An action needs approval.         |
+| Green       | A finished reply is unread.       |
+
+Follow a desktop dot or click an edge marker to find a chat outside the current view. With focus on the canvas, press **/** to search across desktops. Select a pane and press **Enter** to type, then **Escape** to return to the canvas. Check the chat name in the dock before sending. Sending on an empty desktop creates a chat.
+
+Open the inspector for files, a diff, a browser or a terminal. Selecting another chat switches the inspector to that chat. Threads an agent creates appear below the parent pane.
+
+### Connect two chats
+
+In a pane header, choose **… → Connect to…** and select the other chat. Synara drafts a message containing a mention. Edit the draft to explain what to share, then send it. Selecting the other chat alone sends nothing.
+
+A regular chat cannot message a chat with more access, and a worktree chat cannot message a local checkout. For a local chat and a worktree with the same permissions, start from the local chat. Its agent can send a message and read the answer in the worktree chat.
 
 ### Navigate the canvas
 
-- Press **Shift+1** to fit all panes, **Shift+2** for the selected pane or **Shift+0** for actual size. Hold **Space** and drag to pan.
-- Press **L** for Centered mode. Swipe sideways with two fingers to move one pane. Wide code blocks and tables scroll first. Use **Command+Option+Left/Right** on Mac or **Ctrl+Alt+Left/Right** elsewhere to switch desktops if swipe gestures are unavailable.
-- Press **F** to focus one pane full screen. Press **?** on the canvas for shortcuts.
+- Hold **Space** and drag to pan. Use the arrow keys to select a nearby pane.
+- Press **Shift+1** to fit all panes, **Shift+2** for the selected pane or **Shift+0** for actual size.
+- Press **L** for Centered mode. Swipe sideways with two fingers to move one pane. Wide code blocks and tables scroll first. Use **Command+Option+Left/Right** on Mac or **Ctrl+Alt+Left/Right** elsewhere to switch desktops.
+- Press **F** to enter or leave full screen. Press **?** on the canvas for shortcuts.
 
 Up to four panes show live chats. Select a preview to load the chat. Below 60% zoom, select a pane before scrolling through its messages.
 
 ## Chat files in Synara Design
 
-From 2.7.0, open **Synara Design** and choose **Artifacts**, **Images** or **PDFs** to find files from active chats. The library shows the latest revision of each artifact and excludes archived or deleted chats. These filters work without Alto. **Designs** requires Alto.
+Choose **Synara Design** in the rail, then **Artifacts**, **Images** or **PDFs**. Search by item or chat title. Select an image or PDF for a preview, or choose **Open chat** from its menu. An artifact opens its latest revision alongside the conversation.
+
+These filters work without Alto in 2.7.0. The library excludes archived or deleted chats and deleted projects. Opening a design requires Alto.
+
+## Mark chats as read
+
+Select the double check mark in the **Projects** header to mark unread chats across Spaces on this computer as read. Chats in hubs, snoozed chats and chats on other computers keep their status. To answer a pending request, open the chat or use [Activity Priority](/docs/features/organize#work-through-activity-priority).
 
 ## Pin what matters
 
@@ -76,7 +92,7 @@ The Explorer now edits files with syntax highlighting and a numbered plain-text 
 
 Open text, image, PDF, and diff views revalidate when workspace files change. Unsaved text edits are protected from background replacement. Check the task's checkout before treating an updated preview as evidence from a particular branch.
 
-Choose **Split diff** or **Stacked diff** in Diff options. Synara remembers this choice when you reopen the panel and after an app restart. In 1.0.2 Stable and later, choices are independent per chat. Settings → Behavior → Diff layout supplies the default for chats without a saved choice; changing that default does not overwrite existing chat choices.
+Choose **Split diff** or **Stacked diff** in Diff options. Synara remembers this choice when you reopen the panel and after an app restart. Choices are independent per chat. Settings → Behavior → Diff layout supplies the default for chats without a saved choice; changing that default does not overwrite existing chat choices.
 
 ## Read larger documents
 
@@ -98,7 +114,13 @@ Search is scoped to the active workspace. If a result appears to come from the w
 
 ## Return to tasks created here
 
-The Environment panel lists tasks created from the current task. Open a row to navigate to that task, including when it lives in another project. Its status reflects the child task; check the child transcript before treating completion as an integrated result.
+Open **Environment → Threads** to see chats created by the current chat, including work in other projects. Open a row to inspect the child’s transcript. Choose **Review** when it needs an approval or answer. You can also reach active delegated chats from the composer.
+
+In 2.7.0 you can collapse **Threads** and **Pull requests** separately. Both headings keep their counts visible. The dots beside **Threads** summarize the statuses of the delegated chats. Expand the list to see which chat needs attention.
+
+See [Create a batch](/docs/workflows/agent-gateway#create-a-batch) to delegate several tasks together.
+
+Source evidence: Synara v1.7.5 (`bd36bdd5d0c3d212c1601f6b0bb02c38bd680219`) and `apps/web/src/components/chat/DelegatedThreads.tsx`.
 
 ## Track local dev servers
 
@@ -120,46 +142,74 @@ The rail keeps main destinations in a compact icon column beside the thread pane
 
 Saved chats appear in the horizontal tab strip. Unsent drafts remain out of the strip until their first send. Use a tab's context menu for its available chat actions. Closing or switching a tab does not mean the agent has stopped; inspect the conversation's status separately.
 
+## Find an archived chat
+
+Open **Settings → Archive** and search by chat title or project name. A project match shows all its archived chats. Press Escape to clear the filter. Clear the search to access **Delete all**, which applies to the whole archive.
+
+Source evidence: Synara v1.7.5 (`bd36bdd5d0c3d212c1601f6b0bb02c38bd680219`) and `apps/web/src/components/settings/ConversationStorageSettingsPanels.tsx`.
+
 ## Snooze a conversation
 
 Use the thread's **Snooze** menu for 30 minutes, 1 hour, 2 hours, tomorrow at 9am, or a custom future time. Tomorrow uses your local calendar. Snoozing postpones attention; it does not cancel a running turn.
 
 The thread returns to recent activity at the deadline and uses your notification settings for a reminder. If Synara and its server were closed, overdue reminders recover when they restart. See [Tasks and Inbox](/docs/features/tasks-and-inbox) for managing the wider backlog.
 
-In 1.0.0, snoozed chats are excluded from inactivity cleanup. Opening a returned chat marks it seen. Closing a split preserves the surviving chat, and closing the last open tab returns to the unsent draft.
+Snoozed chats are excluded from inactivity cleanup. Opening a returned chat marks it seen. Closing a split preserves the surviving chat, and closing the last open tab returns to the unsent draft.
 
 ## Search saved message text in the palette
 
-In 1.0.1-beta.2, `mod+k` searches settled user and assistant messages across saved chats, including chats not recently opened, alongside titles and project metadata. Results include short excerpts. Every distinct search word must match the message body; matching ignores ASCII letter case. Archived, deleted and subagent chats are excluded. The server returns at most 50 message hits.
+`mod+k` searches settled user and assistant messages across saved chats, including chats not recently opened, alongside titles and project metadata. Results include short excerpts. Every distinct search word must match the message body; matching ignores ASCII letter case. Archived, deleted and subagent chats are excluded. The server returns at most 50 message hits.
 
 The palette also offers navigation to available Inbox, Kanban/Tasks, Hubs and Automations destinations, **New automation**, and matching Settings sections and controls. Availability follows the current host and release channel.
 
 Thread hover cards preview unsent draft text. Marking a chat **Done** offers an eight-second **Undo** toast; undoing the focused chat returns to it. On the per-project Kanban board, sendable draft cards offer **Move to In Progress**, using the same action as dragging. Derived columns and pending or unsendable drafts do not offer manual moves.
 
-Source evidence: Synara `48603e869`, the audited release head for `1.0.1-beta.2`. `apps/server/src/threadSearch.ts`, `apps/web/src/components/SidebarSearchPalette.tsx`, `apps/web/src/components/Sidebar.tsx`, and `apps/web/src/hooks/useSidebarThreadActions.ts`.
+Source evidence: Synara `48603e869`. `apps/server/src/threadSearch.ts`, `apps/web/src/components/SidebarSearchPalette.tsx`, `apps/web/src/components/Sidebar.tsx`, and `apps/web/src/hooks/useSidebarThreadActions.ts`.
 
 For long conversations, see [conversation history and reload recovery](/docs/features/conversation-history). Provider-native child agents appear in [Subagents](/docs/features/subagents).
 
+## Choose your chat header
+
+**Settings → General → Thread tabs** controls whether the desktop single-pane chat header shows all open chats or only the current title. It is on by default. When shown, tabs keep readable widths and offer an overflow menu; split panes, mobile and the editor rail keep their existing header behavior.
+
+Source evidence: `apps/web/src/appSettings.ts`, `apps/web/src/routes/_chat.settings.tsx` and `apps/web/src/components/ChatView.tsx` in the 1.0.2 release source.
+
+## Compact work labels
+
+**Working for** shows the active duration, and **Worked for** opens finished tools and narration above the final answer. Labels follow the chat font size; model badges and completion icons have been removed.
+
+## Keep sidebar rows steady
+
+**Settings → General → Sidebar organization → Working and unread on top** controls whether working and unread chats float above the rest of **Recently active** order. It is on by default. Turn it off for chronological activity ordering; **Newest first** ordering does not use the attention priority.
+
+The list holds its order while your pointer is over it or a press is active. Opening a subagent also keeps the relevant rows anchored. A background status change should not move the row out from under a click.
+
+The **Automations** badge counts configured automations, matching that page's **All** tab. It does not count unresolved runs or act as an error badge. Review the automation's run history for failures.
+
+Source evidence: Synara v1.0.4 (`a62d7c733d19f5538ffc0d126d57437b3b578ff1`) `apps/web/src/appSettings.ts`, `apps/web/src/routes/_chat.settings.tsx`, `apps/web/src/components/Sidebar.logic.ts`, `Sidebar.tsx` and `apps/web/src/hooks/useSidebarThreadOrderHold.ts`.
+
 ## Work through Activity Priority
 
-Stable 1.0.5 and later replace Activity's Recent section with **Priority** in Time grouping. The first sort lists chats waiting for approvals, answers or plan review, then unseen results and reminders, then working chats. Rows retain their place as you read or finish work. **Clear read**, reopening Activity, or changing its scope or grouping refreshes that order; Done, snoozed and archived chats leave the section. Preparing a new worktree also counts as work.
+Open **Activity** and group by **Time** to see **Priority**. The first sort lists chats waiting for approvals, answers or plan review, then unseen results and reminders, then working chats. Rows retain their place as you read or finish work. **Clear read**, reopening Activity, or changing its scope or grouping refreshes that order; Done, snoozed and archived chats leave the section. Preparing a new worktree also counts as work.
 
 Press `mod+alt+a` to cycle through chats waiting on you, followed by unseen work. The Activity bell uses the same attention state. Native subagents are opened from their parent's cards or roster rather than separate sidebar rows.
 
 Source evidence: feature head `4b2441d`; `apps/web/src/components/SidebarActivityView.logic.ts`, `SidebarActivityView.tsx`, `Sidebar.tsx` and `apps/web/src/keybindings.ts`.
 
-## Choose your chat header
+<a id="navigation-and-focus-in-108" />
 
-In Stable 1.0.2 and later, **Settings → General → Thread tabs** controls whether the desktop single-pane chat header shows all open chats or only the current title. It is on by default. When shown, tabs keep readable widths and offer an overflow menu; split panes, mobile and the editor rail keep their existing header behavior.
-
-The **+** in the tab strip starts a thread in the current project, or in the most recently used project in the current space when viewing a Home chat. If no project is available, it opens project creation.
-
-Source evidence: `apps/web/src/appSettings.ts`, `apps/web/src/routes/_chat.settings.tsx` and `apps/web/src/components/ChatView.tsx` in the 1.0.2 release source.
-
-## Navigation and focus in 1.0.8
+## Navigation and focus
 
 **Done** and **Archive** open the next eligible chat in the active Space. The Chats list and a Hub's own folder remain eligible in every Space; Void includes unfiled projects. Activity remembers its selected grouping across remounts and reloads.
 
 The **+** immediately after chat tabs creates a chat in the same workspace. Project actions are created or edited in **Environment → Actions**, with grouped launch controls in the header. Settings can hide Environment actions, Hand off and header actions independently. **mod+w** closes the focused chat tab or dock terminal. Closing a chat tab does not stop its agent.
 
 Window activation, composer updates and terminal activation preserve the control you selected; a late terminal focus request does not take focus from an active picker.
+
+## Agent-created thread families
+
+Threads created by agents through Synara group under their creator in the project sidebar and Activity. Use the count chip to expand or fold a family. Provider-native subagents remain available from their parent conversation and the Subagents list.
+
+Source evidence: Synara 1.5.3 `fa05901d4666ac2337ab07bb4d219af7f25d13ad`, `apps/web/src/components/Sidebar.logic.ts` and `Sidebar.tsx`.
+
+Source evidence for 2.7.0 comes from `apps/web/src/infinityShortcuts.ts`, `apps/web/src/components/infinity`, `apps/web/src/components/Sidebar.tsx` and `apps/web/src/components/chat/environment`.

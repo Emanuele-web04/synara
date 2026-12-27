@@ -43,3 +43,19 @@ test("the feature map links to the durable v0.7.2 guides", () => {
     assert.ok(links.includes(route), `feature map does not link to ${route}`);
   }
 });
+
+test("Stable guides connect parallel work, workspace cleanup and chat media", () => {
+  const pages = JSON.parse(read("content/docs/features/meta.json")).pages;
+  const overview = extractInternalLinks(read("content/docs/features/overview.mdx"));
+  for (const slug of ["swarms", "storage", "synara-design"]) {
+    assert.ok(pages.includes(slug));
+    assert.ok(overview.includes(`/docs/features/${slug}`));
+    assert.equal(parseFrontmatter(read(`content/docs/features/${slug}.mdx`)).error, undefined);
+  }
+  const commands = read("content/docs/reference/slash-commands.mdx");
+  assert.ok(commands.includes("`/swarm <objective>`"));
+  assert.ok(extractInternalLinks(commands).includes("/docs/features/swarms"));
+  assert.ok(read("content/docs/features/swarms.mdx").includes("remote branch"));
+  assert.ok(read("content/docs/features/storage.mdx").includes("ignored files"));
+  assert.ok(read("content/docs/features/synara-design.mdx").includes("without a subscription"));
+});

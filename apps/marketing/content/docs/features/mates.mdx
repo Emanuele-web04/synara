@@ -1,0 +1,50 @@
+---
+title: Mates and SynMate
+description: Create AI teammates that coordinate tasks, share reports, and work in separate worktrees.
+---
+
+**Mates (Beta)** brings a team of AI collaborators into Synara. Talk to **SynMate**, the main mate, or message a specialist directly. Mates and Inbox chat recaps require a signed-in Synara Alto subscription on Stable and the CLI.
+
+## Switch computers
+
+When another connected computer shares Mates, choose **This computer** or its name above the list. An amber dot marks a computer where a Mate needs you. Each computer has its own SynMate, pinned Mates and **Needs you** section. On Mac, **Command–1** through **Command–9** follow the visible list. Use the command palette to search across computers.
+
+Select a connected SSH computer and hover over **+** beside Mates to check the destination. Click **+** to create a Mate there, even when the computer has no Mates yet. Choose **This computer** to create one locally.
+
+Source evidence: Synara v2.4.2 `apps/web/src/components/mates/shell/MatesSidebar.tsx`.
+
+## Create your team
+
+Open **Mates**, then **New mate**. Start blank or choose **Use a preset** to fill untouched fields. **Blank** clears only the values supplied by the preset. Choose its name, mascot, instructions, project and folder scope, provider, model, skills, and whether it starts work automatically or asks first. Mates have their own chats and memory, built on [Hubs](/docs/features/hubs); they appear on the Mates page rather than in the Hubs list.
+
+## Change engines and follow updates
+
+While the chat is idle, choose a provider and model in its picker. This also sets the engine for future sessions and check-ins. Mates can share project notes, send a short update before a task and watch for a change in PR checks, a branch or a URL. Open the receiving Mate’s chat to read the handoff brief. The requesting Mate summarizes the result in its own chat.
+
+## Link to another Mate
+
+Type `@` in Chats or Mates and select a name and role. A sent mention opens that Mate’s chat even after a rename. It does not notify the Mate, share its history or delegate work. The current Mate is omitted from the list.
+
+If a Mate saves an Artifact, choose **Open** on the preview to see it in the original thread. When the reply omits the preview, look for a separate card after the turn finishes.
+
+## Delegate and follow work
+
+Ask SynMate or another mate for help. It can answer, start tasks, or hand work to a suitable mate. A Mate can edit and verify changes in the linked checkout with the permissions of its provider. Ask it to continue an existing task or delegate independent work in a separate worktree. Task and hand-off cards show progress and results; open one to inspect its chat or respond to approvals and questions. Once work settles, the requesting mate reports back with a recap.
+
+By default, up to **8 tasks** run across all mates at once. Set the limit from **1 to 12** in **Settings → Mates → Parallel tasks**. A delegation chain can be at most **3 mates deep**, without cycles, and a turn can hand out at most **4** pieces of work. One Mate can run several tasks within the shared limit. Upgrading changes a saved limit of 3 to 8. Select 3 again if you prefer the previous limit.
+
+Choose **Asks before starting** for work that needs your approval first. Stop a task or mate individually, or use **Stop all** from the app menu or a Mate’s menu for active mate work and queued tasks. Running work can settle and be stopped even after Alto access is lost; reports resume when access returns.
+
+## Review before merging
+
+Open **Connectors** at the bottom of the Mates sidebar to manage connections. The row reads **MCP connected** when a connector is active.
+
+Send corrections to a running task through its Mate. Codex, Claude and Pi can receive them mid-turn. Cursor queues messages until the turn finishes. On a pull request card, choose **Yes now** to open the PR or **Not now** to leave the branch unpublished.
+
+**Merge proof** is optional and off by default in **Settings → Mates**. For a task with a pull request, it shows review information and enables merging only when required checks pass on the current head, the branch is up to date, and its diff can be read. When the Mate asks about an open PR, **Yes, merge** approves the revision shown. If the head changes, review the new revision. **Not now** dismisses the request. The card reports whether GitHub merged the PR, queued it or blocked it.
+
+## Inbox and notifications
+
+Desktop notifications can open a mate or task that needs attention. [Inbox chat recaps](/docs/features/tasks-and-inbox#chat-recaps-in-inbox) show finished turns and let you reply to the original chat from Inbox. Recaps also require Alto and carry a Beta label.
+
+Source evidence: Synara v2.1.0 `docs/mates.md`, `apps/server/src/mates/matesGate.ts`, `packages/contracts/src/mates.ts`, and `apps/web/src/components/inbox/InboxChatView.tsx`.

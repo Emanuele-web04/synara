@@ -1,0 +1,93 @@
+---
+title: Synara Design
+description: Find chat artifacts, images and PDFs for free. Use Alto to create an editable design with your agent and export it as a PNG or PDF.
+---
+
+Open **Synara Design** in the rail to browse files across chats. In 2.7.0 you can open artifacts, images and PDFs without a subscription. The **Designs** tab contains editable canvases and requires Synara Alto.
+
+## Find chat files
+
+1. Choose **All** to browse the library or select **Artifacts**, **Images** or **PDFs** to narrow the results.
+2. Search by the item’s title or the name of the chat it came from. For example, search for the project review chat to find a PDF whose filename you have forgotten.
+3. Select an image or PDF to preview it. Selecting an artifact opens the latest revision alongside its chat. To return to the conversation from an image or PDF, choose **Open chat** in the item’s menu.
+
+If something is missing, check the computer hosting the chat. The library excludes archived and deleted chats and deleted projects. The **Archive** view under **Designs** is for archived canvases.
+
+## Work on a canvas
+
+A design is a static layout you and your coding agent can edit together. Keep the canvas beside the conversation or open the full editor.
+
+<DocsScreenshot
+  src="/synara-design-syn.webp"
+  alt="Synara with a chat beside the Synara Design pane, showing an agent-made release bento frame selected on the canvas with the floating toolbar below"
+  width={2304}
+  height={1489}
+  provenance="real"
+  priority
+  caption="The agent builds the frame beside the chat. Its turn card can reopen the work or restore the previous version, and every tile is a layer you can select and edit."
+/>
+
+## What you need
+
+- Synara 1.7.0 or later for the canvas editor. The combined library requires 2.7.0 or later.
+- **Synara Alto (Pro)**. Sign in with the subscribed Synara account on the computer that hosts the work. That host checks access for both the editor and agent tools.
+- A chat with a working [agent provider](/docs/getting-started/providers) for the tutorial. You can also create and edit a canvas by hand.
+
+If the canvas is locked, check **Settings → Usage and billing → Billing** on the host and confirm you are signed into the subscribed account. You can compare plans on [Synara Pricing](https://www.trysynara.com/pricing#plans).
+
+## Tutorial — design a settings screen
+
+### 1. Give your agent a brief
+
+Open a project chat and send this example brief.
+
+```text
+Create a Synara Design canvas named Account settings.
+Add one 1440 × 960 desktop frame with a sidebar and an email preferences section.
+Include a product updates toggle and a Save changes button.
+Use editable text and layers. Leave the rest of the page empty.
+```
+
+When the agent first edits a canvas during the turn, Synara opens it beside the chat. The turn card in the conversation can reopen the work. Choose **Open full size** for more room, and **Back to chat** to return to the same canvas and page in the dock.
+
+### 2. Edit the result yourself
+
+Open **Layers**, select the settings frame, and expand it to select the heading or button. You can drag a frame to reposition it or resize it with its handles. Use the inspector to adjust spacing, text, fill, or borders for a selected layer.
+
+Change the button label to **Save preferences**. Add a comment on the preferences section if you want to mark a point for review.
+
+### 3. Ask the agent for a second pass
+
+Send this follow-up in the same chat.
+
+```text
+Keep the existing desktop frame and the Save preferences label.
+Create a separate 390 × 844 mobile frame on the same page.
+Move navigation above the form and use a full-width save button.
+```
+
+Open the new turn card to review what changed. Use the editor's Undo control for your own edits. **Restore previous version** on a turn card restores the canvas state from before that agent's changes. Check which turn you are restoring before using it.
+
+### 4. Export the design
+
+Select a frame and open **Export** in the inspector. Add an export row, choose **PNG** for an image or **PDF** for a review document, then export the selection. For multiple selected frames, add a PDF row and choose **Export combined PDF** to collect them in one file.
+
+The canvas is a static design. Use the [workspace editor](/docs/features/workspace-editor) when you are ready to implement the design as a working app.
+
+## Organize and reopen designs
+
+Open **Synara Design → Designs** to find the **Recent**, **Files**, and **Archive** views. Use **New canvas** to start manually. A canvas can hold multiple pages, and each page can hold multiple frames. Use the item's menu to rename, duplicate, move, associate it with a project, or archive it. Archived work can be restored from **Archive**.
+
+Type `/design` in an eligible chat to open its most recent linked design beside the conversation. If none is linked, add a brief such as `/design a settings page` to ask the agent to create one. Use the **Open** button on a specific turn card to return to that work. Where Synara Design is offered, its `/design` takes precedence over Claude’s native command; dock chats and other surfaces without it can still offer Claude’s command. Without Alto, `/design` opens the locked **Designs** tab. Select a different file type to keep browsing chat files.
+
+## If access or saving is interrupted
+
+- **Locked view.** A host with no confirmed Alto access refuses design requests and hides the canvas tools from its agents. Your saved designs become available again when access returns. If a previously confirmed host temporarily loses contact with billing, its existing entitlement can remain usable for a limited offline grace period.
+- **Unsaved changes.** If the canvas reports it is offline, keep the editor open and reconnect before leaving the work.
+- **Missing design.** Check the host computer and **Designs → Archive**. To open the exact work an agent changed, return to that turn's card.
+
+The 1.7.0 source is Synara `e4556f38bd55e9dc3481119c2ca0c89168c92501`. See `docs/design-canvas.md`, `apps/server/src/designCanvasAccess.ts`, `apps/server/src/wsCanvasRpc.ts`, and `apps/web/src/components/canvas`.
+
+Source evidence: Synara v1.8.0 `docs/design-canvas.md`, `docs/providers.md`, and `apps/web/src/hooks/useComposerSlashCommands.ts`.
+
+Source evidence for the 2.7.0 library comes from `apps/server/src/canvasMediaQuery.ts` and `apps/web/src/components/canvas/CanvasLibraryView.tsx`.

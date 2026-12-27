@@ -12,7 +12,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("managed tunnel recovery (Postgr
   const database = createDb(process.env.TEST_DATABASE_URL ?? "postgres://unused");
   beforeAll(() => runMigrations(process.env.TEST_DATABASE_URL!));
   afterAll(() => database.pool.end());
-  async function fixture() {
+  async function fixture(now?: () => number) {
     const id = randomUUID();
     const host: HostRecord = {
       id,
@@ -49,17 +49,52 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("managed tunnel recovery (Postgr
       client,
       tunnels,
       creates: () => creates,
-      service: createTunnelCoordinator(database.db, client, "remote.example.test"),
+      service: createTunnelCoordinator(database.db, client, "remote.example.test", now),
     };
   }
   it("reuses allocation and connector token without exposing it in the directory", async () => {
     const f = await fixture();
     const first = await f.service.provision(f.host, 34567);
-    expect(await f.service.provision(f.host, 34568)).toEqual(first);
+    const next = await f.service.provision(f.host, 34568);
+    expect(next).toEqual({ ...first, connectorGeneration: expect.any(String) });
+    expect(next.connectorGeneration).not.toBe(first.connectorGeneration);
     expect(f.creates()).toBe(1);
     expect([...(await f.service.endpoints([f.host.id]))]).toEqual([
-      [f.host.id, `https://${first.hostname}`],
+      [f.host.id, { transport: "cloudflare", url: `https://${first.hostname}` }],
     ]);
+  });
+  it("uses only the latest authenticated generation and drops stale health without losing the route", async () => {
+    let clock = 100;
+    const f = await fixture(() => clock);
+    const first = await f.service.provision(f.host, 34567);
+    const route = { transport: "cloudflare", url: `https://${first.hostname}` };
+    const endpoint = async () => (await f.service.endpoints([f.host.id])).get(f.host.id);
+    expect(await endpoint()).toEqual(route);
+    f.service.reportStatus(f.host, first.connectorGeneration, "online", clock);
+    clock += 330_000;
+    expect(await endpoint()).toEqual({ ...route, tunnelStatus: "online" });
+    f.service.reportStatus(f.host, first.connectorGeneration, "offline", clock);
+    f.service.reportStatus(f.host, first.connectorGeneration, "online", clock - 1);
+    expect(await endpoint()).toEqual({ ...route, tunnelStatus: "offline" });
+    const next = await f.service.provision(f.host, 34567);
+    f.service.reportStatus(f.host, first.connectorGeneration, "online", clock);
+    f.service.reportStatus(
+      { ...f.host, keyGeneration: 2 },
+      next.connectorGeneration,
+      "online",
+      clock,
+    );
+    f.service.reportStatus(
+      { ...f.host, id: randomUUID() },
+      next.connectorGeneration,
+      "online",
+      clock,
+    );
+    expect(await endpoint()).toEqual(route);
+    f.service.reportStatus(f.host, next.connectorGeneration, "online", clock);
+    expect(await endpoint()).toEqual({ ...route, tunnelStatus: "online" });
+    clock += 420_000;
+    expect(await endpoint()).toEqual(route);
   });
   it("a delayed disable cannot retire the next allocation of the same host key", async () => {
     const f = await fixture();
@@ -68,7 +103,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("managed tunnel recovery (Postgr
     const next = await f.service.provision(f.host, 34568);
     await f.service.disable(f.host, old.tunnelId);
     expect([...(await f.service.endpoints([f.host.id]))]).toEqual([
-      [f.host.id, `https://${next.hostname}`],
+      [f.host.id, { transport: "cloudflare", url: `https://${next.hostname}` }],
     ]);
   });
   it("serializes two concurrent requests without holding a host SQL lock across Cloudflare", async () => {

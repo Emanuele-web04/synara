@@ -101,6 +101,7 @@ interface NormalizedProductEvent {
   httpStatus: number | null;
   network: string | null;
   route: string | null;
+  tunnel530RecoveryMs: number | null;
   command: string | null;
   durationMs: number | null;
   inputTokens: number | null;
@@ -112,8 +113,8 @@ const INSERT_PRODUCT_EVENT_SQL = `INSERT OR IGNORE INTO product_events (
   event_id, ts, received_at, install_id, channel, surface, platform, app_version,
   event, outcome, feature, mode, provider, reason, command, duration_ms,
   input_tokens, output_tokens, cached_input_tokens, cohort_day, cohort_stage, failure, http_status,
-  network, route
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  network, route, tunnel_530_recovery_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(event_id) DO UPDATE SET cohort_day = excluded.cohort_day, cohort_stage = excluded.cohort_stage
 WHERE product_events.cohort_stage IS NULL AND excluded.cohort_stage IS NOT NULL
   AND product_events.install_id = excluded.install_id AND julianday(product_events.ts) = julianday(excluded.ts)
@@ -151,6 +152,7 @@ function productEventStatement(
     event.httpStatus,
     event.network,
     event.route,
+    event.tunnel530RecoveryMs,
   );
 }
 
@@ -240,6 +242,16 @@ export function normalizeProductEvent(
   if (raw.reason !== undefined && raw.outcome !== "failed") return null;
   if ((raw.command !== undefined) !== (raw.event === "command.used")) return null;
 
+  if (
+    raw.tunnel530RecoveryMs !== undefined &&
+    ((raw.event !== "connection.connect" && raw.event !== "connection.reconnect") ||
+      raw.outcome !== "succeeded" ||
+      raw.mode !== "remote" ||
+      (raw.surface !== "ios" && raw.surface !== "ipados") ||
+      raw.platform !== raw.surface)
+  )
+    return null;
+
   const connectionEvent = PRODUCT_CONNECTION_EVENT_SET.has(raw.event);
   if (!connectionEvent && (raw.network !== undefined || raw.route !== undefined)) return null;
   if (raw.httpStatus !== undefined && raw.failure === undefined) return null;
@@ -293,6 +305,7 @@ export function normalizeProductEvent(
     httpStatus: raw.httpStatus ?? null,
     network: raw.network ?? null,
     route: raw.route ?? null,
+    tunnel530RecoveryMs: raw.tunnel530RecoveryMs ?? null,
     command: raw.command ?? null,
     durationMs: raw.durationMs ?? null,
     inputTokens: raw.inputTokens ?? null,
@@ -1919,6 +1932,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       reasonRows,
       turnFailureRows,
       connectionFailureRows,
+      tunnel530RecoveryRows,
       hostExecutions,
       installerDownloads,
       anonymousEvents,
@@ -2142,6 +2156,24 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           attempts: number;
           installations: number;
         }>(),
+      env.DB.prepare(
+        `SELECT substr(ts, 1, 10) AS day, surface, app_version AS appVersion,
+                tunnel_530_recovery_ms AS bucketStartMs, COUNT(*) AS recoveries,
+                COUNT(DISTINCT install_id) AS installations
+           FROM product_events
+           WHERE ${where} AND tunnel_530_recovery_ms IS NOT NULL
+           GROUP BY day, surface, app_version, tunnel_530_recovery_ms
+           ORDER BY day DESC, surface, app_version, bucketStartMs LIMIT 500`,
+      )
+        .bind(...binds)
+        .all<{
+          day: string;
+          surface: string;
+          appVersion: string;
+          bucketStartMs: number;
+          recoveries: number;
+          installations: number;
+        }>(),
       readHostUsage(env.DB, productFilters.from, productFilters.to, productFilters.channel),
       loadInstallerDownloads(env.DB, productFilters),
       productFilters.surface && productFilters.surface !== "desktop"
@@ -2207,6 +2239,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       failureReasons: reasonRows.results,
       turnFailures: turnFailureRows.results,
       connectionFailures: connectionFailureRows.results,
+      tunnel530Recoveries: tunnel530RecoveryRows.results,
       commands: commandRows.results,
       daily,
       features: featureRows.results,

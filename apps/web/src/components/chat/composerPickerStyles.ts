@@ -52,9 +52,11 @@ export const CHAT_BACKGROUND_CLASS_NAME = "app-content-surface";
 export const FILE_DROP_HIGHLIGHT_CLASS_NAME =
   "pointer-events-none absolute inset-0 transition-opacity duration-150 bg-info/8 ring-1 ring-inset ring-info/30";
 
-export const CHAT_CONTENT_CARD_CLASS_NAME = "chat-content-card relative z-[15] overflow-hidden";
+export const CHAT_CONTENT_CARD_FRAME_CLASS_NAME =
+  "chat-content-card-frame relative z-[15] overflow-hidden";
 
-export const CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME = `${CHAT_BACKGROUND_CLASS_NAME} ${CHAT_CONTENT_CARD_CLASS_NAME}`;
+export const CHAT_CONTENT_CARD_CLASS_NAME =
+  "chat-content-card relative flex min-h-0 min-w-0 flex-1";
 
 export const CHAT_ROUTE_INSET_SHELL_CLASS_NAME =
   "h-dvh min-h-0 overflow-hidden overscroll-y-none text-foreground";

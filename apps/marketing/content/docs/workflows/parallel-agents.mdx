@@ -7,15 +7,22 @@ Parallel work is safe when each unit has an explicit objective, isolated write o
 
 ## Choose the right level
 
-| Level                       | Ownership                                        | Best for                                       |
-| --------------------------- | ------------------------------------------------ | ---------------------------------------------- |
-| One task                    | One provider session and environment             | A focused change                               |
-| Provider-native subagents   | Children of one provider turn                    | Bounded research or delegated subtasks         |
-| Separate top-level tasks    | Independent transcripts and provider sessions    | Independently reviewable deliverables          |
-| Worktree-backed tasks       | Independent tasks, directories, and branch state | Concurrent edits in one repository             |
-| Agent Gateway orchestration | One Synara task coordinates other Synara tasks   | Structured multi-task execution and monitoring |
+| Level                                  | Ownership                                                 | Best for                                       |
+| -------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- |
+| One task                               | One provider session and environment                      | A focused change                               |
+| Provider-native subagents              | Children of one provider turn                             | Bounded research or delegated subtasks         |
+| Separate top-level tasks               | Independent transcripts and provider sessions             | Independently reviewable deliverables          |
+| Worktree-backed tasks                  | Independent tasks, directories, and branch state          | Concurrent edits in one repository             |
+| [Swarms (Beta)](/docs/features/swarms) | A project chat proposes teams and waits for your approval | Independent jobs across connected providers    |
+| Agent Gateway orchestration            | One Synara task coordinates other Synara tasks            | Structured multi-task execution and monitoring |
 
-Use the smallest level that creates a real boundary. More agents are not a substitute for decomposition.
+## Run a batch from one chat
+
+For example, type `/swarm add tests for each independent parser in this project, one worker per parser`. Read the proposed assignments before you approve. If two workers need to edit the same fixture, give that file to one worker or handle the shared edit first.
+
+In Git, each worker gets a worktree based on the chat’s checkout. If the repository has a remote, Synara pushes each worker branch when it names it. Outside Git, workers share the project folder. Use the swarm card to review requests for input and check the resulting branches before integrating them.
+
+Use [Swarms](/docs/features/swarms) for the approval, usage limits and stop behavior. The [Agent Gateway](/docs/workflows/agent-gateway) has its own task limits and request IDs.
 
 ## Design parallel work before creating tasks
 

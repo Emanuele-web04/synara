@@ -1,0 +1,136 @@
+---
+title: Remote Connections and Synara Alto
+description: Control Synara on one computer from another computer, an iPhone or an iPad. Pair and approve a device, see where remote traffic goes, and manage your Synara Alto subscription.
+---
+
+**Remote Connections** let you control Synara on one computer from another computer, or from your iPhone or iPad with [Synara for iPhone](https://www.trysynara.com/remote). From the controlling device you can open the source computer's workspaces, steer its chats, and handle its approvals. Managed remote connections are included with **Synara Alto**.
+
+The source computer keeps running the agents. It must stay online and keep Synara running for live remote work. When it is offline, [saved Inbox recaps](/docs/features/tasks-and-inbox#read-saved-recaps-when-a-computer-is-offline) stay readable from your other computers.
+
+<Callout type="info" title="Platforms">
+  Remote Connections work from computers running Synara Desktop on macOS, Windows x64, and Linux
+  x64, and from iPhone and iPad with Synara for iPhone, in [public beta on
+  TestFlight](https://testflight.apple.com/join/56E3Edeu). A Mac that hosts a managed connection
+  needs macOS 15 or newer.
+</Callout>
+
+## What you need
+
+- Synara 1.5.0 or newer on both computers. Install the current Stable build from [Downloads](/install). To control from an iPhone or iPad, install Synara for iPhone from the [TestFlight beta](https://testflight.apple.com/join/56E3Edeu).
+- One Synara account, signed in on both devices.
+- A Synara Alto subscription (monthly or yearly) on that account.
+- The source computer online, with Synara running and **Allow connections** turned on.
+
+## Subscribe to Synara Alto
+
+1. Choose monthly or yearly on [Pricing](https://www.trysynara.com/pricing), verify the email you use for your Synara account, and continue to Polar checkout.
+2. Sign in to Synara Desktop with that same account.
+3. Open **Settings → Usage and billing → Billing** to check access, manage the plan, or cancel renewal. You can also start checkout from this panel.
+
+## Pair a computer
+
+<Steps>
+<Step>
+
+### Allow connections on the source computer
+
+On the computer that runs your agents, open **Settings → Connections → Control this Mac** (or **Control this computer**) and turn on **Allow connections**.
+
+</Step>
+<Step>
+
+### Create a pairing code
+
+In the same section, select **Connect a device**, then choose **Computer** to see a pairing code and this computer's fingerprint. Codes look like `ABCD-2345`. Each code works once and expires within 10 minutes. Create a new one if it expires.
+
+</Step>
+<Step>
+
+### Request access from the other computer
+
+On the controlling computer, open **Settings → Connections → Control other devices**, select **Add**, enter the code, and select **Find computer**. Compare the fingerprint with the one shown on the source computer. If they match, check **The identity matches on both computers** and select **Request access**. Both computers must be signed in to the same Synara account.
+
+</Step>
+<Step>
+
+### Approve the device
+
+Back on the source computer, approve the request only if you recognize the device. It then appears under **Computers you can control** on the controlling computer. Open it to work in its workspaces.
+
+</Step>
+</Steps>
+
+## Pair an iPhone or iPad
+
+1. Join the [Synara for iPhone beta on TestFlight](https://testflight.apple.com/join/56E3Edeu), install the app, and sign in with the Synara account you use on the computer.
+2. On the computer that runs your agents, turn on **Allow connections**, then open **Settings → Connections → Connect a device** to show a QR code and a short pairing code.
+3. On the phone, open **Settings → Connections → Add** and scan the QR code. A scanned code already carries the computer's fingerprint, so the app checks it and requests approval. If you type the code instead, compare the fingerprint the phone shows with the computer's before you select **Request Approval**.
+4. Approve the phone on the computer. It then reconnects on its own, on your network or away from it.
+
+The phone keeps a local cache of the conversations and files you open, plus messages you have not sent yet. Messages you send while the computer is unreachable go out once it is back. See [Synara for iPhone](https://www.trysynara.com/remote) for what the app does.
+
+Starting in Synara 1.6.4, the source computer can send just the missing changes for a cached chat after reconnecting, even after activity in other chats. The source computer sends a full snapshot when incremental recovery is unavailable, such as when the chat was recreated or too many changes accumulated.
+
+In Synara 1.6.8, the source computer accepts a fresh approval proof when the connecting device’s clock is up to one minute ahead. The source device still checks the proof’s expiry and requires approval. If approval requests fail to arrive, enable automatic date and time on both devices and start again with a fresh code.
+
+## Continue a chat on another computer
+
+In Synara 1.8.1, finish the active turn and resolve pending interactions, then open a settled chat's menu and choose **Continue on another computer**. Select an existing destination project and the provider and model, review the transfer, and choose **Open destination chat** after it completes. Both computers need a verified connection and compatible Synara runtimes.
+
+The original chat and both primary checkouts remain in place. Synara copies supported conversation text and Git state—including unpushed commits and staged, unstaged, and nonignored untracked changes—to a new worktree on the destination. The next turn uses a new approval-required provider session. The repositories need a common Git ancestor; attachments, host-bound browser, terminal or file references, histories over 1,000 messages or 512 KiB, symlinks, submodules, unresolved conflicts and sparse or partial checkouts can prevent transfer. Ignored untracked files stay on their original computer.
+
+The controller also supports `synara remote handoff`; see the release source's `docs/remote-connections-v2.md` for its required environment and project IDs.
+
+Source evidence: Synara v1.8.1 `docs/remote-connections-v2.md`, `apps/web/src/components/hosts/RemoteThreadHandoffDialog.tsx` and `apps/server/src/orchestration/remoteHandoffStaging.ts`.
+
+## Where your data goes
+
+- The source computer runs the agents and stores workspace history and files. Connected devices may cache conversations, images, and other files. Drafts and queued messages may also be stored on the controlling device.
+- Authorized remote traffic may travel through your configured relay or a managed Cloudflare tunnel. Hosted sign-in uses WorkOS, and the hosted API and managed tunnels use Cloudflare.
+- Providers are still called from the source computer, with the provider accounts configured there. They receive the prompts, attachments, and context the work requires, under their own terms.
+- Device approval and account ownership are independent of subscription access.
+
+See [Privacy](/privacy) for the full policy.
+
+## Revoke access or cancel
+
+- Revoke a device from **Settings → Connections** on the source computer when it should no longer have access. **Active sessions** lists who is connected right now, and you can end a session there.
+- Turning off **Allow connections** stops all devices from connecting until you turn it on again.
+- If you cancel Synara Alto, Remote Connections stay available until the end of the paid period. Local use of Synara and your pairings are kept.
+
+## If a computer shows as offline
+
+1. Check that Synara is running on the source computer and that both computers are online.
+2. Confirm that **Allow connections** is on and that the device has not been revoked.
+3. Check that both computers are signed in to the same Synara account and that Alto is active under **Settings → Usage and billing**.
+4. On a Mac hosting a managed connection, confirm it runs macOS 15 or newer.
+
+A desired connection can retry automatically after a temporary interruption. In 1.7.5, repeated failures increase the automatic retry delay for that computer up to one minute. In the computer picker, hover or highlight an offline computer and choose **Reconnect** to request another connection. A protocol incompatibility requires an explicit retry; reconnecting cannot make incompatible versions compatible. If folder navigation fails, the picker keeps the last readable folder available.
+
+Starting in Synara 1.6.5, the source computer refreshes the app version on its existing account link when reporting its connection endpoints. If you still use an old Remote preview installation, upgrade the source computer to a current release and check it under **Settings → Connections**. For a retired link, [pair the computer again](/docs/features/remote-connections#pair-a-computer) using the current app.
+
+Source evidence: Synara 1.5.4 (`975a5e354a39348dc9e6253d4e967a5ae9e2c441`), `docs/remote-connections-v2.md` and `apps/web/src/lib/hosts/ExecutionFolderPicker.tsx`.
+
+## Publish a profile
+
+Alto subscribers can choose a handle and publish their Synara profile at `trysynara.com/@handle`. Visibility is controlled from the profile settings. Private Inbox recaps are separate from the public profile. For how account data is stored and shared, see [Privacy](/privacy).
+
+## Remove an empty Remote project
+
+In Synara 1.6.2, use **Remove project** in the sidebar for an ordinary Remote project with no chats. The project folder and files stay on its owning computer. Archived chats or unsent drafts prevent removal.
+
+Source: Synara 1.6.2 `apps/web/src/components/hosts/WorkspaceProjects.tsx` and `apps/web/src/components/hosts/WorkspacePanels.tsx`.
+
+## Add a computer over SSH
+
+In Synara Stable on desktop, open **Settings → Connections → Devices → SSH → Add host**. Choose an SSH alias or type the host. The separate Synara Remote early-access app does not show **Add host**.
+
+For an alias defined in a second configuration file, check the `Include` line in `~/.ssh/config`. Synara 2.7.0 follows quoted paths with spaces, for example `Include "~/Library/Application Support/tool/ssh_config"`.
+
+Choose **Set up** for the selected host. If Synara cannot verify a new host key, check the fingerprint with the administrator before trusting it in your SSH client. Install any missing tools named by the check, then choose **Try again**. When an existing host shows **Update ready**, finish active work before choosing **Restart to update**.
+
+## Pair a headless Linux server (early access)
+
+Use the [headless server guide](/docs/workflows/headless-server#link-a-headless-host-to-your-account) to link the host from a signed-in desktop app and pair your phone. The account approval code and the single-use pairing code serve different purposes. Use Node.js 24.10 or newer in the 24 series and keep the server running as the same user throughout.
+
+Source evidence for SSH and device pairing includes `apps/server/src/hostConnections/sshTransport.ts`, `apps/web/src/components/settings/ConnectionsSettingsPanel.tsx` and `docs/vps.md` in Synara 2.7.0.

@@ -1,0 +1,10 @@
+---
+title: Synara Beta retirement
+description: Learn what happens to the retired Synara Beta app and its local data.
+---
+
+The separate Synara Beta app and update channel are retired in Synara 2.0.0. Existing Beta installations can still open but will not receive further updates. Stable continues as the supported desktop app; features such as [Mates](/docs/features/mates) can carry a Beta label inside Stable.
+
+Beta data remains in its own `~/.synara-beta` home. Installing or updating Stable does not import it, and Stable uses its separate `~/.synara` home. Keep your existing data directories; there is no automatic Beta-to-Stable migration. See [desktop and updates](/docs/troubleshooting/desktop-and-updates) for update and recovery guidance.
+
+Source evidence: Synara v2.0.0 `docs/release.md` and `packages/shared/src/desktopIdentity.ts`.
