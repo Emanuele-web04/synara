@@ -254,6 +254,24 @@ it.effect("normalizes mixed legacy option payloads when decoding model selection
   }),
 );
 
+it.effect("treats null optional fields in a model selection as omitted", () =>
+  Effect.gen(function* () {
+    const parsed = yield* decodeModelSelection({
+      provider: "claudeAgent",
+      instanceId: null,
+      model: "claude-sonnet-4-6",
+      options: null,
+      supportsAutoMode: null,
+    });
+
+    assert.deepStrictEqual(parsed, {
+      provider: "claudeAgent",
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-4-6",
+    });
+  }),
+);
+
 it.effect("decodes providerless instance-id model selections from instance-id payloads", () =>
   Effect.gen(function* () {
     const parsed = yield* decodeModelSelection({

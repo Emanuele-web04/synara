@@ -1,0 +1,172 @@
+diff --git a/menu/root/MenuRoot.js b/menu/root/MenuRoot.js
+index dde04ed..0cd3869 100644
+--- a/menu/root/MenuRoot.js
++++ b/menu/root/MenuRoot.js
+@@ -407,5 +407,12 @@ function useMenuRootStore(initialState) {
+   // Unlike other popups, Menu wires its floating root context separately (it relays open changes
+   // through an event).
+   const store = (0, _useRefWithInit.useRefWithInit)(() => new _MenuStore.MenuStore(initialState)).current;
++  // The parent menu store outlives a submenu, so its listener has to be dropped on unmount.
++  (0, _useIsoLayoutEffect.useIsoLayoutEffect)(() => {
++    if (!store.unsubscribeParentListener) {
++      store.connectParent();
++    }
++    return () => store.disconnectParent();
++  }, [store]);
+   return store;
+ }
+\ No newline at end of file
+diff --git a/menu/root/MenuRoot.mjs b/menu/root/MenuRoot.mjs
+index 96dc92b..72ec69f 100644
+--- a/menu/root/MenuRoot.mjs
++++ b/menu/root/MenuRoot.mjs
+@@ -402,5 +402,12 @@ function useMenuRootStore(initialState) {
+   // Unlike other popups, Menu wires its floating root context separately (it relays open changes
+   // through an event).
+   const store = useRefWithInit(() => new MenuStore(initialState)).current;
++  // The parent menu store outlives a submenu, so its listener has to be dropped on unmount.
++  useIsoLayoutEffect(() => {
++    if (!store.unsubscribeParentListener) {
++      store.connectParent();
++    }
++    return () => store.disconnectParent();
++  }, [store]);
+   return store;
+ }
+\ No newline at end of file
+diff --git a/menu/store/MenuStore.js b/menu/store/MenuStore.js
+index 4386911..1b8f694 100644
+--- a/menu/store/MenuStore.js
++++ b/menu/store/MenuStore.js
+@@ -69,32 +69,37 @@ class MenuStore extends _store.ReactStore {
+     }, createInitialContext(), selectors);
+ 
+     // Set up propagation of state from parent menu if applicable.
+-    this.unsubscribeParentListener = this.observe('parent', parent => {
+-      this.unsubscribeParentListener?.();
+-      if (parent.type === 'menu') {
+-        let rootId = parent.store.select('rootId');
+-        let floatingTreeRoot = parent.store.select('floatingTreeRoot');
+-        let keyboardEventRelay = parent.store.select('keyboardEventRelay');
+-        this.unsubscribeParentListener = parent.store.subscribe(() => {
+-          const nextRootId = parent.store.select('rootId');
+-          const nextFloatingTreeRoot = parent.store.select('floatingTreeRoot');
+-          const nextKeyboardEventRelay = parent.store.select('keyboardEventRelay');
+-          if (rootId === nextRootId && floatingTreeRoot === nextFloatingTreeRoot && keyboardEventRelay === nextKeyboardEventRelay) {
+-            return;
+-          }
+-          rootId = nextRootId;
+-          floatingTreeRoot = nextFloatingTreeRoot;
+-          keyboardEventRelay = nextKeyboardEventRelay;
+-          this.notifyAll();
+-        });
+-        this.context.allowMouseUpTriggerRef = parent.store.context.allowMouseUpTriggerRef;
+-        return;
+-      }
+-      if (parent.type !== undefined) {
+-        this.context.allowMouseUpTriggerRef = parent.context.allowMouseUpTriggerRef;
+-      }
+-      this.unsubscribeParentListener = null;
+-    });
++    this.observe('parent', () => this.connectParent());
++  }
++  connectParent() {
++    this.disconnectParent();
++    const parent = this.state.parent;
++    if (parent.type === 'menu') {
++      let rootId = parent.store.select('rootId');
++      let floatingTreeRoot = parent.store.select('floatingTreeRoot');
++      let keyboardEventRelay = parent.store.select('keyboardEventRelay');
++      this.unsubscribeParentListener = parent.store.subscribe(() => {
++        const nextRootId = parent.store.select('rootId');
++        const nextFloatingTreeRoot = parent.store.select('floatingTreeRoot');
++        const nextKeyboardEventRelay = parent.store.select('keyboardEventRelay');
++        if (rootId === nextRootId && floatingTreeRoot === nextFloatingTreeRoot && keyboardEventRelay === nextKeyboardEventRelay) {
++          return;
++        }
++        rootId = nextRootId;
++        floatingTreeRoot = nextFloatingTreeRoot;
++        keyboardEventRelay = nextKeyboardEventRelay;
++        this.notifyAll();
++      });
++      this.context.allowMouseUpTriggerRef = parent.store.context.allowMouseUpTriggerRef;
++      return;
++    }
++    if (parent.type !== undefined) {
++      this.context.allowMouseUpTriggerRef = parent.context.allowMouseUpTriggerRef;
++    }
++  }
++  disconnectParent() {
++    this.unsubscribeParentListener?.();
++    this.unsubscribeParentListener = null;
+   }
+   setOpen(open, eventDetails) {
+     this.state.floatingRootContext.context.events.emit('setOpen', {
+diff --git a/menu/store/MenuStore.mjs b/menu/store/MenuStore.mjs
+index 2ff80fd..8e16b69 100644
+--- a/menu/store/MenuStore.mjs
++++ b/menu/store/MenuStore.mjs
+@@ -61,32 +61,37 @@ export class MenuStore extends ReactStore {
+     }, createInitialContext(), selectors);
+ 
+     // Set up propagation of state from parent menu if applicable.
+-    this.unsubscribeParentListener = this.observe('parent', parent => {
+-      this.unsubscribeParentListener?.();
+-      if (parent.type === 'menu') {
+-        let rootId = parent.store.select('rootId');
+-        let floatingTreeRoot = parent.store.select('floatingTreeRoot');
+-        let keyboardEventRelay = parent.store.select('keyboardEventRelay');
+-        this.unsubscribeParentListener = parent.store.subscribe(() => {
+-          const nextRootId = parent.store.select('rootId');
+-          const nextFloatingTreeRoot = parent.store.select('floatingTreeRoot');
+-          const nextKeyboardEventRelay = parent.store.select('keyboardEventRelay');
+-          if (rootId === nextRootId && floatingTreeRoot === nextFloatingTreeRoot && keyboardEventRelay === nextKeyboardEventRelay) {
+-            return;
+-          }
+-          rootId = nextRootId;
+-          floatingTreeRoot = nextFloatingTreeRoot;
+-          keyboardEventRelay = nextKeyboardEventRelay;
+-          this.notifyAll();
+-        });
+-        this.context.allowMouseUpTriggerRef = parent.store.context.allowMouseUpTriggerRef;
+-        return;
+-      }
+-      if (parent.type !== undefined) {
+-        this.context.allowMouseUpTriggerRef = parent.context.allowMouseUpTriggerRef;
+-      }
+-      this.unsubscribeParentListener = null;
+-    });
++    this.observe('parent', () => this.connectParent());
++  }
++  connectParent() {
++    this.disconnectParent();
++    const parent = this.state.parent;
++    if (parent.type === 'menu') {
++      let rootId = parent.store.select('rootId');
++      let floatingTreeRoot = parent.store.select('floatingTreeRoot');
++      let keyboardEventRelay = parent.store.select('keyboardEventRelay');
++      this.unsubscribeParentListener = parent.store.subscribe(() => {
++        const nextRootId = parent.store.select('rootId');
++        const nextFloatingTreeRoot = parent.store.select('floatingTreeRoot');
++        const nextKeyboardEventRelay = parent.store.select('keyboardEventRelay');
++        if (rootId === nextRootId && floatingTreeRoot === nextFloatingTreeRoot && keyboardEventRelay === nextKeyboardEventRelay) {
++          return;
++        }
++        rootId = nextRootId;
++        floatingTreeRoot = nextFloatingTreeRoot;
++        keyboardEventRelay = nextKeyboardEventRelay;
++        this.notifyAll();
++      });
++      this.context.allowMouseUpTriggerRef = parent.store.context.allowMouseUpTriggerRef;
++      return;
++    }
++    if (parent.type !== undefined) {
++      this.context.allowMouseUpTriggerRef = parent.context.allowMouseUpTriggerRef;
++    }
++  }
++  disconnectParent() {
++    this.unsubscribeParentListener?.();
++    this.unsubscribeParentListener = null;
+   }
+   setOpen(open, eventDetails) {
+     this.state.floatingRootContext.context.events.emit('setOpen', {

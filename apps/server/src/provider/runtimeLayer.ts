@@ -116,7 +116,13 @@ export function makeServerProviderLayer(
           adapterRegistryLayer,
           providerHealthLayer,
           settingsLayer,
-          Layer.succeed(RemoteModelCatalog, makeRemoteModelCatalog({ stateDir })),
+          Layer.effect(
+            RemoteModelCatalog,
+            Effect.acquireRelease(
+              Effect.sync(() => makeRemoteModelCatalog({ stateDir })),
+              (catalog) => Effect.promise(catalog.close),
+            ),
+          ),
         ),
       ),
     );

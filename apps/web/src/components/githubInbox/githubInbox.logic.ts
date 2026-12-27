@@ -484,6 +484,32 @@ export function countTruncatedInboxRepositories(
   ).length;
 }
 
+/**
+ * The Synara project that holds `repository`, as the Pull requests page maps them: from the
+ * repositories it loaded, and from those that failed to load (they still name their projects).
+ * `preferred` (the chat's own project) wins when it holds the repository too.
+ */
+export function projectIdForGitHubRepository(
+  list: {
+    readonly repositoryBatches: ReadonlyArray<GitHubInboxRepositoryBatch>;
+    readonly errors: ReadonlyArray<GitHubInboxListError>;
+  },
+  repository: string,
+  preferred: ProjectId | null,
+): ProjectId | null {
+  const wanted = repository.toLowerCase();
+  const projectIds = [
+    ...list.repositoryBatches
+      .filter((batch) => batch.repository.toLowerCase() === wanted)
+      .flatMap((batch) => batch.projectIds),
+    ...list.errors
+      .filter((error) => error.repository?.toLowerCase() === wanted)
+      .map((error) => error.projectId),
+  ];
+  if (preferred !== null && projectIds.includes(preferred)) return preferred;
+  return projectIds[0] ?? null;
+}
+
 export function inboxErrorsInScope(
   errors: ReadonlyArray<GitHubInboxListError>,
   filters: Pick<GitHubInboxFilters, "projectIds">,

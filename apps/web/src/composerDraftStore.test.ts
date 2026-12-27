@@ -1,6 +1,9 @@
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { selectComposerThreadDraft } from "./composerDraftDomain";
+import {
+  captureComposerPromptHistorySavedDraft,
+  selectComposerThreadDraft,
+} from "./composerDraftDomain";
 import { runComposerSendOnce } from "./lib/composerSendOwnership";
 import {
   finalizePromotedDraftThreads,
@@ -64,11 +67,34 @@ describe("composerDraftStore clearComposerContent", () => {
     });
     useComposerDraftStore.getState().addImage(threadId, first);
 
-    useComposerDraftStore.getState().clearComposerContent(threadId, { preservePreviewUrls: true });
+    useComposerDraftStore.getState().clearComposerContent(threadId, {
+      preservePreviewUrls: new Set(["blob:optimistic"]),
+    });
 
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     expect(draft).toBeUndefined();
     expect(revokeSpy).not.toHaveBeenCalledWith("blob:optimistic");
+  });
+
+  it("revokes only the prompt-history draft images that were not handed off", () => {
+    const store = useComposerDraftStore.getState();
+    store.addImage(threadId, makeImage({ id: "img-saved", previewUrl: "blob:saved" }));
+    store.addImage(
+      threadId,
+      makeImage({ id: "img-sent", previewUrl: "blob:sent", name: "sent.png" }),
+    );
+    store.setPromptHistorySavedDraft(
+      threadId,
+      captureComposerPromptHistorySavedDraft({
+        threadId,
+        draft: useComposerDraftStore.getState().draftsByThreadId[threadId]!,
+        prompt: "",
+      }),
+    );
+
+    store.clearComposerContent(threadId, { preservePreviewUrls: new Set(["blob:sent"]) });
+
+    expect(revokeSpy.mock.calls).toEqual([["blob:saved"]]);
   });
 });
 

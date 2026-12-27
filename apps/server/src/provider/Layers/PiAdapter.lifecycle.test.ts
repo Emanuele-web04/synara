@@ -583,6 +583,22 @@ it("retains only the latest cumulative tool snapshot while preserving final outp
   });
 });
 
+it("releases a settled turn's items once Pi's own history holds them", async () => {
+  responses("success", "success");
+  await withAdapter(async (adapter, events) => {
+    await send(adapter);
+    await waitFor(() => expect(completions(events)).toHaveLength(1));
+    await send(adapter);
+    await waitFor(() => expect(completions(events)).toHaveLength(2));
+    const session = captured.sessions[0]!;
+    expect(session.messages.length).toBeGreaterThan(0);
+    session.agent.state.messages = [];
+    const snapshot = await Effect.runPromise(adapter.readThread(threadId));
+    expect(snapshot.turns).toHaveLength(2);
+    expect(snapshot.turns.flatMap((turn) => turn.items)).toEqual([]);
+  });
+});
+
 async function expectNextTurn(
   adapter: PiAdapterShape,
   events: ProviderRuntimeEvent[],

@@ -18,6 +18,7 @@ import {
   type OrchestrationShellStreamItem,
   type OrchestrationThread,
   type ServerConfig,
+  type ThreadDeviceState,
   type WsWelcomePayload,
   WS_METHODS,
 } from "@synara/contracts";
@@ -72,6 +73,7 @@ vi.mock("../wsNativeApi", async (importOriginal) => {
 import { useComposerDraftStore } from "../composerDraftStore";
 import { INFINITY_ANNOUNCEMENT_STORAGE_KEY } from "./infinity/InfinityAnnouncement";
 import { getRouter } from "../router";
+import { useDeviceStateStore } from "../deviceStateStore";
 import { useStore } from "../store";
 import {
   createShellSnapshotFromReadModel,
@@ -1314,6 +1316,48 @@ describe("EventRouter scoped orchestration sync", () => {
       } finally {
         unregister();
         await mounted.cleanup();
+      }
+    },
+  );
+
+  it.each(["live", "replay", "snapshot"])(
+    "forgets panel state after a %s thread removal",
+    async (delivery) => {
+      // Deleted ids stay blocked for the page's lifetime, so each case needs its own.
+      const removedThreadId = ThreadId.makeUnsafe(`thread-removed-${delivery}`);
+      const mounted = await mountApp();
+      const state = { version: 1, devices: [], attachedDeviceUdid: null } as unknown as Omit<
+        ThreadDeviceState,
+        "threadId"
+      >;
+      try {
+        const shell = createShellSnapshotFromReadModel(fixture.snapshot);
+        sendShellEventPush({
+          kind: "thread-upserted",
+          sequence: 2,
+          thread: { ...shell.threads[0]!, id: removedThreadId },
+        });
+        await vi.waitFor(() => expect(useStore.getState().threadIds).toContain(removedThreadId));
+        for (const threadId of [THREAD_ID, removedThreadId]) {
+          useDeviceStateStore.getState().upsertThreadState({ ...state, threadId });
+        }
+        expect(Object.keys(useDeviceStateStore.getState().threadStatesByThreadId)).toHaveLength(2);
+        const removal = { kind: "thread-removed" as const, sequence: 3, threadId: removedThreadId };
+        sendShellEventPush(
+          delivery === "live"
+            ? removal
+            : delivery === "replay"
+              ? { kind: "replay", events: [removal], highWaterSequence: 3 }
+              : { kind: "snapshot", snapshot: { ...shell, snapshotSequence: 3 } },
+        );
+        await vi.waitFor(() =>
+          expect(Object.keys(useDeviceStateStore.getState().threadStatesByThreadId)).toEqual([
+            THREAD_ID,
+          ]),
+        );
+      } finally {
+        await mounted.cleanup();
+        useDeviceStateStore.getState().clear();
       }
     },
   );

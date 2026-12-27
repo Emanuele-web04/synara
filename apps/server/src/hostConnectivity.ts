@@ -36,7 +36,7 @@ import {
   REMOTE_INNER_PAIRING_PATH,
 } from "./remoteTransport/tunnel";
 
-import { EnvironmentId, HOST_SESSION_CLOSE_REVOKED } from "@synara/contracts";
+import { EnvironmentId, HOST_SESSION_CLOSE_REVOKED, type TunnelStatus } from "@synara/contracts";
 import {
   accountApiIssuer,
   readAccountFile,
@@ -70,6 +70,37 @@ export interface HostConnectivityOptions {
   readonly remoteSessions: RemoteSessionRegistry;
   readonly remoteTrust: RemoteDeviceTrustRepositoryShape;
   readonly authControlPlane: AuthControlPlaneShape;
+}
+
+export function createTunnelHeartbeat(checkSoon: () => void) {
+  let generation: string | undefined;
+  let ready = false;
+  let snapshot: { generation: string; status: TunnelStatus } | undefined;
+  let timer: NodeJS.Timeout | undefined;
+
+  const update = (value: boolean, currentGeneration: string | undefined) => {
+    if (value === ready && generation === currentGeneration) return;
+    if (generation !== currentGeneration) snapshot = undefined;
+    generation = currentGeneration;
+    ready = value;
+    clearTimeout(timer);
+    const status = ready ? "online" : "offline";
+    if (!currentGeneration || snapshot?.status === status) return;
+    timer = setTimeout(
+      () => {
+        snapshot = { generation: currentGeneration, status };
+        checkSoon();
+      },
+      ready ? 1_000 : 6_000,
+    );
+    timer.unref();
+  };
+  return {
+    read: () => snapshot,
+    provision: (next: string | undefined) => update(false, next),
+    ready: (value: boolean) => update(value, generation),
+    stop: () => clearTimeout(timer),
+  };
 }
 
 export async function startHostConnectivity(
@@ -125,12 +156,13 @@ export async function startHostConnectivity(
     );
     if (!enforced) options.remoteSessions.setRemoteBillingEnforced(false);
   };
+  let heartbeat: ReturnType<typeof createTunnelHeartbeat> | undefined;
   const readAuthorization = async (signal?: AbortSignal) => {
     let requestedAt = performance.now();
     const request = (attemptSignal?: AbortSignal) => {
       requestedAt = performance.now();
       return hostProof().then((proof) =>
-        client.getHostAuthorization(proof, credentials.hostId!, attemptSignal),
+        client.getHostAuthorization(proof, credentials.hostId!, attemptSignal, heartbeat?.read()),
       );
     };
     try {
@@ -413,6 +445,8 @@ export async function startHostConnectivity(
       (!remoteSessions.remoteBillingEnforced || remoteSessions.canAdmitRemoteSession());
     // The loop handles its own failure. Teardown only waits for it to end, and retrying could not change a settled outcome.
     stops.push(() => authorizationPoll.done.catch(() => {}));
+    heartbeat = createTunnelHeartbeat(authorizationPoll.checkSoon);
+    controller.signal.addEventListener("abort", heartbeat.stop, { once: true });
     let connectorReady = false;
     const ingress = await startCloudflareIngress(
       tunnel,
@@ -458,11 +492,14 @@ export async function startHostConnectivity(
           });
         if (controller.signal.aborted) throw new Error("Remote connector stopped");
         activeTunnelId = config.tunnelId;
+        heartbeat?.provision(config.connectorGeneration);
         ingress.setHostname(config.hostname);
         return config.connectorToken;
       },
+      active: () => remoteSessions.remoteConnectionsOpen || tunnel.connectionCount > 0,
       ready: (ready) => {
         connectorReady = ready;
+        if (!controller.signal.aborted) heartbeat?.ready(ready);
       },
     });
     stops.push(connector.stop);

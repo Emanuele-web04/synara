@@ -156,7 +156,14 @@ export function classifyProcess(row, { rootPid, backendPid }) {
   return "other";
 }
 
-export function launchDesktop({ buildDir, home, profile, debugPort, extraEnv = {} }) {
+export function launchDesktop({
+  buildDir,
+  home,
+  profile,
+  debugPort,
+  extraEnv = {},
+  extraArgs = [],
+}) {
   assertIsolatedHome(home);
   assertIsolatedHome(profile);
   mkdirSync(home, { recursive: true });
@@ -168,12 +175,11 @@ export function launchDesktop({ buildDir, home, profile, debugPort, extraEnv = {
     ...extraEnv,
   };
   const spawnedAtEpochMs = performance.timeOrigin + performance.now();
-  const child = spawn(electron, [`--remote-debugging-port=${debugPort}`, "dist-electron/main.js"], {
-    cwd: desktopDir,
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: false,
-  });
+  const child = spawn(
+    electron,
+    [`--remote-debugging-port=${debugPort}`, ...extraArgs, "dist-electron/main.js"],
+    { cwd: desktopDir, env, stdio: ["ignore", "pipe", "pipe"], detached: false },
+  );
   let output = "";
   child.stdout.on("data", (chunk) => (output = (output + chunk).slice(-200_000)));
   child.stderr.on("data", (chunk) => (output = (output + chunk).slice(-200_000)));

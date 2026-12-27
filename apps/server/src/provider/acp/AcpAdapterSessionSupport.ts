@@ -11,10 +11,11 @@ import type {
   RuntimeMode,
   TurnId,
 } from "@synara/contracts";
-import { Deferred, Effect, Option, Scope, Semaphore, SynchronizedRef } from "effect";
+import { Deferred, Effect, Scope } from "effect";
 import type * as Acp from "@agentclientprotocol/sdk";
 
 import { ProviderAdapterSessionNotFoundError } from "../Errors.ts";
+import { makeKeyedLock } from "../keyedLock.ts";
 import type { AcpSessionMode, AcpSessionModeState, AcpToolCallState } from "./AcpRuntimeModel.ts";
 import { forkAcpTurnIdleWatchdog } from "./AcpTurnIdleWatchdog.ts";
 
@@ -116,29 +117,7 @@ export interface AcpThreadLock {
 }
 
 export function makeAcpThreadLock(): Effect.Effect<AcpThreadLock> {
-  return SynchronizedRef.make(new Map<string, Semaphore.Semaphore>()).pipe(
-    Effect.map((locksRef) => {
-      const get = (threadId: string) =>
-        SynchronizedRef.modifyEffect(locksRef, (current) => {
-          const existing = Option.fromNullishOr(current.get(threadId));
-          return Option.match(existing, {
-            onNone: () =>
-              Semaphore.make(1).pipe(
-                Effect.map((semaphore) => {
-                  const next = new Map(current);
-                  next.set(threadId, semaphore);
-                  return [semaphore, next] as const;
-                }),
-              ),
-            onSome: (semaphore) => Effect.succeed([semaphore, current] as const),
-          });
-        });
-      return (<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>) =>
-        Effect.flatMap(get(threadId), (semaphore) =>
-          semaphore.withPermit(effect),
-        )) satisfies AcpThreadLock;
-    }),
-  );
+  return Effect.sync(() => makeKeyedLock<string>().withLock);
 }
 
 export function settleAcpPendingApprovalsAsCancelled(

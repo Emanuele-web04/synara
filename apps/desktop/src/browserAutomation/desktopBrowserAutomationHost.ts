@@ -56,6 +56,7 @@ import { describeBetterwrightFailure } from "./betterwrightFailure";
 import type { BrowserVault } from "./browserVault";
 import type { BrowserVaultCapture } from "./browserVaultCapture";
 
+const MAX_SESSION_AFFINITIES = 1_024;
 const MAX_IDEMPOTENCY_ENTRIES = 512;
 const MAX_IDEMPOTENCY_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_IDEMPOTENCY_ENTRY_BYTES = 2 * 1024 * 1024;
@@ -85,6 +86,7 @@ interface SessionAffinity {
   readonly provider: string;
   readonly threadId: ThreadId;
   tabId: string | null;
+  activeOperations: number;
 }
 
 interface IdempotencyEntry {
@@ -342,6 +344,7 @@ export class DesktopBrowserAutomationHost {
     this.idempotencyTotalBytes = 0;
     this.disposal = (async () => {
       await Promise.allSettled([...this.activeOperations]);
+      this.affinities.clear();
     })();
     return this.disposal;
   }
@@ -466,10 +469,12 @@ export class DesktopBrowserAutomationHost {
         }
       })();
       this.activeOperations.add(operation);
-      void operation.then(
-        () => this.activeOperations.delete(operation),
-        () => this.activeOperations.delete(operation),
-      );
+      affinity.activeOperations += 1;
+      const settle = () => {
+        this.activeOperations.delete(operation);
+        affinity.activeOperations -= 1;
+      };
+      void operation.then(settle, settle);
       return operation;
     };
     const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : null;
@@ -686,15 +691,26 @@ export class DesktopBrowserAutomationHost {
           effectMayHaveCommitted: false,
         });
       }
+      this.affinities.delete(request.sessionId);
+      this.affinities.set(request.sessionId, existing);
       return existing;
     }
     const affinity: SessionAffinity = {
       provider: request.provider,
       threadId: request.threadId,
       tabId: null,
+      activeOperations: 0,
     };
+    this.trimIdleAffinities();
     this.affinities.set(request.sessionId, affinity);
     return affinity;
+  }
+
+  private trimIdleAffinities(): void {
+    for (const [sessionId, affinity] of this.affinities) {
+      if (this.affinities.size < MAX_SESSION_AFFINITIES) return;
+      if (affinity.activeOperations === 0) this.affinities.delete(sessionId);
+    }
   }
 
   private async withLock<T>(

@@ -3,6 +3,7 @@ import { executionStorage } from "./lib/hosts/executionStorage";
 import type { ThreadBrowserState, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { isThreadDeleted } from "./deletedThreadGate";
 import { isPlainObject, sanitizeStringKeyedRecord } from "./persistedRecord";
 
 const BROWSER_STATE_STORAGE_KEY = "synara:browser-state:v1";
@@ -136,6 +137,7 @@ export const useBrowserStateStore = create<BrowserStateStore>()(
       recentHistoryByThreadId: {},
       upsertThreadState: (state) =>
         set((current) => {
+          if (isThreadDeleted(state.threadId)) return current;
           const previousState = current.threadStatesByThreadId[state.threadId];
           // A delayed invoke response can arrive after a newer onState snapshot; never roll browser chrome back to an older generation.
           if (previousState && previousState.version >= state.version) {
@@ -173,7 +175,10 @@ export const useBrowserStateStore = create<BrowserStateStore>()(
         }),
       removeThreadState: (threadId) =>
         set((current) => {
-          if (!Object.hasOwn(current.threadStatesByThreadId, threadId)) {
+          if (
+            !Object.hasOwn(current.threadStatesByThreadId, threadId) &&
+            !Object.hasOwn(current.recentHistoryByThreadId, threadId)
+          ) {
             return current;
           }
           const nextThreadStatesByThreadId = {

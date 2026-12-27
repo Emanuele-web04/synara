@@ -3,7 +3,13 @@ import type { CanvasChatSelectionInput, CanvasWork, ThreadId } from "@synara/con
 const SELECTION_TTL_MS = 30 * 60 * 1000;
 const selections = new Map<string, CanvasChatSelectionInput & { updatedAt: number }>();
 
+const isExpired = (selection: { updatedAt: number }) =>
+  Date.now() - selection.updatedAt > SELECTION_TTL_MS;
+
 export function setCanvasChatSelection(input: CanvasChatSelectionInput): void {
+  for (const [threadId, selection] of selections) {
+    if (isExpired(selection)) selections.delete(threadId);
+  }
   if (input.items.length === 0) selections.delete(input.threadId);
   else selections.set(input.threadId, { ...input, updatedAt: Date.now() });
 }
@@ -11,7 +17,7 @@ export function setCanvasChatSelection(input: CanvasChatSelectionInput): void {
 export function readCanvasChatSelection(threadId: ThreadId) {
   const selection = selections.get(threadId);
   if (!selection) return null;
-  if (Date.now() - selection.updatedAt > SELECTION_TTL_MS) {
+  if (isExpired(selection)) {
     selections.delete(threadId);
     return null;
   }

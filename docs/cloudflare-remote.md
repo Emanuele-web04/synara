@@ -65,6 +65,20 @@ Codes expire after nine minutes (leaving one minute of clock-skew headroom below
 
 ### Diagnosing a rejected pairing code
 
+Check [account API metrics](../apps/api/README.md#remote-access-metrics) for
+the affected time window. The stages identify where requests stopped without
+linking them to individual devices.
+
+| Signal                                                                   | What to check                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refresh` returns 401                                                    | The session was rejected. Check session expiry or revocation and sign back in using the host's account. A 429 with `refresh_not_attempted` means the request was limited before provider dispatch.                                                                                                                   |
+| `publish_code` or `redeem_code` returns 403 with `subscription_required` | Publication checks the host owner's Alto access. Redemption checks the phone's signed-in account before reading the code. Compare the account and workspace shown on both devices, especially after switching between Apple private relay and email sign-in. Check active temporary access as well as subscriptions. |
+| `billing_unavailable` with 503                                           | The API could not verify access. Check billing service health and retry. Leave existing pairings intact.                                                                                                                                                                                                             |
+| `route_upgrade` with 530 on the client                                   | Check whether the host is awake and its tunnel connector is ready. API provisioning alone cannot establish that the connector is online.                                                                                                                                                                             |
+
+Ask for the time, time zone and app versions. Keep emails, QR codes, pairing
+codes, credentials and raw log excerpts out of incident reports.
+
 The host allows up to one minute of forward clock difference when checking the
 phone's signed approval request. The proof must still be unexpired and tied
 to the host's fresh challenge. Keep automatic date and time enabled on both
@@ -106,6 +120,31 @@ Use a fresh code in those cases; do not erase app data,
 accept another account's invitation or replay a spent code to recover. A generic
 pairing `400` is not a reason to force account logout or blindly spend another
 single-use refresh token.
+
+### Tunnel availability and HTTP 530
+
+Provisioning configures the address before the desktop runs `cloudflared`.
+The desktop reports its local readiness on authenticated host authorization
+polls. A stable change requests an earlier poll. Only a report for the current
+host key and provisioned connector can supply `tunnelStatus` on a managed
+endpoint in the directory or a batch grant. The API keeps these hints in
+bounded process memory for seven minutes. Missing hints are normal after a
+restart, on another replica or with an older client. An offline hint can move
+a tunnel behind direct routes. It never removes the route or grants access.
+
+The desktop waits for 16 consecutive failed readiness probes with no active
+session or open tunnel socket before stopping a stuck connector. A healthy
+probe, sleep gap or active connection interrupts the failure streak. A new
+process waits for confirmed teardown and a randomized delay capped at one minute.
+If the computer is asleep or the app is closed, wait for the desktop to return.
+HTTP 530 alone does not establish a subscription failure or require re-pairing.
+
+For consenting iOS and iPadOS clients, see the
+[recovery buckets](../apps/analytics/ANALYTICS.md) on successful connections
+after a tunnel 530. An upgrade can fail before the desktop receives a request.
+The account API's access metrics alone cannot measure this outcome.
+
+### Authorization polling
 
 Authorization polls have ±10% jitter around ten seconds while a remote session or legacy remote socket is open, and account requests have fifteen-second deadlines, except the authorization snapshot on the poll and admission paths: each attempt has five seconds and is retried once, at once, when it timed out or its connection dropped (an answer from the account service, refusals and errors included, is never retried). Successful snapshots renew a sixty-second lease only after local application; the expiry check closes remote streams within approximately one additional second. Online revocation of a connected device normally arrives on the next poll, with request/application latency added. With no remote connection open the host keeps no lease renewed: every admission (the ingress `/health`, the inner tunnel upgrade for direct, SSH-forwarded and pairing streams, device authorization, the connector token and legacy remote sockets) first fetches a snapshot unless one was requested within the last ten seconds, so a device revoked before that snapshot is refused. The Cloudflare ingress WebSocket upgrade also waits, unless the connector is ready and both the last tunnel admission and the last authorization check admitted this host. In that case it accepts the opaque outer socket at once and the snapshot overlaps the TLS handshake; the inner tunnel upgrade and device authorization still wait for it and refuse. A jittered five-minute poll keeps tombstones, revocation confirmations, ownership denials and discoverability current, and revoking a device from this app checks at once. Revocation confirmations for devices revoked elsewhere can therefore show "delivery pending" for up to about five minutes on an idle host. The first connection that opens returns the host to the ten-second cadence. Do not promise a strict wall-clock bound if the operating system or event loop is suspended. During outages the last lease expires; a failed refresh never extends it. Local provider tasks remain execution-host work when controllers disconnect.
 
