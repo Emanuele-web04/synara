@@ -30,6 +30,7 @@ enum AppSnapMode {
     /// and draws them at the notch (or a top-center pill). Emits `ready`,
     /// `island-placement`, `island-open-thread`, `island-open-app`, `error`.
     case island
+    case point(outputDirectory: URL, privateBundleIdentifiers: Set<String>)
 }
 
 struct AppSnapOptions {
@@ -49,6 +50,7 @@ struct AppSnapOptions {
         var frameOwnerPID: String?
         var audioSources = Set<AudioLevelSource>()
         var inputDeviceUID: String?
+        var privateBundleIdentifiers = Set<String>()
         var index = 0
 
         func readValue(_ flag: String, _ what: String) throws -> String {
@@ -74,7 +76,7 @@ struct AppSnapOptions {
         while index < arguments.count {
             let argument = arguments[index]
             switch argument {
-            case "--check-permissions", "--request-permissions", "--prepare-permission-setup", "--release-held-input", "--watch", "--permission-guide", "--computer-frames", "--escape-monitor", "--shield", "--audio-level", "--list-audio-inputs", "--island":
+            case "--check-permissions", "--request-permissions", "--prepare-permission-setup", "--release-held-input", "--watch", "--permission-guide", "--computer-frames", "--escape-monitor", "--shield", "--audio-level", "--list-audio-inputs", "--island", "--point":
                 guard requestedMode == nil else {
                     throw AppSnapFailure(
                         code: "invalid_arguments",
@@ -122,6 +124,8 @@ struct AppSnapOptions {
                     throw AppSnapFailure(code: "invalid_arguments", message: "--input-device requires a device UID.")
                 }
                 inputDeviceUID = value
+            case "--private-bundle-id":
+                privateBundleIdentifiers.insert(try readValue("--private-bundle-id", "a bundle identifier"))
             case "--pid":
                 frameOwnerPID = try readValue("--pid", "a process identifier")
             default:
@@ -147,6 +151,9 @@ struct AppSnapOptions {
         }
         if inputDeviceUID != nil, requestedMode != "--audio-level" || !audioSources.contains(.microphone) {
             throw AppSnapFailure(code: "invalid_arguments", message: "--input-device is only used with --audio-level --source microphone.")
+        }
+        if requestedMode != "--point", !privateBundleIdentifiers.isEmpty {
+            throw AppSnapFailure(code: "invalid_arguments", message: "--private-bundle-id is only used by --point.")
         }
         switch requestedMode {
         case "--permission-guide":
@@ -310,10 +317,22 @@ struct AppSnapOptions {
                 )
             }
             return AppSnapOptions(mode: .island)
+        case "--point":
+            guard permissions.isEmpty, excludedBundleIdentifier == nil, !externalTrigger,
+                  let outputDirectory, !outputDirectory.isEmpty
+            else {
+                throw AppSnapFailure(code: "invalid_arguments", message: "--point takes only --output-dir and --private-bundle-id.")
+            }
+            return AppSnapOptions(
+                mode: .point(
+                    outputDirectory: URL(fileURLWithPath: outputDirectory).standardizedFileURL,
+                    privateBundleIdentifiers: privateBundleIdentifiers
+                )
+            )
         default:
             throw AppSnapFailure(
                 code: "invalid_arguments",
-                message: "Expected --check-permissions, --request-permissions, --prepare-permission-setup, --release-held-input, --watch, --permission-guide, --computer-frames, --escape-monitor, --shield, --audio-level, --list-audio-inputs, or --island."
+                message: "Expected --check-permissions, --request-permissions, --prepare-permission-setup, --release-held-input, --watch, --permission-guide, --computer-frames, --escape-monitor, --shield, --audio-level, --list-audio-inputs, --island, or --point."
             )
         }
     }

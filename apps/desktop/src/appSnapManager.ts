@@ -172,19 +172,19 @@ export interface DesktopAppSnapManagerOptions {
   };
 }
 
-function normalizeDate(value: unknown, fallback: Date): string {
+export function normalizeDate(value: unknown, fallback: Date): string {
   if (typeof value !== "string") return fallback.toISOString();
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : fallback.toISOString();
 }
 
-function normalizeOptionalText(value: unknown, maxLength = 512): string | null {
+export function normalizeOptionalText(value: unknown, maxLength = 512): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed.slice(0, maxLength) : null;
 }
 
-function normalizeAppIconDataUrl(value: unknown): string | null {
+export function normalizeAppIconDataUrl(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 256_000) return null;
   return /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
 }
@@ -280,7 +280,10 @@ async function readRegularFile(
   }
 }
 
-async function readValidatedPendingPng(filePath: string, expectedBytes?: number): Promise<Buffer> {
+export async function readValidatedPendingPng(
+  filePath: string,
+  expectedBytes?: number,
+): Promise<Buffer> {
   const bytes = await readRegularFile(filePath, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, expectedBytes);
   if (!bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
     throw new Error("The file is not a valid PNG image.");

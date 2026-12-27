@@ -44,7 +44,10 @@ export function ComposerImageAttachmentChip({
     const appIconDataUrl = appSnapSource.appIconDataUrl ?? null;
 
     return (
-      <div className="group relative h-32 w-52 shrink-0 overflow-hidden rounded-xl border border-[color:var(--color-border-light)] bg-[var(--color-background-secondary)] transition-colors duration-150 hover:border-[color:var(--color-border)]">
+      <div
+        data-app-snap-card=""
+        className="group relative h-32 w-52 shrink-0 overflow-hidden rounded-xl border border-[color:var(--color-border-light)] bg-[var(--color-background-secondary)] transition-colors duration-150 hover:border-[color:var(--color-border)]"
+      >
         <button
           type="button"
           className="relative flex size-full items-center justify-center overflow-hidden bg-[var(--color-background-secondary)] p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"

@@ -28,6 +28,7 @@ interface ChatComposerFooterProps {
   isComposerFooterCompact: boolean;
   leadingControls: ReactNode;
   composerPickerControls: ReactNode;
+  trailingAction?: ReactNode;
   contextMeter: ReactNode;
   interactionMode: ProviderInteractionMode;
   resetInteractionMode: () => void;
@@ -102,6 +103,7 @@ export function ChatComposerFooter({
   isComposerFooterCompact,
   leadingControls,
   composerPickerControls,
+  trailingAction,
   contextMeter,
   interactionMode,
   resetInteractionMode,
@@ -225,7 +227,8 @@ export function ChatComposerFooter({
         )}
       >
         {contextMeter}
-        {!voice.recording && !voice.transcribing ? composerPickerControls : null}
+        {voiceActive ? null : composerPickerControls}
+        {voiceActive ? null : trailingAction}
         {voice.enabled && (voice.recording || voice.transcribing) ? (
           <ComposerVoiceRecorderBar
             disabled={submission.connecting || submission.busy || submission.expired}

@@ -244,6 +244,10 @@
       "types": "./src/appSnapShortcut.ts",
       "import": "./src/appSnapShortcut.ts"
     },
+    "./quickChatPrivateApps": {
+      "types": "./src/quickChatPrivateApps.ts",
+      "import": "./src/quickChatPrivateApps.ts"
+    },
     "./quickChat": {
       "types": "./src/quickChat.ts",
       "import": "./src/quickChat.ts"

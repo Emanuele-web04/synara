@@ -15,6 +15,7 @@ import { useAppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import { flashMessageRow } from "~/lib/flashMessageRow";
 import { ReplyIcon, SmileIcon } from "~/lib/icons";
+import { extractTrailingPastedTexts } from "~/lib/composerPastedText";
 import { cn } from "~/lib/utils";
 import { quoteOf } from "~/lib/replyQuote";
 import { getAppTypographyScale } from "~/lib/appTypography";
@@ -65,6 +66,7 @@ import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
 import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
 import { CHAT_BUBBLE_CHROME_CLASS_NAME } from "../../chat/chatTypography";
+import { UserMessagePastedTextCard } from "../../chat/PastedTextChip";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import { WorkerMonitorNoticePill } from "../../chat/WorkerMonitorNoticePill";
 import { DisclosureChevron } from "../../ui/DisclosureChevron";
@@ -105,7 +107,9 @@ function UserBubble({
       } as CSSProperties)
     : undefined;
   const lineHeightPx = getAppTypographyScale(settings.chatFontSizePx).chatPx * 1.38;
-  const words = reply?.body ?? message.text;
+  const { promptText: words, pastedTexts } = extractTrailingPastedTexts(
+    reply?.body ?? message.text,
+  );
   const bubble = words.trim() ? (
     <UserMessageCollapsibleText
       bubble={{
@@ -131,10 +135,17 @@ function UserBubble({
       />
     </UserMessageCollapsibleText>
   ) : null;
-  if (images.length === 0) return bubble;
+  if (images.length === 0 && pastedTexts.length === 0) return bubble;
   return (
     <div className="user-stack">
-      <div className="message-images" data-count={images.length > 1 ? "many" : "one"}>
+      {pastedTexts.map((pasted) => (
+        <UserMessagePastedTextCard key={pasted.index} text={pasted.text} metrics={pasted} />
+      ))}
+      <div
+        className="message-images"
+        data-count={images.length > 1 ? "many" : "one"}
+        hidden={images.length === 0}
+      >
         {images.map((image) => (
           <button
             key={image.id}

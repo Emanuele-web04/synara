@@ -663,6 +663,13 @@ function ComposerModelLoadingControl(props: { widthClassName: string }) {
   );
 }
 
+export interface QuickComposerSlots {
+  /** In place of the + button. */
+  readonly leading: ReactNode;
+  /** Before the voice and send buttons. */
+  readonly trailing: ReactNode;
+}
+
 interface ChatViewProps {
   threadId: ThreadId;
   hideHeader?: boolean;
@@ -699,6 +706,8 @@ interface ChatViewProps {
   mateEngine?: Pick<Mate, "id" | "modelSelection"> | null;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComposerReply | null;
+  /** The quick chat: the composer is one line and nothing else, but for what these hold. */
+  quickComposer?: QuickComposerSlots | undefined;
   /**
    * Controls a canvas host adds to this pane's header (Synara Infinity). The pane is not at
    * the window's edge, so its header drops the window-chrome gutters and drag region.
@@ -889,6 +898,7 @@ export default function ChatView({
   composerPlaceholder,
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
+  quickComposer,
   mateEngine,
   paneChrome: paneChromeProp,
   composerFocus: composerFocusProp,
@@ -903,7 +913,8 @@ export default function ChatView({
   const presentationMode = presentationModeProp ?? "default";
   const isFocusedPane = isFocusedPaneProp ?? true;
   const viewModeAction = viewModeActionProp ?? null;
-  const composerStatusInBar = composerStatusTargetProp !== undefined;
+  const isQuickComposer = quickComposer !== undefined;
+  const composerStatusInBar = composerStatusTargetProp !== undefined || isQuickComposer;
   const isMateChat = renderTranscript !== undefined;
   const composerStatusTarget = composerStatusTargetProp ?? null;
   const paneChrome = paneChromeProp ?? null;
@@ -3779,20 +3790,21 @@ export default function ChatView({
     prompt: activePendingProgress ? activePendingProgress.customAnswer : prompt,
     prediction: composerPrediction.ghost,
     eligible:
-      !isCenteredEmptyLanding &&
+      (isQuickComposer || !isCenteredEmptyLanding) &&
       !isComposerApprovalState &&
       !showPlanFollowUpPrompt &&
       !(pendingAutomationConversation && pendingAutomationConversation.threadId === threadId) &&
       !(serverThread?.snoozedUntil != null && serverThread.archivedAt == null) &&
-      !isPreparingComposerImages &&
-      composerAssistantSelections.length === 0 &&
-      composerBrowserAnnotations.length === 0 &&
-      composerFileComments.length === 0 &&
-      composerPastedTexts.length === 0 &&
-      composerPullRequestContexts.length === 0 &&
-      composerFiles.length === 0 &&
-      composerImages.length === 0 &&
-      canvasSelectionCard === null,
+      (isQuickComposer ||
+        (!isPreparingComposerImages &&
+          composerAssistantSelections.length === 0 &&
+          composerBrowserAnnotations.length === 0 &&
+          composerFileComments.length === 0 &&
+          composerPastedTexts.length === 0 &&
+          composerPullRequestContexts.length === 0 &&
+          composerFiles.length === 0 &&
+          composerImages.length === 0 &&
+          canvasSelectionCard === null)),
   });
 
   useEffect(() => {
@@ -5951,7 +5963,7 @@ export default function ChatView({
     pendingContextWindowLabel: contextWindowSelectionStatus.pendingSelectedLabel,
   };
   const relocateComposerLeadingControls = composerFooterControlsPlan.relocateLeadingControls;
-  const composerStatusBelow = !isCenteredEmptyLanding;
+  const composerStatusBelow = isQuickComposer || !isCenteredEmptyLanding;
   const composerExtrasTrigger = (
     <ComposerExtrasTrigger
       open={isComposerExtrasPanelOpen}
@@ -6063,6 +6075,7 @@ export default function ChatView({
     ) : null;
   const showEmptyLandingControls =
     isCenteredEmptyLanding &&
+    !isQuickComposer &&
     (isEmptyChatLanding ||
       showEmptyLandingProjectPicker ||
       emptyLandingProjectChip !== null ||
@@ -6711,7 +6724,10 @@ export default function ChatView({
                 )}
               >
                 {composerOverlayOpen && !isComposerApprovalState ? (
-                  <div className={COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME}>
+                  <div
+                    data-composer-command-menu=""
+                    className={COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME}
+                  >
                     {composerExtrasPanelOpen ? (
                       <ComposerExtrasPanel
                         panelId={COMPOSER_EXTRAS_PANEL_ID}
@@ -6867,17 +6883,18 @@ export default function ChatView({
                   isComposerFooterCompact={isComposerFooterCompact}
                   leadingControls={
                     composerStatusBelow
-                      ? composerExtrasTrigger
+                      ? (quickComposer?.leading ?? composerExtrasTrigger)
                       : relocateComposerLeadingControls
                         ? null
                         : renderComposerLeadingControls({ iconOnly: false })
                   }
                   composerPickerControls={composerStatusBelow ? null : composerPickerControls}
+                  trailingAction={quickComposer?.trailing}
                   contextMeter={composerStatusBelow ? null : composerContextMeter}
                   interactionMode={interactionMode}
                   resetInteractionMode={handleResetInteractionMode}
                   sidebarAction={
-                    activeTaskList || sidebarProposedPlan || planSidebarOpen
+                    !isQuickComposer && (activeTaskList || sidebarProposedPlan || planSidebarOpen)
                       ? {
                           title: planSidebarToggleTitle,
                           label: planSidebarToggleLabel,

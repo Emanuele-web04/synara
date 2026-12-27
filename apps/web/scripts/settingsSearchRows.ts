@@ -57,6 +57,14 @@ export const SETTINGS_ROW_SOURCES: ReadonlyArray<{
     },
   },
   {
+    file: "src/components/settings/QuickChatSettingsPanel.tsx",
+    owners: { QuickChatSettingsPanel: "quickChat" },
+  },
+  {
+    file: "src/components/settings/QuickChatPrivateAppsRow.tsx",
+    owners: { QuickChatPrivateAppsRow: "quickChat" },
+  },
+  {
     file: "src/components/settings/AdvancedSettingsPanel.tsx",
     owners: {
       KeybindingsFileSettingsSection: "shortcuts",

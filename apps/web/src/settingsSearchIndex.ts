@@ -5,6 +5,7 @@ import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import { getNavigatorPlatform, isLinuxPlatform, isWindowsPlatform } from "~/lib/utils";
 import { i18n, t } from "~/i18n";
+import { isQuickChatShortcutAvailable } from "~/quickChatSurface";
 import {
   GENERATED_SETTINGS_SEARCH_ROWS,
   type GeneratedSettingsSearchRow,
@@ -114,6 +115,7 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "setting-wait-for-subagents": ["settings:alertOnceTheAgentAndAllOfItsBackground2"],
   "setting-notch-island": ["settings:notchIslandKeywords", "settings:notchIslandDescription"],
   "setting-enable-appsnap": ["settings:captureTheFrontmostMacOSAppWindowWithAConfigurable"],
+  "setting-quick-chat-pointing": ["settings:quickChatPointingKeywords"],
   "setting-shortcut": ["settings:pressTheLeftAndRightOptionKeysAtThe"],
   "setting-destination": ["settings:snapsJoinTheTaskYouInteractedWithInThe"],
   "setting-capture-sound": ["settings:playAShortShutterCueWhenAWindowIs2"],
@@ -159,6 +161,8 @@ export const ROW_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+const quickChatOffered = () => isQuickChatShortcutAvailable(getNavigatorPlatform());
+
 export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContext) => boolean>> = {
   "setting-app-icon": () => isElectron,
   "setting-notch-island": () => isNotchIslandAvailable(),
@@ -173,6 +177,9 @@ export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContex
   "setting-stay-awake-for-remote-access": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge?.keepAwake),
   "setting-inbox-chat-recaps": () => inboxChatOpens(),
+  "setting-quick-chat-shortcut": quickChatOffered,
+  "setting-quick-chat-pointing": quickChatOffered,
+  "setting-quick-chat-private-apps": quickChatOffered,
 };
 
 function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry {

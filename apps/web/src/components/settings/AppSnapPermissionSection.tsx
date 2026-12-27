@@ -14,6 +14,7 @@ import { StatusDot } from "~/components/ui/status-chip";
 import { toastManager } from "~/components/ui/toast";
 import { AppSnapPermissionGuide } from "./AppSnapPermissionGuide";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
+import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
 import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
 
@@ -95,6 +96,36 @@ export function appSnapPanePermission(
   if (pane === "input-monitoring") return state.inputMonitoringPermission;
   if (pane === "accessibility") return state.accessibilityPermission ?? "unknown";
   return state.screenRecordingPermission;
+}
+
+/** The desktop's own report of what is allowed, kept current while the page is up. */
+export function useAppSnapState(
+  active: boolean,
+  permissionKinds?: readonly DesktopAppSnapPermissionKind[],
+): [DesktopAppSnapState | null, (state: DesktopAppSnapState) => void] {
+  const [state, setState] = useState<DesktopAppSnapState | null>(null);
+  useRefreshOnWindowReturn(
+    () => window.desktopBridge?.appSnap?.getState(permissionKinds).then(setState),
+    active,
+  );
+  useEffect(() => {
+    const bridge = window.desktopBridge?.appSnap;
+    if (!bridge) return;
+    let disposed = false;
+    const show = (next: DesktopAppSnapState) => {
+      if (!disposed) setState(next);
+    };
+    const unsubscribe = bridge.onState(show);
+    void bridge
+      .getState(permissionKinds)
+      .then(show)
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, [permissionKinds]);
+  return [state, setState];
 }
 
 /** Call at panel level: hooks above `if (!active) return null` stay mounted while hidden, when the coach can report a dismissal. */

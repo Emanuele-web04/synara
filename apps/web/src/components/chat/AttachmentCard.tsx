@@ -31,6 +31,7 @@ export const AttachmentCard = forwardRef<HTMLSpanElement, AttachmentCardProps>(
     return (
       <span
         ref={ref}
+        data-attachment-card=""
         className={cn(
           "group relative inline-flex items-center border border-[color:var(--color-border-light)] bg-[var(--composer-surface)]",
           ATTACHMENT_CARD_SHELL_CLASS_NAME,

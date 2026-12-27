@@ -40,6 +40,7 @@ import { McpConnectorsSettingsPanel } from "../components/settings/McpConnectors
 import { ModelsSettingsPanel } from "../components/settings/ModelsSettingsPanel";
 import { ProfileSettingsPanel } from "../components/settings/ProfileSettingsPanel";
 import { ProvidersSettingsPanel } from "../components/settings/providers/ProvidersSettingsPanel";
+import { QuickChatSettingsPanel } from "../components/settings/QuickChatSettingsPanel";
 import { SkillsSettingsPanel } from "../components/settings/SkillsSettingsPanel";
 import { UsageSettingsPanel } from "../components/settings/UsageSettingsPanel";
 import { AboutSettingsView } from "../components/settings/views/AboutSettingsView";
@@ -167,6 +168,8 @@ function SettingsRouteView() {
         return <LayoutSettingsView {...binding} />;
       case "behavior":
         return <ChatsSettingsView {...binding} />;
+      case "quickChat":
+        return <QuickChatSettingsPanel {...binding} />;
       case "privacy":
         return <PrivacySettingsView />;
       case "about":
