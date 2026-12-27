@@ -20,6 +20,7 @@ export interface RemoteJsonDocumentSource<T> {
   readonly peek: () => Promise<RemoteDocument<T>>;
   /** Fetches now unless a fetch finished within `forceRefreshMinIntervalMs`. */
   readonly refresh: () => Promise<RemoteDocument<T>>;
+  readonly close: () => Promise<void>;
 }
 
 interface StoredDocument {
@@ -30,9 +31,13 @@ interface StoredDocument {
 export async function downloadJsonDocument(input: {
   readonly url: string;
   readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
   readonly maxBytes: number;
 }): Promise<unknown> {
-  const response = await fetch(input.url, { signal: AbortSignal.timeout(input.timeoutMs) });
+  const timeout = AbortSignal.timeout(input.timeoutMs);
+  const response = await fetch(input.url, {
+    signal: input.signal ? AbortSignal.any([input.signal, timeout]) : timeout,
+  });
   if (!response.ok) throw new Error(`Request for ${input.url} failed: ${response.status}`);
   if (Number(response.headers.get("content-length") ?? 0) > input.maxBytes) {
     await response.body?.cancel();
@@ -45,7 +50,7 @@ export async function downloadJsonDocument(input: {
 
 export function makeRemoteJsonDocumentSource<T>(options: {
   readonly filePath: string;
-  readonly fetchDocument: () => Promise<unknown>;
+  readonly fetchDocument: (signal: AbortSignal) => Promise<unknown>;
   /** Returns null for a document that must not replace the current one. */
   readonly parse: (document: unknown) => T | null;
   readonly refreshAfterMs: number;
@@ -54,6 +59,7 @@ export function makeRemoteJsonDocumentSource<T>(options: {
   readonly now?: () => number;
 }): RemoteJsonDocumentSource<T> {
   const now = options.now ?? Date.now;
+  const controller = new AbortController();
   const unavailable: RemoteDocument<T> = { value: null, status: "unavailable", fetchedAt: null };
 
   let current: RemoteDocument<T> | null = null;
@@ -80,7 +86,8 @@ export function makeRemoteJsonDocumentSource<T>(options: {
     const nowMs = now();
     lastAttemptMs = nowMs;
     try {
-      const document = await options.fetchDocument();
+      const document = await options.fetchDocument(controller.signal);
+      if (controller.signal.aborted) return current ?? unavailable;
       const value = options.parse(document);
       if (value === null) throw new Error("Remote document failed validation.");
       const fetchedAt = new Date(nowMs).toISOString();
@@ -104,6 +111,7 @@ export function makeRemoteJsonDocumentSource<T>(options: {
   };
 
   const startFetch = () => {
+    if (controller.signal.aborted) return Promise.resolve(current ?? unavailable);
     inFlight ??= fetchNow().finally(() => {
       inFlight = null;
     });
@@ -118,6 +126,10 @@ export function makeRemoteJsonDocumentSource<T>(options: {
   };
 
   return {
+    close: async () => {
+      controller.abort();
+      await Promise.all([storedRead, inFlight]);
+    },
     load: async () => {
       await readStored();
       const revalidation = revalidateIfStale();

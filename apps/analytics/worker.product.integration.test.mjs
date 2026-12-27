@@ -914,7 +914,11 @@ describe("analytics ingest and D1 storage", () => {
       legacy.database.exec(
         readFileSync(new URL("./migrations/0008_product_cohorts.sql", import.meta.url), "utf8"),
       );
-      for (const name of ["0014_product_turn_failures.sql", "0015_product_connection_detail.sql"])
+      for (const name of [
+        "0014_product_turn_failures.sql",
+        "0015_product_connection_detail.sql",
+        "0016_tunnel_530_recovery.sql",
+      ])
         legacy.database.exec(
           readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"),
         );
@@ -1108,7 +1112,11 @@ describe("analytics ingest and D1 storage", () => {
       legacy.database.exec(
         readFileSync(new URL("./migrations/0008_product_cohorts.sql", import.meta.url), "utf8"),
       );
-      for (const name of ["0014_product_turn_failures.sql", "0015_product_connection_detail.sql"])
+      for (const name of [
+        "0014_product_turn_failures.sql",
+        "0015_product_connection_detail.sql",
+        "0016_tunnel_530_recovery.sql",
+      ])
         legacy.database.exec(
           readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"),
         );
@@ -1505,18 +1513,35 @@ describe("analytics ingest and D1 storage", () => {
         ),
       );
       expect(columns()).toEqual(expect.arrayContaining(["network", "route"]));
+      const recoveryMigration = readFileSync(
+        new URL("./migrations/0016_tunnel_530_recovery.sql", import.meta.url),
+        "utf8",
+      );
+      deployed.database.exec(recoveryMigration);
+      expect(() => deployed.database.exec(recoveryMigration)).toThrow(/duplicate column/);
       expect(deployed.database.prepare("SELECT * FROM product_events").get()).toEqual({
         ...before,
         network: null,
         route: null,
+        tunnel_530_recovery_ms: null,
       });
       for (const [column, value] of [
+        ["tunnel_530_recovery_ms", 5000],
         ["network", "5g"],
         ["route", "relay"],
       ])
         expect(() =>
           deployed.database.prepare(`UPDATE product_events SET ${column} = ?`).run(value),
         ).toThrow(/CHECK/);
+      deployed.database.exec(
+        "UPDATE product_events SET outcome = 'succeeded', failure = NULL, tunnel_530_recovery_ms = 5000",
+      );
+      expect(() => deployed.database.exec("UPDATE product_events SET platform = 'ipados'")).toThrow(
+        /CHECK/,
+      );
+      expect(() =>
+        deployed.database.exec("UPDATE product_events SET tunnel_530_recovery_ms = 5001"),
+      ).toThrow(/CHECK/);
     } finally {
       deployed.close();
     }
@@ -1543,7 +1568,14 @@ describe("analytics ingest and D1 storage", () => {
       network: "cellular",
       route: "tunnel",
     };
+    const recovered = attempt({
+      installId: first,
+      outcome: "succeeded",
+      tunnel530RecoveryMs: 15000,
+    });
     const response = await postEvents([
+      recovered,
+      recovered,
       attempt({ installId: first, ...tunnelUpgrade }),
       attempt({ installId: second, event: "connection.reconnect", ...tunnelUpgrade }),
       attempt({ installId: second, ...tunnelUpgrade }),
@@ -1556,7 +1588,7 @@ describe("analytics ingest and D1 storage", () => {
       attempt({ installId: first, route: "relay" }),
       envelope({ id: crypto.randomUUID(), network: "wifi" }),
     ]);
-    expect(await response.json()).toEqual({ accepted: 6, received: 11 });
+    expect(await response.json()).toEqual({ accepted: 7, received: 13 });
 
     const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
     const dashboard = await worker.fetch(
@@ -1577,6 +1609,16 @@ describe("analytics ingest and D1 storage", () => {
       httpStatus: null,
       ...patch,
     });
+    expect(body.tunnel530Recoveries).toEqual([
+      {
+        day,
+        surface: "ios",
+        appVersion: "1.2.3",
+        bucketStartMs: 15000,
+        recoveries: 1,
+        installations: 1,
+      },
+    ]);
     expect(body.connectionFailures).toEqual([
       row({ ...tunnelUpgrade, attempts: 3, installations: 2 }),
       row({ failure: null, attempts: 1, installations: 1 }),

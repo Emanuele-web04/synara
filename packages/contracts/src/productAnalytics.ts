@@ -207,6 +207,7 @@ export const ProductAnalyticsEnvelope = Schema.Struct({
   failure: Schema.optional(
     Schema.Union([ProductAnalyticsTurnFailure, ProductAnalyticsConnectionFailure]),
   ),
+  tunnel530RecoveryMs: Schema.optional(Schema.Literals([0, 5000, 15000, 30000, 60000, 300000])),
   network: Schema.optional(ProductAnalyticsNetwork),
   route: Schema.optional(ProductAnalyticsRoute),
 });
