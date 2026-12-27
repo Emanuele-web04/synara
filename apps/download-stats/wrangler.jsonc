@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "synara-download-stats",
+  "main": "worker.ts",
+  "compatibility_date": "2026-09-01",
+  // Pin the production account so a later deploy cannot bind another account's bucket.
+  "account_id": "56e5b3e566be2fc8ade9b7d0eadf5e35",
+  // Cron-only: no public route, no workers.dev URL.
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": {
+    // Cron runs in UTC. Both hours fire; the worker only acts when it is 09:00 in
+    // Europe/Rome, so the update lands at 9:00 local time in winter and summer.
+    "crons": ["0 7,8 * * *"],
+  },
+  "r2_buckets": [
+    {
+      // Same bucket as the installers. The counter is written to stats/, which the
+      // release mirror never prunes (it only lists releases/).
+      "binding": "RELEASES",
+      "bucket_name": "synara-releases",
+    },
+  ],
+  "vars": {
+    "ZONE_ID": "39644307879341309b0898cb2ae239c9",
+    "DOWNLOAD_HOST": "downloads.trysynara.com",
+  },
+  // Secret (Zone > Analytics > Read on trysynara.com only):
+  //   bunx wrangler secret put CF_ANALYTICS_TOKEN
+}
