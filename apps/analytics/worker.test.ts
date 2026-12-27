@@ -258,6 +258,38 @@ describe("normalizeProductEvent", () => {
     ).toBeNull();
   });
 
+  it("limits tunnel recovery to bucketed mobile remote connection successes", () => {
+    const now = Date.parse(productEvent.ts);
+    const success = {
+      ...productEvent,
+      surface: "ios",
+      platform: "ios",
+      event: "connection.connect",
+      outcome: "succeeded",
+      mode: "remote",
+      tunnel530RecoveryMs: 0,
+    };
+    for (const tunnel530RecoveryMs of [0, 5000, 15000, 30000, 60000, 300000]) {
+      expect(normalizeProductEvent({ ...success, tunnel530RecoveryMs }, now)).toMatchObject({
+        tunnel530RecoveryMs,
+        failure: null,
+        httpStatus: null,
+      });
+    }
+    for (const patch of [
+      { tunnel530RecoveryMs: 5001 },
+      { tunnel530RecoveryMs: "5000" },
+      { outcome: "failed" },
+      { event: "connection.pair" },
+      { event: "chat.request" },
+      { mode: "local" },
+      { platform: "darwin", surface: "desktop" },
+      { platform: "ipados" },
+    ]) {
+      expect(normalizeProductEvent({ ...success, ...patch }, now)).toBeNull();
+    }
+  });
+
   it("accepts a fixed connection failure, network and route only on connection events", () => {
     const now = Date.parse(productEvent.ts);
     const attempt = {

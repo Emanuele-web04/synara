@@ -1,7 +1,11 @@
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawnParentBoundProcess } from "@synara/shared/parentBoundProcess";
+import { exponentialBackoffMs, jitterMs } from "../backoff";
 import { reportReliabilityIssue } from "../reliability";
+
+const PROBE_INTERVAL_MS = 2_000;
+const STABLE_PROBES = 16;
 
 async function metricsPort(): Promise<number> {
   const server = net.createServer();
@@ -20,6 +24,7 @@ export function startCloudflareConnector(options: {
   configurationFile: string;
   token: (signal: AbortSignal) => Promise<string>;
   ready: (value: boolean) => void;
+  active?: () => boolean;
   signal: AbortSignal;
 }) {
   const lifetime = new AbortController();
@@ -28,6 +33,13 @@ export function startCloudflareConnector(options: {
   let retryTeardown: (() => Promise<void>) | undefined;
   const done = (async () => {
     let failures = 0;
+    const backoff = () =>
+      wait(
+        jitterMs(exponentialBackoffMs(++failures, 1_000, 60_000), {
+          spread: 0.2,
+          towards: "shorter",
+        }),
+      );
     while (!signal.aborted) {
       options.ready(false);
       let token: string;
@@ -40,13 +52,13 @@ export function startCloudflareConnector(options: {
         if (signal.aborted) break;
         port = await metricsPort();
       } catch {
-        await wait(
-          Math.min(60_000, 1_000 * 2 ** Math.min(failures++, 6)) * (0.8 + Math.random() * 0.4),
-        );
+        await backoff();
         continue;
       }
       if (signal.aborted) break;
-      const started = Date.now();
+      let lastProbe = Date.now();
+      let healthy = 0;
+      let unready = 0;
       const owned = spawnParentBoundProcess(
         executable,
         [
@@ -82,17 +94,31 @@ export function startCloudflareConnector(options: {
       try {
         // eslint-disable-next-line no-unmodified-loop-condition
         while (!signal.aborted && !exited) {
+          let ready = false;
           try {
             const response = await fetch(`http://127.0.0.1:${port}/ready`, {
               redirect: "error",
               signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)]),
             });
             await response.body?.cancel();
-            if (!signal.aborted && !exited) options.ready(response.ok);
+            ready = response.ok;
           } catch {
-            options.ready(false);
+            ready = false;
           }
-          await wait(2_000);
+          if (signal.aborted || exited) break;
+          options.ready(ready);
+          const now = Date.now();
+          // Sleep and long event-loop stalls interrupt both streaks.
+          if (now - lastProbe > 3 * PROBE_INTERVAL_MS || now < lastProbe) {
+            healthy = 0;
+            unready = 0;
+          }
+          lastProbe = now;
+          healthy = ready ? healthy + 1 : 0;
+          unready = ready || options.active?.() ? 0 : unready + 1;
+          if (healthy >= STABLE_PROBES) failures = 0;
+          if (unready >= STABLE_PROBES) break;
+          await wait(PROBE_INTERVAL_MS);
         }
       } finally {
         options.ready(false);
@@ -102,10 +128,7 @@ export function startCloudflareConnector(options: {
           throw error;
         });
       }
-      if (Date.now() - started > 30_000) failures = 0;
-      await wait(
-        Math.min(60_000, 1_000 * 2 ** Math.min(failures++, 6)) * (0.8 + Math.random() * 0.4),
-      );
+      await backoff();
     }
   })();
   void done.catch(() => options.ready(false));
