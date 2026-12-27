@@ -73,7 +73,7 @@ until the user turns it on, and needs no account at Exa's free rate limit.
   switch still works.
 - New chats also get Exa's own tools (`exa_connector`), including page fetching.
 - **Change access** offers sign-in (OAuth through `mcp.exa.ai/mcp?login`) and an API key (sent as
-  `x-api-key`) for higher limits and `agent_run`. The key is stored with the connectors and, like
+  `x-api-key`) for higher limits and `agent_run`. Synara verifies a key through Exa’s [team endpoint](https://exa.ai/docs/websets/api/teams/get-team-info) before replacing saved access. A failed check leaves the previous credentials intact. The team response is discarded. The key is stored with the connectors and, like
   OAuth tokens, is never sent back to the web app or to provider processes.
 - Exa's privacy policy says it trains models on queries, so the card and the switch say so and link
   to it. Excluding queries needs Exa's Zero Data Retention on a paid team. The tool tells agents not

@@ -267,6 +267,31 @@ function authenticateParameter(header: string, name: string): string | undefined
   return match?.[1] || undefined;
 }
 
+// Exa accepts anonymous MCP initialization even with an invalid API key.
+export async function verifyExaApiKey(apiKey: string): Promise<boolean> {
+  const url = "https://api.exa.ai/websets/v0/teams/me";
+  try {
+    const response = await outboundHttp.request({
+      policy: {
+        ...proxyPolicy(url),
+        service: "mcp-connector-probe",
+        timeoutMs: 10000,
+        maxResponseBytes: 64 * 1024,
+      },
+      url,
+      method: "GET",
+      headers: { "x-api-key": apiKey, accept: "application/json" },
+    });
+    if (response.status !== 200) return false;
+    const team: unknown = JSON.parse(new TextDecoder().decode(response.body));
+    return (
+      isRecord(team) && team.object === "team" && typeof team.id === "string" && team.id.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function probeMcpConnector(
   url: string,
   displayName: string,

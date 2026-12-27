@@ -48,6 +48,7 @@ import {
   jsonRpcRequestIds,
   type McpConnectorProxyResult,
   probeMcpConnector,
+  verifyExaApiKey,
 } from "./proxy.ts";
 
 export const MCP_CONNECTORS_MAX_COUNT = 30;
@@ -565,6 +566,10 @@ export class McpConnectorRuntime {
     target: ConnectorTarget,
     apiKey: string | undefined,
   ): Promise<McpConnectorConnectResult> {
+    const existing = this.document.connectors.find((entry) => entry.url === target.url);
+    if (apiKey && target.presetId === "exa" && !(await verifyExaApiKey(apiKey))) {
+      throw new McpConnectorFailure("Could not verify the Exa API key.");
+    }
     const probe = await probeMcpConnector(target.url, target.name, this.deps.clientVersion);
     if (probe.kind !== "open") {
       throw new McpConnectorFailure(
@@ -574,7 +579,10 @@ export class McpConnectorRuntime {
     let connector!: StoredConnector;
     let replaced: StoredConnectorOAuth | null | undefined;
     await this.commit(() => {
-      replaced = this.document.connectors.find((entry) => entry.url === target.url)?.oauth;
+      if (this.document.connectors.find((entry) => entry.url === target.url) !== existing) {
+        throw new McpConnectorFailure("Connector access changed during verification.");
+      }
+      replaced = existing?.oauth;
       const upsert = this.withUpserted(target, null, "connected", { apiKey });
       connector = upsert.connector;
       return upsert.document;
@@ -799,6 +807,8 @@ export class McpConnectorRuntime {
     };
     if (connector.authKind === "none") {
       const result = await send(undefined);
+      if (result.status === 401 && connector.apiKey)
+        await this.markNeedsAuth(connectorId, connector.apiKey);
       return result.status === 401 ? reconnectResult(request.body, connector.name) : result;
     }
 
@@ -874,7 +884,7 @@ export class McpConnectorRuntime {
   ): { readonly document: ConnectorsDocument; readonly connector: StoredConnector } {
     const timestamp = new Date(this.now()).toISOString();
     const existing = this.document.connectors.find((entry) => entry.url === target.url);
-    if (!oauth && existing?.oauth && !replaceWith)
+    if (!oauth && (existing?.oauth || existing?.apiKey) && !replaceWith)
       return { document: this.document, connector: existing };
     if (!existing && this.list().length >= MCP_CONNECTORS_MAX_COUNT) {
       throw new McpConnectorFailure(
@@ -931,10 +941,15 @@ export class McpConnectorRuntime {
     return write;
   }
 
-  private async markNeedsAuth(connectorId: string, failed: StoredConnectorOAuth): Promise<void> {
+  private async markNeedsAuth(
+    connectorId: string,
+    failed: StoredConnectorOAuth | string,
+  ): Promise<void> {
     await this.commit(() => {
       const connector = this.find(connectorId);
-      if (!connector || connector.status === "needs-auth" || connector.oauth !== failed) return;
+      if (!connector || connector.status === "needs-auth") return;
+      if (typeof failed === "string" ? connector.apiKey !== failed : connector.oauth !== failed)
+        return;
       return {
         ...this.document,
         connectors: this.document.connectors.map((entry) =>

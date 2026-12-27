@@ -6,6 +6,7 @@ import type { McpConnectorProxyResult } from "./proxy.ts";
 const mocks = vi.hoisted(() => ({
   registered: vi.fn(),
   probe: vi.fn(),
+  verifyKey: vi.fn(),
   forward: vi.fn(),
   auth: vi.fn(),
   refreshAuthorization: vi.fn(),
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./proxy.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./proxy.ts")>()),
   probeMcpConnector: mocks.probe,
+  verifyExaApiKey: mocks.verifyKey,
   forwardMcpConnectorRequest: mocks.forward,
 }));
 
@@ -152,7 +154,8 @@ async function connectSupabase(
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  mocks.verifyKey.mockResolvedValue(true);
   mocks.revoke.mockResolvedValue(undefined);
 });
 
@@ -199,6 +202,46 @@ describe("presets with an optional account", () => {
     ]);
     const again = await harness.runtime.connect({ presetId: "exa" });
     expect(again.authorizationUrl).not.toBeNull();
+  });
+
+  it.each(["oauth", "key"] as const)(
+    "preserves %s when a replacement key fails verification",
+    async (access) => {
+      const harness = makeRuntime();
+      mocks.probe.mockResolvedValue({ kind: "open" });
+      if (access === "oauth") await (await signInToExa(harness))();
+      else await harness.runtime.connect({ presetId: "exa", apiKey: "original" });
+      const saved = harness.saved();
+      mocks.verifyKey.mockResolvedValue(false);
+      await expect(harness.runtime.connect({ presetId: "exa", apiKey: "invalid" })).rejects.toThrow(
+        McpConnectorFailure,
+      );
+      expect(mocks.verifyKey).toHaveBeenLastCalledWith("invalid");
+      expect(harness.saved()).toEqual(saved);
+      expect(mocks.revoke).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves a newer key when an earlier verification finishes late", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const check = Promise.withResolvers<boolean>();
+    mocks.verifyKey.mockReturnValueOnce(check.promise);
+    const late = harness.runtime.connect({ presetId: "exa", apiKey: "old-key" });
+    await harness.runtime.connect({ presetId: "exa", apiKey: "new-key" });
+    check.resolve(true);
+    await expect(late).rejects.toThrow(McpConnectorFailure);
+    expect(harness.saved()).toContain("new-key");
+  });
+
+  it("marks a rejected stored key as needing auth without deleting it", async () => {
+    const harness = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await harness.runtime.connect({ presetId: "exa", apiKey: "saved-key" });
+    mocks.forward.mockResolvedValue(unauthorized);
+    await harness.runtime.forward(connector!.connectorId, { method: "POST", body: call });
+    expect(harness.runtime.list()[0]?.status).toBe("needs-auth");
+    expect(harness.saved()).toContain("saved-key");
   });
 
   it("sends an API key only in the preset's header and never returns it", async () => {
