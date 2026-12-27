@@ -213,7 +213,14 @@ it.each(["scroll", "drag back", "selection", "cancel", "button"] as const)(
         await scrolled;
         list.scrollTop = top;
       }
-      if (kind === "selection") selection.selectAllChildren(list.querySelector("p")!);
+      if (kind === "selection") {
+        const paragraph = Array.from(list.querySelectorAll("p")).findLast(
+          (element) => element.textContent === "Measured every package.",
+        );
+        const text = paragraph!.firstChild!;
+        selection.setBaseAndExtent(text, 0, text, "Measured".length);
+        expect(selection.toString()).toBe("Measured");
+      }
       if (kind === "cancel")
         target.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }));
       target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
