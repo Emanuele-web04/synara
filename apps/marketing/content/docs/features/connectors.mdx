@@ -5,6 +5,14 @@ description: Add a service or local MCP server, check which agents can use it an
 
 A connector lets an agent call tools from another service. For example, connect a design tool to let an agent inspect a layout, then ask it to compare the layout with your project. To let an outside agent call Synara, use [External MCP](/docs/workflows/external-mcp).
 
+## Search the web with Exa
+
+In **Settings → Connectors**, enable **Web search with Exa** or ask an agent to search for public documentation. Search starts off. Choose **Turn on** within 45 seconds to continue the pending search. If the request has expired, ask again. **Dismiss** keeps search off and stops future prompts. You can change your choice in Settings.
+
+Free access uses Exa’s rate limits without an account. Under **Change access**, sign in or provide an API key to use your own access. Start a new chat for additional tools such as `web_fetch_exa`.
+
+Exa may use searches to train its models. Keep secrets, private code and personal information out of queries. Synara filters recognizable sensitive data before sending a request. If a search is blocked, ask the agent to retry with public terms only.
+
 ## Connect a service
 
 Open **Settings → Connectors** on the computer that will run the tools. Choose the option that matches the server.
@@ -62,4 +70,4 @@ OAuth credentials stay in Synara's local secret store. Only the local MCP proces
 
 Connectors are available in **Stable 1.0.9 and later**. Synara does not share credentials across Stable and Beta. The Beta app has retired. Beta credentials are not copied into Stable. Sign in separately in Synara Remote.
 
-Source evidence: Synara v2.7.0, `docs/mcp-connectors.md`, `apps/server/src/mcpConnectors/runtime.ts`, `apps/server/src/agentGateway/mcpInjection.ts`, `apps/server/src/provider/Layers/DevinAdapter.ts` and `apps/server/src/wsMcpConnectorRpc.ts`.
+Source evidence: Synara v2.7.1, `apps/server/src/mcpConnectors/searchFilter.ts`, `docs/mcp-connectors.md`, `apps/server/src/mcpConnectors/runtime.ts`, `apps/server/src/agentGateway/mcpInjection.ts`, `apps/server/src/provider/Layers/DevinAdapter.ts` and `apps/server/src/wsMcpConnectorRpc.ts`.

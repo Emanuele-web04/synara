@@ -16,6 +16,131 @@ export interface ChangelogEntry {
 }
 
 const archive = {
+  "2.7.1": {
+    date: "Dec 27",
+    features: [
+      {
+        id: "search-the-web-with-exa",
+        title: "Search the web with Exa",
+        description:
+          "Ask your agent to look up a public API change or find recent documentation. Web search is off by default. Choose Turn on within 45 seconds of the first request to continue in the same turn. Synara sends nothing to Exa before you agree.",
+      },
+      {
+        id: "choose-how-to-connect",
+        title: "Choose how to connect",
+        description:
+          "Open Settings → Connectors → Web search with Exa. Free access works without an account and uses Exa’s rate limits. Choose Change access to sign in or use an API key. Start a new chat to give your agent access to additional Exa tools, including page fetching.",
+      },
+      {
+        id: "keep-a-search-private",
+        title: "Keep a search private",
+        description:
+          "Dismiss the prompt or turn search off and Synara remembers your choice. Exa may use searches to train its models. Synara blocks queries that contain recognizable secrets, contact details, financial identifiers, personal file paths or code blocks. Keep confidential information out of queries even with this filter.",
+      },
+      {
+        id: "less-memory-during-heavy-sessions",
+        title: "Less memory during heavy sessions",
+        description:
+          "In four alternating runs per build on a 48 GB M5 Pro Mac with a scripted Codex session, median peak memory fell from 2,869 to 2,126 MB. Startup memory fell from 1,170 to 802 MB and idle wake-ups dropped 49%. Results depend on your projects and hardware.",
+      },
+      {
+        id: "long-chats-release-memory-sooner",
+        title: "Long chats release memory sooner",
+        description:
+          "Synara releases Claude messages after reading them and clears finished prompt attachments for Cursor, Grok, Devin, Droid, Oh My Pi and Antigravity. OpenCode and Pi retain less tool output after each turn.",
+      },
+      {
+        id: "clean-up-after-closing-work",
+        title: "Clean up after closing work",
+        description:
+          "Chats with plans can leave the in-memory cache like other chats. Deleting a chat releases associated browser and device state. The editor, canvas and composer also release unused markers, fonts and image previews.",
+      },
+      {
+        id: "open-files-and-diffs-while-synara-is-busy",
+        title: "Open files and diffs while Synara is busy",
+        description:
+          "Large reads can wait up to 30 seconds instead of three before asking you to retry. Usage sync now counts one chat at a time so the server can handle other requests between queries. The counting rules stay the same.",
+      },
+      {
+        id: "keep-terminal-output-moving",
+        title: "Keep terminal output moving",
+        description:
+          "A busy terminal could freeze when output paused again just as it resumed. Synara now tracks that transition correctly. Abandoned sign-in terminals close after 30 minutes of inactivity.",
+      },
+      {
+        id: "quit-without-waiting-for-a-reconnect",
+        title: "Quit without waiting for a reconnect",
+        description:
+          "A window reconnecting as you quit could delay shutdown by up to 18 seconds. Synara closes remaining connections, cancels model catalog downloads and lets pending cache writes finish before exit.",
+      },
+      {
+        id: "open-github-links-across-projects",
+        title: "Open GitHub links across projects",
+        description:
+          "Set Open pull requests and issues to In Synara. A link in chat now opens in the matching project even if you are working in another folder. The current project takes priority. If no project matches or GitHub CLI is signed out, the in-app browser opens.",
+      },
+      {
+        id: "read-signed-git-history-correctly",
+        title: "Read signed Git history correctly",
+        description:
+          "With log.showSignature enabled, signature verification text could take the place of a commit subject or interfere with a commit range or file rename lookup. Synara now reads these records separately from signature output.",
+      },
+      {
+        id: "see-when-a-codex-run-stops",
+        title: "See when a Codex run stops",
+        description:
+          "Stopping a run now records the end of the turn even when Codex acknowledges the interruption before sending its final event. The chat can show that the run ended instead of leaving it unfinished.",
+      },
+      {
+        id: "keep-a-swarm-proposal-from-blocking-chat",
+        title: "Keep a swarm proposal from blocking chat",
+        description:
+          "Swarm plans accept empty optional model settings. Synara checks that a proposal can be reopened before saving it and tells the agent when a target is missing its model, so it can correct the plan.",
+      },
+      {
+        id: "restore-desktop-menu-labels",
+        title: "Restore desktop menu labels",
+        description:
+          "Native menu items including About, Close Window, Hide and Quit have their labels back. Translation checks now catch missing keys selected from lookup tables as well as keys used directly.",
+      },
+      {
+        id: "compare-token-usage-on-public-profiles",
+        title: "Compare token usage on public profiles",
+        description:
+          "See the estimated USD equivalent of lifetime tokens and individual top models at standard API input rates. The total includes models outside the top ten. Missing prices appear as dashes and incomplete totals are marked. This comparison excludes output pricing, caching and subscription terms and does not represent your bill.",
+      },
+      {
+        id: "catch-up-after-switching-networks",
+        title: "Catch up after switching networks",
+        description:
+          "With a compatible iPhone client, the desktop can overlap connection setup with authorization and send the latest event for each changed chat when up to 128 chats changed. Older clients keep their existing connection path. Access still requires a fresh account check.",
+      },
+      {
+        id: "send-messages-and-follow-streaming-replies",
+        title: "Send messages and follow streaming replies",
+        description:
+          "The desktop reads checkpoint information concurrently when sending and limits how much streaming data is in flight. If a slow client falls too far behind, it reloads current state instead of leaving an ever-growing queue on the host.",
+      },
+      {
+        id: "recover-a-stalled-remote-tunnel",
+        title: "Recover a stalled remote tunnel",
+        description:
+          "The host reports whether its connector is ready, so a saved route alone no longer signals that the desktop is reachable. After 16 consecutive failed probes with no active sessions, the host can restart a stalled connector.",
+      },
+      {
+        id: "diagnose-pairing-and-reconnection-failures",
+        title: "Diagnose pairing and reconnection failures",
+        description:
+          "Aggregate service reports distinguish rate limits, subscription checks, billing outages and partial access grants. Recovery measurements group successful remote reconnects after a tunnel error into time ranges to help identify persistent delays.",
+      },
+      {
+        id: "find-the-right-provider-and-command",
+        title: "Find the right provider and command",
+        description:
+          "The provider list includes Oh My Pi. The slash command guide shows /fork to branch a conversation and removes the unsupported /branch alias. The Stable guides also cover recent changes through 2.7.",
+      },
+    ],
+  },
   "2.7.0": {
     date: "Dec 23",
     features: [
