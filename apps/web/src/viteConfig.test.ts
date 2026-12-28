@@ -1,23 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveConfig, type InlineConfig } from "vite";
+import { resolveConfig } from "vite";
 
-import viteConfig from "../vite.config";
-
-const REACT_COMPILER_PLUGIN = "@rolldown/plugin-babel";
+const REACT_COMPILER_PLUGIN = "vite:react-compiler";
 const REACT_FAST_REFRESH_PLUGIN = "vite:react-refresh";
 
-function inlineWebConfig(): InlineConfig {
-  return {
-    ...viteConfig,
-    // Resolve the imported config directly. Letting Vite discover the config
-    // file again would merge a second copy of every plugin into this test.
-    configFile: false,
-    plugins: viteConfig.plugins ? [...viteConfig.plugins] : [],
-  };
-}
-
 async function resolveWebPluginNames(command: "build" | "serve", mode: string) {
-  const resolved = await resolveConfig(inlineWebConfig(), command, mode);
+  vi.resetModules();
+  const { default: viteConfig } = await import("../vite.config");
+  // Resolve the imported config directly. Letting Vite discover the config
+  // file again would merge a second copy of every plugin into this test.
+  const resolved = await resolveConfig(
+    { ...viteConfig({ command, mode }), configFile: false },
+    command,
+    mode,
+  );
   return resolved.plugins.map((plugin) => plugin.name);
 }
 

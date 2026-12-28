@@ -20,7 +20,7 @@ const bundledDeps = {
 };
 
 export default mergeConfig(
-  viteConfig,
+  viteConfig({ command: "serve", mode: "test" }),
   defineConfig({
     test: {
       include: [],

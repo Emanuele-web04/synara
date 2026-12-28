@@ -21,8 +21,6 @@ OUT=benchmarks/web-boot/results; mkdir -p $OUT
 node benchmarks/web-boot/seed.mjs --data $DATA
 
 # 2. Build variants. `asis` keeps the checkout's own config; V1..V8 are in variants.mjs.
-#    The transform cache makes every build after the first take ~11 s instead of ~45 s.
-export SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR=$DATA/transform-cache
 node benchmarks/web-boot/build-variant.mjs --variant asis --out $DATA/dists/now --report $DATA/dists/now.chunks.json
 node benchmarks/web-boot/build-variant.mjs --variant V1 --out $DATA/dists/V1 --report $DATA/dists/V1.chunks.json
 # main: a detached worktree outside this checkout, `bun install --frozen-lockfile --ignore-scripts`,

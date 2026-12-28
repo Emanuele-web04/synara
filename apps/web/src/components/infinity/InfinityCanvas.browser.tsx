@@ -916,6 +916,32 @@ describe("InfinityCanvas", () => {
     }
   });
 
+  it("keeps the preview of a chat that loaded after its static copy mounted", async () => {
+    const id = THREADS[0]!;
+    useStore.setState({ messageIdsByThreadId: {}, messageByThreadId: {} });
+    function Preview() {
+      return <p data-testid="late-preview">{useInfinityRecentMessages(id)[0]?.text ?? "none"}</p>;
+    }
+    const screen = await render(<Preview />);
+    try {
+      const preview = page.getByTestId("late-preview");
+      const unloaded = preview.element().textContent;
+      expect(unloaded).not.toBe("Late reply");
+      useStore.setState({
+        messageIdsByThreadId: { [id]: ["reply"] },
+        messageByThreadId: {
+          [id]: { reply: { id: "reply", role: "assistant", text: "Late reply" } },
+        },
+      } as never);
+      await expect.element(preview).toHaveTextContent("Late reply");
+      useStore.setState({ messageIdsByThreadId: {}, messageByThreadId: {} });
+      await settle();
+      expect(preview.element().textContent).toBe("Late reply");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("shows an empty draft's static copy as the empty landing with its composer", async () => {
     const draftId = THREADS[4]!;
     seedDesktop(6, { x: 8, y: 8, zoom: 0.5 });

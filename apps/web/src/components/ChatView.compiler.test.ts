@@ -1,5 +1,5 @@
 import { describeHotPathCompilation } from "../test/hotPathCompiler";
 
 describeHotPathCompilation(import.meta.dirname, [
-  { relativePath: "ChatView.tsx", requiredFunction: "ChatView", allowedBailoutReasons: [] },
+  { relativePath: "ChatView.tsx", requiredFunction: "ChatView", allowedBailouts: [] },
 ]);
