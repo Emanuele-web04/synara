@@ -5,8 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../index.css";
 
-const route = vi.hoisted(() => ({ threadId: "toast-thread" }));
-vi.mock("@tanstack/react-router", () => ({ useParams: () => route.threadId }));
+const route = vi.hoisted(() => ({ threadId: "toast-thread", listeners: new Set<() => void>() }));
+vi.mock("@tanstack/react-router", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    route.listeners.add(listener);
+    return () => route.listeners.delete(listener);
+  };
+  return { useParams: () => useSyncExternalStore(subscribe, () => route.threadId) };
+});
 vi.mock("../../hooks/useDiffRouteSearch", () => ({ useDiffRouteSearch: () => ({}) }));
 
 import { ToastProvider, toastManager } from "./toast";
@@ -23,6 +30,13 @@ function renderToasts() {
       </ToastProvider>,
     ),
   );
+}
+
+function navigateToThread(threadId: string) {
+  flushSync(() => {
+    route.threadId = threadId;
+    for (const listener of route.listeners) listener();
+  });
 }
 
 function dismissButton(): HTMLButtonElement {
@@ -100,13 +114,11 @@ describe("toast focus and visible lifetime", () => {
     await Promise.resolve();
 
     host.querySelector<HTMLButtonElement>("button")!.focus();
-    route.threadId = "another-thread";
-    renderToasts();
+    navigateToThread("another-thread");
     await vi.advanceTimersByTimeAsync(2_000);
     expect(onClose).not.toHaveBeenCalled();
 
-    route.threadId = "toast-thread";
-    renderToasts();
+    navigateToThread("toast-thread");
     await vi.advanceTimersByTimeAsync(1_000);
     expect(onClose).toHaveBeenCalledOnce();
   });

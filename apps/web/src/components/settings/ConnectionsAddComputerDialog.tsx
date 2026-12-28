@@ -55,6 +55,8 @@ function AddComputerDialogContent({
   onClose: () => void;
   onPaired: () => void;
 }) {
+  // React Compiler would cache the invitation's expiry check, which reads the clock on render.
+  "use no memo";
   const { t } = useTranslation();
   const confirmationId = useId();
   const [code, setCode] = useState("");

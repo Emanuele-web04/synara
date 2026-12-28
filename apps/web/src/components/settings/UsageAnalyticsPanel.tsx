@@ -111,6 +111,8 @@ export function UsageAnalyticsPanel({
 }: {
   initialScope?: StatsUsageAnalyticsScope;
 } = {}) {
+  // React Compiler would cache today's date from the first render and keep it past midnight.
+  "use no memo";
   const [range, setRange] = useState<UsageAnalyticsRange>("30d");
   const [metricChoice, setMetricChoice] = useState<UsageAnalyticsMetric | null>(null);
   const [scope, setScope] = useState<StatsUsageAnalyticsScope>(initialScope);

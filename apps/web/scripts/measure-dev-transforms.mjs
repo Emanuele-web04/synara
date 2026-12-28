@@ -58,7 +58,7 @@ try {
         node: process.version,
         platform: `${os.platform()} ${os.release()} ${os.arch()}`,
         cpu: os.cpus()[0]?.model,
-        compiler: server.config.plugins.some((plugin) => plugin.name === "@rolldown/plugin-babel"),
+        compiler: server.config.plugins.some((plugin) => plugin.name === "vite:react-compiler"),
         initializedMs,
         results,
       },

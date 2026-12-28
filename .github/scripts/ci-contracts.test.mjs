@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { compilerCacheFingerprint } from "../../apps/web/scripts/compiler-cache-key.ts";
 import { changedPaths, hasCodeChanges, isDocsPath } from "./detect-code-changes.mjs";
 import { checkBudget } from "./job-budget.mjs";
 import { lockfilePackageFingerprint } from "./lockfile-package-key.mjs";
@@ -409,7 +400,6 @@ test("caches restore in every consumer and save from one owner per key", () => {
   assert.equal(turboCache.if, `\${{ inputs.turbo == 'true' && ${main} }}`);
   assert.deepEqual(turboCache.with, turboRestore.with);
 });
-const saveTransform = read("../actions/save-web-transform-cache/action.yml");
 const cacheWriters = () => {
   const writers = [];
   const visit = (where, list) => {
@@ -419,7 +409,6 @@ const cacheWriters = () => {
   };
   for (const [name, job] of Object.entries(jobs)) visit(`ci.yml ${name}`, job.steps);
   visit("setup-workspace", yaml.parse(setup).runs.steps);
-  visit("save-web-transform-cache", yaml.parse(saveTransform).runs.steps);
   return writers;
 };
 test("only pushes to main write the large shared archives", () => {
@@ -431,12 +420,9 @@ test("only pushes to main write the large shared archives", () => {
       "setup-workspace: Cache Turbo outputs (main)",
       "setup-workspace: Save node_modules",
       "setup-workspace: Save Electron runtime",
-      "save-web-transform-cache: Save web transform cache (main)",
-      "save-web-transform-cache: Save web transform delta (pull request)",
     ],
   );
   for (const { where, step } of writers) {
-    if (where === "save-web-transform-cache") continue;
     const condition = String(step.if).replaceAll(/\s+/g, " ");
     assert.ok(condition.includes(main), `${where}: ${step.name}`);
     assert.ok(!condition.includes(`!(${main})`), `${where}: ${step.name}`);
@@ -553,63 +539,6 @@ test("main's Turbo archive keeps only the entries of the build that saved it", (
     rmSync(scratch, { recursive: true, force: true });
   }
 });
-test("compiler cache tracks compiler inputs and survives workspace bumps and bundler-only edits", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "synara-compiler-key-"));
-  try {
-    mkdirSync(join(scratch, "apps/web"), { recursive: true });
-    mkdirSync(join(scratch, "scripts"));
-    for (const file of [
-      "package.json",
-      "apps/web/vite.config.ts",
-      "apps/web/scripts",
-      "scripts/bun-lockfile.ts",
-      "patches",
-    ]) {
-      cpSync(new URL(`../../${file}`, import.meta.url), join(scratch, file), { recursive: true });
-    }
-    const lockfile = `{
-      "lockfileVersion": 3,
-      "workspaces": {
-        "apps/web": {
-          "name": "@synara/web",
-          "version": "1.5.4",
-          "dependencies": { "version": "^2.0.0", },
-        },
-      },
-      "packages": { "version": ["version@2.0.0", "fixture,]", {}, "sha512-fixture",], },
-    }`;
-    const fingerprint = (contents) => {
-      writeFileSync(join(scratch, "bun.lock"), contents);
-      return compilerCacheFingerprint(scratch);
-    };
-    const baseline = fingerprint(lockfile);
-    assert.equal(fingerprint(lockfile.replace("1.5.4", "1.6.2")), baseline);
-    const bundler = join(scratch, "apps/web/vite.config.ts");
-    const bundlerSource = readFileSync(bundler, "utf8");
-    writeFileSync(
-      bundler,
-      bundlerSource.replace("autoCodeSplitting: true", "autoCodeSplitting: false"),
-    );
-    assert.notEqual(readFileSync(bundler, "utf8"), bundlerSource);
-    assert.equal(fingerprint(lockfile), baseline);
-    const compiler = join(scratch, "apps/web/scripts/react-compiler-vite.ts");
-    const compilerSource = readFileSync(compiler, "utf8");
-    writeFileSync(compiler, compilerSource.replace("!productionBuild &&", "productionBuild &&"));
-    assert.notEqual(readFileSync(compiler, "utf8"), compilerSource);
-    assert.notEqual(fingerprint(lockfile), baseline);
-    writeFileSync(compiler, compilerSource);
-    assert.notEqual(fingerprint(lockfile.replace("^2.0.0", "^2.1.0")), baseline);
-    assert.notEqual(fingerprint(lockfile.replace("version@2.0.0", "version@2.1.0")), baseline);
-    assert.notEqual(fingerprint(lockfile.replace("fixture,]", "fixture]")), baseline);
-    const unknown = lockfile.replace('"lockfileVersion": 3', '"lockfileVersion": 4');
-    assert.notEqual(fingerprint(unknown), fingerprint(unknown.replace("1.5.4", "1.6.2")));
-    writeFileSync(join(scratch, "patches/compiler.patch"), "fixture patch");
-    assert.notEqual(fingerprint(lockfile), baseline);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-});
-
 test("dependency archives survive release metadata bumps and invalidate install inputs", () => {
   const scratch = mkdtempSync(join(tmpdir(), "synara-install-key-"));
   try {
@@ -660,136 +589,13 @@ test("dependency archives survive release metadata bumps and invalidate install 
   }
 });
 
-test("browser tests and Desktop CI use separate compiler cache namespaces", () => {
+test("every lane runs the pinned Node version", () => {
   assert.match(workflowEnv.SYNARA_CI_NODE_VERSION, /^\d+\.\d+\.\d+$/);
-  const nodeIndex = setupSteps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
-  assert.deepEqual(setupSteps[nodeIndex]?.with, {
+  const node = setupSteps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+  assert.deepEqual(node?.with, {
     "node-version": "${{ env.SYNARA_CI_NODE_VERSION }}",
     "node-version-file": "${{ env.SYNARA_CI_NODE_VERSION == '' && 'package.json' || '' }}",
   });
-  assert.ok(nodeIndex < setupSteps.findIndex((step) => step.id === "web-transform-key"));
-  const archive =
-    "${{ runner.os }}-${{ runner.arch }}-web-transform-v2-${{ inputs.web-transform-cache }}";
-  const fingerprintOutput = "${{ steps.web-transform-key.outputs.fingerprint }}";
-  const restore = setupStep("Restore web transform cache");
-  const restoreDelta = setupStep("Restore pull request web transform delta");
-  const enable = setupStep("Enable web transform cache");
-  const order = [setupStep("Fingerprint web compiler inputs"), restore, restoreDelta, enable];
-  assert.deepEqual(
-    order.map((step) => setupSteps.indexOf(step)),
-    order.map((step) => setupSteps.indexOf(step)).toSorted((a, b) => a - b),
-  );
-  assert.equal(restore.uses, "actions/cache/restore@v5");
-  assert.equal(restore.if, "${{ inputs.web-transform-cache != '' }}");
-  assert.deepEqual(restore.with, {
-    path: "${{ runner.temp }}/web-transform-cache",
-    key: `${archive}-${fingerprintOutput}-\${{ github.sha }}`,
-    "restore-keys": `${archive}-${fingerprintOutput}-\n`,
-  });
-  assert.equal(restoreDelta.uses, "actions/cache/restore@v5");
-  assert.equal(
-    restoreDelta.if,
-    "${{ inputs.web-transform-cache != '' && github.event_name == 'pull_request' }}",
-  );
-  assert.deepEqual(restoreDelta.with, {
-    path: "${{ runner.temp }}/web-transform-delta",
-    key: `${archive}-pr-${fingerprintOutput}-\${{ github.run_id }}-\${{ github.run_attempt }}`,
-    "restore-keys": `${archive}-pr-${fingerprintOutput}-\n`,
-  });
-  assert.deepEqual(enable.env, { ARCHIVE: archive, FINGERPRINT: fingerprintOutput });
-  const saveSteps = yaml.parse(saveTransform).runs.steps;
-  const saveMain = saveSteps.find((step) => step.name === "Save web transform cache (main)");
-  const saveDelta = saveSteps.find(
-    (step) => step.name === "Save web transform delta (pull request)",
-  );
-  const fromEnv = (value) =>
-    value
-      .replace("${{ env.SYNARA_WEB_TRANSFORM_ARCHIVE }}", archive)
-      .replace("${{ env.SYNARA_WEB_TRANSFORM_FINGERPRINT }}", fingerprintOutput);
-  assert.equal(saveMain.if, "${{ steps.stage.outputs.save == 'main' }}");
-  assert.equal(saveMain.with.path, restore.with.path);
-  assert.equal(fromEnv(saveMain.with.key), restore.with.key);
-  assert.equal(saveDelta.if, "${{ steps.stage.outputs.save == 'delta' }}");
-  assert.equal(saveDelta.with.path, restoreDelta.with.path);
-  assert.equal(fromEnv(saveDelta.with.key), restoreDelta.with.key);
-  assert.ok(!setup.includes("web-transform-fallback"));
-  const viteConfig = read("../../apps/web/vite.config.ts");
-  assert.ok(viteConfig.includes("createViteReactCompilerPlugin(buildSourcemap)"));
-  const compilerAdapter = read("../../apps/web/scripts/react-compiler-vite.ts");
-  const compilerKey = read("../../apps/web/scripts/compiler-cache-key.ts");
-  assert.ok(compilerKey.includes(".update(compilerCacheFingerprint("));
-  const worker = read("../../apps/web/scripts/parallel-transform.worker.mjs");
-  assert.ok(worker.includes('from "./react-compiler-plugin.mjs"'));
-  assert.ok(compilerAdapter.includes('from "./react-compiler-plugin.mjs"'));
-  assert.ok(!viteConfig.includes("reactCompilerPreset"), "one definition of the compiler plugin");
-  const pool = read("../../apps/web/scripts/parallel-transform.ts");
-  for (const relaxed of ["retry", "setTimeout"])
-    assert.ok(!pool.includes(relaxed), `the transform pool must not ${relaxed}`);
-  assert.ok(compilerAdapter.includes('command === "build" && mode === "production"'));
-  assert.ok(compilerAdapter.includes('process.env.VITEST === "true"'));
-  assert.ok(compilerAdapter.includes("transformCacheSalt({ productionBuild, buildSourcemap })"));
-  assert.ok(!workflow.includes("web-transform-fallback"));
-  const browserSetup = jobs.browser.steps.find((step) => step.name === "Setup workspace").with;
-  assert.equal(
-    browserSetup["web-transform-cache"],
-    "browser-${{ matrix.cache }}-${{ strategy.job-index }}",
-  );
-  const browserLanes = jobs.browser.strategy.matrix.include;
-  assert.deepEqual(
-    browserLanes.slice(0, 3).map(({ cache }) => cache),
-    ["chat-follow", "chat-projects", "chat-workflows"],
-  );
-  assert.equal(
-    jobs.build.steps.find((step) => step.name === "Setup workspace").with["web-transform-cache"],
-    "desktop-production",
-  );
-  const desktopBuild = jobs.build.steps.find((step) => step.id === "desktop-build");
-  assert.equal(
-    desktopBuild.env.SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR,
-    "${{ runner.temp }}/web-transform-cache",
-  );
-  assert.ok(
-    read("../../apps/web/turbo.jsonc").includes(
-      '"passThroughEnv": ["SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR"]',
-    ),
-  );
-  for (const other of [
-    "../workflows/release.yml",
-    "../workflows/release-platform.yml",
-    "../workflows/ci-nightly.yml",
-  ]) {
-    const text = read(other);
-    assert.ok(!text.includes("web-transform-cache"), other);
-    assert.ok(!text.includes("web-transform-fallback"), other);
-    assert.ok(!text.includes("SYNARA_WEB_TRANSFORM_CACHE_DIR"), other);
-    assert.ok(!text.includes("SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR"), other);
-  }
-});
-test("only the Core lane replays hot-path compiler events, keyed by source and toolchain", () => {
-  const cached = jobs.unit.strategy.matrix.include.filter((lane) => lane["web-transform-cache"]);
-  assert.deepEqual(
-    cached.map((lane) => [lane.pkg, lane["web-transform-cache"]]),
-    [["core", "unit-core-compiler"]],
-  );
-  const setupWith = jobs.unit.steps.find((step) => step.name === "Setup workspace").with;
-  assert.equal(setupWith["web-transform-fallback"], undefined);
-  const compiler = jobs.unit.steps
-    .find((step) => step.parallel)
-    .parallel.find(({ name }) => name === "Verify chat hot-path compiler");
-  assert.equal(compiler.env, undefined);
-  const cache = read("../../apps/web/src/test/compilerEventCache.ts");
-  assert.ok(cache.includes("env.SYNARA_WEB_TRANSFORM_CACHE_DIR?.trim()"));
-  assert.ok(cache.includes('path.join(root, "hot-path-compiler")'));
-  assert.ok(cache.includes(".update(compilerCacheFingerprint(repositoryRoot))"));
-  for (const input of ["toolchain", "path.resolve(input.filePath)", "input.source"])
-    assert.ok(cache.includes(`.update(${input})`), input);
-  for (const file of ["compilerEventCache.ts", "hotPathCompiler.ts", "reactCompiler.ts"])
-    assert.ok(cache.includes(`"src/test/${file}"`), file);
-  for (const name of ["babel-plugin-react-compiler", "@babel/core"])
-    assert.ok(cache.includes(`"${name}"`), name);
-  const guard = read("../../apps/web/src/test/hotPathCompiler.ts");
-  assert.ok(guard.includes("cachedCompilerEvents({"));
-  assert.ok(guard.includes("compile: () => compileReactSource(filePath, source)"));
 });
 test("the Electron runtime cache keys on its own lockfile resolution", () => {
   const electronKey = setupStep("Fingerprint Electron runtime");
@@ -837,11 +643,7 @@ test("fingerprint steps fail instead of writing an empty cache key", () => {
     const bin = join(scratch, "bin");
     mkdirSync(bin);
     writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    for (const name of [
-      "Fingerprint dependency inputs",
-      "Fingerprint web compiler inputs",
-      "Fingerprint Electron runtime",
-    ]) {
+    for (const name of ["Fingerprint dependency inputs", "Fingerprint Electron runtime"]) {
       const output = join(scratch, `${name}.out`);
       const result = spawnSync("bash", ["-e", "-c", setupStep(name).run], {
         encoding: "utf8",
@@ -853,136 +655,6 @@ test("fingerprint steps fail instead of writing an empty cache key", () => {
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
-  }
-});
-test("a restored compiler cache drops claims and staging files from interrupted processes", () => {
-  const enable = setupStep("Enable web transform cache").run;
-  const scratch = mkdtempSync(join(tmpdir(), "synara-transform-claims-"));
-  try {
-    const cache = join(scratch, "web-transform-cache");
-    mkdirSync(join(cache, "ab", "abcd.json.lock"), { recursive: true });
-    writeFileSync(join(cache, "ab", "abcd.json"), "{}");
-    writeFileSync(join(cache, "ab", "abcd.json.123.1.tmp"), "partial");
-    const githubEnv = join(scratch, "github-env");
-    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", enable], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        RUNNER_TEMP: scratch,
-        GITHUB_ENV: githubEnv,
-        ARCHIVE: "Linux-X64-web-transform-v2-lane",
-        FINGERPRINT: "f00d",
-      },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    const listing = spawnSync("find", [cache, "-mindepth", "1"], { encoding: "utf8" })
-      .stdout.trim()
-      .split("\n")
-      .toSorted();
-    assert.deepEqual(listing, [join(cache, "ab"), join(cache, "ab", "abcd.json")]);
-    assert.equal(
-      readFileSync(githubEnv, "utf8"),
-      [
-        `SYNARA_WEB_TRANSFORM_CACHE_DIR=${cache}`,
-        "SYNARA_WEB_TRANSFORM_ARCHIVE=Linux-X64-web-transform-v2-lane",
-        "SYNARA_WEB_TRANSFORM_FINGERPRINT=f00d",
-        "",
-      ].join("\n"),
-    );
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-});
-test("a lane saves only what it compiled: main's whole cache or a pull request's delta", () => {
-  const enable = setupStep("Enable web transform cache").run;
-  const stage = yaml.parse(saveTransform).runs.steps.find((step) => step.id === "stage");
-  assert.deepEqual(stage.env, { EVENT_NAME: "${{ github.event_name }}", REF: "${{ github.ref }}" });
-  const scratch = mkdtempSync(join(tmpdir(), "synara-transform-delta-"));
-  const cache = join(scratch, "web-transform-cache");
-  const delta = join(scratch, "web-transform-delta");
-  const entry = (root, name, text = name) => {
-    mkdirSync(join(root, name.slice(0, 2)), { recursive: true });
-    writeFileSync(join(root, name.slice(0, 2), `${name}.json`), text);
-  };
-  const files = (root) =>
-    spawnSync("find", [root, "-type", "f"], { encoding: "utf8" })
-      .stdout.trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((file) => file.slice(root.length + 1))
-      .toSorted();
-  const run = (script, env = {}) => {
-    const output = join(scratch, "github-output");
-    rmSync(output, { force: true });
-    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        RUNNER_TEMP: scratch,
-        GITHUB_ENV: join(scratch, "github-env"),
-        GITHUB_OUTPUT: output,
-        ARCHIVE: "archive",
-        FINGERPRINT: "f00d",
-        ...env,
-      },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    let saved = "";
-    try {
-      saved = readFileSync(output, "utf8");
-    } catch {}
-    return saved;
-  };
-  const pullRequest = { EVENT_NAME: "pull_request", REF: "refs/pull/7/merge" };
-  const mainPush = { EVENT_NAME: "push", REF: "refs/heads/main" };
-  try {
-    entry(cache, "aa-main");
-    entry(delta, "bb-previous-delta");
-    entry(delta, "aa-main");
-    run(enable);
-    assert.deepEqual(files(cache), ["aa/aa-main.json", "bb/bb-previous-delta.json"]);
-    assert.throws(() => readdirSync(delta), "the delta is merged, then cleared for staging");
-    for (const event of [pullRequest, mainPush]) assert.equal(run(stage.run, event), "");
-    mkdirSync(join(cache, "cc", "cc-claim.json.lock"), { recursive: true });
-    writeFileSync(join(cache, "cc", "cc-claim.json.9.1.tmp"), "partial");
-    assert.equal(run(stage.run, pullRequest), "");
-    entry(cache, "dd-compiled");
-    assert.equal(run(stage.run, pullRequest), "save=delta\n");
-    assert.deepEqual(files(delta), ["bb/bb-previous-delta.json", "dd/dd-compiled.json"]);
-    assert.equal(readFileSync(join(delta, "dd", "dd-compiled.json"), "utf8"), "dd-compiled");
-    rmSync(delta, { recursive: true });
-    assert.equal(run(stage.run, mainPush), "save=main\n");
-    assert.throws(() => readdirSync(delta), "main saves the whole cache directory");
-    for (const other of [
-      { EVENT_NAME: "push", REF: "refs/heads/feature" },
-      { EVENT_NAME: "workflow_dispatch", REF: "refs/heads/main" },
-    ])
-      assert.equal(run(stage.run, other), "");
-    rmSync(cache, { recursive: true });
-    run(enable);
-    entry(cache, "ee-cold");
-    assert.equal(run(stage.run, pullRequest), "save=delta\n");
-    assert.deepEqual(files(delta), ["ee/ee-cold.json"]);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-});
-test("every lane with a compiler cache ends by saving it", () => {
-  const lanes = Object.entries(jobs).filter(([, job]) =>
-    job.steps.some((step) => step.with?.["web-transform-cache"]),
-  );
-  assert.deepEqual(
-    lanes.map(([name]) => name),
-    ["unit", "browser", "build"],
-  );
-  for (const [name, job] of lanes) {
-    const setupStep = job.steps.find((step) => step.with?.["web-transform-cache"]);
-    const save = job.steps.at(-2);
-    assert.equal(save.uses, "./.github/actions/save-web-transform-cache", name);
-    assert.equal(
-      save.if,
-      setupStep.if + (name === "unit" ? " && matrix.web-transform-cache != ''" : ""),
-    );
   }
 });
 test("Windows uses the runner-volume cache and Web installs only its dependency closure", () => {
@@ -1117,10 +789,6 @@ test("measured critical-path distribution stays three-way and skips redundant ap
       `bun run --cwd apps/web test:browser:ci -- --project=\${{ matrix.project${half} }} --shard=\${{ matrix.shard${half} }}`,
     ]),
   );
-  assert.deepEqual(
-    browserPair?.map((step) => step.env.SYNARA_WEB_TRANSFORM_CACHE_SHARED),
-    ["true", "true"],
-  );
   const browserSteps = jobs.browser.steps;
   const checkoutIndex = browserSteps.findIndex((step) => step.name === "Checkout");
   const cacheIndex = browserSteps.findIndex((step) => step.id === "chromium-cache");
@@ -1174,6 +842,5 @@ test("only checks independent of the desktop build overlap it; its readers wait"
     [buildStep.id],
   );
   assert.ok(!steps.some((step) => step.parallel), "the Electron checks never share the runner");
-  assert.ok(perf < steps.length - 1);
-  assert.equal(steps[perf + 1].uses, "./.github/actions/save-web-transform-cache");
+  assert.equal(perf, steps.length - 2, "only the job budget follows the performance budgets");
 });

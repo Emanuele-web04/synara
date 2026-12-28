@@ -10,7 +10,6 @@ import { defineConfig, type Plugin } from "vite";
 import pkg from "./package.json" with { type: "json" };
 import { bootChunkGroups } from "./scripts/boot-chunk-groups";
 import { listFiles, pruneProductionIcons } from "./scripts/production-assets";
-import { createViteReactCompilerPlugin } from "./scripts/react-compiler-vite";
 
 const port = Number(process.env.PORT ?? 5733);
 const sourcemapEnv = process.env.SYNARA_WEB_SOURCEMAP?.trim().toLowerCase();
@@ -278,15 +277,16 @@ function translatedCatalogsPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+const devReactCompiler = /^(1|true)$/i.test(process.env.SYNARA_DEV_REACT_COMPILER?.trim() ?? "");
+
+export default defineConfig(({ command, mode }) => ({
   plugins: [
     translatedCatalogsPlugin(),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,
     }),
-    react(),
-    createViteReactCompilerPlugin(buildSourcemap),
+    react({ compiler: command === "build" || mode === "test" || devReactCompiler }),
     tailwindcss(),
     katexWoff2OnlyPlugin(),
     pruneUnusedShikiThemesPlugin(),
@@ -362,4 +362,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

@@ -457,6 +457,8 @@ const STATIC_STREAMING_PREVIEW_INTERVAL_MS = 250;
  * the newest reply. Reads the store only; it opens no stream.
  */
 export function useInfinityRecentMessages(threadId: ThreadId): readonly InfinityRecentMessage[] {
+  // React Compiler would cache the `rememberedMessages` read per thread and miss later writes.
+  "use no memo";
   const loadedSelector = useMemo(() => {
     let prevIds: readonly string[] | undefined;
     let prevMessages: Record<string, ChatMessage> | undefined;
