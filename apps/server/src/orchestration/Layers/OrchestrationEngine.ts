@@ -1570,6 +1570,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   FROM external_mcp_tasks WHERE thread_id = ${id}
                   UNION ALL SELECT 'Finish importing this thread before moving it.'
                   FROM project_import_origins WHERE thread_id = ${id} AND status = 'pending'
+                  UNION ALL SELECT 'Finish or stop the swarm before moving this thread.'
+                  FROM swarms WHERE thread_id = ${id}
+                    AND status IN ('proposed', 'running', 'paused')
+                  UNION ALL SELECT 'This thread is working for a swarm.'
+                  FROM swarm_tasks WHERE slot_held = 1
+                    AND (worker_thread_id = ${id} OR verifier_thread_id = ${id})
                   LIMIT 1`;
                 if (owner)
                   return yield* new OrchestrationCommandInvariantError({

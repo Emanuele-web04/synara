@@ -4440,6 +4440,13 @@ describe("OrchestrationEngine", () => {
       await system.run(system.sql`INSERT INTO project_import_origins
         (source_key, provider, source_home, external_id, project_id, thread_id, status, created_at)
         VALUES ('test', 'codex', '/tmp/home', 'external', ${sourceProjectId}, ${threadId}, 'pending', ${createdAt})`);
+      await system.run(system.sql`INSERT INTO swarms
+        (swarm_id, thread_id, status, revision, record_json, created_at)
+        VALUES ('swarm', ${threadId}, 'running', 1, '{}', ${createdAt})`);
+      await system.run(system.sql`UPDATE project_import_origins SET status = 'completed'`);
+      await expect(move("coordinating")).rejects.toThrow("Finish or stop the swarm");
+      await system.run(system.sql`UPDATE swarms SET status = 'completed'`);
+      await system.run(system.sql`UPDATE project_import_origins SET status = 'pending'`);
       // The child event comes first. A blocked parent must roll it back, too.
       await expect(move("blocked")).rejects.toThrow("Finish importing");
       const shells = () =>

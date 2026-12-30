@@ -4383,31 +4383,55 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               Effect.catch(() => Effect.succeed(null)),
             )
           : null;
+        // A thread moved between projects keeps its worktree, so the caller's project can be
+        // another repository. Git only removes a worktree from the repository that owns it.
+        const readGitDirs = (cwd: string) =>
+          executeGit(
+            "GitCore.removeWorktree.readGitDirs",
+            cwd,
+            // Not --path-format=absolute: Git older than 2.31 echoes it as output.
+            ["rev-parse", "--git-dir", "--git-common-dir"],
+            { timeoutMs: 5_000 },
+          ).pipe(
+            Effect.map((result) =>
+              result.stdout
+                .trim()
+                .split(/\r?\n/)
+                .map((dir) => nodePath.resolve(cwd, dir)),
+            ),
+            Effect.catch(() => Effect.succeed<string[]>([])),
+          );
+        const [worktreeGitDir, ownerDir] = yield* readGitDirs(input.path);
+        const isLinkedWorktree = ownerDir !== undefined && ownerDir !== worktreeGitDir;
+        const repositoryCwd =
+          isLinkedWorktree && ownerDir !== (yield* readGitDirs(input.cwd))[1]
+            ? ownerDir
+            : input.cwd;
         const args = ["worktree", "remove"];
         if (input.force) {
           args.push("--force");
         }
         args.push(input.path);
-        yield* executeGit("GitCore.removeWorktree", input.cwd, args, {
+        yield* executeGit("GitCore.removeWorktree", repositoryCwd, args, {
           timeoutMs: input.timeoutMs ?? 15_000,
           fallbackErrorMessage: "git worktree remove failed",
         }).pipe(
           Effect.mapError((error) =>
             createGitCommandError(
               "GitCore.removeWorktree",
-              input.cwd,
+              repositoryCwd,
               args,
-              `${commandLabel(args)} failed (cwd: ${input.cwd}): ${error instanceof Error ? error.message : String(error)}`,
+              `${commandLabel(args)} failed (cwd: ${repositoryCwd}): ${error instanceof Error ? error.message : String(error)}`,
               error,
             ),
           ),
         );
-        yield* executeGit("GitCore.removeWorktree.prune", input.cwd, ["worktree", "prune"], {
+        yield* executeGit("GitCore.removeWorktree.prune", repositoryCwd, ["worktree", "prune"], {
           timeoutMs: 10_000,
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("worktree removal could not prune stale worktree metadata", {
-              cwd: input.cwd,
+              cwd: repositoryCwd,
               path: input.path,
               error: error instanceof Error ? error.message : String(error),
             }),
@@ -4418,13 +4442,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           // Compare-and-delete against the observed HEAD so a concurrent repoint keeps its commits; log failures, a stranded branch blocks reuse.
           yield* executeGit(
             "GitCore.removeWorktree.reclaimBranch",
-            input.cwd,
+            repositoryCwd,
             ["update-ref", "-d", `refs/heads/${temporaryBranch.branch}`, temporaryBranch.head],
             { timeoutMs: 10_000 },
           ).pipe(
             Effect.catch((error) =>
               Effect.logWarning("worktree removal could not reclaim its temporary branch", {
-                cwd: input.cwd,
+                cwd: repositoryCwd,
                 path: input.path,
                 branch: temporaryBranch.branch,
                 expectedHead: temporaryBranch.head,
