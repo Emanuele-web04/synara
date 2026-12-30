@@ -6729,6 +6729,7 @@ export default function Sidebar() {
               size="sm"
               className={cn(
                 SIDEBAR_HEADER_ROW_CLASS_NAME,
+                "[--app-density-row-height:var(--app-density-project-row-height,1.75rem)]",
                 "hover:bg-[var(--sidebar-accent)] group-hover/project-header:bg-[var(--sidebar-accent)] group-hover/project-header:text-[var(--sidebar-accent-foreground)]",
                 isManualProjectSorting ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
               )}
@@ -7009,7 +7010,7 @@ export default function Sidebar() {
                   />,
                 )}
                 {section.items.length > 0 ? (
-                  <SidebarMenu className="gap-0.5">
+                  <SidebarMenu className="gap-[var(--app-density-space-project-list-gap,0.125rem)]">
                     {section.items.map((item) =>
                       item.kind === "local" ? (
                         renderRailSpacesProjectRow(item.project)

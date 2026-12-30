@@ -44,6 +44,10 @@ export function getDensityCssVariables(mode: UiDensity = DEFAULT_UI_DENSITY) {
   return {
     "--density-scale": String(scale),
     "--app-density-row-height": scaleRem(BASE_ROW_HEIGHT_REM, scale),
+    "--app-density-project-row-height":
+      mode === "compact" ? "30px" : scaleRem(BASE_ROW_HEIGHT_REM, scale),
+    "--app-density-project-list-gap": mode === "compact" ? "1px" : "0.75rem",
+    "--app-density-space-project-list-gap": mode === "compact" ? "1px" : "0.125rem",
     "--app-density-row-padding-y": scaleRem(BASE_ROW_PADDING_Y_REM, scale),
     "--app-density-row-gap": scaleRem(BASE_ROW_GAP_REM, scale),
     "--app-density-settings-row-padding-y": scaleRem(BASE_SETTINGS_ROW_PADDING_Y_REM, scale),
