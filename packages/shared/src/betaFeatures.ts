@@ -69,7 +69,14 @@ export const INFINITY_BETA_FEATURE = "infinity";
 /** Not Beta-only: swarms ship in every flavor with a Beta label. */
 export const SWARMS_BETA_FEATURE = "swarms";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+/**
+ * Tasks list view (pre-release builds, off until turned on in Settings): grouping, filter chips,
+ * keyboard moves and bulk edits on the Tasks list, and the status and labels they organize. The
+ * to-do service refuses those two fields on Stable, and the agent's to-do tools don't offer them.
+ */
+export const TASKS_LIST_VIEW_BETA_FEATURE = "tasks-list-view";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [TASKS_LIST_VIEW_BETA_FEATURE];
 
 export function isBetaFeatureEnabled(
   feature: BetaOnlyFeature,

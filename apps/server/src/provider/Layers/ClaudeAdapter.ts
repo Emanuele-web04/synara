@@ -1431,10 +1431,12 @@ function summarizeToolRequest(
   serializedInput = JSON.stringify(input),
 ): string {
   const commandValue = input.command ?? input.cmd;
-  const command = typeof commandValue === "string" ? commandValue : undefined;
-  if (command && command.trim().length > 0) {
-    // Truncation can land on whitespace even after trimming; display metadata must end trimmed.
-    return `${toolName}: ${command.trim().slice(0, 400).trimEnd()}`;
+  const command = typeof commandValue === "string" ? commandValue.trim() : "";
+  if (command.length > 0) {
+    // An approval shows this text, so a cut command has to say so.
+    return command.length <= 400
+      ? `${toolName}: ${command}`
+      : `${toolName}: ${command.slice(0, 397).trimEnd()}...`;
   }
   if (serializedInput.length <= 400) {
     return `${toolName}: ${serializedInput}`;

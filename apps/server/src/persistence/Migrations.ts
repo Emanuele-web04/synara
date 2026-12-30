@@ -171,6 +171,7 @@ import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
 import Migration0157 from "./Migrations/157_MateParallelTasks.ts";
 import Migration0158 from "./Migrations/158_Swarms.ts";
+import Migration0159 from "./Migrations/159_TodoStatusAndLabels.ts";
 
 export const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -332,6 +333,7 @@ export const migrationEntries = [
   [156, "ShellSnapshotRevision", Migration0156],
   [157, "MateParallelTasks", Migration0157],
   [158, "Swarms", Migration0158],
+  [159, "TodoStatusAndLabels", Migration0159],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

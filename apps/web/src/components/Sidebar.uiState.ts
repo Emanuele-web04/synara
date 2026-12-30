@@ -7,6 +7,8 @@ import type { ActivityGroupMode, ActivityScopeSelection } from "./SidebarActivit
 const SIDEBAR_UI_STATE_STORAGE_KEY = "synara:sidebar-ui:v1";
 
 const sameTabWriteListeners = new Set<() => void>();
+// The sidebar adopts writes made outside it in this tab as it adopts another tab's.
+const outsideWriteListeners = new Set<(state: SidebarUiState) => void>();
 
 export type SidebarUiState = {
   chatSectionExpanded: boolean;
@@ -155,8 +157,31 @@ export function subscribeSidebarUiState(listener: (state: SidebarUiState) => voi
     if (event.key !== SIDEBAR_UI_STATE_STORAGE_KEY) return;
     listener(readSidebarUiState());
   };
+  outsideWriteListeners.add(listener);
   window.addEventListener("storage", handleStorage);
-  return () => window.removeEventListener("storage", handleStorage);
+  return () => {
+    outsideWriteListeners.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+/**
+ * Dismisses a thread's status pill (or, with null, brings it back) from outside the sidebar,
+ * as the sidebar's own dismiss does, so the Inbox and the sidebar keep one set.
+ */
+export function setThreadStatusDismissalOutsideSidebar(
+  threadId: string,
+  statusKey: string | null,
+): void {
+  const state = readSidebarUiState();
+  const { [threadId]: current, ...others } = state.dismissedThreadStatusKeyByThreadId;
+  if ((current ?? null) === statusKey) return;
+  const next: SidebarUiState = {
+    ...state,
+    dismissedThreadStatusKeyByThreadId: statusKey ? { ...others, [threadId]: statusKey } : others,
+  };
+  persistSidebarUiState(next);
+  for (const listener of outsideWriteListeners) listener(next);
 }
 
 let snapshotRaw: string | null | undefined;

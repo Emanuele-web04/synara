@@ -1,5 +1,5 @@
-import { Todo } from "@synara/contracts";
-import { Effect, Layer, Schema } from "effect";
+import { Todo, TodoLabels } from "@synara/contracts";
+import { Effect, Layer, Schema, Struct } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 
@@ -11,17 +11,22 @@ import {
   type TodoRepositoryShape,
 } from "../Services/TodoRepository.ts";
 
+const TodoRow = Todo.mapFields(Struct.assign({ labels: Schema.fromJsonString(TodoLabels) }));
+const SaveTodoRowInput = SaveTodoInput.mapFields(Struct.assign({ todo: TodoRow }));
+
 const makeTodoRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   const listRows = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: Todo,
+    Result: TodoRow,
     execute: () => sql`
       SELECT
         todo_id AS "id",
         title,
         notes,
+        status,
+        labels_json AS "labels",
         priority,
         project_id AS "projectId",
         due_date AS "dueDate",
@@ -38,12 +43,14 @@ const makeTodoRepository = Effect.gen(function* () {
 
   const getRow = SqlSchema.findOneOption({
     Request: TodoByIdInput,
-    Result: Todo,
+    Result: TodoRow,
     execute: ({ id }) => sql`
       SELECT
         todo_id AS "id",
         title,
         notes,
+        status,
+        labels_json AS "labels",
         priority,
         project_id AS "projectId",
         due_date AS "dueDate",
@@ -59,13 +66,15 @@ const makeTodoRepository = Effect.gen(function* () {
   });
 
   const insertRow = SqlSchema.findOneOption({
-    Request: Todo,
-    Result: Todo,
+    Request: TodoRow,
+    Result: TodoRow,
     execute: (todo) => sql`
       INSERT INTO todos (
         todo_id,
         title,
         notes,
+        status,
+        labels_json,
         priority,
         project_id,
         due_date,
@@ -80,6 +89,8 @@ const makeTodoRepository = Effect.gen(function* () {
         ${todo.id},
         ${todo.title},
         ${todo.notes},
+        ${todo.status},
+        ${todo.labels},
         ${todo.priority},
         ${todo.projectId},
         ${todo.dueDate},
@@ -95,6 +106,8 @@ const makeTodoRepository = Effect.gen(function* () {
         todo_id AS "id",
         title,
         notes,
+        status,
+        labels_json AS "labels",
         priority,
         project_id AS "projectId",
         due_date AS "dueDate",
@@ -108,12 +121,14 @@ const makeTodoRepository = Effect.gen(function* () {
   });
 
   const saveRow = SqlSchema.findOneOption({
-    Request: SaveTodoInput,
-    Result: Todo,
+    Request: SaveTodoRowInput,
+    Result: TodoRow,
     execute: ({ todo, expectedUpdatedAt }) => sql`
       UPDATE todos SET
         title = ${todo.title},
         notes = ${todo.notes},
+        status = ${todo.status},
+        labels_json = ${todo.labels},
         priority = ${todo.priority},
         project_id = ${todo.projectId},
         due_date = ${todo.dueDate},
@@ -128,6 +143,8 @@ const makeTodoRepository = Effect.gen(function* () {
         todo_id AS "id",
         title,
         notes,
+        status,
+        labels_json AS "labels",
         priority,
         project_id AS "projectId",
         due_date AS "dueDate",

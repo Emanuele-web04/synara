@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { TaskCard } from "./TaskCard";
+import type { NewTaskDefaults } from "./taskListView.logic";
 import { newTodoId, type TaskRowModel } from "./tasks.logic";
 import { useTaskProjects } from "./useTaskProjects";
 import type { useTodoMutations } from "./useTodos";
@@ -33,7 +34,8 @@ export function useTaskSelection(
     addTask: (
       title: string,
       { open, onError }: { open: boolean; onError: () => void },
-      defaults: { dueDate?: TodoDueDate } = {},
+      /** What the new to-do starts with, e.g. the list's filters or today's date. */
+      defaults: NewTaskDefaults = {},
     ) => {
       const id = newTodoId();
       createTodo(
@@ -60,12 +62,15 @@ export function TaskCardSurface({
   selection,
   now,
   mutations,
+  statusAndLabels = false,
   className,
   children,
 }: {
   selection: TaskSelection;
   now: Date;
   mutations: Pick<TodoMutations, "updateTodo" | "updateTodoAsync">;
+  /** The open card also edits status and labels (the list view, Beta, is on). */
+  statusAndLabels?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -100,6 +105,7 @@ export function TaskCardSurface({
           onUpdateAsync={mutations.updateTodoAsync}
           onClose={() => selection.select(null)}
           autoFocusNotes={selection.autoFocusNotes}
+          statusAndLabels={statusAndLabels}
           className="absolute top-4 right-4 max-h-[calc(100%-2rem)] w-[min(22rem,calc(100%-2rem))]"
         />
       ) : null}

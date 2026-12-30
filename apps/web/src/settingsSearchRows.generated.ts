@@ -79,6 +79,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:nestAgentCreatedThreadsDescription",
   },
   {
+    target: "setting-tasks-list-view",
+    section: "layout",
+    title: "settings:tasksListView",
+    description: "settings:tasksListViewDescription",
+  },
+  {
     target: "setting-open-by-default",
     section: "layout",
     title: "settings:openByDefault",
@@ -323,6 +329,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     section: "behavior",
     title: "settings:inboxChatRecaps",
     description: "settings:inboxChatRecapsDescription",
+  },
+  {
+    target: "setting-inbox-triage-feed",
+    section: "behavior",
+    title: "settings:inboxTriageFeed",
+    description: "settings:inboxTriageFeedDescription",
   },
   {
     target: "setting-diff-layout",

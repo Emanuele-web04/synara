@@ -1,5 +1,6 @@
 import { type FileDiffMetadata } from "@pierre/diffs/react";
 import { type ProjectId, type ThreadId } from "@synara/contracts";
+import { isWorkspaceRootWithin } from "@synara/shared/threadWorkspace";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -22,7 +23,11 @@ import {
 import { PlusIcon, RefreshCwIcon, ResetIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { useStore } from "~/store";
-import { createProjectSelector, createThreadWorkspaceMetadataSelector } from "~/storeSelectors";
+import {
+  createProjectSelector,
+  createThreadWorkspaceMetadataSelector,
+  type ThreadWorkspaceMetadata,
+} from "~/storeSelectors";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
@@ -179,6 +184,22 @@ function SelectedFileDiff(props: { fileDiff: FileDiffMetadata; theme: "light" | 
   );
 }
 
+/**
+ * A thread moved between projects keeps its old folder, outside the new project. A folder inside
+ * the project still resolves to the project root: staging takes paths relative to it.
+ */
+export function resolveGitPaneCwd(
+  thread: Pick<ThreadWorkspaceMetadata, "worktreePath" | "workingDirectory">,
+  projectCwd: string | null,
+): string | null {
+  if (thread.worktreePath) return thread.worktreePath;
+  const { workingDirectory } = thread;
+  if (!workingDirectory) return projectCwd;
+  return projectCwd && isWorkspaceRootWithin(workingDirectory, projectCwd)
+    ? projectCwd
+    : workingDirectory;
+}
+
 export function GitPanel(props: {
   hostThreadId: ThreadId;
   projectId: ProjectId | null;
@@ -189,14 +210,14 @@ export function GitPanel(props: {
   const queryClient = useQueryClient();
   const { resolvedTheme } = useTheme();
   const theme = resolvedTheme as "light" | "dark";
-  // Only `worktreePath` is read; the full thread selector would re-render the pane on every streamed token.
+  // Only the folders are read; the full thread selector would re-render the pane on every streamed token.
   const threadWorkspace = useStore(
     useMemo(() => createThreadWorkspaceMetadataSelector(props.hostThreadId), [props.hostThreadId]),
   );
   const project = useStore(
     useMemo(() => createProjectSelector(props.projectId), [props.projectId]),
   );
-  const cwd = threadWorkspace.worktreePath ?? project?.cwd ?? null;
+  const cwd = resolveGitPaneCwd(threadWorkspace, project?.cwd ?? null);
 
   const [selected, setSelected] = useState<SelectedFile | null>(null);
 

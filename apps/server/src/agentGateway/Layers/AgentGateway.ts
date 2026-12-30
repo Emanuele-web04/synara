@@ -35,7 +35,10 @@ import {
   type TurnDispatchMode,
 } from "@synara/contracts";
 import { threadDriveBlock } from "@synara/shared/runtimeMode";
-import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
+import {
+  INLINE_VISUALS_BETA_FEATURE,
+  TASKS_LIST_VIEW_BETA_FEATURE,
+} from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
 import { Effect, Layer, Option, Queue, Stream } from "effect";
@@ -1863,6 +1866,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       chatWorkspaceRoot: serverConfig.chatWorkspaceRoot,
     },
     requireThreadShell,
+    statusAndLabels: isServerBetaFeatureEnabled(TASKS_LIST_VIEW_BETA_FEATURE),
   });
 
   const visualInputs = makeVisualInputs(

@@ -1,3 +1,4 @@
+import { TASKS_LIST_VIEW_ON } from "~/betaFeatures";
 import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
 import { isNotchIslandAvailable } from "~/hooks/useDesktopNotchIsland";
@@ -173,6 +174,8 @@ export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContex
   "setting-stay-awake-for-remote-access": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge?.keepAwake),
   "setting-inbox-chat-recaps": () => inboxChatOpens(),
+  // The Tasks list view (Beta) is not offered in Stable.
+  "setting-tasks-list-view": () => TASKS_LIST_VIEW_ON,
 };
 
 function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry {

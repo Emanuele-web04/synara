@@ -335,6 +335,24 @@ it.layer(TestLayer)("git integration", (it) => {
     );
   });
 
+  describe("removing a worktree from another project's folder", () => {
+    it.effect("runs in the repository that owns the worktree", () =>
+      Effect.gen(function* () {
+        const owner = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(owner);
+        const other = yield* makeTmpDir();
+        yield* initRepoWithCommit(other);
+        const wtPath = path.join(yield* makeTmpDir(), "moved-thread");
+        yield* git(owner, ["worktree", "add", "-b", "moved-thread", wtPath, initialBranch]);
+
+        yield* (yield* GitCore).removeWorktree({ cwd: other, path: wtPath, force: true });
+
+        expect(existsSync(wtPath)).toBe(false);
+        expect(yield* git(owner, ["worktree", "list"])).not.toContain("moved-thread");
+      }),
+    );
+  });
+
   describe("bounded working-tree and ref reads", () => {
     it.effect("streams rename metadata beyond the capture limit for a selected file", () =>
       Effect.gen(function* () {

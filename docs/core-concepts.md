@@ -72,6 +72,12 @@ decoration pauses while its chat is hidden.
   to-do is unrelated to it. `synara_list_todos` reads the list and `synara_update_todo` edits a
   to-do or marks it done. Adding a to-do starts no agent work; handing a to-do to a chat and
   deleting it stay in the Tasks view.
+  In builds that offer it, **Settings › Layout › Tasks** turns on a list view (Beta). There a to-do
+  also has a status of your own (Backlog, To do, In progress, In review, Done, Canceled), kept apart
+  from what its agent is doing, and up to ten labels; the two to-do tools that write can set both. The
+  list groups by status, agent, priority, project, label, or due day, with an optional second level,
+  and filters on any mix of them, keeping or hiding the values you pick. Handing a to-do to a chat
+  moves it from Backlog or To do to In progress, and unlinking the chat moves it back to To do.
 - **Kanban** — the Attention view groups chat cards into Draft, In Progress, Awaiting you,
   and Done; Classic keeps the three-column layout. Approval/input requests, failures, and
   stalled work surface in Awaiting you. Needs review requires a live-confirmed open PR in a
@@ -554,6 +560,11 @@ Use a [thread fork](https://www.trysynara.com/docs/workflows/forks) when a new t
 the conversation or split from one exact turn. Use a
 [handoff](https://www.trysynara.com/docs/workflows/handoffs) when another provider should continue
 the same task and ownership boundary.
+
+To move one or more saved threads, right-click the selection and choose **Move to project**,
+or drag it onto a project heading in the sidebar. The conversation keeps its history and working
+folder. Native subagents move with their parent. Wait for running turns and imports to finish
+first. Threads tied to an automation, a managed Hub worker or an external integration stay put.
 
 Use **Snooze** in a thread's context menu to return to it in 30 minutes, 1 hour,
 2 hours, or tomorrow at 9am. It moves to **Snoozed** and leaves ordinary thread lists
