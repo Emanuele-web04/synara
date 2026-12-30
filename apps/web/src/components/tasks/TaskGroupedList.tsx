@@ -143,7 +143,10 @@ export function TaskGroupedList({
   const activeRow = activeEntry?.row ?? null;
   const activeKey = activeEntry?.key ?? null;
   // What the bar and its keys act on: the selection, else the row under the cursor.
-  const targets = checkedRows.length > 0 ? checkedRows : activeRow ? [activeRow] : [];
+  // A row clicked open stops being a target once its card closes and nothing marks it any more.
+  const markedRow =
+    cursorFromKeyboard || activeRow?.todo.id === selection.selectedTodoId ? activeRow : null;
+  const targets = checkedRows.length > 0 ? checkedRows : markedRow ? [markedRow] : [];
   const completes = bulkCompletion(targets);
   const sharedLabels = (targets[0]?.todo.labels ?? []).filter((label) =>
     targets.every((row) => row.todo.labels.includes(label)),
@@ -168,7 +171,11 @@ export function TaskGroupedList({
 
   const handleKeyDown = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (isEditableEventTarget(event) || hasOpenDismissibleOverlay()) return;
+    if (
+      isEditableEventTarget(event) ||
+      hasOpenDismissibleOverlay(null, document, { ignoreToasts: true })
+    )
+      return;
     if (event.key === "Escape") {
       // The first press clears the selection, the next closes the card: the card's own
       // Escape only hears presses from inside it, and J/K leave focus on the page.
@@ -202,9 +209,9 @@ export function TaskGroupedList({
         move(-1);
         break;
       case "x":
-        if (!activeRow) return;
+        if (!markedRow) return;
         setCursorFromKeyboard(true);
-        toggleChecked(activeRow.todo.id);
+        toggleChecked(markedRow.todo.id);
         break;
       case "c":
         quickAddRef.current?.focus();
@@ -222,8 +229,8 @@ export function TaskGroupedList({
         break;
       case "Enter":
         // A focused control handles its own Enter.
-        if (!activeRow || event.target !== document.body) return;
-        selection.select(activeRow.todo.id);
+        if (!markedRow || event.target !== document.body) return;
+        selection.select(markedRow.todo.id);
         break;
       default:
         return;

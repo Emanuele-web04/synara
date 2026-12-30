@@ -204,7 +204,7 @@ layer("reconcileMigrationLineage", (it) => {
         executed.map(([id]) => id),
         [
           136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-          154, 155, 156, 157, 158,
+          154, 155, 156, 157, 158, 159,
         ],
       );
       assert.deepStrictEqual(yield* read(), before);

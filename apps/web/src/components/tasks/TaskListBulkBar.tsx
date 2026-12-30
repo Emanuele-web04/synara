@@ -21,6 +21,7 @@ import {
 export type TaskBulkMenu = "status" | "priority" | "labels" | "due";
 
 const PILL_ICON_CLASS = "size-3.5 shrink-0 opacity-70";
+const KEY_CAP = { done: "E", status: "S", priority: "P", labels: "L", due: "D" } as const;
 const KEY_HINT_CLASS = "hidden h-4 min-w-4 px-1 text-ui-xs sm:inline-flex";
 /** An action's name: shown from `sm` up, and its accessible label at every width. */
 const ACTION_LABEL_CLASS = "hidden sm:inline";
@@ -88,7 +89,7 @@ export function TaskListBulkBar({
         <span className={ACTION_LABEL_CLASS}>
           {completes ? t("common:markAsDone") : t("common:markAsNotDone")}
         </span>
-        <Kbd className={KEY_HINT_CLASS}>E</Kbd>
+        <Kbd className={KEY_HINT_CLASS}>{KEY_CAP.done}</Kbd>
       </TaskPillButton>
       <TaskStatusMenu
         status={status}
@@ -99,7 +100,7 @@ export function TaskListBulkBar({
       >
         <TodoStatusGlyph status={status ?? "todo"} className="size-3.5" />
         <span className={ACTION_LABEL_CLASS}>{t("chat:detail_status")}</span>
-        <Kbd className={KEY_HINT_CLASS}>S</Kbd>
+        <Kbd className={KEY_HINT_CLASS}>{KEY_CAP.status}</Kbd>
       </TaskStatusMenu>
       <TaskPriorityMenu
         priority={priority}
@@ -110,7 +111,7 @@ export function TaskListBulkBar({
       >
         <TaskPriorityGlyph priority={priority ?? "none"} />
         <span className={ACTION_LABEL_CLASS}>{t("workspace:priority")}</span>
-        <Kbd className={KEY_HINT_CLASS}>P</Kbd>
+        <Kbd className={KEY_HINT_CLASS}>{KEY_CAP.priority}</Kbd>
       </TaskPriorityMenu>
       <TaskLabelMenu
         labels={labels}
@@ -121,7 +122,7 @@ export function TaskListBulkBar({
       >
         <TagIcon aria-hidden className={PILL_ICON_CLASS} />
         <span className={ACTION_LABEL_CLASS}>{t("git:labels")}</span>
-        <Kbd className={KEY_HINT_CLASS}>L</Kbd>
+        <Kbd className={KEY_HINT_CLASS}>{KEY_CAP.labels}</Kbd>
       </TaskLabelMenu>
       <TaskProjectMenu
         projectId={projectId}
@@ -142,7 +143,7 @@ export function TaskListBulkBar({
       >
         <CalendarIcon aria-hidden className={PILL_ICON_CLASS} />
         <span className={ACTION_LABEL_CLASS}>{t("common:dueDay")}</span>
-        <Kbd className={KEY_HINT_CLASS}>D</Kbd>
+        <Kbd className={KEY_HINT_CLASS}>{KEY_CAP.due}</Kbd>
       </TaskDueMenu>
       <IconButton label={t("common:task_clearSelection")} shape="capsule" onClick={onClear}>
         <XIcon className="size-3.5" />
