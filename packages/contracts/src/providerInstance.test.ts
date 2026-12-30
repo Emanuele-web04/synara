@@ -25,7 +25,7 @@ describe("ProviderInstanceConfigMap JSON codec", () => {
   it("round-trips an account PNG and rejects other icon sources", () => {
     const iconDataUrl =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQOhr3HwAElwJF/XRl9gAAAABJRU5ErkJggg==";
-    const instances = { codex_work: { driver: "codex", iconDataUrl } };
+    const instances = { codex_work: { driver: "codex", iconDataUrl, hideAccountName: true } };
     const encoded = Schema.encodeUnknownSync(providerInstancesCodec)(instances);
     expect(Schema.decodeUnknownSync(providerInstancesCodec)(encoded)).toEqual(instances);
     const isProviderInstances = Schema.is(ProviderInstanceConfigMap);

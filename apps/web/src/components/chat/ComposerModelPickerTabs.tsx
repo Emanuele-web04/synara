@@ -79,6 +79,7 @@ export type ComposerModelPickerProviderTab = {
   dotted: boolean;
   accentColor?: string | undefined;
   iconDataUrl?: string | undefined;
+  hideAccountName: boolean;
   identity: string | null;
   unavailableLabel: string | null;
   blocked: boolean;
@@ -161,6 +162,7 @@ export function resolveComposerModelPickerProviderTabs(input: {
             dotted: hasSiblingAccounts && !account.isDefault,
             accentColor: account.accentColor,
             iconDataUrl: account.iconDataUrl,
+            hideAccountName: account.hideAccountName === true,
           }))
         : [
             {
@@ -170,6 +172,7 @@ export function resolveComposerModelPickerProviderTabs(input: {
               dotted: false,
               accentColor: undefined,
               iconDataUrl: undefined,
+              hideAccountName: false,
             },
           ];
     return tabs.map((tab) => {
@@ -192,6 +195,7 @@ export function resolveComposerModelPickerProviderTabs(input: {
         dotted: tab.dotted,
         accentColor: tab.accentColor,
         iconDataUrl: tab.iconDataUrl,
+        hideAccountName: tab.hideAccountName,
         identity: providerAccountIdentityLabel(status),
         unavailableLabel: state.unavailableLabel,
         blocked: state.blocked,
@@ -254,7 +258,9 @@ export function ComposerModelPickerTabs(props: {
                 always={providerTab.dotted}
                 className="absolute top-0.5 left-4.5"
               />
-              {providerTab.name && props.tab === providerTab.instanceId ? (
+              {providerTab.name &&
+              !providerTab.hideAccountName &&
+              props.tab === providerTab.instanceId ? (
                 <span className="max-w-20 truncate text-ui-sm">{providerTab.name}</span>
               ) : null}
             </PickerTabButton>

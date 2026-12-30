@@ -29,6 +29,7 @@ import {
 import { ProviderAccountAvatar } from "../../ProviderAccountMark";
 import { Button } from "../../ui/button";
 import { StatusChip } from "../../ui/status-chip";
+import { Switch } from "../../ui/switch";
 import { DebouncedSettingTextInput } from "../DebouncedSettingTextInput";
 import { ProviderInstallFieldControl } from "../providers/ProviderInstallFieldControl";
 import {
@@ -99,6 +100,7 @@ export function ProviderAccountEditor(props: {
       accentColor: _accentColor,
       enabled: _enabled,
       iconDataUrl: _iconDataUrl,
+      hideAccountName: _hideAccountName,
       ...rest
     } = explicit;
     const next = { ...props.settings.providerInstances } as Record<string, ProviderInstanceConfig>;
@@ -143,6 +145,7 @@ export function ProviderAccountEditor(props: {
       explicit !== undefined &&
       (explicit.accentColor !== undefined ||
         explicit.iconDataUrl !== undefined ||
+        explicit.hideAccountName === true ||
         explicit.enabled === false);
     const identity = providerAccountIdentityLabel(liveStatus);
     return (
@@ -275,6 +278,16 @@ export function ProviderAccountEditor(props: {
                 if (patch) await props.updateSettingsAndWait(patch);
               }}
             />
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-ui-sm text-foreground">
+              <Switch
+                aria-label={t("settings:providerAccountHideName")}
+                checked={account.hideAccountName ?? false}
+                onCheckedChange={(hideAccountName) =>
+                  updateInstance(instanceId, { hideAccountName })
+                }
+              />
+              {t("settings:providerAccountHideName")}
+            </label>
           </div>
         </ProviderAccountEditorSection>
 

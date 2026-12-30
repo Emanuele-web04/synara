@@ -547,7 +547,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}
         fastModeNotice={activeProvider === "claudeAgent" ? props.fastModeNotice : null}
-        collapseAccountName={props.collapseAccountName}
+        collapseAccountName={props.collapseAccountName || activeProviderTab?.hideAccountName}
         hideContextWindowLabel={props.hideContextWindowLabel}
         disabled={props.disabled}
         isMenuOpen={isMenuOpen}

@@ -83,6 +83,7 @@ export const ProviderInstanceConfig = Schema.Struct({
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
   iconDataUrl: Schema.optionalKey(ProviderAccountIconDataUrl),
+  hideAccountName: Schema.optionalKey(Schema.Boolean),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(JsonUnknown),

@@ -187,6 +187,7 @@
   "providerAccountIconRemove": "Remove icon",
   "providerAccountIconInvalid": "Choose a PNG under 2 MB and up to 2,048 pixels per side.",
   "providerAccountIconSaveFailed": "Couldn't save the account icon.",
+  "providerAccountHideName": "Hide the account name in model controls",
   "nav_skillsEyebrow": "Agent skills",
   "computerUse": "Computer use",
   "conversation": "Conversation",

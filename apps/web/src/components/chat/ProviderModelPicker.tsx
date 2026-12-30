@@ -188,6 +188,7 @@ export interface ProviderModelPickerInstance {
   readonly label: string;
   readonly accentColor?: string | undefined;
   readonly iconDataUrl?: string | undefined;
+  readonly hideAccountName?: boolean | undefined;
   readonly enabled: boolean;
   readonly isDefault: boolean;
 }
