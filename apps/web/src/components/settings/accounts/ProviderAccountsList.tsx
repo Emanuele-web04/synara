@@ -208,7 +208,13 @@ export function ProviderAccountsList(props: {
         className={cn("scroll-mt-24", !account.enabled && "opacity-60")}
       >
         <SettingsListRow
-          leading={<ProviderAccountAvatar provider={provider} accentColor={account.accentColor} />}
+          leading={
+            <ProviderAccountAvatar
+              provider={provider}
+              accentColor={account.accentColor}
+              iconDataUrl={account.iconDataUrl}
+            />
+          }
           title={
             <button
               type="button"

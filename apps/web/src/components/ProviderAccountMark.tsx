@@ -6,6 +6,24 @@ import { cn } from "~/lib/utils";
 
 import { ProviderIcon } from "./ProviderIcon";
 
+export function ProviderAccountIcon(props: {
+  provider: ProviderKind;
+  iconDataUrl?: string | undefined;
+  className?: string | undefined;
+}) {
+  return props.iconDataUrl ? (
+    <img
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      src={props.iconDataUrl}
+      className={cn("object-contain", props.className)}
+    />
+  ) : (
+    <ProviderIcon provider={props.provider} className={props.className} />
+  );
+}
+
 export function ProviderAccountDot(props: {
   accentColor?: string | undefined;
   always?: boolean;
@@ -30,6 +48,7 @@ export function ProviderAccountDot(props: {
 export function ProviderAccountAvatar(props: {
   provider: ProviderKind;
   accentColor?: string | undefined;
+  iconDataUrl?: string | undefined;
   size?: "sm" | "md";
   className?: string;
 }) {
@@ -47,7 +66,11 @@ export function ProviderAccountAvatar(props: {
       )}
       style={accentColor ? ({ "--account-accent": accentColor } as CSSProperties) : undefined}
     >
-      <ProviderIcon provider={props.provider} className={size === "md" ? "size-4.5" : "size-4"} />
+      <ProviderAccountIcon
+        provider={props.provider}
+        iconDataUrl={props.iconDataUrl}
+        className={size === "md" ? "size-4.5" : "size-4"}
+      />
     </span>
   );
 }

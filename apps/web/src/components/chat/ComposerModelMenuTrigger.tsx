@@ -5,8 +5,7 @@ import type { FastModeNotice } from "~/lib/fastModeState";
 import { UltrafastModeIcon } from "~/lib/icons";
 import { FastModeBadgeIcon } from "./FastModeBadgeIcon";
 import { cn } from "~/lib/utils";
-import { ProviderAccountDot } from "../ProviderAccountMark";
-import { PROVIDER_ICON_COMPONENT_BY_PROVIDER } from "../ProviderIcon";
+import { ProviderAccountDot, ProviderAccountIcon } from "../ProviderAccountMark";
 import { Button } from "../ui/button";
 import { MenuTrigger } from "../ui/menu";
 import { ShortcutKbd } from "../ui/kbd";
@@ -26,6 +25,7 @@ export function ComposerModelMenuTrigger(props: {
   accountLabel?: string | null | undefined;
   accountName?: string | null | undefined;
   accountAccentColor?: string | undefined;
+  accountIconDataUrl?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
   hasTrailingEffortBars?: boolean | undefined;
@@ -62,7 +62,6 @@ export function ComposerModelMenuTrigger(props: {
   if (!hasStatusLabelChanged && label.statusLabel !== initialStatusLabel) {
     setHasStatusLabelChanged(true);
   }
-  const ProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[props.provider];
   const hiddenTriggerTitle = [
     props.accountLabel,
     props.hideContextWindowLabel ? props.contextWindowLabel : null,
@@ -95,8 +94,9 @@ export function ComposerModelMenuTrigger(props: {
             freezesLabel ? "invisible" : hasShownPlaceholder && "composer-trigger-label-enter",
           )}
         >
-          <ProviderIcon
-            aria-hidden="true"
+          <ProviderAccountIcon
+            provider={props.provider}
+            iconDataUrl={props.accountIconDataUrl}
             className={cn(
               "size-3.5 shrink-0 opacity-100",
               getProviderIconClassName(props.provider, "text-[var(--color-text-foreground)]"),

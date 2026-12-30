@@ -9,6 +9,7 @@ import { providerCliCommandName } from "@synara/shared/providerCliProfiles";
 import type { ReactNode } from "react";
 
 import {
+  buildProviderInstanceSettingsPatch,
   getManageableProviderInstances,
   getProviderInstanceOptions,
   removeManageableProviderInstance,
@@ -38,6 +39,7 @@ import { SettingResetButton } from "../SettingControls";
 import { SettingsEmptyState } from "../SettingsPanelPrimitives";
 import { CodexDefaultAccountControl } from "./CodexDefaultAccountControl";
 import { ProviderAccentColorControl } from "./ProviderAccentColorControl";
+import { ProviderAccountIconControl } from "./ProviderAccountIconControl";
 import {
   ACCOUNT_STATUS_DOT_CLASS_NAME,
   ACCOUNT_STATUS_PILL_CLASS_NAME,
@@ -93,7 +95,12 @@ export function ProviderAccountEditor(props: {
   const resetDefaultAccount = () => {
     const explicit = props.settings.providerInstances[provider];
     if (!explicit) return;
-    const { accentColor: _accentColor, enabled: _enabled, ...rest } = explicit;
+    const {
+      accentColor: _accentColor,
+      enabled: _enabled,
+      iconDataUrl: _iconDataUrl,
+      ...rest
+    } = explicit;
     const next = { ...props.settings.providerInstances } as Record<string, ProviderInstanceConfig>;
     if (Object.keys(rest).length > 1) {
       next[provider] = rest;
@@ -134,7 +141,9 @@ export function ProviderAccountEditor(props: {
     const defaultIsCustomized =
       account.isDefault &&
       explicit !== undefined &&
-      (explicit.accentColor !== undefined || explicit.enabled === false);
+      (explicit.accentColor !== undefined ||
+        explicit.iconDataUrl !== undefined ||
+        explicit.enabled === false);
     const identity = providerAccountIdentityLabel(liveStatus);
     return (
       <div
@@ -148,7 +157,12 @@ export function ProviderAccountEditor(props: {
         aria-label={t("settings:account", { value0: account.label })}
       >
         <div className="flex items-start gap-3 border-b border-[color:var(--color-border)] bg-foreground/2 px-3 py-3">
-          <ProviderAccountAvatar provider={provider} accentColor={account.accentColor} size="md" />
+          <ProviderAccountAvatar
+            provider={provider}
+            accentColor={account.accentColor}
+            iconDataUrl={account.iconDataUrl}
+            size="md"
+          />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate text-ui-lg font-medium text-foreground">
@@ -252,6 +266,15 @@ export function ProviderAccountEditor(props: {
                 />
               </div>
             </div>
+            <ProviderAccountIconControl
+              value={account.iconDataUrl}
+              onChange={async (iconDataUrl) => {
+                const patch = buildProviderInstanceSettingsPatch(props.settings, instanceId, {
+                  iconDataUrl,
+                });
+                if (patch) await props.updateSettingsAndWait(patch);
+              }}
+            />
           </div>
         </ProviderAccountEditorSection>
 

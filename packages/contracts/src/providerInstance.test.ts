@@ -21,4 +21,24 @@ describe("ProviderInstanceConfigMap JSON codec", () => {
     expect(wire).toEqual(providerInstances);
     expect(Schema.decodeUnknownSync(providerInstancesCodec)(wire)).toEqual(providerInstances);
   });
+
+  it("round-trips an account PNG and rejects other icon sources", () => {
+    const iconDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQOhr3HwAElwJF/XRl9gAAAABJRU5ErkJggg==";
+    const instances = { codex_work: { driver: "codex", iconDataUrl } };
+    const encoded = Schema.encodeUnknownSync(providerInstancesCodec)(instances);
+    expect(Schema.decodeUnknownSync(providerInstancesCodec)(encoded)).toEqual(instances);
+    const isProviderInstances = Schema.is(ProviderInstanceConfigMap);
+    for (const invalid of [
+      "https://example.com/icon.png",
+      "data:image/svg+xml;base64,PHN2Zy8+",
+      "data:image/png;base64,PHN2Zy8+",
+      iconDataUrl.replace("AAAAEAAAAB", "AAADEAAAAB"),
+      iconDataUrl.replace("==", "AAAA".repeat(4_096)),
+    ]) {
+      expect(isProviderInstances({ codex_work: { driver: "codex", iconDataUrl: invalid } })).toBe(
+        false,
+      );
+    }
+  });
 });

@@ -54,10 +54,35 @@ export type ProviderInstanceEnvironmentVariable = typeof ProviderInstanceEnviron
 export const ProviderInstanceEnvironment = Schema.Array(ProviderInstanceEnvironmentVariable);
 export type ProviderInstanceEnvironment = typeof ProviderInstanceEnvironment.Type;
 
+export const PROVIDER_ACCOUNT_ICON_MAX_EDGE = 48;
+const PNG_DATA_URL_PREFIX = "data:image/png;base64,";
+
+export const ProviderAccountIconDataUrl = Schema.String.check(
+  Schema.isMaxLength(16_384),
+  Schema.isPattern(
+    /^data:image\/png;base64,(?=iVBORw0KGgoAAAANSUhEUg)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
+  ),
+  Schema.makeFilter((dataUrl: string) => {
+    const header = dataUrl.slice(PNG_DATA_URL_PREFIX.length, PNG_DATA_URL_PREFIX.length + 32);
+    if (!/^[A-Za-z0-9+/]{32}$/.test(header)) return false;
+    const bytes = Uint8Array.from(atob(header), (character) => character.charCodeAt(0));
+    const view = new DataView(bytes.buffer);
+    const width = view.getUint32(16);
+    const height = view.getUint32(20);
+    return (
+      width > 0 &&
+      height > 0 &&
+      width <= PROVIDER_ACCOUNT_ICON_MAX_EDGE &&
+      height <= PROVIDER_ACCOUNT_ICON_MAX_EDGE
+    );
+  }),
+);
+
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  iconDataUrl: Schema.optionalKey(ProviderAccountIconDataUrl),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(JsonUnknown),

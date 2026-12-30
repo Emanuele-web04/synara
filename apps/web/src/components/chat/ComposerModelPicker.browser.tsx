@@ -870,6 +870,27 @@ describe("ComposerModelPicker with several accounts", () => {
     }
   });
 
+  it("shows a custom icon only for the account it belongs to", async () => {
+    const iconDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQOhr3HwAElwJF/XRl9gAAAABJRU5ErkJggg==";
+    const screen = await mountPicker({
+      ...multiAccount,
+      selectedProviderInstanceId: "codex_work",
+      providerInstances: [CODEX_ACCOUNTS[0]!, { ...CODEX_ACCOUNTS[1]!, iconDataUrl }],
+    });
+    try {
+      const workTab = page.getByRole("tab", { name: "Codex · Work", exact: true });
+      const defaultTab = page.getByRole("tab", { name: "Codex", exact: true });
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      expect(workTab.element().querySelector("img")?.getAttribute("src")).toBe(iconDataUrl);
+      expect(workTab.element().querySelector("img")?.getAttribute("alt")).toBe("");
+      expect(defaultTab.element().querySelector("img")).toBeNull();
+      expect(trigger.element().querySelector("img")?.getAttribute("src")).toBe(iconDataUrl);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("collapses the account name to its dot in a narrow footer", async () => {
     const screen = await mountPicker({
       ...multiAccount,
