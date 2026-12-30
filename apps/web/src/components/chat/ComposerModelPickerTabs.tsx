@@ -8,14 +8,13 @@ import { type CSSProperties, type ReactNode } from "react";
 
 import { PlusIcon, StarFilledIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
-import { PROVIDER_ICON_COMPONENT_BY_PROVIDER } from "../ProviderIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   normalizeProviderAccentColor,
   providerAccountIdentityLabel,
   providerAccountQualifiedLabel,
 } from "~/lib/providerInstancePresentation";
-import { ProviderAccountDot } from "../ProviderAccountMark";
+import { ProviderAccountDot, ProviderAccountIcon } from "../ProviderAccountMark";
 import { SurfaceTabStrip } from "./chatHeaderControls";
 import { type ComposerModelPickerTab, STARRED_TAB } from "./ComposerModelPicker.logic";
 import {
@@ -79,6 +78,8 @@ export type ComposerModelPickerProviderTab = {
   name: string | null;
   dotted: boolean;
   accentColor?: string | undefined;
+  iconDataUrl?: string | undefined;
+  hideAccountName: boolean;
   identity: string | null;
   unavailableLabel: string | null;
   blocked: boolean;
@@ -160,6 +161,8 @@ export function resolveComposerModelPickerProviderTabs(input: {
             name: hasSiblingAccounts ? account.label : null,
             dotted: hasSiblingAccounts && !account.isDefault,
             accentColor: account.accentColor,
+            iconDataUrl: account.iconDataUrl,
+            hideAccountName: account.hideAccountName === true,
           }))
         : [
             {
@@ -168,6 +171,8 @@ export function resolveComposerModelPickerProviderTabs(input: {
               name: null,
               dotted: false,
               accentColor: undefined,
+              iconDataUrl: undefined,
+              hideAccountName: false,
             },
           ];
     return tabs.map((tab) => {
@@ -189,6 +194,8 @@ export function resolveComposerModelPickerProviderTabs(input: {
         name: tab.name,
         dotted: tab.dotted,
         accentColor: tab.accentColor,
+        iconDataUrl: tab.iconDataUrl,
+        hideAccountName: tab.hideAccountName,
         identity: providerAccountIdentityLabel(status),
         unavailableLabel: state.unavailableLabel,
         blocked: state.blocked,
@@ -223,7 +230,6 @@ export function ComposerModelPickerTabs(props: {
           <StarFilledIcon aria-hidden="true" className="size-3.5" />
         </PickerTabButton>
         {props.providerTabs.map((providerTab) => {
-          const TabIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[providerTab.provider];
           return (
             <PickerTabButton
               key={providerTab.instanceId}
@@ -239,8 +245,9 @@ export function ComposerModelPickerTabs(props: {
               accentColor={normalizeProviderAccentColor(providerTab.accentColor)}
               onSelect={() => props.onTabChange(providerTab.instanceId)}
             >
-              <TabIcon
-                aria-hidden="true"
+              <ProviderAccountIcon
+                provider={providerTab.provider}
+                iconDataUrl={providerTab.iconDataUrl}
                 className={cn(
                   "size-4 text-foreground",
                   providerTab.unavailableLabel !== null && "opacity-40",
@@ -251,7 +258,9 @@ export function ComposerModelPickerTabs(props: {
                 always={providerTab.dotted}
                 className="absolute top-0.5 left-4.5"
               />
-              {providerTab.name && props.tab === providerTab.instanceId ? (
+              {providerTab.name &&
+              !providerTab.hideAccountName &&
+              props.tab === providerTab.instanceId ? (
                 <span className="max-w-20 truncate text-ui-sm">{providerTab.name}</span>
               ) : null}
             </PickerTabButton>

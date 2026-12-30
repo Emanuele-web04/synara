@@ -535,6 +535,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         accountLabel={activeProviderTab?.name ? activeProviderTab.label : null}
         accountName={activeProviderTab?.dotted ? activeProviderTab.name : null}
         accountAccentColor={activeProviderTab?.accentColor}
+        accountIconDataUrl={activeProviderTab?.iconDataUrl}
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
         statusLabel={
           effortBarsLadder && props.showEffortLabel === false
@@ -546,7 +547,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}
         fastModeNotice={activeProvider === "claudeAgent" ? props.fastModeNotice : null}
-        collapseAccountName={props.collapseAccountName}
+        collapseAccountName={props.collapseAccountName || activeProviderTab?.hideAccountName}
         hideContextWindowLabel={props.hideContextWindowLabel}
         disabled={props.disabled}
         isMenuOpen={isMenuOpen}

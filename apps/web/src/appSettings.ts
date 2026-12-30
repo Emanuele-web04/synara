@@ -902,6 +902,8 @@ export interface ProviderInstanceOption {
   readonly driver: ProviderKind;
   readonly label: string;
   readonly accentColor?: string;
+  readonly iconDataUrl?: string;
+  readonly hideAccountName?: boolean;
   readonly enabled: boolean;
   readonly isDefault: boolean;
   readonly supported: true;
@@ -1024,6 +1026,8 @@ export function getProviderInstanceOptions(
       driver: raw.driver,
       label,
       ...(accentColor ? { accentColor } : {}),
+      ...(raw.iconDataUrl ? { iconDataUrl: raw.iconDataUrl } : {}),
+      ...(raw.hideAccountName === true ? { hideAccountName: true } : {}),
       enabled: raw.enabled !== false && config.enabled !== false,
       isDefault,
       supported: true,
@@ -1215,6 +1219,8 @@ export function getManageableProviderInstances(
 export interface ProviderInstancePatch {
   readonly displayName?: string | undefined;
   readonly accentColor?: string | null | undefined;
+  readonly iconDataUrl?: string | null | undefined;
+  readonly hideAccountName?: boolean | undefined;
   readonly enabled?: boolean | undefined;
   readonly environment?: ProviderInstanceEnvironment | undefined;
   readonly config?: Record<string, unknown> | undefined;
@@ -1272,6 +1278,7 @@ export function buildProviderInstanceSettingsPatch(
   const {
     displayName: existingDisplayName,
     accentColor: existingAccentColor,
+    iconDataUrl: existingIconDataUrl,
     environment: existingEnvironment,
     ...existingRest
   } = existing;
@@ -1279,6 +1286,7 @@ export function buildProviderInstanceSettingsPatch(
     patch.displayName !== undefined ? patch.displayName.trim() : existingDisplayName;
   const accentColor =
     patch.accentColor !== undefined ? (patch.accentColor ?? undefined) : existingAccentColor;
+  const iconDataUrl = patch.iconDataUrl !== undefined ? patch.iconDataUrl : existingIconDataUrl;
   const environment = patch.environment !== undefined ? patch.environment : existingEnvironment;
   return {
     providerInstances: {
@@ -1287,6 +1295,8 @@ export function buildProviderInstanceSettingsPatch(
         ...existingRest,
         ...(displayName ? { displayName } : {}),
         ...(accentColor ? { accentColor } : {}),
+        ...(iconDataUrl ? { iconDataUrl } : {}),
+        ...(patch.hideAccountName !== undefined ? { hideAccountName: patch.hideAccountName } : {}),
         ...(environment && environment.length > 0 ? { environment } : {}),
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         ...(patch.config

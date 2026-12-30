@@ -69,6 +69,8 @@ function readyProvider(provider: ProviderKind): ServerProviderStatus {
 }
 
 const GPT_5_WORK = "gpt-5-work" as ModelSlug;
+const ACCOUNT_ICON_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQOhr3HwAElwJF/XRl9gAAAABJRU5ErkJggg==";
 
 const CODEX_ACCOUNTS: ReadonlyArray<ProviderModelPickerInstance> = [
   { instanceId: "codex", provider: "codex", label: "Codex", enabled: true, isDefault: true },
@@ -865,6 +867,58 @@ describe("ComposerModelPicker with several accounts", () => {
       expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_WORK, {
         instanceId: "codex_work",
       });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("shows a custom icon only for the account it belongs to", async () => {
+    const screen = await mountPicker({
+      ...multiAccount,
+      selectedProviderInstanceId: "codex_work",
+      providerInstances: [
+        CODEX_ACCOUNTS[0]!,
+        { ...CODEX_ACCOUNTS[1]!, iconDataUrl: ACCOUNT_ICON_DATA_URL },
+      ],
+    });
+    try {
+      const workTab = page.getByRole("tab", { name: "Codex · Work", exact: true });
+      const defaultTab = page.getByRole("tab", { name: "Codex", exact: true });
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      expect(workTab.element().querySelector("img")?.getAttribute("src")).toBe(
+        ACCOUNT_ICON_DATA_URL,
+      );
+      expect(workTab.element().querySelector("img")?.getAttribute("alt")).toBe("");
+      expect(defaultTab.element().querySelector("img")).toBeNull();
+      expect(trigger.element().querySelector("img")?.getAttribute("src")).toBe(
+        ACCOUNT_ICON_DATA_URL,
+      );
+      expect(workTab.element().textContent).toBe("Work");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("keeps icon-only accounts using a built-in glyph named for assistive technology", async () => {
+    const screen = await mountPicker({
+      ...multiAccount,
+      selectedProviderInstanceId: "codex_work",
+      providerInstances: [CODEX_ACCOUNTS[0]!, { ...CODEX_ACCOUNTS[1]!, hideAccountName: true }],
+    });
+    try {
+      const workTab = page.getByRole("tab", { name: "Codex · Work", exact: true });
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      await expect.element(workTab).toHaveAttribute("aria-selected", "true");
+      expect(workTab.element().textContent).toBe("");
+      expect(workTab.element().querySelector("svg")).not.toBeNull();
+      expect(workTab.element().querySelector("img")).toBeNull();
+      await expect
+        .element(trigger.getByText("Codex · Work", { exact: true }))
+        .toHaveClass("sr-only");
+      await expect.element(trigger).toHaveAttribute("title", "Codex · Work");
+      expect(
+        trigger.element().querySelector("[data-composer-model-label]")?.textContent,
+      ).toBeTruthy();
     } finally {
       await screen.unmount();
     }
