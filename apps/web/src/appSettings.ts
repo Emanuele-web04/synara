@@ -459,6 +459,8 @@ export const AppSettingsSchema = Schema.Struct({
   ).pipe(withDefaults(() => ["authored", "reviewRequested"] as const)),
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
   inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Beta: the Inbox opens as a triage feed of what needs the user.
+  inboxTriageFeed: Schema.Boolean.pipe(withDefaults(() => false)),
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(withDefaults(() => DEFAULT_THREAD_TITLE_MAX_WORDS)),
   showChatsSection: Schema.Boolean.pipe(withDefaults(() => true)),

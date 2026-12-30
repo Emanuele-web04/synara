@@ -21,7 +21,6 @@ import { resolveProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
 import { useActivityThreads } from "~/hooks/useActivityThreads";
 import { useDismissedThreadStatusKeys } from "~/hooks/useDismissedThreadStatusKeys";
 import { useNowMs } from "~/hooks/useNowMs";
-import { githubInboxReviewBadgeQueryOptions } from "~/lib/pullRequestReactQuery";
 import {
   deriveProviderUsageDisplayRows,
   providerUsageProgressTrackProps,
@@ -32,12 +31,9 @@ import {
   serverRecapQueryOptions,
 } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
-import { ensureNativeApi } from "~/nativeApi";
-import { automationAttentionCount, automationQueryKey } from "~/routes/-automations.shared";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "~/settingsPanelStyles";
 import { useStore } from "~/store";
 import { createAccountRateLimitThreadsSelector } from "~/storeSelectors";
-import { useTasksSurfaceEnabled } from "~/tasksSurface";
 import type { Project } from "~/types";
 import { formatNumber } from "@synara/profile-ui/formatting";
 import { ProjectSidebarIcon } from "../ProjectSidebarIcon";
@@ -45,14 +41,12 @@ import { ProviderIcon } from "../ProviderIcon";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { RouteSurfaceHeader } from "../RouteSurface";
 import { WorkspaceSurfaceComputerPicker } from "../hosts/ComputerPicker";
-import { resolvePullRequestReviewBadge } from "../Sidebar.logic";
 import {
   collectUnreadActivityThreads,
   markActivityThreadsRead,
 } from "../SidebarActivityView.logic";
-import { TaskCardSurface, useTaskSelection } from "../tasks/TaskCardSurface";
+import { TaskCardSurface } from "../tasks/TaskCardSurface";
 import { toLocalDueDate } from "../tasks/tasks.logic";
-import { useTaskRows, useTodoList, useTodoMutations } from "../tasks/useTodos";
 import { UsageProgressTrack } from "../UsageProgressTrack";
 import {
   groupInboxThreads,
@@ -61,7 +55,6 @@ import {
   recapTokens,
   previousDayCutoffMs,
   resolveInboxDay,
-  selectInboxTasks,
   sumRecapBefore,
   summarizeInboxSlots,
   type InboxDay,
@@ -83,6 +76,9 @@ import {
 import { InboxTaskList } from "./InboxTaskList";
 import { InboxRecapHistory } from "./InboxRecapHistory";
 import { InboxTasks } from "./InboxTasks";
+import { InboxTriageView } from "./InboxTriageView";
+import { useInboxTasks } from "./useInboxTasks";
+import { useInboxAttentionLinks } from "./useInboxAttentionLinks";
 import { t, useTranslation } from "~/i18n";
 
 // Refresh at most this often so busy automations cannot keep the server's recap query running back to back.
@@ -535,7 +531,13 @@ function SavedRecapDigest({ saved }: { saved: SavedInboxRecap }) {
   );
 }
 
+/** The Inbox route: the triage feed when its Beta setting is on, else the day view. */
 export default function InboxView() {
+  const { settings } = useAppSettings();
+  return settings.inboxTriageFeed && INBOX_ON ? <InboxTriageView /> : <InboxDayView />;
+}
+
+function InboxDayView() {
   const { t, formatLocale } = useTranslation();
 
   const navigate = useNavigate();
@@ -603,15 +605,7 @@ export default function InboxView() {
       live: false,
     }),
   );
-  const reviewRequestQuery = useQuery({
-    ...githubInboxReviewBadgeQueryOptions(settings.githubInboxSort),
-    enabled: inboxAvailable && projects.some((project) => project.kind === "project"),
-  });
-  const automationsQuery = useQuery({
-    queryKey: automationQueryKey,
-    queryFn: () => ensureNativeApi().automation.list({}),
-    enabled: inboxAvailable,
-  });
+  const { reviewRequests, automationAttention } = useInboxAttentionLinks(inboxAvailable);
   const usageQuery = useQuery(serverAllProviderUsageQueryOptions(inboxAvailable));
   const quotaSnapshots = useMemo(
     () =>
@@ -622,15 +616,7 @@ export default function InboxView() {
   );
   const quota = useQuotaSummaries(quotaSnapshots);
 
-  const reviewRequestBadge = resolvePullRequestReviewBadge(reviewRequestQuery.data);
-  const reviewRequests =
-    reviewRequestBadge && reviewRequestQuery.data
-      ? { count: reviewRequestQuery.data.count, badge: reviewRequestBadge }
-      : null;
   const reviewRequestCount = reviewRequests?.count ?? 0;
-  const automationAttention = automationsQuery.data
-    ? automationAttentionCount(automationsQuery.data.runs)
-    : 0;
   const hasTasks =
     groups.needsYou.length +
       groups.working.length +
@@ -651,16 +637,9 @@ export default function InboxView() {
   const markAllRead = () => markActivityThreadsRead(unreadThreads, markThreadVisited);
   const dateLabel = new Intl.DateTimeFormat(formatLocale, LONG_DATE_OPTIONS).format(nowMs);
 
-  const tasksAvailable = useTasksSurfaceEnabled() && inboxAvailable;
-  const { todos } = useTodoList(tasksAvailable);
-  const todoMutations = useTodoMutations();
-  const taskNowMs = useNowMs(tasksAvailable, 15_000);
-  const now = useMemo(() => new Date(taskNowMs), [taskNowMs]);
-  const taskRows = useTaskRows(todos, now);
-  const dayEndMs = day.toMs;
-  const inboxTasks = useMemo(
-    () => selectInboxTasks(taskRows, { fromMs: dayStartMs, toMs: dayEndMs }, taskNowMs),
-    [dayEndMs, dayStartMs, taskNowMs, taskRows],
+  const { tasksAvailable, now, todoMutations, inboxTasks, taskSelection } = useInboxTasks(
+    inboxAvailable,
+    day,
   );
   const taskCounts = tasksAvailable
     ? {
@@ -669,7 +648,6 @@ export default function InboxView() {
         overdue: inboxTasks.overdue,
       }
     : undefined;
-  const taskSelection = useTaskSelection(taskRows, todoMutations);
   const taskDigest = buildTaskDigest(taskCounts);
   const openTaskCount = tasksAvailable ? inboxTasks.open.length : 0;
   const taskSummary =
