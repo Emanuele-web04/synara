@@ -121,6 +121,16 @@ export function LayoutSettingsView(binding: AppSettingsBinding) {
       <SettingsSection title="settings:general_sidebarSections">
         <BooleanSettingRow
           {...binding}
+          id="setting-hide-unfiled"
+          settingKey="hideUnfiled"
+          title="settings:sidebarHideUnfiled"
+          description="settings:sidebarHideUnfiledDescription"
+          resetLabel="settings:sidebarHideUnfiled"
+          ariaLabel="settings:sidebarHideUnfiled"
+        />
+
+        <BooleanSettingRow
+          {...binding}
           id="setting-chats"
           settingKey="showChatsSection"
           title="workspace:general_chats"
@@ -159,6 +169,26 @@ export function LayoutSettingsView(binding: AppSettingsBinding) {
           description="settings:nestAgentCreatedThreadsDescription"
           resetLabel="settings:childThreadsReset"
           ariaLabel="settings:nestAgentCreatedThreadsAria"
+        />
+
+        <BooleanSettingRow
+          {...binding}
+          id="setting-sidebar-bug-report"
+          settingKey="showSidebarBugReport"
+          title="settings:sidebarBugReport"
+          description="settings:sidebarBugReportDescription"
+          resetLabel="settings:sidebarBugReport"
+          ariaLabel="settings:sidebarBugReport"
+        />
+
+        <BooleanSettingRow
+          {...binding}
+          id="setting-sidebar-help"
+          settingKey="showSidebarHelp"
+          title="settings:sidebarHelp"
+          description="settings:sidebarHelpDescription"
+          resetLabel="settings:sidebarHelp"
+          ariaLabel="settings:sidebarHelp"
         />
       </SettingsSection>
 

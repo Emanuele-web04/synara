@@ -5513,12 +5513,14 @@ export default function Sidebar() {
               ? (item.project.spaceId ?? null)
               : (remoteProjectSpaces.get(item.entry.key) ?? null),
           voidSpace,
+          hideUnfiled: appSettings.hideUnfiled,
         },
         t,
       ),
     [
       activeSpaceId,
       allStandardProjectsBase,
+      appSettings.hideUnfiled,
       remoteProjects,
       remoteProjectSpaces,
       spaces,
@@ -7513,6 +7515,19 @@ export default function Sidebar() {
         run: openBugReport,
         icon: BugReportIcon,
       },
+      ...(!appSettings.showSidebarHelp
+        ? [
+            {
+              id: "open-docs",
+              label: t("workspace:showDocumentation"),
+              description: t("workspace:searchPalette_openDocsDescription"),
+              keywords: ["docs", "help", "support"],
+              requiresQuery: true,
+              run: () => openExternalLink(SYNARA_DOCS_URL),
+              icon: BookIcon,
+            } satisfies SidebarSearchAction,
+          ]
+        : []),
       {
         id: "feedback",
         label: t("workspace:feedbackSynara"),
@@ -7573,6 +7588,7 @@ export default function Sidebar() {
     ],
     [
       addProjectShortcutLabel,
+      appSettings.showSidebarHelp,
       handleSelectSpace,
       handleStartAddProject,
       importThreadShortcutLabel,
@@ -8154,16 +8170,18 @@ export default function Sidebar() {
             void navigate({ to: "/settings", search: { section: "usage", computer: "local" } });
           }}
         />
-        <SidebarIconButton
-          icon={BugReportIcon}
-          iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
-          className={appRailButtonClassName(false)}
-          label={t("workspace:reportABug")}
-          tooltip={t("workspace:reportABug")}
-          tooltipSide="right"
-          onClick={openBugReport}
-        />
-        <SidebarHelpMenu inRail {...sidebarHelpMenuProps} />
+        {appSettings.showSidebarBugReport ? (
+          <SidebarIconButton
+            icon={BugReportIcon}
+            iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
+            className={appRailButtonClassName(false)}
+            label={t("workspace:reportABug")}
+            tooltip={t("workspace:reportABug")}
+            tooltipSide="right"
+            onClick={openBugReport}
+          />
+        ) : null}
+        {appSettings.showSidebarHelp ? <SidebarHelpMenu inRail {...sidebarHelpMenuProps} /> : null}
         {showDesktopUpdateButton && desktopUpdateState ? (
           <DesktopUpdateRailButton
             state={desktopUpdateState}
@@ -8436,6 +8454,7 @@ export default function Sidebar() {
                         activeSpaceId={activeSpaceId}
                         activityBySpaceId={spaceActivityById}
                         voidSpace={voidSpace}
+                        hideUnfiled={appSettings.hideUnfiled}
                         onSelect={handleSelectSpace}
                         onCreate={() => openSpaceCreator()}
                         onEdit={(space) => openSpaceEditor(space.id)}

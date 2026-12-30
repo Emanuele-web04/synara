@@ -14,6 +14,7 @@
   "toolCallDetails_diffSection": "Diff",
   "toolCallDetails_diffUnavailable": "Diff unavailable: the edit could not be placed in the file.",
   "docs": "Docs",
+  "searchPalette_openDocsDescription": "Open the Synara documentation.",
   "fork": "Fork",
   "grid": "Grid",
   "help": "Help",

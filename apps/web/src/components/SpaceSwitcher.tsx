@@ -115,6 +115,7 @@ function SpaceTab(props: {
   hint?: string;
   shortcutLabel?: string | null;
   active: boolean;
+  focusable?: boolean | undefined;
   activityTone: SpaceActivityTone | null;
   onSelect: () => void;
   onEdit: () => void;
@@ -169,7 +170,7 @@ function SpaceTab(props: {
             role="tab"
             data-space-tab
             aria-selected={props.active}
-            tabIndex={props.active ? 0 : -1}
+            tabIndex={props.active || props.focusable ? 0 : -1}
             aria-label={[props.name, props.hint, toneLabel].filter(Boolean).join(", ")}
             onClick={props.onSelect}
             onDoubleClick={props.onEdit}
@@ -213,6 +214,7 @@ function SortableSpaceTab(props: {
   space: Space;
   shortcutLabel: string | null;
   active: boolean;
+  focusable: boolean;
   activityTone: SpaceActivityTone | null;
   onSelect: () => void;
   onEdit: () => void;
@@ -228,6 +230,7 @@ function SortableSpaceTab(props: {
       name={props.space.name}
       shortcutLabel={props.shortcutLabel}
       active={props.active}
+      focusable={props.focusable}
       activityTone={props.activityTone}
       gestureHint="Double-click to edit · Drag to reorder"
       onSelect={props.onSelect}
@@ -340,6 +343,7 @@ interface SpaceSwitcherProps {
   activeSpaceId: SpaceId | null;
   activityBySpaceId: ReadonlyMap<SpaceId | null, SpaceActivityTone>;
   voidSpace: VoidSpacePresentation;
+  hideUnfiled?: boolean;
   onSelect: (spaceId: SpaceId | null) => void;
   onCreate: () => void;
   onEdit: (space: Space) => void;
@@ -431,23 +435,25 @@ function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
 
   return (
     <div className="mb-2">
-      <div
-        className={cn(
-          "flex h-7 min-w-0 items-center px-2 py-0.5",
-          SIDEBAR_SECTION_LABEL_CLASS_NAME,
-        )}
-      >
-        <SpaceNameLabel
-          // Keyed by active space so switching mid-edit discards the draft instead of binding the input to another space's rename handler.
-          key={spaceKey(activeSpaceId)}
-          displayName={activeSpaceName}
-          takenNames={takenNames}
-          onRename={(name) => {
-            if (activeSpace) props.onRenameSpace(activeSpace, name);
-            else props.onRenameVoid(name);
-          }}
-        />
-      </div>
+      {!props.hideUnfiled || activeSpaceId !== null ? (
+        <div
+          className={cn(
+            "flex h-7 min-w-0 items-center px-2 py-0.5",
+            SIDEBAR_SECTION_LABEL_CLASS_NAME,
+          )}
+        >
+          <SpaceNameLabel
+            // Keyed by active space so switching mid-edit discards the draft instead of binding the input to another space's rename handler.
+            key={spaceKey(activeSpaceId)}
+            displayName={activeSpaceName}
+            takenNames={takenNames}
+            onRename={(name) => {
+              if (activeSpace) props.onRenameSpace(activeSpace, name);
+              else props.onRenameVoid(name);
+            }}
+          />
+        </div>
+      ) : null}
 
       {/* px-1 centres a 24px tab's glyph on the same x as a project row's glyph; gap-1 because washed adjacent tabs blob together at 2px. */}
       <div className="flex items-center gap-1 px-1">
@@ -462,23 +468,24 @@ function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
             dragEndedRef.current = false;
           }}
         >
-          {/* Void keeps its place at the head even when renamed: it is not a stored row, so it has no sort order to move. */}
-          <SpaceTab
-            icon={props.voidSpace.icon}
-            name={props.voidSpace.name}
-            hint="Unassigned projects"
-            gestureHint="Double-click to edit"
-            shortcutLabel={props.jumpShortcutLabelForTab?.(0) ?? null}
-            active={activeSpaceId === null}
-            activityTone={props.activityBySpaceId.get(null) ?? null}
-            onSelect={() => selectFromClick(null)}
-            onEdit={props.onEditVoid}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setContextState({ space: null, position: { x: event.clientX, y: event.clientY } });
-            }}
-            onProjectDrop={(projectId) => props.onDropProject(projectId, null)}
-          />
+          {!props.hideUnfiled ? (
+            <SpaceTab
+              icon={props.voidSpace.icon}
+              name={props.voidSpace.name}
+              hint="Unassigned projects"
+              gestureHint="Double-click to edit"
+              shortcutLabel={props.jumpShortcutLabelForTab?.(0) ?? null}
+              active={activeSpaceId === null}
+              activityTone={props.activityBySpaceId.get(null) ?? null}
+              onSelect={() => selectFromClick(null)}
+              onEdit={props.onEditVoid}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setContextState({ space: null, position: { x: event.clientX, y: event.clientY } });
+              }}
+              onProjectDrop={(projectId) => props.onDropProject(projectId, null)}
+            />
+          ) : null}
 
           <DndContext
             sensors={sensors}
@@ -516,6 +523,7 @@ function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
                     space={space}
                     shortcutLabel={props.jumpShortcutLabelForTab?.(index + 1) ?? null}
                     active={activeSpaceId === space.id}
+                    focusable={Boolean(props.hideUnfiled && activeSpaceId === null && index === 0)}
                     activityTone={props.activityBySpaceId.get(space.id) ?? null}
                     onSelect={() => selectFromClick(space.id)}
                     onEdit={() => props.onEdit(space)}
