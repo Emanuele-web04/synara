@@ -2506,7 +2506,7 @@ export default function ChatView({
     ? threadWorkspaceCwd
     : activeProject
       ? resolveThreadBranchSourceCwd({
-          projectCwd: activeProject.cwd,
+          projectCwd: resolvedThreadWorkingDirectory ?? activeProject.cwd,
           worktreePath: resolvedThreadWorktreePath,
         })
       : null;
@@ -2907,7 +2907,8 @@ export default function ChatView({
     [activeThread?.messages],
   );
   // Left to React Compiler: the hand-written dep array could not be preserved (it cannot prove threadWorkspaceCwd is unmutated) and bailed out.
-  const terminalRuntimeProjectCwd = isGroupContainer ? threadWorkspaceCwd : activeProjectCwd;
+  const terminalRuntimeProjectCwd =
+    isGroupContainer || !activeThreadWorktreePath ? threadWorkspaceCwd : activeProjectCwd;
   const threadTerminalRuntimeEnv = terminalRuntimeProjectCwd
     ? projectScriptRuntimeEnv({
         project: {

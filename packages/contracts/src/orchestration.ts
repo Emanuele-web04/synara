@@ -1481,6 +1481,14 @@ const ThreadDeleteCommand = Schema.Struct({
   requireActive: Schema.optional(Schema.Boolean),
 });
 
+const ThreadMoveCommand = Schema.Struct({
+  type: Schema.Literal("thread.move"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  sourceProjectId: ProjectId,
+  targetProjectId: ProjectId,
+});
+
 const ThreadArchiveCommand = Schema.Struct({
   type: Schema.Literal("thread.archive"),
   commandId: CommandId,
@@ -1890,6 +1898,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadHandoffCreateCommand,
   ThreadForkCreateCommand,
   ThreadDeleteCommand,
+  ThreadMoveCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
   ThreadMetaUpdateCommand,
@@ -1930,6 +1939,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadHandoffCreateCommand,
   ThreadForkCreateCommand,
   ThreadDeleteCommand,
+  ThreadMoveCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
   ThreadMetaUpdateCommand,
@@ -2411,6 +2421,7 @@ export type ThreadProviderHandoff = typeof ThreadProviderHandoff.Type;
 
 export const ThreadMetaUpdatedPayload = Schema.Struct({
   ...UsageLimitRecoveryFields,
+  projectId: Schema.optional(ProjectId),
   threadId: ThreadId,
   title: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
