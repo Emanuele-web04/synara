@@ -121,6 +121,16 @@ export function LayoutSettingsView(binding: AppSettingsBinding) {
       <SettingsSection title="settings:general_sidebarSections">
         <BooleanSettingRow
           {...binding}
+          id="setting-hide-unfiled"
+          settingKey="hideUnfiled"
+          title="settings:sidebarHideUnfiled"
+          description="settings:sidebarHideUnfiledDescription"
+          resetLabel="settings:sidebarHideUnfiled"
+          ariaLabel="settings:sidebarHideUnfiled"
+        />
+
+        <BooleanSettingRow
+          {...binding}
           id="setting-chats"
           settingKey="showChatsSection"
           title="workspace:general_chats"

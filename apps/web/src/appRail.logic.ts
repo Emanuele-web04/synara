@@ -230,6 +230,7 @@ export function buildRailSpacesSections<T>(
     activeSpaceId: SpaceId | null;
     spaceIdOf: (item: T) => SpaceId | null;
     voidSpace: VoidSpacePresentation;
+    hideUnfiled?: boolean;
   },
   translate: typeof t = t,
 ): RailSpacesSection<T>[] {
@@ -241,7 +242,7 @@ export function buildRailSpacesSections<T>(
     const key = spaceKey(spaceId);
     orderedKeys.add(key);
     const group = groupByKey.get(key);
-    if (!group && spaceId === null) continue;
+    if (spaceId === null && (!group || input.hideUnfiled)) continue;
     sections.push({
       key,
       spaceId,
@@ -259,7 +260,7 @@ export function buildRailSpacesSections<T>(
       });
     }
   }
-  if (sections.length === 0) {
+  if (sections.length === 0 && !input.hideUnfiled) {
     sections.push({ key: spaceKey(null), spaceId: null, name: input.voidSpace.name, items: [] });
   }
   return sections;

@@ -5513,12 +5513,14 @@ export default function Sidebar() {
               ? (item.project.spaceId ?? null)
               : (remoteProjectSpaces.get(item.entry.key) ?? null),
           voidSpace,
+          hideUnfiled: appSettings.hideUnfiled,
         },
         t,
       ),
     [
       activeSpaceId,
       allStandardProjectsBase,
+      appSettings.hideUnfiled,
       remoteProjects,
       remoteProjectSpaces,
       spaces,
@@ -8436,6 +8438,7 @@ export default function Sidebar() {
                         activeSpaceId={activeSpaceId}
                         activityBySpaceId={spaceActivityById}
                         voidSpace={voidSpace}
+                        hideUnfiled={appSettings.hideUnfiled}
                         onSelect={handleSelectSpace}
                         onCreate={() => openSpaceCreator()}
                         onEdit={(space) => openSpaceEditor(space.id)}

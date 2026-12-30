@@ -356,6 +356,8 @@
   "sideChatExpiry": "Side chat expiry",
   "maxTitleWords": "Max title words",
   "general_sidebarSections": "Sidebar sections",
+  "sidebarHideUnfiled": "Hide Unfiled",
+  "sidebarHideUnfiledDescription": "Hide the space for unassigned projects in the sidebar. Search can still open the space and its projects.",
   "terminalCommand": "Terminal command",
   "timestampFormat": "Timestamp format",
   "worktrees_worktreeDeleted": "Worktree deleted",

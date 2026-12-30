@@ -277,6 +277,32 @@ describe("buildRailSpacesSections", () => {
     ]);
   });
 
+  it("can omit Unfiled without changing named spaces or their projects", () => {
+    const items = [
+      { id: "unassigned", spaceId: null },
+      { id: "work-project", spaceId: work },
+    ];
+    const input = {
+      items,
+      spaces,
+      activeSpaceId: null,
+      spaceIdOf: (item: (typeof items)[number]) => item.spaceId,
+      voidSpace: DEFAULT_VOID_SPACE,
+    };
+    expect(buildRailSpacesSections(input).map((section) => section.spaceId)).toEqual([
+      null,
+      work,
+      home,
+    ]);
+    expect(buildRailSpacesSections({ ...input, hideUnfiled: true })).toMatchObject([
+      { spaceId: work, items: [items[1]] },
+      { spaceId: home, items: [] },
+    ]);
+    expect(buildRailSpacesSections({ ...input, spaces: [], items: [], hideUnfiled: true })).toEqual(
+      [],
+    );
+  });
+
   it("falls back to a single Void section when there is nothing else", () => {
     const sections = buildRailSpacesSections({
       items: [] as { spaceId: SpaceId | null }[],
