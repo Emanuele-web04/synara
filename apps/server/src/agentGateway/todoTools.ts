@@ -2,15 +2,19 @@ import { createHash } from "node:crypto";
 
 import {
   ProjectId,
+  TODO_LABEL_MAX_LENGTH,
+  TODO_LABELS_MAX_COUNT,
   TODO_NOTES_MAX_LENGTH,
   TODO_TITLE_MAX_LENGTH,
   TodoCreateInput,
   TodoId,
   TodoPriority,
+  TodoStatus,
   TodoUpdateInput,
   type OrchestrationThreadShell,
   type Todo,
 } from "@synara/contracts";
+import { todoStatus } from "@synara/shared/todo";
 import { Effect, Option, Schema } from "effect";
 
 import {
@@ -34,6 +38,8 @@ export interface TodoToolsInput {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown, never>;
+  /** Off on Stable, where the to-do service refuses both fields: the tools don't offer them. */
+  readonly statusAndLabels: boolean;
 }
 
 const MAX_LISTED_TODOS = 200;
@@ -51,6 +57,22 @@ const TODO_FIELD_PROPERTIES = {
     description: "Optional details. An agent the to-do is later handed to receives them.",
   },
   priority: { type: "string", enum: TodoPriority.literals },
+} as const;
+
+const STATUS_AND_LABELS_PROPERTIES = {
+  status: {
+    type: "string",
+    enum: TodoStatus.literals,
+    description:
+      'Where the to-do stands. "done" and "canceled" close it; any other status reopens it.',
+  },
+  labels: {
+    type: "array",
+    items: { type: "string", maxLength: TODO_LABEL_MAX_LENGTH },
+    maxItems: TODO_LABELS_MAX_COUNT,
+    description:
+      "The to-do's whole set of label names; send [] to clear it. Reuse names from synara_list_todos where they fit.",
+  },
 } as const;
 
 function todoIdForRequest(callerThreadId: string, requestId: string): TodoId {
@@ -72,14 +94,17 @@ function pickSentArgs(
   return picked;
 }
 
-function toToolTodo(todo: Todo, options?: { readonly previewNotes?: boolean }) {
-  const cutsNotes =
-    options?.previewNotes === true && todo.notes.length > LISTED_NOTES_PREVIEW_CHARS;
+function toToolTodo(
+  todo: Todo,
+  options: { readonly statusAndLabels: boolean; readonly previewNotes?: boolean },
+) {
+  const cutsNotes = options.previewNotes === true && todo.notes.length > LISTED_NOTES_PREVIEW_CHARS;
   return {
     id: todo.id,
     title: todo.title,
     notes: cutsNotes ? todo.notes.slice(0, LISTED_NOTES_PREVIEW_CHARS) : todo.notes,
     ...(cutsNotes ? { notesTruncated: true } : {}),
+    ...(options.statusAndLabels ? { status: todoStatus(todo), labels: todo.labels } : {}),
     priority: todo.priority,
     projectId: todo.projectId,
     dueDate: todo.dueDate,
@@ -92,7 +117,11 @@ function toToolTodo(todo: Todo, options?: { readonly previewNotes?: boolean }) {
 }
 
 export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<ToolEntry> {
-  const { todos, snapshotQuery, workspacePaths, requireThreadShell } = input;
+  const { todos, snapshotQuery, workspacePaths, requireThreadShell, statusAndLabels } = input;
+  const fieldProperties = {
+    ...TODO_FIELD_PROPERTIES,
+    ...(statusAndLabels ? STATUS_AND_LABELS_PROPERTIES : {}),
+  };
 
   const readArgs = <A>(read: () => A): Effect.Effect<A, ToolInputError> =>
     Effect.try({
@@ -159,8 +188,8 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
         type: "object",
         properties: {
           requestId: { type: "string", maxLength: 256, description: "Idempotency key." },
-          ...TODO_FIELD_PROPERTIES,
-          priority: { ...TODO_FIELD_PROPERTIES.priority, description: 'Defaults to "none".' },
+          ...fieldProperties,
+          priority: { ...fieldProperties.priority, description: 'Defaults to "none".' },
           dueDate: {
             type: "string",
             description: "Due day in the user's calendar, as YYYY-MM-DD.",
@@ -191,7 +220,7 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
         const fields = yield* readArgs(() =>
           Schema.decodeUnknownSync(TodoCreateInput)({
             id: todoIdForRequest(context.callerThreadId, requestId),
-            ...pickSentArgs(args, ["title", "notes", "priority", "dueDate"]),
+            ...pickSentArgs(args, ["title", "notes", "status", "labels", "priority", "dueDate"]),
             projectId,
           }),
         );
@@ -203,7 +232,7 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
             ),
           );
         }
-        return mcpToolResultJson({ todo: toToolTodo(todo) });
+        return mcpToolResultJson({ todo: toToolTodo(todo, { statusAndLabels }) });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
   };
 
@@ -244,7 +273,10 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
               new ToolInputError(`To-do "${filter.todoId}" was not found.`),
             );
           }
-          return mcpToolResultJson({ todos: [toToolTodo(todo)], truncated: false });
+          return mcpToolResultJson({
+            todos: [toToolTodo(todo, { statusAndLabels })],
+            truncated: false,
+          });
         }
         const matching = all.filter(
           (todo) =>
@@ -254,7 +286,7 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
         return mcpToolResultJson({
           todos: matching
             .slice(0, MAX_LISTED_TODOS)
-            .map((todo) => toToolTodo(todo, { previewNotes: true })),
+            .map((todo) => toToolTodo(todo, { statusAndLabels, previewNotes: true })),
           truncated: matching.length > MAX_LISTED_TODOS,
         });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
@@ -271,7 +303,7 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
         type: "object",
         properties: {
           todoId: { type: "string" },
-          ...TODO_FIELD_PROPERTIES,
+          ...fieldProperties,
           dueDate: {
             type: ["string", "null"],
             description: "Due day in the user's calendar, as YYYY-MM-DD. Pass null to clear it.",
@@ -295,13 +327,13 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
         const todoId = yield* readArgs(() => readStringArg(args, "todoId", { required: true })!);
         const changes = pickSentArgs(
           args,
-          ["title", "notes", "priority", "dueDate", "projectId", "completed"],
+          ["title", "notes", "status", "labels", "priority", "dueDate", "projectId", "completed"],
           ["dueDate", "projectId"],
         );
         if (Object.keys(changes).length === 0) {
           return yield* Effect.fail(
             new ToolInputError(
-              "Nothing to update: send title, notes, priority, dueDate, projectId, or completed.",
+              `Nothing to update: send title, notes, ${statusAndLabels ? "status, labels, " : ""}priority, dueDate, projectId, or completed.`,
             ),
           );
         }
@@ -312,7 +344,7 @@ export function makeAgentGatewayTodoTools(input: TodoToolsInput): ReadonlyArray<
           Schema.decodeUnknownSync(TodoUpdateInput)({ id: todoId, ...changes }),
         );
         const todo = yield* todos.update(fields).pipe(Effect.mapError(toToolError));
-        return mcpToolResultJson({ todo: toToolTodo(todo) });
+        return mcpToolResultJson({ todo: toToolTodo(todo, { statusAndLabels }) });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
   };
 

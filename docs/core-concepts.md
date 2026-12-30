@@ -72,6 +72,12 @@ decoration pauses while its chat is hidden.
   to-do is unrelated to it. `synara_list_todos` reads the list and `synara_update_todo` edits a
   to-do or marks it done. Adding a to-do starts no agent work; handing a to-do to a chat and
   deleting it stay in the Tasks view.
+  In builds that offer it, **Settings › Layout › Tasks** turns on a list view (Beta). There a to-do
+  also has a status of your own (Backlog, To do, In progress, In review, Done, Canceled), kept apart
+  from what its agent is doing, and up to ten labels; the two to-do tools that write can set both. The
+  list groups by status, agent, priority, project, label, or due day, with an optional second level,
+  and filters on any mix of them, keeping or hiding the values you pick. Handing a to-do to a chat
+  moves it from Backlog or To do to In progress, and unlinking the chat moves it back to To do.
 - **Kanban** — the Attention view groups chat cards into Draft, In Progress, Awaiting you,
   and Done; Classic keeps the three-column layout. Approval/input requests, failures, and
   stalled work surface in Awaiting you. Needs review requires a live-confirmed open PR in a

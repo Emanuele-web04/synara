@@ -34,6 +34,7 @@ export function TaskCard({
   onUpdateAsync,
   onClose,
   autoFocusNotes = false,
+  statusAndLabels = false,
   className,
 }: {
   row: TaskRowModel;
@@ -45,6 +46,8 @@ export function TaskCard({
   onUpdateAsync: (input: TodoUpdateInput) => Promise<unknown>;
   onClose: () => void;
   autoFocusNotes?: boolean;
+  /** Adds the status and labels pills (the list view, Beta, is on). */
+  statusAndLabels?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -104,6 +107,7 @@ export function TaskCard({
         projectOptions={projectOptions}
         now={now}
         onUpdate={onUpdate}
+        statusAndLabels={statusAndLabels}
       />
 
       {status.kind === "done" ? (

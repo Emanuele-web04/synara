@@ -795,6 +795,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [156, "ShellSnapshotRevision"],
         [157, "MateParallelTasks"],
         [158, "Swarms"],
+        [159, "TodoStatusAndLabels"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -905,6 +906,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 156, name: "ShellSnapshotRevision" },
           { migration_id: 157, name: "MateParallelTasks" },
           { migration_id: 158, name: "Swarms" },
+          { migration_id: 159, name: "TodoStatusAndLabels" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1095,6 +1097,7 @@ agentGatewayRetentionLegacyLayer(
           [156, "ShellSnapshotRevision"],
           [157, "MateParallelTasks"],
           [158, "Swarms"],
+          [159, "TodoStatusAndLabels"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1246,6 +1249,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [156, "ShellSnapshotRevision"],
         [157, "MateParallelTasks"],
         [158, "Swarms"],
+        [159, "TodoStatusAndLabels"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1340,6 +1344,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [156, "ShellSnapshotRevision"],
           [157, "MateParallelTasks"],
           [158, "Swarms"],
+          [159, "TodoStatusAndLabels"],
         ],
       );
 
@@ -1485,6 +1490,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [156, "ShellSnapshotRevision"],
         [157, "MateParallelTasks"],
         [158, "Swarms"],
+        [159, "TodoStatusAndLabels"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1575,6 +1581,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [156, "ShellSnapshotRevision"],
           [157, "MateParallelTasks"],
           [158, "Swarms"],
+          [159, "TodoStatusAndLabels"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`

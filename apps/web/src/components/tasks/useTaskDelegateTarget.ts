@@ -20,12 +20,14 @@ export function useTaskDelegateTarget(todoProjectId: Todo["projectId"]) {
     [userProjects],
   );
   const [selectedTarget, setTarget] = useState<DelegateTarget | null>(null);
-  const [fallbackProjectId] = useState(
-    () =>
-      userProjects.find((project) => project.id === latestProjectId)?.id ??
-      userProjects[0]?.id ??
-      null,
-  );
+  const seedFallback = () =>
+    userProjects.find((project) => project.id === latestProjectId)?.id ??
+    userProjects[0]?.id ??
+    null;
+  const [fallbackProjectId, setFallbackProjectId] = useState(seedFallback);
+  if (fallbackProjectId === null && userProjects.length > 0) {
+    setFallbackProjectId(seedFallback());
+  }
   const preferredProjectId = todoProjectId ?? fallbackProjectId;
   const projectId = userProjects.some((project) => project.id === preferredProjectId)
     ? preferredProjectId
