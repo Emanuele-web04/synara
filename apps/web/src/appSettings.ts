@@ -463,6 +463,8 @@ export const AppSettingsSchema = Schema.Struct({
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(withDefaults(() => DEFAULT_THREAD_TITLE_MAX_WORDS)),
   showChatsSection: Schema.Boolean.pipe(withDefaults(() => true)),
   hideUnfiled: Schema.Boolean.pipe(withDefaults(() => false)),
+  showSidebarBugReport: Schema.Boolean.pipe(withDefaults(() => true)),
+  showSidebarHelp: Schema.Boolean.pipe(withDefaults(() => true)),
   showGroupsSection: Schema.Boolean.pipe(withDefaults(() => true)),
   // Deprecated rename bridge from the Studio surface. Normalization migrates this
   // value onto `showGroupsSection` once and then omits the key.

@@ -170,6 +170,26 @@ export function LayoutSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:childThreadsReset"
           ariaLabel="settings:nestAgentCreatedThreadsAria"
         />
+
+        <BooleanSettingRow
+          {...binding}
+          id="setting-sidebar-bug-report"
+          settingKey="showSidebarBugReport"
+          title="settings:sidebarBugReport"
+          description="settings:sidebarBugReportDescription"
+          resetLabel="settings:sidebarBugReport"
+          ariaLabel="settings:sidebarBugReport"
+        />
+
+        <BooleanSettingRow
+          {...binding}
+          id="setting-sidebar-help"
+          settingKey="showSidebarHelp"
+          title="settings:sidebarHelp"
+          description="settings:sidebarHelpDescription"
+          resetLabel="settings:sidebarHelp"
+          ariaLabel="settings:sidebarHelp"
+        />
       </SettingsSection>
 
       <div id={SETTINGS_TARGETS.environmentPanel}>
