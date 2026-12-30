@@ -370,10 +370,17 @@ export function buildInboxTriageFeed({
   readonly dismissed?: DismissedThreadStatusKeys;
 }): InboxTriageFeed {
   const taskRows = tasks ? [...tasks.open, ...tasks.doneToday] : [];
-  const taskThreadIds = new Set<string>(
-    taskRows.flatMap((row) => (row.todo.threadId ? [row.todo.threadId] : [])),
-  );
-  const ownThreads = threads.filter((thread) => !taskThreadIds.has(thread.id));
+  const threadIdsOf = (rows: readonly TaskRowModel[]) =>
+    new Set<string>(rows.flatMap((row) => (row.todo.threadId ? [row.todo.threadId] : [])));
+  const openTaskThreadIds = threadIdsOf(tasks?.open ?? []);
+  const doneTaskThreadIds = threadIdsOf(tasks?.doneToday ?? []);
+  // A finished to-do no longer shows its chat's state, so a chat that still asks stays listed.
+  const ownThreads = threads.filter((thread) => {
+    if (openTaskThreadIds.has(thread.id)) return false;
+    if (!doneTaskThreadIds.has(thread.id)) return true;
+    const status = needsYouStatus(thread, dismissed);
+    return status !== null && NEEDS_YOU_ACTION_KINDS.has(status.kind);
+  });
   const listedIds = new Set<string>(threads.map((thread) => thread.id));
   const subagentAsks = allThreads.flatMap((thread) => {
     if (

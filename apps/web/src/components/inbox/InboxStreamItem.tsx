@@ -8,6 +8,7 @@ import { cn } from "~/lib/utils";
 import { SOFT_SURFACE_FILL_CLASS_NAME } from "~/surfaceStyles";
 import {
   ApprovalDetail,
+  ApprovalPrompt,
   approvalActionsFor,
   parseApprovalDetail,
 } from "../chat/ComposerPendingApprovalPanel";
@@ -162,6 +163,7 @@ export function InboxStreamApproval({
   if (!approval) {
     return <p className="text-ui-sm text-muted-foreground">{t("workspace:loadingApproval")}</p>;
   }
+  const parsed = parseApprovalDetail(approval.detail);
   const attempt = JSON.stringify([
     pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration),
     approval.responseAttemptKey ?? null,
@@ -183,12 +185,17 @@ export function InboxStreamApproval({
     .toSorted((left, right) => answerRank(left) - answerRank(right));
   return (
     <div data-inbox-approval className="flex min-w-0 flex-col gap-3">
+      <ApprovalPrompt approval={approval} parsed={parsed} className="text-ui" />
       <ApprovalDetail
-        parsed={parseApprovalDetail(approval.detail)}
+        wrap
+        parsed={parsed}
         {...(approval.permissionProfile ? { permissionProfile: approval.permissionProfile } : {})}
         {...(approval.toolName ? { toolName: approval.toolName } : {})}
         {...(approval.toolParamsDisplay ? { toolParamsDisplay: approval.toolParamsDisplay } : {})}
       />
+      {/(\.{3}|…)$/u.test(approval.detail ?? "") ? (
+        <p className="text-ui-sm text-warning">{t("workspace:inboxTriage_approvalMayBeCut")}</p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
         {actions.map((action) => (
           <Button

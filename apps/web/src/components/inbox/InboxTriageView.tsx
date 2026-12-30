@@ -20,6 +20,7 @@ import {
   CheckIcon,
   ClockIcon,
   GitPullRequestIcon,
+  XIcon,
 } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { resolveThreadDisplayProvider } from "~/lib/threadDisplayProvider";
@@ -186,6 +187,10 @@ function canMarkDone(row: TriageRow): boolean {
     : ASK_KINDS.has(row.kind) && !!row.dismissalKey;
 }
 
+function hidesAsk(row: TriageRow): boolean {
+  return row.source === "thread" && ASK_KINDS.has(row.kind);
+}
+
 /** Snooze hides a thread for an hour; a due to-do moves to tomorrow. Subagents cannot be
  *  snoozed: they would leave every list. */
 function canSnooze(row: TriageRow): boolean {
@@ -342,6 +347,9 @@ function TriageStreamRow({
     row.source === "task"
       ? t("workspace:inboxTriage_moveToTomorrow")
       : t("workspace:inboxTriage_snooze");
+  const doneLabel = t(
+    hidesAsk(row) ? "workspace:inboxTriage_hide" : "workspace:inboxTriage_markDone",
+  );
   const actions = (
     <>
       {chatId ? (
@@ -378,14 +386,12 @@ function TriageStreamRow({
       ) : null}
       {canMarkDone(row) ? (
         <IconButton
-          label={t("workspace:inboxTriage_markDone")}
-          tooltip={
-            <ShortcutTip label={t("workspace:inboxTriage_markDone")} shortcut={KEY_LABEL.e} />
-          }
+          label={doneLabel}
+          tooltip={<ShortcutTip label={doneLabel} shortcut={KEY_LABEL.e} />}
           tooltipSide="bottom"
           onClick={handlers.markDone}
         >
-          <CheckIcon />
+          {hidesAsk(row) ? <XIcon /> : <CheckIcon />}
         </IconButton>
       ) : null}
     </>
@@ -489,16 +495,17 @@ export function InboxTriageView() {
   const needsYouCount = feed.needsYou.length + (reviewRequests?.count ?? 0) + automationAttention;
 
   const [tab, setTab] = useState<TriageTab>("needsYou");
-  // The selection follows its item; when the item leaves (done, snoozed, answered), the item
-  // that takes its place is selected.
-  const [selection, setSelection] = useState<{ id: string | null; index: number }>({
+  // The selection follows its item. Once the user handles that item, the one that takes its place
+  // is selected; an item that leaves by itself selects nothing, so no key acts on its neighbor.
+  const [selection, setSelection] = useState<{ id: string | null; index: number; handled?: true }>({
     id: null,
     index: 0,
   });
   const [receipts, setReceipts] = useState<readonly Receipt[]>([]);
   const rows = rowsByTab[tab];
   const foundIndex = rows.findIndex((row) => row.id === selection.id);
-  const selectedIndex = foundIndex >= 0 ? foundIndex : Math.min(selection.index, rows.length - 1);
+  const nearestIndex = Math.max(0, Math.min(selection.index, rows.length - 1));
+  const selectedIndex = foundIndex >= 0 ? foundIndex : selection.handled ? nearestIndex : -1;
   const selected = rows[selectedIndex] ?? null;
 
   const streamRef = useRef<HTMLDivElement>(null);
@@ -557,13 +564,22 @@ export function InboxTriageView() {
     }
     open(row);
   };
+  const markHandled = (row: TriageRow) => {
+    if (selected?.id === row.id) setSelection({ id: row.id, index: selectedIndex, handled: true });
+  };
   const markDone = (row: TriageRow) => {
     if (!canMarkDone(row)) return;
-    const receiptKey = addReceipt(row, t("workspace:inboxTriage_receipt_done"));
+    markHandled(row);
+    // Hiding an ask answers nothing: its agent keeps waiting.
+    const hides = hidesAsk(row);
+    const receiptKey = addReceipt(
+      row,
+      t(hides ? "workspace:inboxTriage_receipt_hidden" : "workspace:inboxTriage_receipt_done"),
+    );
     const undoId = `inbox-done:${row.id}:${randomUUID()}`;
     const undoable = (undo: () => void) =>
       showUndoToast(undoId, {
-        message: t("workspace:markedAsDone"),
+        message: t(hides ? "workspace:inboxTriage_receipt_hidden" : "workspace:markedAsDone"),
         onUndo: () => {
           undo();
           dropReceipt(receiptKey);
@@ -588,6 +604,7 @@ export function InboxTriageView() {
   };
   const snooze = (row: TriageRow) => {
     if (!canSnooze(row)) return;
+    markHandled(row);
     if (row.source === "task") {
       const { id, dueDate } = row.task.todo;
       todoMutations.updateTodo({ id, dueDate: resolveDuePreset("tomorrow", now) });
@@ -624,7 +641,11 @@ export function InboxTriageView() {
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (isEditableEventTarget(event) || hasOpenDismissibleOverlay(streamRef.current)) return;
+    if (
+      isEditableEventTarget(event) ||
+      hasOpenDismissibleOverlay(streamRef.current, document, { ignoreToasts: true })
+    )
+      return;
     const target = event.target instanceof Element ? event.target : null;
     // The stream's keys; the open task card (beside the stream) keeps its own.
     const onStream =
@@ -642,9 +663,10 @@ export function InboxTriageView() {
     }
     const key = event.key;
     if (key === "j" || key === "ArrowDown")
-      select(Math.min(selectedIndex + 1, rows.length - 1), true);
-    else if (key === "k" || key === "ArrowUp") select(Math.max(selectedIndex - 1, 0), true);
-    else if (!selected) return;
+      select(selected ? Math.min(selectedIndex + 1, rows.length - 1) : nearestIndex, true);
+    else if (key === "k" || key === "ArrowUp")
+      select(selected ? Math.max(selectedIndex - 1, 0) : nearestIndex, true);
+    else if (!selected || event.repeat) return;
     else if (key === "Enter" && plain) open(selected);
     else if (key === "e") markDone(selected);
     else if (key === "s") snooze(selected);
@@ -736,8 +758,10 @@ export function InboxTriageView() {
                         runAction: () => runAction(row),
                         markDone: () => markDone(row),
                         snooze: () => snooze(row),
-                        onAnswered: (decision) =>
-                          addReceipt(row, t(RECEIPT_FOR_DECISION[decision])),
+                        onAnswered: (decision) => {
+                          markHandled(row);
+                          addReceipt(row, t(RECEIPT_FOR_DECISION[decision]));
+                        },
                       }}
                     />
                   ))}

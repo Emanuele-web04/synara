@@ -510,6 +510,28 @@ describe("buildInboxTriageFeed", () => {
       ["done", "task-done"],
     ]);
   });
+
+  it("keeps a chat that still asks when its to-do is already done", () => {
+    const asks = makeThread("chat-asks", { hasPendingApprovals: true });
+    const finished = makeThread("chat-finished", unseen);
+    const threads = [asks, finished];
+    const tasks: InboxTasks = {
+      open: [],
+      doneToday: [
+        row("task-asks", "done", { threadId: asks.id }),
+        row("task-finished", "done", { threadId: finished.id }),
+      ],
+      overdue: 0,
+    };
+
+    const feed = buildInboxTriageFeed({ threads, allThreads: threads, tasks });
+
+    expect(kinds(feed.needsYou)).toEqual([["approval", "chat-asks"]]);
+    expect(kinds(feed.done)).toEqual([
+      ["done", "task-asks"],
+      ["done", "task-finished"],
+    ]);
+  });
 });
 
 const due = (month: number, date: number) => toLocalDueDate(new Date(2026, month - 1, date));

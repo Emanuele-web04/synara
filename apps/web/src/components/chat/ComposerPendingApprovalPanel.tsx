@@ -220,14 +220,7 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
       className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "overflow-hidden px-3.5 py-3")}
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground">
-          {t(approvalPromptKey(approval))}
-          {!computerScope && (approval.toolName ?? parsed.tool) ? (
-            <span className="ml-1.5 text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]">
-              {approval.toolName ?? parsed.tool}
-            </span>
-          ) : null}
-        </p>
+        <ApprovalPrompt approval={approval} parsed={parsed} className="text-ui-lg" />
         {pendingCount > 1 ? (
           <span className="flex h-4 shrink-0 items-center rounded bg-[var(--color-background-elevated-secondary)] px-1 text-ui-2xs font-medium tabular-nums text-muted-foreground">
             1/{pendingCount}
@@ -269,16 +262,43 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
   );
 };
 
+/** The question an approval asks, with the tool that asks it. */
+export function ApprovalPrompt({
+  approval,
+  parsed,
+  className,
+}: {
+  approval: PendingApproval;
+  parsed: ParsedApproval;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const tool = computerScopeOf(approval) ? null : (approval.toolName ?? parsed.tool);
+  return (
+    <p className={cn("min-w-0 font-medium leading-snug text-foreground", className)}>
+      {t(approvalPromptKey(approval))}
+      {tool ? (
+        <span className="ml-1.5 text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]">
+          {tool}
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
 export function ApprovalDetail({
   parsed,
   permissionProfile,
   toolName,
   toolParamsDisplay,
+  wrap = false,
 }: {
   parsed: ParsedApproval;
   permissionProfile?: Record<string, unknown>;
   toolName?: string;
   toolParamsDisplay?: PendingApproval["toolParamsDisplay"];
+  /** Shows long commands and folders whole, where no transcript around them gives the context. */
+  wrap?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -330,7 +350,10 @@ export function ApprovalDetail({
     return (
       <div className="mt-2">
         <p
-          className="truncate text-ui-lg font-medium leading-tight text-foreground"
+          className={cn(
+            "text-ui-lg font-medium leading-tight text-foreground",
+            wrap ? "break-all" : "truncate",
+          )}
           title={
             parsed.fileDir
               ? t("chat:symbol8", { value0: parsed.fileDir, value1: parsed.fileName })
@@ -341,10 +364,13 @@ export function ApprovalDetail({
         </p>
         {parsed.fileDir ? (
           <p
-            className="mt-0.5 truncate font-mono text-ui-xs leading-tight text-[var(--color-text-foreground-tertiary)]"
+            className={cn(
+              "mt-0.5 font-mono text-ui-xs leading-tight text-[var(--color-text-foreground-tertiary)]",
+              wrap ? "break-all" : "truncate",
+            )}
             title={parsed.fileDir}
           >
-            {shortenPath(parsed.fileDir)}
+            {wrap ? parsed.fileDir : shortenPath(parsed.fileDir)}
           </p>
         ) : null}
       </div>
@@ -358,7 +384,14 @@ export function ApprovalDetail({
         className="mt-2 overflow-hidden rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-1.5 font-mono text-ui-sm leading-snug text-foreground"
         title={code}
       >
-        <code className="block truncate">{code}</code>
+        <code
+          className={cn(
+            "block",
+            wrap ? "max-h-60 overflow-auto whitespace-pre-wrap break-words" : "truncate",
+          )}
+        >
+          {code}
+        </code>
       </pre>
     );
   }

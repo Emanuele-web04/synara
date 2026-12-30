@@ -139,11 +139,14 @@ it("triages from the keyboard and keeps agents' own work out", async () => {
 
     // The approval is answered in its item: what it runs, then its answers.
     await expect.element(view.getByText("bun run lint")).toBeVisible();
-    // No bare key on the page answers it.
-    await userEvent.keyboard("1");
-    await userEvent.keyboard("{Enter}");
+    await expect.element(view.getByText("Approve this command?")).toBeVisible();
+    // Until a row is picked, no bare key acts on one.
+    for (const key of ["1", "{Enter}", "e", "s", "a"]) await userEvent.keyboard(key);
     expect(fixture.respond).not.toHaveBeenCalled();
-    fixture.navigate.mockReset();
+    expect(fixture.navigate).not.toHaveBeenCalled();
+    expect(fixture.snooze).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-inbox-receipt]")).toBeNull();
+    await userEvent.keyboard("j");
     // `a` reaches the item's Approve; pressing it approves and leaves a receipt.
     await userEvent.keyboard("a");
     await expect
@@ -191,6 +194,46 @@ it("triages from the keyboard and keeps agents' own work out", async () => {
       to: "/$threadId",
       params: { threadId: failed.id },
     });
+  } finally {
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("selects nothing when the picked item leaves by itself", async () => {
+  await page.viewport(1440, 900);
+  const finished = ["first", "second"].map((id) =>
+    makeThread(id, {
+      hasPendingUserInput: true,
+      title: `Question ${id}`,
+    }),
+  );
+  const show = (threads: SidebarThreadSummary[]) =>
+    fixture.activity.mockReturnValue({
+      visibleNonGroupThreads: threads,
+      displaySidebarThreads: threads,
+    });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = () => (
+    <QueryClientProvider client={client}>
+      <InboxTriageView key="view" />
+    </QueryClientProvider>
+  );
+  const selected = () =>
+    document.querySelector("[data-inbox-item][data-selected]")?.getAttribute("data-inbox-item") ??
+    null;
+  show(finished);
+  const view = await render(tree());
+  try {
+    await expect.element(view.getByText("Question first").first()).toBeVisible();
+    await userEvent.keyboard("j");
+    await expect.poll(selected).toBe("first");
+    show(finished.slice(1));
+    await view.rerender(tree());
+    await expect.poll(() => document.body.textContent).not.toContain("Question first");
+    expect(selected()).toBeNull();
+    await userEvent.keyboard("s");
+    expect(fixture.snooze).not.toHaveBeenCalled();
   } finally {
     await view.unmount();
     client.clear();
