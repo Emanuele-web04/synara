@@ -51,7 +51,7 @@ function projectPlaceholderHeight(expanded: boolean, data: SidebarDerivedProject
   const threads = expanded ? (data?.visibleEntries.length ?? 0) : 0;
   const pager = expanded && (data?.canShowLessThreads || data?.canShowMoreThreads);
   const gaps = Math.max(1, threads + Number(Boolean(pager)));
-  return `calc(${threads + 1} * var(--app-density-row-height, 1.75rem) + ${gaps * 0.125 + (pager ? 1.75 : 0)}rem)`;
+  return `calc(var(--app-density-project-row-height, 1.75rem) + ${threads} * var(--app-density-row-height, 1.75rem) + ${gaps * 0.125 + (pager ? 1.75 : 0)}rem)`;
 }
 
 const ProjectSlot = memo(function ProjectSlot({
@@ -161,7 +161,7 @@ export function SidebarProjectList({
     <SidebarMenu
       ref={menu}
       data-testid="workspace-project-list"
-      className="gap-3"
+      className="gap-[var(--app-density-project-list-gap,0.75rem)]"
       {...windows.handlers}
     >
       {manual ? (
