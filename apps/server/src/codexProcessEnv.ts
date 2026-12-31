@@ -2516,13 +2516,78 @@ function mergeTomlStringArrayValues(
   return `${config.slice(0, tableStart)}\n${key} = [${additions.map((value) => JSON.stringify(value)).join(", ")}]${config.slice(tableStart)}`;
 }
 
-export function mergeShellEnvPolicyExclude(config: string, envVarName: string): string {
-  return mergeTomlStringArrayValues(
-    config,
-    "[shell_environment_policy]",
-    "exclude",
-    envVarName ? [envVarName] : [],
+function formatTomlKey(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
+function readShellEnvPolicyFilters(config: string): Record<string, unknown> | undefined {
+  try {
+    const parsed = parseToml(config) as Record<string, unknown>;
+    const policy = parsed.shell_environment_policy;
+    if (typeof policy !== "object" || policy === null || Array.isArray(policy)) {
+      return undefined;
+    }
+    const filters = (policy as Record<string, unknown>).filters;
+    if (typeof filters !== "object" || filters === null || Array.isArray(filters)) {
+      return undefined;
+    }
+    return filters as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+function shellEnvPolicyUsesFilters(config: string): boolean {
+  return (
+    findTomlTableHeader(config, "[shell_environment_policy.filters]") !== undefined ||
+    readShellEnvPolicyFilters(config) !== undefined
   );
+}
+
+function mergeShellEnvPolicyFilterExclude(config: string, envVarName: string): string {
+  const existingFilters = readShellEnvPolicyFilters(config);
+  if (existingFilters && Object.hasOwn(existingFilters, envVarName)) {
+    return config;
+  }
+  const formattedKey = formatTomlKey(envVarName);
+  const filtersHeader = findTomlTableHeader(config, "[shell_environment_policy.filters]");
+  if (filtersHeader) {
+    return `${config.slice(0, filtersHeader.end)}\n${formattedKey} = "exclude"${config.slice(filtersHeader.end)}`;
+  }
+
+  const policyHeader = findTomlTableHeader(config, "[shell_environment_policy]");
+  if (policyHeader) {
+    const tableStart = policyHeader.end;
+    const tableEnd = findNextTomlTableHeaderIndex(config, tableStart);
+    const tableBody = config.slice(tableStart, tableEnd);
+    const parsedBody = splitConfigLines(tableBody);
+    let offset = 0;
+    for (const [index, line] of parsedBody.lines.entries()) {
+      const valueIndex = parsedBody.structural[index]
+        ? findTomlKeyAssignmentValueIndex(line, "filters")
+        : undefined;
+      if (valueIndex !== undefined && line[valueIndex] === "{") {
+        const insertAt = tableStart + offset + valueIndex + 1;
+        const hasEntries = existingFilters ? Object.keys(existingFilters).length > 0 : false;
+        const separator = hasEntries ? ", " : "";
+        return `${config.slice(0, insertAt)} ${formattedKey} = "exclude"${separator}${config.slice(insertAt).replace(/^[\t ]*/, hasEntries ? "" : " ")}`;
+      }
+      offset += line.length + 1;
+    }
+    return `${config.slice(0, tableStart)}\nfilters.${formattedKey} = "exclude"${config.slice(tableStart)}`;
+  }
+
+  return `shell_environment_policy.filters.${formattedKey} = "exclude"\n${config}`;
+}
+
+export function mergeShellEnvPolicyExclude(config: string, envVarName: string): string {
+  if (!envVarName) {
+    return config;
+  }
+  if (shellEnvPolicyUsesFilters(config)) {
+    return mergeShellEnvPolicyFilterExclude(config, envVarName);
+  }
+  return mergeTomlStringArrayValues(config, "[shell_environment_policy]", "exclude", [envVarName]);
 }
 
 function appendManagedCodexConfigSection(config: string, section: string): string {
@@ -2550,6 +2615,12 @@ function appendManagedCodexConfigSection(config: string, section: string): strin
           ...table.split("\n").filter((line) => /^\s*(url|bearer_token_env_var)\s*=/.test(line)),
         ].join("\n"),
       );
+      continue;
+    }
+    if (
+      tableName === normalizeTomlTableHeaderName("[shell_environment_policy]") &&
+      shellEnvPolicyUsesFilters(overlayConfig)
+    ) {
       continue;
     }
     if (!configHasTomlTableHeader(overlayConfig, header)) {
