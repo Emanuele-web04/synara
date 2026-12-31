@@ -341,6 +341,50 @@ describe("mergeShellEnvPolicyExclude", () => {
       expect(mergeShellEnvPolicyExclude(merged, "SYNARA_AGENT_GATEWAY_TOKEN")).toBe(merged);
     },
   );
+
+  it("adds token exclusion into [shell_environment_policy.filters] without mixing legacy exclude", () => {
+    const source = ["[shell_environment_policy.filters]", 'GIT_CONFIG_COUNT = "exclude"', ""].join(
+      "\n",
+    );
+    const merged = mergeShellEnvPolicyExclude(source, "SYNARA_AGENT_GATEWAY_TOKEN");
+    expect(parseToml(merged).shell_environment_policy).toEqual({
+      filters: {
+        GIT_CONFIG_COUNT: "exclude",
+        SYNARA_AGENT_GATEWAY_TOKEN: "exclude",
+      },
+    });
+    expect(mergeShellEnvPolicyExclude(merged, "SYNARA_AGENT_GATEWAY_TOKEN")).toBe(merged);
+  });
+
+  it("adds token exclusion into [shell_environment_policy] inline filters without adding exclude", () => {
+    const source = [
+      "[shell_environment_policy]",
+      'filters = { GIT_CONFIG_COUNT = "exclude" }',
+      "",
+    ].join("\n");
+    const merged = mergeShellEnvPolicyExclude(source, "SYNARA_AGENT_GATEWAY_TOKEN");
+    expect(parseToml(merged).shell_environment_policy).toEqual({
+      filters: {
+        GIT_CONFIG_COUNT: "exclude",
+        SYNARA_AGENT_GATEWAY_TOKEN: "exclude",
+      },
+    });
+    expect(mergeShellEnvPolicyExclude(merged, "SYNARA_AGENT_GATEWAY_TOKEN")).toBe(merged);
+  });
+
+  it("adds token exclusion into dotted shell_environment_policy filters without adding exclude", () => {
+    const source = ["[shell_environment_policy]", 'filters.GIT_CONFIG_COUNT = "exclude"', ""].join(
+      "\n",
+    );
+    const merged = mergeShellEnvPolicyExclude(source, "SYNARA_AGENT_GATEWAY_TOKEN");
+    expect(parseToml(merged).shell_environment_policy).toEqual({
+      filters: {
+        GIT_CONFIG_COUNT: "exclude",
+        SYNARA_AGENT_GATEWAY_TOKEN: "exclude",
+      },
+    });
+    expect(mergeShellEnvPolicyExclude(merged, "SYNARA_AGENT_GATEWAY_TOKEN")).toBe(merged);
+  });
 });
 
 describe("buildCodexProcessEnv", () => {
@@ -867,6 +911,59 @@ describe("buildCodexProcessEnv", () => {
       expect(overlayConfig).not.toContain("http://127.0.0.1:61240/mcp");
       expect(overlayConfig.match(/^# >>> synara managed config >>>$/gm)).toHaveLength(3);
       expect(overlayConfig.match(/^\[mcp_servers\.synara\]$/gm)).toHaveLength(1);
+    } finally {
+      rmSync(sourceHome, { recursive: true, force: true });
+      rmSync(runtimeHome, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps shell_environment_policy.filters valid without appending legacy exclude in overlays", async () => {
+    const sourceHome = mkdtempSync(path.join(os.tmpdir(), "synara-codex-filters-"));
+    const runtimeHome = mkdtempSync(path.join(os.tmpdir(), "synara-codex-filters-rt-"));
+    writeFileSync(
+      path.join(sourceHome, "config.toml"),
+      ["[shell_environment_policy.filters]", 'GIT_CONFIG_COUNT = "exclude"', ""].join("\n"),
+      "utf8",
+    );
+
+    try {
+      const managedConfig = [
+        "[mcp_servers.synara]",
+        'url = "http://127.0.0.1:64449/mcp"',
+        'bearer_token_env_var = "SYNARA_AGENT_GATEWAY_TOKEN"',
+        "",
+        "[shell_environment_policy]",
+        'exclude = ["SYNARA_AGENT_GATEWAY_TOKEN"]',
+      ].join("\n");
+      const env = await buildCodexProcessEnv({
+        env: { SYNARA_HOME: runtimeHome, CODEX_HOME: sourceHome },
+        platform: "darwin",
+        appendConfigToml: managedConfig,
+      });
+      const overlayHome = env.CODEX_HOME;
+      if (!overlayHome) throw new Error("Expected a child Synara Codex home overlay.");
+      const overlayConfig = readFileSync(path.join(overlayHome, "config.toml"), "utf8");
+      const parsed = parseToml(overlayConfig);
+      expect(parsed.shell_environment_policy).toEqual({
+        filters: {
+          GIT_CONFIG_COUNT: "exclude",
+          SYNARA_AGENT_GATEWAY_TOKEN: "exclude",
+        },
+      });
+      expect(overlayConfig).not.toContain("[shell_environment_policy]\n");
+
+      // A subsequent probe without appendConfigToml preserves the same valid filter-only policy.
+      const probeEnv = await buildCodexProcessEnv({
+        env: { SYNARA_HOME: runtimeHome, CODEX_HOME: sourceHome },
+        platform: "darwin",
+      });
+      const probeConfig = readFileSync(path.join(probeEnv.CODEX_HOME!, "config.toml"), "utf8");
+      expect(parseToml(probeConfig).shell_environment_policy).toEqual({
+        filters: {
+          GIT_CONFIG_COUNT: "exclude",
+          SYNARA_AGENT_GATEWAY_TOKEN: "exclude",
+        },
+      });
     } finally {
       rmSync(sourceHome, { recursive: true, force: true });
       rmSync(runtimeHome, { recursive: true, force: true });
